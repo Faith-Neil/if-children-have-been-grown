@@ -564,7 +564,7 @@
 
 | 字段 | 内容 |
 |---|---|
-| 状态 | in-review |
+| 状态 | done |
 | 估算 | 4 小时 |
 | 关联 Issue | [ISSUE-060](../../issues/ISSUE-060.md) |
 | 依赖 | — |
@@ -588,7 +588,7 @@
 
 | 字段 | 内容 |
 |---|---|
-| 状态 | in-review |
+| 状态 | done |
 | 估算 | 4 小时 |
 | 关联 Issue | [ISSUE-060](../../issues/ISSUE-060.md) |
 | 依赖 | [TV-M0-T31](TV-M0.md#tv-m0-t31) |
@@ -612,7 +612,7 @@
 
 | 字段 | 内容 |
 |---|---|
-| 状态 | in-review |
+| 状态 | done |
 | 估算 | 4 小时 |
 | 关联 Issue | [ISSUE-060](../../issues/ISSUE-060.md) |
 | 依赖 | [TV-M0-T31](TV-M0.md#tv-m0-t31)、[TV-M0-T32](TV-M0.md#tv-m0-t32) |

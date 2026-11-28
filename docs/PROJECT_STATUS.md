@@ -15,7 +15,11 @@
 
 ## 招标条款清洗与强制模型目录（2026-11-28，当前焦点）
 
-[ISSUE-060](../issues/ISSUE-060.md) 已在分支 `feat/iss-060-outline-llm-and-req-cleaning` 完成开发自验并推进至 in-review：TV-M0-T31～T33 均为 in-review，未标 done。重庆中烟实证为 161 条输入 → 115 technical / 29 non_technical / 17 fragment_filtered / 35 completed；真实 `qwen3:30b-a3b-instruct-2507-q4_K_M` 生成模型目录，114/114 digest 编号挂载，无 9 条截断、无「其他服务承诺」兜底。确定性 validation 仍如实暴露行级覆盖/标题启发式警告，验证局限见 [ISSUE-060 重庆中烟真实环境验证](testing/2026-11-28-iss060-cq-real-validation.md)。真实 MySQL 端口 3407 只读实证，`.audit/` 真实客户材料未入库。
+[ISSUE-060](../issues/ISSUE-060.md) 已按用户验收收口：PR #57 已合入 main（`72cc309`），TV-M0-T31～T33 均为 done，Issue closed；未发布。重庆中烟实证为 161 条输入 → 115 technical / 29 non_technical / 17 fragment_filtered / 35 completed；真实 `qwen3:30b-a3b-instruct-2507-q4_K_M` 生成模型目录，114/114 digest 编号挂载，无 9 条截断、无「其他服务承诺」兜底。确定性 validation 仍如实暴露行级覆盖/标题启发式警告，验证局限见 [ISSUE-060 重庆中烟真实环境验证](testing/2026-11-28-iss060-cq-real-validation.md)。真实 MySQL 端口 3407 只读实证，`.audit/` 真实客户材料未入库。
+
+## 上线前前端体验与收官（2026-11-28，当前焦点）
+
+[ISSUE-061](../issues/ISSUE-061.md) 已登记并开工：覆盖视图重构为导出前质检台、编辑台工具栏修复、PR #52～#56 遗留前端缺陷清零、main 基线测试修复与上线前验证登记。FE-UX-COVERAGE-QC-DOCK 为 in-progress，其余四张收官卡为 ready；本轮最高推进至 in-review，不擅自标 done。本地真实 MySQL 端口为 3407；`.audit/` 真实客户导出文件严禁入库，Git 暂存必须逐文件执行。
 
 ## P0 安全/导出/配置/部署止血（2026-11-27，当前焦点）
 

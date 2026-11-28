@@ -4,7 +4,7 @@
 
 | 项 | 内容 |
 |---|---|
-| 状态 | in-review；建议 PM 复核后决定是否标 done |
+| 状态 | done；PR #57 已合入 main（`72cc309`），按用户/PM 本轮明确指示收口；未发布 |
 | Issue | [ISSUE-060](../../issues/ISSUE-060.md) |
 | 任务卡 | [TV-M0-T32](../tasks/TV-M0.md#tv-m0-t32) |
 | 代码说明 | [TV-M0-T32](../code/TV-M0-T32.md) |
@@ -16,7 +16,7 @@
 | 任务ID | TV-M0-T32 |
 | 代码解释 | [代码说明](../code/TV-M0-T32.md) |
 | 验收 | Review 修复轮后端大纲聚焦回归通过；OpenAPI 100% 一致；前端 tsc 与 production build 通过；真实 `qwen3:30b-a3b-instruct-2507-q4_K_M` 生成 33 个标题、23 个非空叶子，`outline_source=model`，空叶子 0，最大叶子 11 条（9.65%），无「其他服务承诺」。 |
-| 项目进度 | in-review。实现与真实模型验证完成；QA/PD 独立签署未执行，建议 PM 标 done 前复核 PR 与实证样本。 |
+| 项目进度 | done。实现与实证/回归记录已完成，PR #57 已合入 main；QA/PD 独立签署未执行的例外口径仍如实保留，未发布。 |
 <!-- task-delivery:end -->
 
 ## 完成内容

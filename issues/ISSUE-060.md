@@ -9,14 +9,14 @@
 | Issue ID | ISSUE-060 |
 | 类型 | bug |
 | 优先级 | P0 |
-| 状态 | in-review |
+| 状态 | closed |
 | 登记日期 | 2026-11-28 |
 | 最后更新日期 | 2026-11-28 |
 | revision | outline-llm-req-cleaning-r1 |
 | 关联 Task | [TV-M0-T31](../docs/tasks/TV-M0.md#tv-m0-t31)、[TV-M0-T32](../docs/tasks/TV-M0.md#tv-m0-t32)、[TV-M0-T33](../docs/tasks/TV-M0.md#tv-m0-t33) |
-| 关联 PR | 未创建 |
-| 本地验收 | 已执行，详见 `docs/testing/2026-11-28-iss060-cq-real-validation.md` |
-| 合入 | 未合入 |
+| 关联 PR | [PR #57](https://github.com/Faith-Neil/if-children-have-been-grown/pull/57)（已合并） |
+| 本地验收 | 通过；2026-11-28 真实 MySQL 3407 与内网模型实证，详见 `docs/testing/2026-11-28-iss060-cq-real-validation.md` |
+| 合入 | 已合入 main：`72cc309`（2026-11-28） |
 | 发布 | 未发布 |
 | 交付说明 | `docs/delivery/TV-M0-T31.md`、`docs/delivery/TV-M0-T32.md`、`docs/delivery/TV-M0-T33.md` |
 | 代码 / 流程解释 | `docs/code/TV-M0-T31.md`、`docs/code/TV-M0-T32.md`、`docs/code/TV-M0-T33.md` |
@@ -42,9 +42,9 @@
 
 | Task ID | 输入与目标 | 涉及路径 | 验收 | 当前状态 |
 |---|---|---|---|---|
-| [TV-M0-T31](../docs/tasks/TV-M0.md#tv-m0-t31) | 招标条款残句清洗、技术/非技术分流与假负偏离加固 | `backend/bid-core/icg/domain/`、`backend/bid-core/icg/app/` 或既有解析编排、相关后端测试 | AC-01～AC-04 | in-review |
-| [TV-M0-T32](../docs/tasks/TV-M0.md#tv-m0-t32) | 强制模型两阶段目录规划、失败上浮/重试入口、取消每章 9 条硬上限 | `technical_outline.py`、`technical_digest_outline.py`、相关编排、前端目录页 | AC-05～AC-08 | in-review |
-| [TV-M0-T33](../docs/tasks/TV-M0.md#tv-m0-t33) | 重庆中烟真实 MySQL 3407 定向验证、前后对比实证与回归留档 | 本地 MySQL、重庆中烟项目、`docs/testing/`、回归命令 | AC-09～AC-11 | in-review |
+| [TV-M0-T31](../docs/tasks/TV-M0.md#tv-m0-t31) | 招标条款残句清洗、技术/非技术分流与假负偏离加固 | `backend/bid-core/icg/domain/`、`backend/bid-core/icg/app/` 或既有解析编排、相关后端测试 | AC-01～AC-04 | done |
+| [TV-M0-T32](../docs/tasks/TV-M0.md#tv-m0-t32) | 强制模型两阶段目录规划、失败上浮/重试入口、取消每章 9 条硬上限 | `technical_outline.py`、`technical_digest_outline.py`、相关编排、前端目录页 | AC-05～AC-08 | done |
+| [TV-M0-T33](../docs/tasks/TV-M0.md#tv-m0-t33) | 重庆中烟真实 MySQL 3407 定向验证、前后对比实证与回归留档 | 本地 MySQL、重庆中烟项目、`docs/testing/`、回归命令 | AC-09～AC-11 | done |
 
 ## 验收条目
 
@@ -78,12 +78,13 @@
 | 日期 | revision / 状态 | 完成事实、问题与下一步 | 证据 / 复核人 |
 |---|---|---|---|
 | 2026-11-28 | outline-llm-req-cleaning-r1 / in-progress | 已基于 PR #56 合入后的 main 切出 `feat/iss-060-outline-llm-and-req-cleaning`，并完成 ISSUE-059 收口前置提交；T31～T33 均已推进到 in-review，PR #57 已创建，Review 修复轮正在复核 | 用户本轮指令 |
+| 2026-11-28 | outline-llm-req-cleaning-r1 / closed | PR #57 已合入 main（merge commit `72cc309`）；按用户本轮明确指示将 TV-M0-T31～T33 标为 done 并关闭 Issue；未发布 | 用户本轮收口指令 / PR #57 merge commit |
 
 ## 本地验收与后续合入发布
 
-- 本地验收结论与日期：待执行。
-- 验证方式、通过及失败项、未覆盖范围：待填写。
-- 六份基线同步与互链复核：待执行。
-- PR 状态：PR #57 已创建，Review 修复轮更新中，未合并。
-- 合入提交与日期：未合入。
+- 本地验收结论与日期：2026-11-28 通过；真实 MySQL 3407 与内网 `qwen3:30b-a3b-instruct-2507-q4_K_M` 实证完成。
+- 验证方式、通过及失败项、未覆盖范围：见 `docs/testing/2026-11-28-iss060-cq-real-validation.md`；确定性 validation 的行级覆盖/标题启发式警告已如实保留，未冒充全链路导出验收。
+- 六份基线同步与互链复核：已执行；本收口仅更新状态、合入事实与索引，不扩大产品范围。
+- PR 状态：[PR #57](https://github.com/Faith-Neil/if-children-have-been-grown/pull/57) 已合并。
+- 合入提交与日期：`72cc309`，2026-11-28。
 - 发布版本与日期：未发布。

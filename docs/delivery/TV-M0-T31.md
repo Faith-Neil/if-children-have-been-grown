@@ -4,7 +4,7 @@
 
 | 项 | 内容 |
 |---|---|
-| 状态 | in-review；建议 PM 复核后决定是否标 done |
+| 状态 | done；PR #57 已合入 main（`72cc309`），按用户/PM 本轮明确指示收口；未发布 |
 | Issue | [ISSUE-060](../../issues/ISSUE-060.md) |
 | 任务卡 | [TV-M0-T31](../tasks/TV-M0.md#tv-m0-t31) |
 | 代码说明 | [TV-M0-T31](../code/TV-M0-T31.md) |
@@ -16,7 +16,7 @@
 | 任务ID | TV-M0-T31 |
 | 代码解释 | [代码说明](../code/TV-M0-T31.md) |
 | 验收 | PR #57 Review 修复轮聚焦后端 32 passed；重庆中烟 161 条覆盖视图实证：115 条 technical、28 条 non_technical、18 条 fragment_filtered、35 条残句回溯补全；原第 1 章残句/格式类假负偏离条款已全部过滤或分流，剩余 technical 行是真实服务/架构/地点类条款。 |
-| 项目进度 | in-review。实现与真实数据验证完成；QA/PD 独立签署未执行，建议 PM 标 done 前复核 PR 与实证样本。 |
+| 项目进度 | done。实现与实证/回归记录已完成，PR #57 已合入 main；QA/PD 独立签署未执行的例外口径仍如实保留，未发布。 |
 <!-- task-delivery:end -->
 
 ## 完成内容

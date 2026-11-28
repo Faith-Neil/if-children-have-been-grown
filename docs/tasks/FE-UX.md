@@ -139,3 +139,112 @@
 范围：补齐 streaming-markdown、chunk key、text-reveal 速率与阶段映射单测；新增 Playwright SSE 模拟流验证普通段落、加粗、表格、长文滚动、完成收口、取消/失败提示。
 
 验收：前端权威测试、TypeScript、生产构建、Playwright 流式场景与治理检查按实际结果记录；不伪造真机模型验收。
+
+<a id="fe-ux-coverage-qc-dock"></a>
+
+## FE-UX-COVERAGE-QC-DOCK · 覆盖视图重构为导出前质检台
+
+| 字段 | 内容 |
+|---|---|
+| 状态 | in-progress |
+| 估算 | 4小时 |
+| 关联 Issue | [ISSUE-061](../../issues/ISSUE-061.md) |
+| 依赖 | PR #57 已合入 main |
+| 完成时交付 | `docs/delivery/FE-UX-COVERAGE-QC-DOCK.md` |
+| 代码解释 | `docs/code/FE-UX-COVERAGE-QC-DOCK.md` |
+
+范围：改造 `frontend/web/src/project/CoverageView.tsx` 与纯逻辑拆分。顶部提供「待处理问题」（默认）、「高分评分点核对」「全部技术要求」三视图；默认按章节聚合折叠为状态卡片，展示标题、覆盖条款数、响应/确认状态、核验警示条数；展开后查看逐条要求。章节卡片内原地展示核验警示原文，并提供「跳编辑台修改该段」「已核无误，消警」「确认本节」。保留哈希防篡改、消警留痕与 PR #57 底部默认折叠的已过滤非技术/残句条款只读区。
+
+可验证验收：
+
+- [ ] 三聚焦视图数据口径正确，待处理问题聚合负偏离、生成失败、废标待核与未消警核验警示。
+- [ ] 章节卡片默认折叠，展开后可见逐条要求；不再有同章警示重复刷屏。
+- [ ] 警示原文、跳转、消警与确认操作在单元测试/浏览器巡检中可见可用。
+- [ ] 底部已过滤条款只读查阅区保持默认折叠且可查阅。
+
+<a id="fe-ux-export-qc-loop"></a>
+
+## FE-UX-EXPORT-QC-LOOP · 导出阻断与覆盖质检台闭环
+
+| 字段 | 内容 |
+|---|---|
+| 状态 | ready |
+| 估算 | 3小时 |
+| 关联 Issue | [ISSUE-061](../../issues/ISSUE-061.md) |
+| 依赖 | [FE-UX-COVERAGE-QC-DOCK](FE-UX.md#fe-ux-coverage-qc-dock) |
+| 完成时交付 | `docs/delivery/FE-UX-EXPORT-QC-LOOP.md` |
+| 代码解释 | `docs/code/FE-UX-EXPORT-QC-LOOP.md` |
+
+范围：打通 `EditorPage.tsx` 导出链路与覆盖质检台。导出命中阻断项（负偏离、生成失败、未解决阻断检查等）时，弹窗明确提供「去覆盖质检台处理（共 N 项）」并直达筛选好的待处理问题视图；覆盖质检台顶部提供「确认无误，前往/执行导出」主按钮，形成生成 → 质检消警 → 导出闭环。不得放宽后端 `RULES_INCOMPLETE` / `CHECK_BLOCKER_EXISTS` 门禁。
+
+可验证验收：
+
+- [ ] 阻断弹窗显示真实待处理数量并能携带过滤状态跳转。
+- [ ] 质检台主按钮可返回编辑台导出流程或触发导出；无阻断时路径清晰。
+- [ ] 单测覆盖跳转参数、数量聚合与导出门禁不放行语义。
+
+<a id="fe-ux-editor-toolbar-fix"></a>
+
+## FE-UX-EDITOR-TOOLBAR-FIX · 编辑台工具栏与窄屏助手修复
+
+| 字段 | 内容 |
+|---|---|
+| 状态 | ready |
+| 估算 | 4小时 |
+| 关联 Issue | [ISSUE-061](../../issues/ISSUE-061.md) |
+| 依赖 | PR #55/#57 已合入 main |
+| 完成时交付 | `docs/delivery/FE-UX-EDITOR-TOOLBAR-FIX.md` |
+| 代码解释 | `docs/code/FE-UX-EDITOR-TOOLBAR-FIX.md` |
+
+范围：移除富文本格式工具栏中重复的第二个蓝色「开始生成」按钮；将右侧 `自动保存已暂停` 与 `未保存修改` 合并为紧凑状态徽章（悬停展示详情），确保 1280px/1440px 下左侧版本按钮与右侧保存草稿/提交本节单行对齐、不换行、不贴边溢出。修复窄屏编辑台无法打开写作助手的问题，并补齐「提交 409 → 点击恢复 → 继续编辑再保存」真实浏览器交互验证。
+
+可验证验收：
+
+- [ ] 页面中「开始生成」只保留顶栏流程操作区一个入口。
+- [ ] 1280/1440 视口工具栏不换行、不溢出；状态详情仍可悬停查看。
+- [ ] 960 或窄屏视口可打开写作助手抽屉/面板。
+- [ ] Playwright 409 恢复链路通过。
+
+<a id="fe-ux-legacy-bug-clearance"></a>
+
+## FE-UX-LEGACY-BUG-CLEARANCE · PR #52～#56 遗留前端真实 Bug 清零
+
+| 字段 | 内容 |
+|---|---|
+| 状态 | ready |
+| 估算 | 4小时 |
+| 关联 Issue | [ISSUE-061](../../issues/ISSUE-061.md) |
+| 依赖 | PR #52～#57 已合入 main |
+| 完成时交付 | `docs/delivery/FE-UX-LEGACY-BUG-CLEARANCE.md` |
+| 代码解释 | `docs/code/FE-UX-LEGACY-BUG-CLEARANCE.md` |
+
+范围：逐项修复并补单测：项目列表「最近更新」排序纳入项目基本信息修改时间；涉密属性筛选走后端全量过滤；删除项目成功后自动重查刷新当前分页。解析核对按钮正确跳解析核对视图。审计日志支持分页/服务端检索，筛选器使用真实账号与公司操作。模型管理权限严格限 `platform_admin`；公司管理员隐藏不可操作空管理卡片但可配置任务路由；核查并修复平台管理员助手输出上限/超时配置透传。RAGFlow 密钥为空时提供显式「不使用密钥」操作，允许平台管理员直接修改地址并保存且不再报 422。
+
+可验证验收：
+
+- [ ] 每个列明缺陷均有对应前端/后端聚焦测试或现有测试更新。
+- [ ] 权限边界不扩大：模型管理仍仅限 `platform_admin`。
+- [ ] 审计日志分页、服务端检索与真实筛选项有测试证据。
+- [ ] RAGFlow 空密钥保存路径不再返回 422。
+
+<a id="fe-ux-release-quality-gate"></a>
+
+## FE-UX-RELEASE-QUALITY-GATE · 上线前测试清零与收官验证登记
+
+| 字段 | 内容 |
+|---|---|
+| 状态 | ready |
+| 估算 | 4小时 |
+| 关联 Issue | [ISSUE-061](../../issues/ISSUE-061.md) |
+| 依赖 | 前四张任务卡完成初版 |
+| 完成时交付 | `docs/delivery/FE-UX-RELEASE-QUALITY-GATE.md` |
+| 代码解释 | `docs/code/FE-UX-RELEASE-QUALITY-GATE.md` |
+
+范围：修复/清理 main 基线既有破损的 14 条前端过时单测（集中于已下线 `dict-config-page`、`company-settings-sync` 与编辑器历史栈域）；修复 `tests/backend/test_compliance_rules_scope.py::test_r29_...` 因公司设置模型缺 `password_min_length` 字段导致的既有失败。跑通前端类型检查、生产构建、前端全量单元测试、Playwright 关键交互巡检、受影响后端测试、OpenAPI `--check` 与治理检查；在 `docs/testing/` 登记验证方式、证据与局限。
+
+可验证验收：
+
+- [ ] 前端全量单元测试 0 failed。
+- [ ] 四视口无遮挡/工具栏不换行、窄屏助手、覆盖质检台折叠消警闭环、409 恢复链路 Playwright 巡检通过。
+- [ ] 受影响后端测试与 OpenAPI 契约检查通过。
+- [ ] `docs/testing/` 留档真实命令、结果与未覆盖范围；治理检查通过。
