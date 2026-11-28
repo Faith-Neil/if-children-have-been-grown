@@ -91,12 +91,13 @@
 | 2026-11-28 | frontend-final-ux-qc-r1 / in-progress | 已基于 PR #57 合入后的 main 切出 `feat/iss-061-coverage-dashboard-and-fe-polish`；完成 ISSUE-060 收口前置提交并登记本轮五张任务卡；下一步实施覆盖质检台 | 用户本轮指令 |
 | 2026-11-28 | frontend-final-ux-qc-r1 / in-review | 五张任务卡实现与本地验收完成；类型、构建、前端单测、受影响后端测试、OpenAPI 与 4 条 Playwright 关键巡检通过；任务/Issue 保持 in-review，待 PM 复核，不合并 | `docs/testing/2026-11-28-iss061-final-ux-verification.md` |
 | 2026-11-28 | frontend-final-ux-qc-r1 / in-review | Devin Review 收尾清零：恢复内部稿导出通道并明确弹窗计数，修复章节排序、审计跨租户 system 选项/服务端日期过滤/操作人映射、公司管理员任务模型候选 403 与 sensitive 更新排序；架构与状态文档已同步，任务/Issue 保持 in-review，待 PM 复核，不合并 | `docs/testing/2026-11-28-iss061-final-ux-verification.md` |
+| 2026-11-28 | frontend-final-ux-qc-r1 / in-review | Devin Review 黄灯封板：仅修复审计日期跨时区、审计分类过滤、operator 严格匹配与覆盖章节风险排序；3 条 Investigate 按用户指令放行未改；任务/Issue 保持 in-review，待 PM 复核，不合并 | `docs/testing/2026-11-28-iss061-final-ux-verification.md` |
 
 ## 本地验收与后续合入发布
 
 - 本地验收结论与日期：2026-11-28 本地通过，见验证登记。
 - 验证方式、通过及失败项、未覆盖范围：见 `docs/testing/2026-11-28-iss061-final-ux-verification.md`。
 - 六份基线同步与互链复核：已同步；PRD/ROADMAP 无影响理由保留，ARCHITECTURE 影响记录于五张代码说明。
-- PR 状态：未创建。
+- PR 状态：PR #58 待复核，未合入。
 - 合入提交与日期：未合入。
 - 发布版本与日期：未发布。

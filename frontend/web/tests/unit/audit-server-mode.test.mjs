@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { mapServerAuditLog } from '../../src/admin/audit-log-core.ts';
+import { filterAuditLogs, mapServerAuditLog } from '../../src/admin/audit-log-core.ts';
 
 const page = readFileSync(new URL('../../src/admin/AuditLogPage.tsx', import.meta.url), 'utf8');
 const names = new Map([['alpha-editor', '甲公司编写人'], ['system', '系统']]);
@@ -34,8 +34,25 @@ test('system 自动锁定记录不会被受影响账号覆盖操作人', () => {
   assert.equal(row.affected_user_name, '甲公司编写人');
 });
 
-test('日期范围作为服务端查询参数提交且切换后回到第一页', () => {
+test('日期范围以浏览器本地 ISO 边界提交且切换后回到第一页', () => {
   assert.match(page, /params\.set\('date_start', dateRange\[0\]\)/);
   assert.match(page, /params\.set\('date_end', dateRange\[1\]\)/);
-  assert.match(page, /setDateRange\(\[dates\[0\]\.format\('YYYY-MM-DD'\), dates\[1\]\.format\('YYYY-MM-DD'\)\]\);\s*\}\s*\n\s*setPage\(1\);/);
+  assert.match(page, /dates\[0\]\.startOf\('day'\)\.format\('YYYY-MM-DDTHH:mm:ssZ'\)/);
+  assert.match(page, /dates\[1\]\.add\(1, 'day'\)\.startOf\('day'\)\.format\('YYYY-MM-DDTHH:mm:ssZ'\)/);
+  assert.match(page, /setPage\(1\);/);
+});
+
+test('审计分类透传服务端，敏感数据调阅不混入普通登录记录', () => {
+  assert.match(page, /params\.set\('category', categoryFilter\)/);
+  const sensitive = mapServerAuditLog({
+    id: 'sec-sensitive', action: 'sensitive.reveal', operator: 'alpha-editor', user_id: 'alpha-editor',
+    company_id: 'alpha', at: '2026-01-02T10:00:00+00:00', details: {},
+  }, names, companies);
+  const login = mapServerAuditLog({
+    id: 'sec-login-category', action: 'user.login', operator: 'alpha-editor', user_id: 'alpha-editor',
+    company_id: 'alpha', at: '2026-01-02T10:01:00+00:00', details: {},
+  }, names, companies);
+  assert.equal(sensitive.category, 'sensitive');
+  assert.equal(login.category, 'project');
+  assert.deepEqual(filterAuditLogs([sensitive, login], { category: 'sensitive' }).map(row => row.id), ['sec-sensitive']);
 });

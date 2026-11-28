@@ -68,3 +68,12 @@ test('章节状态排序让失败与负偏离章节排在已完成章节前', ()
   ]);
   assert.deepEqual(groups.map(group => group.taskId), ['failed-task', 'negative-task', 'done-task']);
 });
+
+
+test('含负偏离的已生成章节排在无问题的待生成章节之前', () => {
+  const groups = groupCoverageRows([
+    row({ requirement_id: 'pending-clean', task_id: 'chapter-1', outline_number: '1', outline_title: '无问题待生成', generation_status: 'pending' }),
+    row({ requirement_id: 'negative-generated', task_id: 'chapter-2', outline_number: '2', outline_title: '已生成负偏离', generation_status: 'generated', response_type: 'deviate' }),
+  ]);
+  assert.deepEqual(groups.map(group => group.taskId), ['chapter-2', 'chapter-1']);
+});

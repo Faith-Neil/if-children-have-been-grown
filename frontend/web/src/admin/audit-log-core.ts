@@ -96,6 +96,12 @@ export interface AuditSummaryStats {
   successRate: number;
 }
 
+/** 与筛选项一致的服务端事件分类；未纳入专门类别的账号/公司生命周期事件归入项目与业务资料。 */
+export function auditEventCategory(action: string): AuditCategory {
+  const category = getAuditActionMeta(action as AuditActionType).category;
+  return category === 'all' ? 'project' : category;
+}
+
 /** 服务端审计行映射：user_id/user_name 固定表示真实操作人，受影响账号单独保存。 */
 export function mapServerAuditLog(
   item: Record<string, any>,
@@ -115,7 +121,7 @@ export function mapServerAuditLog(
     company_name: companyNames.get(item.company_id || '') || item.company_id || '',
     action: item.action,
     action_label: item.action,
-    category: 'project',
+    category: auditEventCategory(String(item.action || '')),
     target_type: 'system',
     target_id: item.target_user_id || item.user_id || item.company_id || item.id,
     detail: item.details || {},
@@ -268,6 +274,16 @@ export function getAuditActionMeta(action: AuditActionType): {
         category: 'sensitive',
         color: 'default',
         description: '账号依据公司密码安全策略完成密码更新',
+      };
+    case 'user.login':
+    case 'user.login_failed':
+    case 'user.locked':
+    case 'user.unlock':
+      return {
+        label: '账号登录与安全事件',
+        category: 'project',
+        color: 'default',
+        description: '账号登录、失败锁定或管理员解锁等租户安全生命周期事件',
       };
     default:
       return {

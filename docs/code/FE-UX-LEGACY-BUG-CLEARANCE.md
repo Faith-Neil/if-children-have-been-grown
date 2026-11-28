@@ -17,7 +17,7 @@
 
 ## 关键判断与异常
 
-审计 system 筛选项仅由本租户可见事件推导；任务路由候选接口与保存校验同口径，绝不返回密钥或 base_url；sensitive 变化推进 updated_at 但不扩大 manual_edits 字段范围；模型管理仍仅限 platform_admin。
+审计 system 筛选项仅由本租户可见事件推导；日期边界使用浏览器本地 ISO/UTC 半开区间，category 与 operator 均在服务端 total 前过滤，operator 只认真实执行人；任务路由候选接口与保存校验同口径，绝不返回密钥或 base_url；sensitive 变化推进 updated_at 但不扩大 manual_edits 字段范围；模型管理仍仅限 platform_admin。
 
 ## 验证与限制
 

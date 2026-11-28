@@ -82,12 +82,15 @@ def test_audit_logs_support_pagination_keyword_result_and_facets(client):
     assert all("failed" not in row["action"] for row in keyword.json()["items"])
 
 
-def _seed_security_event(client, ident, action, operator, user_id, moment):
+def _seed_security_event(client, ident, action, operator, user_id, moment, target_user_id=None):
     def seed(state):
-        state.security_audit[ident] = {
+        event = {
             "id": ident, "action": action, "operator": operator, "user_id": user_id,
             "timestamp": moment.timestamp(), "at": moment.isoformat(),
         }
+        if target_user_id is not None:
+            event["target_user_id"] = target_user_id
+        state.security_audit[ident] = event
     client.app.state.service.repository.transaction(seed)
 
 
@@ -143,3 +146,66 @@ def test_audit_date_filter_is_applied_before_total_and_pagination(client):
     ids = {row["id"] for row in page1["items"] + page2.json()["items"] + page3.json()["items"]}
     assert "date-start-boundary" in ids and "date-end-boundary" in ids
     assert "date-before" not in ids and "date-after" not in ids
+
+
+def test_audit_iso_boundaries_use_browser_timezone_as_half_open_utc_range(client):
+    """服务器按 UTC 比较；浏览器 UTC+8 查询 11 月 28 日时不漏跨 UTC 日期边界的记录。"""
+    from datetime import datetime, timezone
+
+    headers = login(client, "alpha-company-admin")
+    inside_start = datetime(2026, 11, 27, 16, 30, tzinfo=timezone.utc)   # UTC+8 11-28 00:30
+    inside_end = datetime(2026, 11, 28, 15, 59, 59, tzinfo=timezone.utc) # UTC+8 11-28 23:59:59
+    outside_end = datetime(2026, 11, 28, 16, 0, 0, tzinfo=timezone.utc)  # UTC+8 11-29 00:00，右开排除
+    _seed_security_event(client, "tz-inside-start", "audit.tz_probe", "alpha-editor", "alpha-editor", inside_start)
+    _seed_security_event(client, "tz-inside-end", "audit.tz_probe", "alpha-editor", "alpha-editor", inside_end)
+    _seed_security_event(client, "tz-outside-end", "audit.tz_probe", "alpha-editor", "alpha-editor", outside_end)
+
+    res = client.get("/api/v1/audit-logs", headers=headers, params={
+        "action": "audit.tz_probe",
+        "date_start": "2026-11-28T00:00:00+08:00",
+        "date_end": "2026-11-29T00:00:00+08:00",
+        "page_size": 20,
+    })
+    assert res.status_code == 200, res.text
+    ids = {row["id"] for row in res.json()["items"]}
+    assert ids == {"tz-inside-start", "tz-inside-end"}
+    assert res.json()["total"] == 2
+
+
+def test_audit_category_filter_excludes_ordinary_login_from_sensitive_results(client):
+    """category 在 total 与分页前服务端过滤；敏感数据调阅不混入普通登录记录。"""
+    from datetime import datetime, timezone
+
+    headers = login(client, "alpha-company-admin")
+    now = datetime.now(timezone.utc)
+    _seed_security_event(client, "category-sensitive", "sensitive.reveal", "alpha-editor", "alpha-editor", now)
+    _seed_security_event(client, "category-login", "user.login", "alpha-editor", "alpha-editor", now)
+
+    res = client.get("/api/v1/audit-logs?category=sensitive&page_size=50", headers=headers)
+    assert res.status_code == 200, res.text
+    ids = {row["id"] for row in res.json()["items"]}
+    assert "category-sensitive" in ids
+    assert "category-login" not in ids
+    assert all(not row["action"].startswith("user.login") for row in res.json()["items"])
+
+
+def test_audit_operator_filter_matches_only_actual_actor_not_affected_user(client):
+    """Alice 为 Bob 解锁时，operator=Bob 不返回该事件；keyword 仍可检索受影响账号。"""
+    from datetime import datetime, timezone
+
+    headers = login(client, "alpha-company-admin")
+    now = datetime.now(timezone.utc)
+    _seed_security_event(client, "operator-unlock", "user.unlock", "alpha-company-admin", None, now,
+                         target_user_id="alpha-editor")
+
+    wrong = client.get("/api/v1/audit-logs?action=user.unlock&operator=alpha-editor", headers=headers)
+    assert wrong.status_code == 200, wrong.text
+    assert "operator-unlock" not in {row["id"] for row in wrong.json()["items"]}
+
+    right = client.get("/api/v1/audit-logs?action=user.unlock&operator=alpha-company-admin", headers=headers)
+    assert right.status_code == 200, right.text
+    assert "operator-unlock" in {row["id"] for row in right.json()["items"]}
+
+    keyword = client.get("/api/v1/audit-logs?action=user.unlock&keyword=alpha-editor", headers=headers)
+    assert keyword.status_code == 200, keyword.text
+    assert "operator-unlock" in {row["id"] for row in keyword.json()["items"]}

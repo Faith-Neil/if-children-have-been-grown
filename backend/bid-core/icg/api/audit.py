@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
@@ -58,15 +58,38 @@ def _account_name(account: Any, fallback: str) -> str:
     return getattr(account, "display_name", "") or getattr(account, "name", "") or fallback
 
 
-def _local_date_boundary(value: str, *, end: bool) -> float:
-    """把 YYYY-MM-DD 查询条件转成服务器本地时区边界；结束日包含 23:59:59.999999。"""
+def _time_boundary(value: str, *, end: bool) -> float:
+    """解析审计时间边界并统一转 UTC epoch。
+
+    新客户端提交带时区偏移的 ISO 8601 边界，服务端按 `[start, end)` 比较；
+    旧客户端的纯 YYYY-MM-DD 仍按服务器本地日期解释，结束日转换为次日 00:00:00（不含）。
+    """
+    local_tz = datetime.now().astimezone().tzinfo
     try:
-        day = date.fromisoformat(value)
+        if len(value) == 10:
+            day = date.fromisoformat(value)
+            if end:
+                day += timedelta(days=1)
+            return datetime.combine(day, time.min, tzinfo=local_tz).astimezone(timezone.utc).timestamp()
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError as exc:
-        raise DomainError(422, "VALIDATION_ERROR", "审计日期必须使用 YYYY-MM-DD 格式。", {"value": value}) from exc
-    tz = datetime.now().astimezone().tzinfo
-    boundary = time.max if end else time.min
-    return datetime.combine(day, boundary, tzinfo=tz).timestamp()
+        raise DomainError(422, "VALIDATION_ERROR", "审计时间必须使用 YYYY-MM-DD 或带时区的 ISO 8601 格式。", {"value": value}) from exc
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=local_tz)
+    return parsed.astimezone(timezone.utc).timestamp()
+
+
+def _audit_category(action: str) -> str:
+    """与前端审计分类口径一致的事件类别推导。"""
+    if action in {"sensitive.reveal", "user.password_change"}:
+        return "sensitive"
+    if action.startswith("lock."):
+        return "lock"
+    if action.startswith("model_key."):
+        return "key"
+    if action.startswith("cloud."):
+        return "cloud"
+    return "project"
 
 
 def include_audit_routes(application, service: DemoService, current_user) -> None:
@@ -79,8 +102,9 @@ def include_audit_routes(application, service: DemoService, current_user) -> Non
         operator: Annotated[str | None, Query(description="操作人账号过滤")] = None,
         keyword: Annotated[str, Query(max_length=200, description="综合关键词检索")] = "",
         result: Annotated[str, Query(pattern="^(|success|failed)$", description="操作结果过滤")] = "",
-        date_start: Annotated[str, Query(max_length=10, description="起始日期 YYYY-MM-DD，按服务器本地时区 00:00:00 起算")] = "",
-        date_end: Annotated[str, Query(max_length=10, description="结束日期 YYYY-MM-DD，按服务器本地时区 23:59:59.999999 截止")] = "",
+        category: Annotated[str, Query(pattern="^(|sensitive|lock|key|cloud|project)$", description="审计分类过滤，与前端分类口径一致")] = "",
+        date_start: Annotated[str, Query(max_length=40, description="起始边界：YYYY-MM-DD 或带时区偏移的 ISO 8601，含起点")] = "",
+        date_end: Annotated[str, Query(max_length=40, description="结束边界：YYYY-MM-DD 或带时区偏移的 ISO 8601，不含终点；纯日期按次日 00:00:00 解释")] = "",
         page: Annotated[int, Query(ge=1)] = 1,
         page_size: Annotated[int, Query(ge=1, le=100)] = 20,
         limit: Annotated[int | None, Query(ge=1, le=200, description="兼容旧客户端的返回上限")] = None,
@@ -97,8 +121,8 @@ def include_audit_routes(application, service: DemoService, current_user) -> Non
                 raise DomainError(403, "FORBIDDEN", "公司管理员只能查看本公司审计日志。")
             company_id = user.user.company_id
 
-        start_ts = _local_date_boundary(date_start, end=False) if date_start else None
-        end_ts = _local_date_boundary(date_end, end=True) if date_end else None
+        start_ts = _time_boundary(date_start, end=False) if date_start else None
+        end_ts = _time_boundary(date_end, end=True) if date_end else None
         if start_ts is not None and end_ts is not None and start_ts > end_ts:
             raise DomainError(422, "VALIDATION_ERROR", "审计起始日期不能晚于结束日期。")
 
@@ -113,10 +137,13 @@ def include_audit_routes(application, service: DemoService, current_user) -> Non
             occurred = float(event.get("timestamp") or 0)
             if start_ts is not None and occurred < start_ts:
                 continue
-            if end_ts is not None and occurred > end_ts:
+            if end_ts is not None and occurred >= end_ts:
+                continue
+            event_action = str(event.get("action") or "")
+            if category and _audit_category(event_action) != category:
                 continue
             operator_id = event.get("operator") or "system"
-            if operator and operator not in {operator_id, event.get("user_id"), event.get("target_user_id")}:
+            if operator and operator != operator_id:
                 continue
             failed = "failed" in str(event.get("action") or "") or bool(event.get("error"))
             if result == "failed" and not failed:

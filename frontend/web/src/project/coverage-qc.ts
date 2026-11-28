@@ -71,6 +71,14 @@ function stateRank(row: CoverageRow): number {
   return row.response_status === 'confirmed' ? 0 : 1;
 }
 
+function qualityRiskRank(row: CoverageRow): number {
+  if (coverageState(row) === 'failed') return 4;
+  if (row.response_type === 'deviate') return 3;
+  if (rejectionPending(row)) return 2;
+  if (rowVerifyWarnings(row).length > 0) return 1;
+  return 0;
+}
+
 export function groupCoverageRows(rows: CoverageRow[]): CoverageChapterGroup[] {
   const groups = new Map<string, CoverageChapterGroup>();
   for (const row of rows) {
@@ -109,8 +117,11 @@ export function groupCoverageRows(rows: CoverageRow[]): CoverageChapterGroup[] {
     if (row.score != null && (group.maxScore == null || row.score > group.maxScore)) group.maxScore = row.score;
   }
   return Array.from(groups.values()).sort((a, b) => {
-    const aState = Math.min(...a.rows.map(stateRank));
-    const bState = Math.min(...b.rows.map(stateRank));
+    const aRisk = Math.max(...a.rows.map(qualityRiskRank));
+    const bRisk = Math.max(...b.rows.map(qualityRiskRank));
+    if (aRisk !== bRisk) return bRisk - aRisk;
+    const aState = Math.max(...a.rows.map(stateRank));
+    const bState = Math.max(...b.rows.map(stateRank));
     if (aState !== bState) return bState - aState;
     return a.outlineNumber.localeCompare(b.outlineNumber, 'zh-CN', { numeric: true }) || a.outlineTitle.localeCompare(b.outlineTitle, 'zh-CN');
   });

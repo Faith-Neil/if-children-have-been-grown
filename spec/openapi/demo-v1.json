@@ -31233,17 +31233,30 @@
             "description": "操作结果过滤"
           },
           {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(|sensitive|lock|key|cloud|project)$",
+              "description": "审计分类过滤，与前端分类口径一致",
+              "default": "",
+              "title": "Category"
+            },
+            "description": "审计分类过滤，与前端分类口径一致"
+          },
+          {
             "name": "date_start",
             "in": "query",
             "required": false,
             "schema": {
               "type": "string",
-              "maxLength": 10,
-              "description": "起始日期 YYYY-MM-DD，按服务器本地时区 00:00:00 起算",
+              "maxLength": 40,
+              "description": "起始边界：YYYY-MM-DD 或带时区偏移的 ISO 8601，含起点",
               "default": "",
               "title": "Date Start"
             },
-            "description": "起始日期 YYYY-MM-DD，按服务器本地时区 00:00:00 起算"
+            "description": "起始边界：YYYY-MM-DD 或带时区偏移的 ISO 8601，含起点"
           },
           {
             "name": "date_end",
@@ -31251,12 +31264,12 @@
             "required": false,
             "schema": {
               "type": "string",
-              "maxLength": 10,
-              "description": "结束日期 YYYY-MM-DD，按服务器本地时区 23:59:59.999999 截止",
+              "maxLength": 40,
+              "description": "结束边界：YYYY-MM-DD 或带时区偏移的 ISO 8601，不含终点；纯日期按次日 00:00:00 解释",
               "default": "",
               "title": "Date End"
             },
-            "description": "结束日期 YYYY-MM-DD，按服务器本地时区 23:59:59.999999 截止"
+            "description": "结束边界：YYYY-MM-DD 或带时区偏移的 ISO 8601，不含终点；纯日期按次日 00:00:00 解释"
           },
           {
             "name": "page",

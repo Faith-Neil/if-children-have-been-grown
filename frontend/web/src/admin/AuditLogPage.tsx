@@ -101,6 +101,7 @@ export function AuditLogPage({
     if (operatorKeyword) params.set('operator', operatorKeyword);
     if (companyFilter !== 'all') params.set('company_id', companyFilter);
     if (resultFilter !== 'all') params.set('result', resultFilter);
+    if (categoryFilter !== 'all') params.set('category', categoryFilter);
     if (dateRange[0]) params.set('date_start', dateRange[0]);
     if (dateRange[1]) params.set('date_end', dateRange[1]);
     request<{ items: Array<Record<string, any>>; total?: number; operators?: Array<{ id: string; name: string }>; companies?: Array<{ id: string; name: string }> }>(`/api/v1/audit-logs?${params.toString()}`, token, 'GET')
@@ -119,7 +120,7 @@ export function AuditLogPage({
         setServerTotal(0);
       });
     return () => { current = false; };
-  }, [serverMode, token, page, pageSize, actionFilter, operatorKeyword, companyFilter, projectKeyword, searchKeyword, resultFilter, dateRange]);
+  }, [serverMode, token, page, pageSize, actionFilter, operatorKeyword, companyFilter, projectKeyword, searchKeyword, resultFilter, categoryFilter, dateRange]);
   const allLogs = useMemo(() => propLogs || apiLogs, [propLogs, apiLogs]);
 
   const [selectedEntry, setSelectedEntry] = useState<AuditLogEntry | null>(null);
@@ -473,7 +474,11 @@ export function AuditLogPage({
                 if (!dates || !dates[0] || !dates[1]) {
                   setDateRange([null, null]);
                 } else {
-                  setDateRange([dates[0].format('YYYY-MM-DD'), dates[1].format('YYYY-MM-DD')]);
+                  // 与时间列一致使用浏览器本地时区；结束日提交次日 00:00:00，服务端按 [start, end) 比较。
+                  setDateRange([
+                    dates[0].startOf('day').format('YYYY-MM-DDTHH:mm:ssZ'),
+                    dates[1].add(1, 'day').startOf('day').format('YYYY-MM-DDTHH:mm:ssZ'),
+                  ]);
                 }
                 setPage(1);
               }}
