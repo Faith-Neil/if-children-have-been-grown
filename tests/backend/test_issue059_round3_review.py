@@ -292,3 +292,27 @@ def test_timeout_only_saves_twice_keep_inherited_key_and_apply_latest_timeout(cl
     assert client_obj is not None
     assert client_obj._config.api_key == "rf-env-secret-1234"
     assert client_obj._config.timeout_seconds == 120
+
+
+def test_company_admin_task_route_options_are_scoped_and_keyless(client):
+    """公司管理员可读取任务路由候选、选择并保存；候选绝不包含其他租户或密钥字段。"""
+    platform = login(client, "admin")
+    assert _mkcfg(client, platform, "cfg-alpha-route", PRIVATE_URL, company_id="alpha", is_local=True, api_key="alpha-secret").status_code == 200
+    assert _mkcfg(client, platform, "cfg-beta-route", PRIVATE_URL, company_id="beta", is_local=True).status_code == 200
+    assert _mkcfg(client, platform, "cfg-system-route", PRIVATE_URL, company_id="system", is_local=True).status_code == 200
+    assert _mkcfg(client, platform, "cfg-public-route", PUBLIC_URL, company_id="system", is_local=False).status_code == 200
+
+    company_admin = login(client, "alpha-company-admin")
+    options = client.get("/api/v1/task-model-routes/options", headers=company_admin)
+    assert options.status_code == 200, options.text
+    rows = options.json()["items"]
+    ids = {row["id"] for row in rows}
+    assert "cfg-alpha-route" in ids and "cfg-system-route" in ids
+    assert "cfg-beta-route" not in ids and "cfg-public-route" not in ids
+    assert rows and all("api_key" not in row and "encrypted_api_key" not in row and "base_url" not in row for row in rows)
+    assert client.get("/api/v1/task-model-routes/options", headers=login(client, "alpha-editor")).status_code == 403
+
+    current = client.get("/api/v1/task-model-routes", headers=company_admin).json()
+    saved = client.put("/api/v1/task-model-routes", headers={**company_admin, "If-Match": str(current["revision"])},
+                       json={"routes": [{"task": "technical_structure", "primary_config_id": "cfg-system-route"}]})
+    assert saved.status_code == 200, saved.text

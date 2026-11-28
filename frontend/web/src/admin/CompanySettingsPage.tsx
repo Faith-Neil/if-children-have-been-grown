@@ -8,6 +8,7 @@ import type { ApplicationSession } from '../shared/types.ts';
 import { fetchCompanySettings, updateCompanySettings, type ApiCompanySettings } from './company-settings-api.ts';
 import { userFacingMessage } from '../shared/api.ts';
 import { WordTemplateCard } from './WordTemplateCard.tsx';
+import { TaskModelRoutesCard } from './TaskModelRoutesCard.tsx';
 
 const { Text } = Typography;
 
@@ -34,6 +35,8 @@ const defaults: FormState = {
 export function CompanySettingsPage({ session, currentUser, token }: CompanySettingsPageProps) {
   const { message } = App.useApp();
   const companyId = currentUser?.company_id || session?.user?.company_id || '';
+  const role = session?.user?.primary_role || session?.user?.role || currentUser?.role || '';
+  const canManageRoutes = role === 'company_admin' || role === 'platform_admin';
   const [settings, setSettings] = useState<FormState>(defaults);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -101,6 +104,7 @@ export function CompanySettingsPage({ session, currentUser, token }: CompanySett
           <InputNumber min={0.5} max={0.99} step={0.05} value={settings.parse_confidence_threshold} onChange={v => set('parse_confidence_threshold', v ?? 0.8)} data-testid="input-parse-confidence" />
         </Form.Item>
       </Form>
+      {canManageRoutes && <TaskModelRoutesCard token={token ?? null} canEdit />}
       <WordTemplateCard companyId={companyId} token={token ?? null} canEdit />
       <Text type="secondary">编辑锁与自动保存参数由系统按安全默认值统一管理。</Text>
     </Card>

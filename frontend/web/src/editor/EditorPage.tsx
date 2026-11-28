@@ -17,7 +17,7 @@ import {
 } from '@ant-design/icons';
 import { ApiError, newIdempotencyKey, request } from '../shared/api.ts';
 import { useProject, volumeName } from '../app/context.tsx';
-import type { Candidate, Chapter, Volume, Workspace, WritingInputPreview } from '../shared/types.ts';
+import type { Candidate, Chapter, CoverageRow, Volume, Workspace, WritingInputPreview } from '../shared/types.ts';
 import { candidateProblem } from './writing-input.ts';
 import { acquiredEditingFingerprint, editingContentWrite, loadedEditingFingerprint } from './editing-source.ts';
 import { isInputFingerprintError, recoverFingerprintedWrite, type FingerprintRecoveryState } from './fingerprint-recovery.ts';
@@ -66,16 +66,20 @@ import { useSelectionBubble } from './useSelectionBubble.ts';
 import { EditorAuxiliaryDrawers } from './EditorAuxiliaryDrawers.tsx';
 import { useEditorOperations } from './useEditorOperations.ts';
 import { IDLE_SAVE_MS, editorTimings, lockHolderLabel, savedLabel, shouldAutosave, type EditorTimings } from './autosave-core.ts';
+import { coverageIssueRows, storeCoverageFocus } from '../project/coverage-qc.ts';
+import { deriveBlockerSummary } from '../project/export-checks-core.ts';
 
 export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirtyChange: (dirty: boolean) => void; initialChapterId?: string }) {
   const { workspace, user, token, busy: projectBusy, mutate, reload, report, navigate } = useProject();
   const { modal } = AntApp.useApp();
+  const [exportGuide, setExportGuide] = useState<{ coverageIssueCount: number; blockerCount: number } | null>(null);
   const breakpoint = useBreakpoint();
   const [directoryCollapsed, setDirectoryCollapsed] = useState(false);
   const [unassignedModalOpen, setUnassignedModalOpen] = useState(false);
   const [factSheetOpen, setFactSheetOpen] = useState(false);
   const [factSheetForm] = Form.useForm();
   const [assistantCollapsed, setAssistantCollapsed] = useState(false);
+  const [assistantDrawerOpen, setAssistantDrawerOpen] = useState(false);
   const [outlineDrawerOpen, setOutlineDrawerOpen] = useState(false);
   const [techSection, setTechSection] = useState('');
   const [volume, setVolume] = useState<Volume>('technical');
@@ -337,10 +341,12 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
   }
   useEffect(() => {
     if (!issues.pending || !chapter) return;
-    setRightTab('issues'); setAssistantCollapsed(false); locateIssue(issues.pending); issues.clearPending();
-  }, [issues.pending, chapter]);
+    setRightTab('issues'); setAssistantCollapsed(false); if (breakpoint.isSubCompact) setAssistantDrawerOpen(true);
+    locateIssue(issues.pending); issues.clearPending();
+  }, [issues.pending, chapter, breakpoint.isSubCompact]);
   function showParagraphIssues(key: string) {
     issues.setFilter(current => ({ ...current, paragraphKey: key })); issues.setFocusedKey(key); setRightTab('issues'); setAssistantCollapsed(false);
+    if (breakpoint.isSubCompact) setAssistantDrawerOpen(true);
   }
 
   function localError(error: unknown) {
@@ -847,6 +853,18 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
     streamFailed,
   });
 
+  function openExportPath() {
+    const coverageRows = (workspace.coverage_rows ?? []) as CoverageRow[];
+    const coverageIssueCount = coverageIssueRows(coverageRows).length;
+    const latestCheck = workspace.checks.slice().reverse().find(item => item.volume === 'technical') ?? workspace.checks[workspace.checks.length - 1];
+    const blockerCount = deriveBlockerSummary(latestCheck, workspace.chapters).totalBlockers;
+    if (!coverageIssueCount && !blockerCount) {
+      navigate('export');
+      return;
+    }
+    setExportGuide({ coverageIssueCount, blockerCount });
+  }
+
   const generatedDirectory: GeneratedDirectory | null = technicalOutline && outlineChapter && technicalOutline.headings.length > 0 ? {
     title: technicalOutline.title,
     chapterId: technicalOutline.chapter_id,
@@ -862,9 +880,42 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
     onSave: saveDirectory,
     onGenerate: generateDirectory,
     onOpen: () => selectChapter(outlineChapter.id, 'technical'),
-    onExport: () => navigate('export'),
+    onExport: openExportPath,
     onCoverage: () => navigate('analyze'),
   } : null;
+
+  const renderAssistantPanel = (inDrawer = false) => (
+    <EditorAssistantPanel
+      rightTab={rightTab} setRightTab={setRightTab} candidate={candidate} candidateIssue={candidateIssue} instruction={ops.instruction} setInstruction={ops.setInstruction}
+      combinedBusy={combinedBusy} held={held} canEdit={canEdit} canGenerate={canGenerate} chapter={chapter} planCurrent={planCurrent} modified={modified} workspace={workspace}
+      chapterId={chapterId} onViewInput={() => ops.setInputOpen(true)} onShowDiff={ops.showDiff} onSuggest={ops.suggest}
+      technicalAssistant
+      sections={chapterId === technicalOutline?.chapter_id ? sectionsOf(technicalOutline) : []} section={techSection} setSection={setTechSection}
+      onSuggestSection={() => void ops.suggestSection(techSection)}
+      generating={streaming}
+      draftReady={(outlineChapter?.content || content || '').trim().length > 20}
+      collapseControl={inDrawer ? undefined : (
+        <Tooltip title="收起对话助手以扩展编辑区">
+          <Button
+            size="small"
+            type="text"
+            icon={<MenuFoldOutlined />}
+            aria-label="收起助手"
+            onClick={() => setAssistantCollapsed(true)}
+            data-testid="toggle-assistant-btn"
+          />
+        </Tooltip>
+      )}
+      selectionTools={(
+        <SelectionRewritePanel projectId={workspace.project.id} chapter={chapter} content={content} selection={rewriteSelection}
+          leaseToken={held && lease ? lease.lease_token : null} canGenerate={canEdit} busy={combinedBusy} token={token}
+          onApplied={applyRewrite} onClear={() => setRewriteSelection(null)} report={report} />
+      )}
+      openIssueCount={issues.data?.counts.open ?? 0}
+      issuesPanel={<EditorIssuePanel data={issues.data} loading={issues.loading} error={issues.error} filter={issues.filter} onFilterChange={issues.setFilter}
+        activeId={issues.activeId} highlightKey={held ? cursorKey : issues.focusedKey} onLocate={locateIssue} onReload={issues.reload} />}
+    />
+  );
 
   return <>
     <div
@@ -1004,7 +1055,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
                 else void generateDirectory().catch(() => undefined);
               }}
             >{streamChrome.label}</Button>
-            <Button data-testid="main-path-export" onClick={() => navigate('export')}>导出</Button>
+            <Button data-testid="main-path-export" onClick={openExportPath}>导出</Button>
             <Button type="link" data-testid="main-path-coverage" onClick={() => navigate('analyze')}>覆盖视图</Button>
           </div>
         )}
@@ -1021,20 +1072,19 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
             <Tooltip title="编号"><Button size="small" onClick={() => paperRef.current?.ordered()} disabled={!canEdit || combinedBusy}>1.</Button></Tooltip>
             <Tooltip title="表格"><Button size="small" icon={<TableOutlined />} onClick={() => paperRef.current?.table()} disabled={!canEdit || combinedBusy} data-testid="toolbar-table" /></Tooltip>
             <Tooltip title="图片说明"><Button size="small" icon={<PictureOutlined />} onClick={() => paperRef.current?.insertParagraph('（图：请替换为示意图）')} disabled={!canEdit || combinedBusy} /></Tooltip>
-            {generatedDirectory?.confirmed && (
-              <Button type="primary" size="small" danger={streaming} data-testid={streaming ? 'toolbar-stop' : 'toolbar-generate'}
-                disabled={streaming ? false : (!!generatedDirectory.busy || !generatedDirectory.canGenerate)}
-                onClick={() => {
-                  if (streaming) stopDirectoryStream();
-                  else void generateDirectory().catch(() => undefined);
-                }}>{streaming ? '停止' : '开始生成'}</Button>
-            )}
             <Tooltip title="版本历史（次级）"><Button size="small" type="text" icon={<HistoryOutlined />} onClick={viewVersions} disabled={combinedBusy || !chapter}>版本</Button></Tooltip>
           </Space>
-          <Space size={6}>
+          <Space size={6} className="editor-toolbar-actions">
             {savedAt && <span className="saved-at" data-testid="editor-saved-at">{savedAt} 已保存</span>}
-            {autosavePaused && held && <Tag color="orange" data-testid="autosave-paused-tag">自动保存已暂停</Tag>}
-            {dirty && <Tag color="warning" data-testid="dirty-status-tag" icon={<SaveOutlined />}>未保存修改</Tag>}
+            {(dirty || (autosavePaused && held)) && (
+              <Tooltip title={[autosavePaused && held ? '自动保存已暂停：手动保存或提交后恢复' : '', dirty ? '有未保存修改' : ''].filter(Boolean).join('；')}>
+                <Tag color={dirty ? 'warning' : 'orange'} className="editor-save-state-badge" data-testid="editor-save-state-badge" icon={dirty ? <SaveOutlined /> : undefined}>
+                  {dirty && <span data-testid="dirty-status-tag">未保存</span>}
+                  {dirty && autosavePaused && held ? ' · ' : ''}
+                  {autosavePaused && held && <span data-testid="autosave-paused-tag">自动保存暂停</span>}
+                </Tag>
+              </Tooltip>
+            )}
             <Button size="small" icon={<SaveOutlined />} onClick={saveDraft} disabled={combinedBusy || !canEdit || !dirty} type={dirty ? "dashed" : "default"} data-testid="toolbar-save-draft-btn">保存草稿{dirty ? ' *' : ''}</Button>
             <Button type="primary" size="small" onClick={commit} disabled={combinedBusy || !canEdit || !chapter} loading={busy}>提交本节</Button>
           </Space>
@@ -1163,7 +1213,20 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
       </section>
 
       {/* 3. 右侧对话助手与面板 */}
-      {assistantCollapsed ? (
+      {breakpoint.isSubCompact ? (
+        <aside className="assistant-collapsed-strip" data-testid="editor-assistant-collapsed-strip">
+          <Tooltip title="打开写作助手" placement="left">
+            <Button
+              size="small"
+              type="text"
+              icon={<MenuUnfoldOutlined />}
+              aria-label="打开写作助手"
+              onClick={() => setAssistantDrawerOpen(true)}
+              data-testid="toggle-assistant-btn"
+            />
+          </Tooltip>
+        </aside>
+      ) : assistantCollapsed ? (
         <aside className="assistant-collapsed-strip" data-testid="editor-assistant-collapsed-strip">
           <Tooltip title="展开对话助手" placement="left">
             <Button
@@ -1176,38 +1239,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
             />
           </Tooltip>
         </aside>
-      ) : (
-      <EditorAssistantPanel
-        rightTab={rightTab} setRightTab={setRightTab} candidate={candidate} candidateIssue={candidateIssue} instruction={ops.instruction} setInstruction={ops.setInstruction}
-        combinedBusy={combinedBusy} held={held} canEdit={canEdit} canGenerate={canGenerate} chapter={chapter} planCurrent={planCurrent} modified={modified} workspace={workspace}
-        chapterId={chapterId} onViewInput={() => ops.setInputOpen(true)} onShowDiff={ops.showDiff} onSuggest={ops.suggest}
-        technicalAssistant
-        sections={chapterId === technicalOutline?.chapter_id ? sectionsOf(technicalOutline) : []} section={techSection} setSection={setTechSection}
-        onSuggestSection={() => void ops.suggestSection(techSection)}
-        generating={streaming}
-        draftReady={(outlineChapter?.content || content || '').trim().length > 20}
-        collapseControl={(
-          <Tooltip title="收起对话助手以扩展编辑区">
-            <Button
-              size="small"
-              type="text"
-              icon={<MenuFoldOutlined />}
-              aria-label="收起助手"
-              onClick={() => setAssistantCollapsed(true)}
-              data-testid="toggle-assistant-btn"
-            />
-          </Tooltip>
-        )}
-        selectionTools={
-          <SelectionRewritePanel projectId={workspace.project.id} chapter={chapter} content={content} selection={rewriteSelection}
-            leaseToken={held && lease ? lease.lease_token : null} canGenerate={canEdit} busy={combinedBusy} token={token}
-            onApplied={applyRewrite} onClear={() => setRewriteSelection(null)} report={report} />
-        }
-        openIssueCount={issues.data?.counts.open ?? 0}
-        issuesPanel={<EditorIssuePanel data={issues.data} loading={issues.loading} error={issues.error} filter={issues.filter} onFilterChange={issues.setFilter}
-          activeId={issues.activeId} highlightKey={held ? cursorKey : issues.focusedKey} onLocate={locateIssue} onReload={issues.reload} />}
-      />
-      )}
+      ) : renderAssistantPanel()}
     </div>
 
     {/* 4. 差异对比 Modal */}
@@ -1232,7 +1264,14 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
       onConfirmSources={ops.confirmCurrentSources} content={content} busy={busy} combinedBusy={combinedBusy} held={held} canEdit={canEdit}
     />
 
-    {/* 7. 章节大纲树抽屉 */}
+    {/* 7. 窄屏写作助手抽屉 */}
+    {breakpoint.isSubCompact && (
+      <Drawer title="写作助手" className="assistant-drawer" open={assistantDrawerOpen} onClose={() => setAssistantDrawerOpen(false)} width="min(430px, 94vw)" placement="right" data-testid="editor-assistant-drawer">
+        {renderAssistantPanel(true)}
+      </Drawer>
+    )}
+
+    {/* 8. 章节大纲树抽屉 */}
     <Drawer title="章节大纲与目录树" open={outlineDrawerOpen} onClose={() => setOutlineDrawerOpen(false)} width="min(420px, 92vw)" placement="left" data-testid="editor-outline-drawer">
       <OutlineTreeView
         nodes={outlineNodes} activeVolume={volume} directory={generatedDirectory} plain
@@ -1240,6 +1279,29 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
         onNavigateToEditor={id => { selectChapter(id); setOutlineDrawerOpen(false); }}
       />
     </Drawer>
+
+    {/* 导出前质检引导：内部稿仍可前往导出页，正式递交版继续由导出页与服务端门禁拦截。 */}
+    <Modal
+      title="导出前还有质检事项"
+      open={!!exportGuide}
+      onCancel={() => setExportGuide(null)}
+      width="min(560px, 92vw)"
+      data-testid="export-qc-guide-modal"
+      footer={<Space>
+        <Button onClick={() => setExportGuide(null)} data-testid="export-guide-stay-btn">留在编辑台</Button>
+        <Button onClick={() => { setExportGuide(null); navigate('export'); }} data-testid="export-continue-btn">仍前往导出页（可导出内部稿）</Button>
+        <Button type="primary" onClick={() => { setExportGuide(null); storeCoverageFocus(workspace.project.id, 'issues'); navigate('analyze'); }} data-testid="export-go-qc-btn">
+          去覆盖质检台处理（质检提醒 {exportGuide?.coverageIssueCount ?? 0} 条）
+        </Button>
+      </Space>}
+    >
+      <Alert
+        type="warning"
+        showIcon
+        message={`当前有 ${exportGuide?.coverageIssueCount ?? 0} 条覆盖质检提醒、${exportGuide?.blockerCount ?? 0} 项检查阻断。`}
+        description="覆盖质检提醒用于导出前处理引导，不会拦截内部稿；正式递交版是否可导出，仍以导出页的导出类型与服务端门禁为准。"
+      />
+    </Modal>
 
     {/* 8. 正文版本冲突检测与合并弹窗 */}
     <Modal

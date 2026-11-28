@@ -918,3 +918,51 @@ body{background:var(--icg-canvas);color:var(--icg-text)}
 @media (prefers-reduced-motion: reduce){
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}
 }
+
+/* ISSUE-061：导出前质检台 */
+.coverage-qc{display:flex;flex-direction:column;gap:12px;min-width:0}
+.coverage-qc-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.coverage-qc-header h2{margin:0 0 4px;font-size:20px;font-weight:600}
+.coverage-stat-row{display:flex;gap:10px;flex-wrap:wrap}
+.coverage-stat-row .ant-card{min-width:128px}
+.coverage-inline-alert{margin-bottom:0}
+.coverage-qc-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px;border-bottom:1px solid var(--line)}
+.coverage-qc-search{width:min(320px,100%)}
+.coverage-chapter-collapse{border:0;border-radius:0}
+.coverage-chapter-collapse>.ant-collapse-item{border-bottom:1px solid var(--line)}
+.coverage-chapter-collapse .ant-collapse-header{padding:10px 14px!important;align-items:center!important}
+.coverage-chapter-collapse .ant-collapse-content{border-top:1px solid var(--line)}
+.coverage-chapter-label{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
+.coverage-chapter-title{font-weight:600;color:var(--icg-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:44vw}
+.coverage-chapter-body{padding:4px 0 8px}
+.coverage-chapter-actions{margin-bottom:10px}
+.coverage-warning-detail{margin:0 0 10px}
+.coverage-warning-detail ul{margin:4px 0 0;padding-left:18px}
+.coverage-requirement-list{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.coverage-requirement-row{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:10px 12px;background:#fff}
+.coverage-requirement-row+.coverage-requirement-row{border-top:1px solid var(--line)}
+.coverage-requirement-main{min-width:0;flex:1}
+.coverage-requirement-meta{display:flex;align-items:center;gap:4px 6px;flex-wrap:wrap;margin-top:6px;font-size:12px}
+.coverage-filtered-panel{margin-top:0}
+
+/* ISSUE-061：编辑台工具栏单行收敛与窄屏助手抽屉 */
+.editor-toolbar{flex-wrap:nowrap;min-width:0;overflow:hidden}
+.editor-toolbar>.ant-space:first-child{min-width:0;flex:1 1 auto;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+.editor-toolbar>.ant-space:first-child::-webkit-scrollbar{display:none}
+.editor-toolbar-actions{flex:0 0 auto;white-space:nowrap}
+.editor-save-state-badge{white-space:nowrap;margin-inline-end:0}
+.assistant-drawer .ant-drawer-body{padding:0}
+.assistant-drawer .editor-right{width:100%;height:100%;border-left:0}
+@media(max-width:1279px){
+  .editor-layout{grid-template-columns:44px minmax(0,1fr) 44px!important}
+  .editor-layout .editor-right{display:none}
+  .editor-layout .assistant-collapsed-strip{display:flex}
+}
+@media(max-width:1100px){
+  .editor-toolbar{height:auto;min-height:44px;padding:6px 8px}
+}
+@media(max-width:760px){
+  .coverage-chapter-title{max-width:100%}
+  .coverage-requirement-row{flex-direction:column}
+  .coverage-requirement-row>.ant-btn{padding-left:0}
+}

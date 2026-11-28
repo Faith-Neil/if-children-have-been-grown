@@ -9,6 +9,13 @@ import { request, ApiError } from '../shared/api.ts';
 export interface ApiCompanySettings {
   company_id: string;
   company_name: string;
+  password_min_length?: number;
+  password_min_char_classes?: number;
+  max_login_attempts?: number;
+  session_timeout_minutes?: number;
+  loop_max_rounds?: number;
+  dup_min_chars?: number;
+  custom_settings?: Record<string, unknown>;
   edit_lock_timeout_minutes: number;
   edit_lock_heartbeat_seconds: number;
   editor_autosave_seconds: number;
@@ -24,6 +31,13 @@ export interface ApiCompanySettings {
 
 export interface ApiUpdateCompanySettingsPayload {
   company_name?: string;
+  password_min_length?: number;
+  password_min_char_classes?: number;
+  max_login_attempts?: number;
+  session_timeout_minutes?: number;
+  loop_max_rounds?: number;
+  dup_min_chars?: number;
+  custom_settings?: Record<string, unknown>;
   edit_lock_timeout_minutes?: number;
   edit_lock_heartbeat_seconds?: number;
   editor_autosave_seconds?: number;

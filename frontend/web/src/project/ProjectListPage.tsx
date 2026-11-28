@@ -80,6 +80,7 @@ export function ProjectListPage({
   const [pageSize, setPageSize] = useState(8);
   const [serverProjects, setServerProjects] = useState<Project[]>([]);
   const [serverTotal, setServerTotal] = useState(0);
+  const [serverRefreshIndex, setServerRefreshIndex] = useState(0);
   const queryRef = useRef(onQueryProjects);
   queryRef.current = onQueryProjects;
   const serverMode = Boolean(onQueryProjects);
@@ -94,17 +95,21 @@ export function ProjectListPage({
       sort,
       keyword,
       status: status === 'all' ? '' : status,
+      sensitive: sensitive === 'all' ? '' : sensitive,
     }).then(result => {
       if (!current) return;
-      setServerProjects(result.projects || []);
-      setServerTotal(typeof result.total === 'number' ? result.total : (result.projects || []).length);
+      const nextProjects = result.projects || [];
+      const nextTotal = typeof result.total === 'number' ? result.total : nextProjects.length;
+      setServerProjects(nextProjects);
+      setServerTotal(nextTotal);
+      if (!nextProjects.length && nextTotal > 0 && page > 1) setPage(currentPage => Math.max(1, currentPage - 1));
     }).catch(() => {
       if (!current) return;
       setServerProjects([]);
       setServerTotal(0);
     });
     return () => { current = false; };
-  }, [keyword, status, sort, page, pageSize, serverMode]);
+  }, [keyword, status, sensitive, sort, page, pageSize, serverMode, serverRefreshIndex]);
 
   // 2. 元数据抽屉状态
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
@@ -123,7 +128,7 @@ export function ProjectListPage({
   // 4. 执行筛选。服务端模式由后台完成关键字/状态筛选、排序和分页；本页只追加涉密属性过滤。
   const filteredList = useMemo(() => {
     if (serverMode) {
-      return filterProjectList(serverProjects, { sensitive, volumeStatus: 'all' });
+      return filterProjectList(serverProjects, { volumeStatus: 'all' });
     }
     return filterProjectList(projects, {
       keyword,
@@ -251,13 +256,13 @@ export function ProjectListPage({
               <span style={{ fontSize: 13, color: '#4e5969', whiteSpace: 'nowrap' }}>属性:</span>
               <Select
                 value={sensitive}
-                onChange={setSensitive}
+                onChange={value => { setSensitive(value); setPage(1); }}
                 style={{ width: '100%', minWidth: 120 }}
                 aria-label="按涉密属性筛选"
                 data-testid="sensitive-filter-select"
                 options={[
                   { value: 'all', label: '全部属性' },
-                  { value: 'sensitive', label: '涉密项目 (本地)' },
+                  { value: 'sensitive', label: '涉密项目' },
                   { value: 'normal', label: '普通项目' },
                 ]}
               />
@@ -421,7 +426,10 @@ export function ProjectListPage({
                         okText: '删除',
                         okButtonProps: { danger: true },
                         cancelText: '取消',
-                        onOk: () => onDeleteProject(record.id),
+                        onOk: async () => {
+                          await onDeleteProject(record.id);
+                          setServerRefreshIndex(value => value + 1);
+                        },
                       })}
                     >
                       删除

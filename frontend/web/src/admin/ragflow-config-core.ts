@@ -91,7 +91,9 @@ export function buildRagflowUpdatePayload(
   };
 
   const apiKeyTouched = options?.apiKeyTouched ?? values.api_key !== undefined;
-  if (apiKeyTouched && values.api_key !== undefined) {
+  if (values.use_api_key === false) {
+    payload.api_key = ''; // 显式选择“不使用密钥”，允许无认证实例并防止旧密钥随新地址沿用。
+  } else if (apiKeyTouched && values.api_key !== undefined) {
     const rawKey = String(values.api_key);
     if (rawKey === '') {
       payload.api_key = ''; // 清除

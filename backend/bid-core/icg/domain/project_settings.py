@@ -26,6 +26,7 @@ class ProjectSettingsMixin(ProjectLifecycleMixin, ProjectSettingsGroupsMixin):
             basic = payload.pop("basic_info", None) or {}
             before = {**{f: getattr(project, f, None) for f in TRACKED_FIELDS if hasattr(project, f)},
                       **(workflow.get("basic_info") or {})}
+            sensitive_before = bool(getattr(project, "sensitive", False))
             if basic:
                 workflow.setdefault("basic_info", {}).update({k: (v or "").strip() for k, v in basic.items() if k in BASIC_KEYS})
             switch_volume_mode(state, principal, project, workflow, payload.pop("volume_mode", None), now=self.demo._now())
@@ -39,9 +40,16 @@ class ProjectSettingsMixin(ProjectLifecycleMixin, ProjectSettingsGroupsMixin):
                 setattr(project, field, value.strip() if isinstance(value, str) else value)
             after = {**{f: getattr(project, f, None) for f in TRACKED_FIELDS if hasattr(project, f)},
                      **(workflow.get("basic_info") or {})}
+            sensitive_changed = bool(getattr(project, "sensitive", False)) != sensitive_before
             # 人工修改标记（PRD 5.1.4 第 1 项）：值真的变了才标，保存相同内容不留痕
-            mark_manual_edits(workflow, [f for f in TRACKED_FIELDS if after.get(f) != before.get(f)], principal,
+            changed_fields = [f for f in TRACKED_FIELDS if after.get(f) != before.get(f)]
+            mark_manual_edits(workflow, changed_fields, principal,
                               iso_time(self.demo._now()))
+            # updated_at 覆盖实际项目基本信息字段（含 sensitive）；人工修改标记仍只限 TRACKED_FIELDS，
+            # 重复保存相同值既不推进时间，也不新增留痕。
+            if changed_fields or sensitive_changed:
+                project.updated_by = principal.user.id
+                project.updated_at = self.demo._now()
             if identity_changed:
                 # R19 关联投标冲突（APP-M2-T096 / PRD §5.1.2 规则 2）：未填写说明则整次修改不保存
                 from .related_bids import require_ack

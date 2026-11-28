@@ -43,6 +43,7 @@ import { request } from '../shared/api.ts';
 import {
   computeAuditSummaryStats,
   filterAuditLogs,
+  mapServerAuditLog,
   formatMaskedKeyFingerprint,
   formatMonospaceTime,
   getAuditActionMeta,
@@ -74,35 +75,53 @@ export function AuditLogPage({
 }: AuditLogPageProps) {
   // 1. 数据与状态
   const [apiLogs, setApiLogs] = useState<AuditLogEntry[]>([]);
-  useEffect(() => {
-    if (propLogs || !token) return;
-    request<{ items: Array<Record<string, any>> }>('/api/v1/audit-logs', token, 'GET')
-      .then(data => setApiLogs((data.items || []).map(item => ({
-        id: item.id,
-        occurred_at: item.at,
-        user_id: item.user_id || item.operator || 'system',
-        user_name: item.user_id || item.operator || 'system',
-        company_id: item.company_id || '',
-        action: item.action,
-        action_label: item.action,
-        category: 'project',
-        target_type: 'system',
-        target_id: item.target_user_id || item.user_id || item.company_id || item.id,
-        detail: item.details || {},
-        result: item.action?.includes('failed') ? 'failed' : 'success',
-        ip: '-',
-      }))))
-      .catch(() => setApiLogs([]));
-  }, [propLogs, token]);
-  const allLogs = useMemo(() => propLogs || apiLogs, [propLogs, apiLogs]);
+  const [serverTotal, setServerTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+  const [operatorOptions, setOperatorOptions] = useState<Array<{ id: string; name: string }>>([]);
+  const [companyOptions, setCompanyOptions] = useState<Array<{ id: string; name: string }>>([]);
+  const serverMode = !propLogs && !!token;
 
   const [categoryFilter, setCategoryFilter] = useState<AuditCategory>('all');
   const [actionFilter, setActionFilter] = useState<string>('all');
   const [operatorKeyword, setOperatorKeyword] = useState<string>('');
+  const [companyFilter, setCompanyFilter] = useState<string>('all');
   const [projectKeyword, setProjectKeyword] = useState<string>(initialProjectId || '');
   const [searchKeyword, setSearchKeyword] = useState<string>('');
   const [resultFilter, setResultFilter] = useState<'all' | 'success' | 'failed'>('all');
   const [dateRange, setDateRange] = useState<[string | null, string | null]>([null, null]);
+
+  useEffect(() => {
+    if (!serverMode || !token) return;
+    let current = true;
+    const params = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
+    const keyword = (searchKeyword || projectKeyword).trim();
+    if (keyword) params.set('keyword', keyword);
+    if (actionFilter !== 'all') params.set('action', actionFilter);
+    if (operatorKeyword) params.set('operator', operatorKeyword);
+    if (companyFilter !== 'all') params.set('company_id', companyFilter);
+    if (resultFilter !== 'all') params.set('result', resultFilter);
+    if (categoryFilter !== 'all') params.set('category', categoryFilter);
+    if (dateRange[0]) params.set('date_start', dateRange[0]);
+    if (dateRange[1]) params.set('date_end', dateRange[1]);
+    request<{ items: Array<Record<string, any>>; total?: number; operators?: Array<{ id: string; name: string }>; companies?: Array<{ id: string; name: string }> }>(`/api/v1/audit-logs?${params.toString()}`, token, 'GET')
+      .then(data => {
+        if (!current) return;
+        const operatorNames = new Map((data.operators || []).map(item => [item.id, item.name]));
+        const companyNames = new Map((data.companies || []).map(item => [item.id, item.name]));
+        setOperatorOptions(data.operators || []);
+        setCompanyOptions(data.companies || []);
+        setServerTotal(typeof data.total === 'number' ? data.total : (data.items || []).length);
+        setApiLogs((data.items || []).map(item => mapServerAuditLog(item, operatorNames, companyNames)));
+      })
+      .catch(() => {
+        if (!current) return;
+        setApiLogs([]);
+        setServerTotal(0);
+      });
+    return () => { current = false; };
+  }, [serverMode, token, page, pageSize, actionFilter, operatorKeyword, companyFilter, projectKeyword, searchKeyword, resultFilter, categoryFilter, dateRange]);
+  const allLogs = useMemo(() => propLogs || apiLogs, [propLogs, apiLogs]);
 
   const [selectedEntry, setSelectedEntry] = useState<AuditLogEntry | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -114,26 +133,42 @@ export function AuditLogPage({
       actionType: actionFilter !== 'all' ? actionFilter : undefined,
       operator: operatorKeyword.trim() || undefined,
       projectId: projectKeyword.trim() || undefined,
+      companyId: companyFilter !== 'all' ? companyFilter : undefined,
       keyword: searchKeyword.trim() || undefined,
       result: resultFilter,
       dateStart: dateRange[0] || undefined,
       dateEnd: dateRange[1] || undefined,
     };
     return filterAuditLogs(allLogs, filters);
-  }, [allLogs, categoryFilter, actionFilter, operatorKeyword, projectKeyword, searchKeyword, resultFilter, dateRange]);
+  }, [allLogs, categoryFilter, actionFilter, operatorKeyword, companyFilter, projectKeyword, searchKeyword, resultFilter, dateRange]);
 
   // 3. 统计汇总计算
   const stats = useMemo(() => computeAuditSummaryStats(allLogs), [allLogs]);
+  const operatorSelectOptions = useMemo(() => {
+    if (serverMode) return operatorOptions.map(item => ({ value: item.id, label: `${item.name} (${item.id})` }));
+    const rows = new Map<string, string>();
+    for (const item of allLogs) rows.set(item.user_id, item.user_name || item.user_id);
+    return Array.from(rows.entries()).map(([value, name]) => ({ value, label: `${name} (${value})` }));
+  }, [serverMode, operatorOptions, allLogs]);
+  const companySelectOptions = useMemo(() => {
+    if (serverMode) return companyOptions.map(item => ({ value: item.id, label: item.name }));
+    const rows = new Map<string, string>();
+    for (const item of allLogs) if (item.company_id) rows.set(item.company_id, item.company_name || item.company_id);
+    return Array.from(rows.entries()).map(([value, label]) => ({ value, label }));
+  }, [serverMode, companyOptions, allLogs]);
+  const displayedTotal = serverMode ? serverTotal : filteredLogs.length;
 
   // 4. 重置筛选
   const handleResetFilters = () => {
     setCategoryFilter('all');
     setActionFilter('all');
     setOperatorKeyword('');
+    setCompanyFilter('all');
     setProjectKeyword('');
     setSearchKeyword('');
     setResultFilter('all');
     setDateRange([null, null]);
+    setPage(1);
   };
 
   // 5. 审计表格列定义 (只读展示，严禁提供任何编辑或删除按钮)
@@ -439,8 +474,13 @@ export function AuditLogPage({
                 if (!dates || !dates[0] || !dates[1]) {
                   setDateRange([null, null]);
                 } else {
-                  setDateRange([dates[0].format('YYYY-MM-DD'), dates[1].format('YYYY-MM-DD')]);
+                  // 与时间列一致使用浏览器本地时区；结束日提交次日 00:00:00，服务端按 [start, end) 比较。
+                  setDateRange([
+                    dates[0].startOf('day').format('YYYY-MM-DDTHH:mm:ssZ'),
+                    dates[1].add(1, 'day').startOf('day').format('YYYY-MM-DDTHH:mm:ssZ'),
+                  ]);
                 }
+                setPage(1);
               }}
             />
           </Col>
@@ -449,7 +489,7 @@ export function AuditLogPage({
             <Select
               style={{ width: '100%' }}
               value={categoryFilter}
-              onChange={setCategoryFilter}
+              onChange={value => { setCategoryFilter(value); setPage(1); }}
               options={[
                 { value: 'all', label: '全部事件类别' },
                 { value: 'sensitive', label: '敏感数据调阅' },
@@ -465,7 +505,7 @@ export function AuditLogPage({
             <Select
               style={{ width: '100%' }}
               value={actionFilter}
-              onChange={setActionFilter}
+              onChange={value => { setActionFilter(value); setPage(1); }}
               options={[
                 { value: 'all', label: '全部操作动作' },
                 { value: 'sensitive.reveal', label: '脱敏数据调阅' },
@@ -482,13 +522,29 @@ export function AuditLogPage({
             />
           </Col>
           <Col xs={12} sm={6} md={4}>
-            <div style={{ fontSize: 12, color: '#86909c', marginBottom: 4 }}>操作人 (姓名/ID)</div>
-            <Input
-              placeholder="搜索操作人"
-              prefix={<UserOutlined style={{ color: '#c2c7d0' }} />}
-              value={operatorKeyword}
-              onChange={e => setOperatorKeyword(e.target.value)}
+            <div style={{ fontSize: 12, color: '#86909c', marginBottom: 4 }}>操作人</div>
+            <Select
+              style={{ width: '100%' }}
+              value={operatorKeyword || undefined}
+              placeholder="全部操作人"
+              options={operatorSelectOptions}
+              onChange={value => { setOperatorKeyword(value || ''); setPage(1); }}
               allowClear
+              showSearch
+              optionFilterProp="label"
+              data-testid="audit-operator-select"
+            />
+          </Col>
+          <Col xs={12} sm={6} md={4}>
+            <div style={{ fontSize: 12, color: '#86909c', marginBottom: 4 }}>公司</div>
+            <Select
+              style={{ width: '100%' }}
+              value={companyFilter}
+              options={[{ value: 'all', label: '全部公司' }, ...companySelectOptions]}
+              onChange={value => { setCompanyFilter(value); setPage(1); }}
+              showSearch
+              optionFilterProp="label"
+              data-testid="audit-company-select"
             />
           </Col>
           <Col xs={12} sm={6} md={5}>
@@ -500,6 +556,7 @@ export function AuditLogPage({
               onChange={e => {
                 setProjectKeyword(e.target.value);
                 setSearchKeyword(e.target.value);
+                setPage(1);
               }}
               allowClear
             />
@@ -514,15 +571,28 @@ export function AuditLogPage({
         title={
           <Space>
             <span style={{ fontSize: 14, fontWeight: 600 }}>审计日志明细清单</span>
-            <Tag color="default">共 {filteredLogs.length} 条记录</Tag>
+            <Tag color="default">共 {displayedTotal} 条记录</Tag>
           </Space>
         }
       >
         <Table<AuditLogEntry>
           rowKey="id"
           columns={columns}
-          dataSource={filteredLogs}
-          pagination={{ pageSize: 10, showSizeChanger: true, showTotal: t => `共 ${t} 条` }}
+          dataSource={serverMode ? allLogs : filteredLogs}
+          pagination={serverMode ? {
+            current: page,
+            pageSize,
+            total: serverTotal,
+            showSizeChanger: true,
+            showTotal: total => `共 ${total} 条`,
+            onChange: (nextPage, nextPageSize) => {
+              setPage(nextPage);
+              if (nextPageSize !== pageSize) {
+                setPageSize(nextPageSize);
+                setPage(1);
+              }
+            },
+          } : { pageSize: 10, showSizeChanger: true, showTotal: total => `共 ${total} 条` }}
           size="middle"
           scroll={{ x: 1100 }}
           locale={{

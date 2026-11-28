@@ -4,14 +4,13 @@
 - 关联 Issue：[ISSUE-007](../../issues/ISSUE-007.md)
 - 交付文档：[APP-M2-T024 交付](../delivery/APP-M2-T024.md)
 - 文档登记：[D-789](../DOCUMENT_INDEX.md)
-- 日期：2026-10-27
+- 日期：2026-10-27；2026-11-28 因字典配置页下线清理失效测试链接
 - 代码路径：
   - [frontend/web/src/admin/dict-config-core.ts](../../issues/ISSUE-056.md)
   - [frontend/web/src/admin/DictConfigPage.tsx](../../issues/ISSUE-056.md)
   - [frontend/web/src/app/route-loaders.ts](../../frontend/web/src/app/route-loaders.ts)
   - [frontend/web/src/app/lazy-routes.tsx](../../frontend/web/src/app/lazy-routes.tsx)
   - [frontend/web/src/app/GlobalPagesContent.tsx](../../frontend/web/src/app/GlobalPagesContent.tsx)
-  - [frontend/web/tests/unit/dict-config-page.test.mjs](../../frontend/web/tests/unit/dict-config-page.test.mjs)
 
 为什么有这个文件：说明 APP-M2-T024 A-03 字典配置与元数据管理页的前端架构拓扑、红线数据保护逻辑、角色权限感知与 UI 组件实现细节。
 

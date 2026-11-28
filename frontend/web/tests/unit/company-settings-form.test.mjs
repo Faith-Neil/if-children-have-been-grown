@@ -173,40 +173,22 @@ test('5. 8 大角色精细化权限感知与只读安全判定（checkCompanySet
   }
 });
 
-test('6. CompanySettingsPage.tsx AST 静态契约与组件规范断言', () => {
+test('6. CompanySettingsPage.tsx 保持收口后的真实业务设置与任务模型路由', () => {
   const { content } = parseSource('../../src/admin/CompanySettingsPage.tsx');
 
-  // 6.1 必须包含核心测试契约 ID
-  assert.ok(content.includes('data-testid="company-settings-overview"'), '包含概览统计卡片');
-  assert.ok(content.includes('data-testid="company-settings-permission-tag"'), '包含权限徽标');
-  assert.ok(content.includes('data-testid="company-settings-tabs"'), '包含主分类选项卡');
-  assert.ok(content.includes('data-testid="input-password-min-length"'), '包含密码长度输入框');
-  assert.ok(content.includes('data-testid="input-password-min-char-classes"'), '包含密码字符类数输入框');
-  assert.ok(content.includes('data-testid="input-editor-autosave"'), '包含自动保存输入框');
-  assert.ok(content.includes('data-testid="input-edit-lock-heartbeat"'), '包含心跳输入框');
-  assert.ok(content.includes('data-testid="input-edit-lock-timeout"'), '包含锁超时输入框');
-  assert.ok(content.includes('data-testid="switch-redline-blocking"'), '包含废标红线开关');
-  assert.ok(content.includes('data-testid="switch-force-local-model"'), '包含涉密本地模型开关');
-  assert.ok(content.includes('data-testid="custom-fields-table"'), '包含扩展字段表格');
-  assert.ok(content.includes('data-testid="btn-add-custom-field"'), '包含新增扩展字段按钮');
-  assert.ok(content.includes('data-testid="company-settings-save-btn"'), '包含保存按钮');
-  assert.ok(content.includes('data-testid="company-settings-reset-btn"'), '包含重置按钮');
-  assert.ok(content.includes('data-testid="company-settings-readonly-alert"'), '包含只读警示条');
-  assert.ok(content.includes('data-testid="company-settings-validation-alert"'), '包含校验警示条');
-
-  // 6.2 废标阻断开关必须禁用不可关闭
-  assert.ok(content.includes('checked={settings.export_redline_blocking}'), '废标阻断开关绑定状态');
-  assert.ok(content.includes('disabled={true}'), '废标阻断开关必须硬禁用');
+  assert.ok(content.includes('data-testid="switch-assistant-enabled"'), '包含助手启用开关');
+  assert.ok(content.includes('data-testid="input-paste-ratio"'), '包含粘贴识别阈值');
+  assert.ok(content.includes('data-testid="input-parse-confidence"'), '包含解析置信度阈值');
+  assert.ok(content.includes('TaskModelRoutesCard'), '公司管理员可配置任务模型路由');
+  assert.ok(!content.includes('input-password-min-length'), '账号安全策略不再由公司管理员侧误调');
+  assert.ok(!content.includes('switch-force-local-model'), '涉密本地模型为系统红线，不提供可关闭开关');
 });
 
 test('7. GlobalPagesContent.tsx 路由集成与拒绝空壳断言', () => {
   const { content } = parseSource('../../src/app/GlobalPagesContent.tsx');
 
-  // 7.1 必须正确装配 CompanySettingsPage
   assert.ok(content.includes('CompanySettingsPage'), '必须引用 CompanySettingsPage');
   assert.ok(content.includes("key: 'settings'"), '必须装配 settings 页签');
-  assert.ok(content.includes('A-05 扩展字段与公司设置'), '必须命名为 A-05 扩展字段与公司设置');
-
-  // 7.2 杜绝在 admin.rules 下继续挂载“管理规则说明”占位壳
+  assert.ok(content.includes("label: '公司设置'"), '必须使用收口后的公司设置名称');
   assert.ok(!content.includes('管理规则（只读）'), '必须彻底清空 admin.rules 下的 PendingPage 占位壳');
 });

@@ -5,20 +5,19 @@
 import { useEffect, useState } from 'react';
 import { App as AntApp, Button, Card, Select, Table, Tag } from 'antd';
 import { request, userFacingMessage } from '../shared/api.ts';
-import type { ModelConfigItem } from './model-config-core.ts';
-import { routeFallbackOptions, routePrimaryOptions, type TaskRoutes } from './task-model-routes-core.ts';
+import { routeFallbackOptions, routePrimaryOptions, type TaskRouteModelOption, type TaskRoutes } from './task-model-routes-core.ts';
 
 type Props = { token: string | null; canEdit: boolean };
 
 export function TaskModelRoutesCard({ token, canEdit }: Props) {
   const { message } = AntApp.useApp();
   const [data, setData] = useState<TaskRoutes | null>(null);
-  const [configs, setConfigs] = useState<ModelConfigItem[]>([]);
+  const [configs, setConfigs] = useState<TaskRouteModelOption[]>([]);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     request<TaskRoutes>('/api/v1/task-model-routes', token).then(setData).catch(error => message.error(userFacingMessage(error)));
-    request<{ items: ModelConfigItem[] }>('/api/v1/model-configs', token).then(value => setConfigs(value.items)).catch(() => undefined);
+    request<{ items: TaskRouteModelOption[] }>('/api/v1/task-model-routes/options', token).then(value => setConfigs(value.items)).catch(() => undefined);
   }, [token]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!data) return null;

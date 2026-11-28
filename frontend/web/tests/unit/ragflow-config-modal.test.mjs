@@ -110,3 +110,16 @@ test('buildRagflowUpdatePayload: 未编辑密钥输入框时省略 api_key，主
   const cleared = buildRagflowUpdatePayload(values, inherited, { apiKeyTouched: true });
   assert.equal(cleared.api_key, '');
 });
+
+test('buildRagflowUpdatePayload: 显式不使用密钥时传空串，允许只改地址', () => {
+  const payload = buildRagflowUpdatePayload({
+    base_url: 'http://ragflow.internal:9380',
+    dataset_ids: 'ds1',
+    timeout_seconds: 30,
+    is_enabled: true,
+    use_api_key: false,
+    api_key: '',
+  }, null, { apiKeyTouched: false });
+  assert.equal(payload.api_key, '');
+  assert.equal(payload.base_url, 'http://ragflow.internal:9380');
+});

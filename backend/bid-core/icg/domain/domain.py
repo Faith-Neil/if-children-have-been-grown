@@ -798,12 +798,12 @@ class DemoService:
         return data
 
     def projects(self, principal: Principal, *, page: int | None = None, page_size: int = 20,
-                 sort: str = "last_accessed_at", keyword: str = "", status: str = "") -> dict:
+                 sort: str = "last_accessed_at", keyword: str = "", status: str = "", sensitive: str = "") -> dict:
         from .project_access import is_platform_super, member
         if hasattr(self.repository, "list_project_summaries"):
             return self.repository.list_project_summaries(
                 principal.user, page=page, page_size=page_size, sort=sort,
-                keyword=keyword, status=status, response=self._project_response,
+                keyword=keyword, status=status, sensitive=sensitive, response=self._project_response,
             )
         state = self.repository.read()
         superuser = is_platform_super(principal.user)
@@ -818,6 +818,10 @@ class DemoService:
                     or needle in (project.tender_number or "").lower()]
         if status:
             rows = [project for project in rows if getattr(project, "status", "preparing") == status]
+        if sensitive == "sensitive":
+            rows = [project for project in rows if bool(getattr(project, "sensitive", False))]
+        elif sensitive == "normal":
+            rows = [project for project in rows if not bool(getattr(project, "sensitive", False))]
         key = sort if sort in ("last_accessed_at", "updated_at", "created_at") else "last_accessed_at"
         rows.sort(key=lambda project: getattr(project, key, None) or 0, reverse=True)
         total = len(rows)
@@ -829,7 +833,7 @@ class DemoService:
             size = page_size
         return {"projects": [self._project_response(project) for project in rows],
                 "total": total, "page": page, "page_size": size, "sort": key,
-                "keyword": keyword or "", "status": status or ""}
+                "keyword": keyword or "", "status": status or "", "sensitive": sensitive or ""}
 
     def touch_project_access(self, project: Project, status: str | None = None) -> None:
         now = self._now()

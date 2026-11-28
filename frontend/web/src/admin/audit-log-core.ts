@@ -16,7 +16,11 @@ export type AuditActionType =
   | 'project.create'
   | 'project.status_change'
   | 'evidence.modify'
-  | 'user.password_change';
+  | 'user.password_change'
+  | 'user.login'
+  | 'user.login_failed'
+  | 'user.locked'
+  | 'user.unlock';
 
 export type AuditCategory =
   | 'sensitive'
@@ -32,6 +36,8 @@ export interface AuditLogEntry {
   user_id: string;
   user_name: string;
   user_role?: string;
+  affected_user_id?: string;
+  affected_user_name?: string;
   company_id: string;
   company_name?: string;
   action: AuditActionType;
@@ -88,6 +94,40 @@ export interface AuditSummaryStats {
   keyEventCount: number;
   cloudCallCount: number;
   successRate: number;
+}
+
+/** 与筛选项一致的服务端事件分类；未纳入专门类别的账号/公司生命周期事件归入项目与业务资料。 */
+export function auditEventCategory(action: string): AuditCategory {
+  const category = getAuditActionMeta(action as AuditActionType).category;
+  return category === 'all' ? 'project' : category;
+}
+
+/** 服务端审计行映射：user_id/user_name 固定表示真实操作人，受影响账号单独保存。 */
+export function mapServerAuditLog(
+  item: Record<string, any>,
+  operatorNames: ReadonlyMap<string, string>,
+  companyNames: ReadonlyMap<string, string>,
+): AuditLogEntry {
+  const operatorId = item.operator || 'system';
+  const affected = item.user_id || item.target_user_id || undefined;
+  return {
+    id: item.id,
+    occurred_at: item.at,
+    user_id: operatorId,
+    user_name: operatorNames.get(operatorId) || operatorId,
+    affected_user_id: affected,
+    affected_user_name: affected ? operatorNames.get(affected) || affected : undefined,
+    company_id: item.company_id || '',
+    company_name: companyNames.get(item.company_id || '') || item.company_id || '',
+    action: item.action,
+    action_label: item.action,
+    category: auditEventCategory(String(item.action || '')),
+    target_type: 'system',
+    target_id: item.target_user_id || item.user_id || item.company_id || item.id,
+    detail: item.details || {},
+    result: item.action?.includes('failed') ? 'failed' : 'success',
+    ip: '-',
+  };
 }
 
 /**
@@ -234,6 +274,16 @@ export function getAuditActionMeta(action: AuditActionType): {
         category: 'sensitive',
         color: 'default',
         description: '账号依据公司密码安全策略完成密码更新',
+      };
+    case 'user.login':
+    case 'user.login_failed':
+    case 'user.locked':
+    case 'user.unlock':
+      return {
+        label: '账号登录与安全事件',
+        category: 'project',
+        color: 'default',
+        description: '账号登录、失败锁定或管理员解锁等租户安全生命周期事件',
       };
     default:
       return {

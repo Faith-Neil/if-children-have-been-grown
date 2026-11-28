@@ -1,8 +1,8 @@
-// 为什么有这个文件：技术分册覆盖视图（五列），对齐 Requirement→ResponseTask 架构。
-// 它解决什么问题：去掉归属分册/证据等两册噪音列；点行跳编辑台对应节。
+// 为什么有这个文件：技术分册导出前质检台，对齐 Requirement→ResponseTask 架构。
+// 它解决什么问题：按章节聚合负偏离、生成失败、废标待核与核验警示，形成生成→质检消警→导出闭环。
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Card, Collapse, Input, Popover, Table, Tag, Tooltip } from 'antd';
+import { Alert, Button, Card, Collapse, Empty, Input, Popover, Segmented, Space, Tag, Tooltip } from 'antd';
 import { useProject } from '../app/context.tsx';
 import { newIdempotencyKey, streamEvents } from '../shared/api.ts';
 import type { CoverageRag, CoverageRow } from '../shared/types.ts';
@@ -15,6 +15,16 @@ import {
 } from './coverage-live.ts';
 import { parseHonesty } from './parse-honesty.ts';
 import { filteredClauseLabel, filteredClauseRows } from './filtered-clauses.ts';
+import {
+  consumeCoverageFocus,
+  coverageQcCounts,
+  groupCoverageRows,
+  rowAttentionReasons,
+  rowsForFocus,
+  rowVerifyWarnings,
+  type CoverageChapterGroup,
+  type CoverageFocus,
+} from './coverage-qc.ts';
 
 const RISK_LABEL: Record<string, string> = {
   critical: '废标风险',
@@ -33,6 +43,14 @@ function stateColor(row: CoverageRow): string {
   if (row.response_type === 'deviate') return 'orange';
   if (row.response_type === 'exceed') return 'blue';
   return 'success';
+}
+
+function groupState(group: CoverageChapterGroup): { color: string; label: string } {
+  if (group.failedCount) return { color: 'error', label: '生成失败' };
+  if (group.rows.some(row => coverageState(row) === 'generating')) return { color: 'processing', label: '生成中' };
+  if (!group.respondedCount) return { color: 'default', label: '待生成' };
+  if (!group.confirmed) return { color: 'gold', label: '待确认' };
+  return { color: 'success', label: '已确认' };
 }
 
 /** 订阅进行中的技术卷生成会话，按 task.patched 累积行补丁；会话结束后由工作区刷新接手。 */
@@ -80,12 +98,47 @@ function RagCell({ rag }: { rag?: CoverageRag | null }) {
   return detail ? <Popover content={detail} title="知识库检索">{tag}</Popover> : tag;
 }
 
+function RequirementLine({ row, onOpenEditor }: { row: CoverageRow; onOpenEditor: (row: CoverageRow) => void }) {
+  const attention = rowAttentionReasons(row);
+  return (
+    <div className="coverage-requirement-row" data-testid={`coverage-row-${row.requirement_id}`}>
+      <div className="coverage-requirement-main">
+        <Tooltip title={row.text} placement="topLeft">
+          <div className="coverage-cell-text">{row.text}</div>
+        </Tooltip>
+        <div className="coverage-requirement-meta">
+          <Tag color={stateColor(row)} data-testid={`coverage-state-${row.requirement_id}`}>{coverageLabel(row)}</Tag>
+          {row.response_status === 'confirmed' && <Tag color="green">已人工确认</Tag>}
+          {row.kind === 'scoring' && row.score_item && <Tag color="blue">{row.score_item}{row.score != null ? ` ${row.score}分` : ''}</Tag>}
+          {row.is_rejection_criterion && <Tag color="red">废标相关</Tag>}
+          <Tag color={row.risk_level === 'critical' ? 'red' : row.risk_level === 'high' ? 'orange' : 'default'}>{RISK_LABEL[row.risk_level] || row.risk_level}</Tag>
+          <span className="muted">{row.source_filename || '招标文件'}{row.source_page != null ? ` · p.${row.source_page}` : ''}</span>
+          <span data-testid={`coverage-rag-${row.requirement_id}`}><RagCell rag={row.rag} /></span>
+          {attention.map(reason => <Tag key={reason} color={reason === '核验警示' ? 'gold' : 'red'}>{reason}</Tag>)}
+          {(row.confirm_reasons ?? []).map(reason => <Tag key={reason} color="gold">{reason}</Tag>)}
+          {row.failure_reason && <span className="muted coverage-failure-reason">{failureReasonLabel(row.failure_reason)}</span>}
+        </div>
+      </div>
+      <Button size="small" type="link" onClick={() => onOpenEditor(row)} data-testid={`coverage-edit-row-${row.requirement_id}`}>
+        跳编辑台修改该段
+      </Button>
+    </div>
+  );
+}
+
 export function CoverageView() {
   const { workspace, navigate, token, mutate, reload, report, busy } = useProject();
   const [running, setRunning] = useState('');
+  const [search, setSearch] = useState('');
+  const [focus, setFocus] = useState<CoverageFocus>(() => consumeCoverageFocus(workspace.project.id) ?? 'issues');
   const chapterId = workspace.technical_outline?.chapter_id;
   const canWrite = workspace.chapters.find(item => item.id === chapterId)?.permissions?.generate === true;
   const rejections = workspace.tender_digest?.rejection ?? [];
+
+  function openEditor(row: CoverageRow) {
+    if (row.outline_title) storePrefill(workspace.project.id, { section: row.task_id || row.outline_title, instruction: coverageInstruction(row) });
+    navigate('editor');
+  }
 
   async function retry(row: CoverageRow) {
     if (!row.outline_title) return;
@@ -109,62 +162,147 @@ export function CoverageView() {
     }
   }
 
-  async function dismissWarnings(row: CoverageRow) {
+  async function dismissWarnings(row: CoverageRow, warnings: string[]) {
     try {
       await mutate(
         `/api/v1/projects/${workspace.project.id}/technical-tasks/${encodeURIComponent(row.task_id)}/verify-warnings/dismiss`,
-        'POST', { warnings: row.verify_warnings ?? [] },
+        'POST', { warnings },
       );
     } catch (error) {
       report(error);
     }
   }
 
-  const [search, setSearch] = useState('');
   const patches = useSessionPatches();
   const allRows = useMemo(
     () => patchRows((workspace.coverage_rows ?? []) as CoverageRow[], patches),
     [workspace.coverage_rows, patches],
   );
   const filteredRows = useMemo(() => filteredClauseRows(workspace.filtered_clause_rows), [workspace.filtered_clause_rows]);
+  const counts = useMemo(() => coverageQcCounts(allRows), [allRows]);
+  const focusedRows = useMemo(() => rowsForFocus(allRows, focus), [allRows, focus]);
   const rows = useMemo(() => {
     const q = search.trim();
-    if (!q) return allRows;
-    return allRows.filter(row =>
+    if (!q) return focusedRows;
+    return focusedRows.filter(row =>
       row.text.includes(q)
       || (row.outline_title || '').includes(q)
       || (row.outline_number || '').includes(q),
     );
-  }, [allRows, search]);
+  }, [focusedRows, search]);
+  const groups = useMemo(() => {
+    const result = groupCoverageRows(rows);
+    if (focus === 'scoring') result.sort((a, b) => (b.maxScore ?? -1) - (a.maxScore ?? -1));
+    return result;
+  }, [rows, focus]);
 
   const validation = workspace.plan_validation;
   const honesty = parseHonesty(workspace);
-  const stats = coverageStats(rows);
+  const stats = coverageStats(allRows);
+
+  function chapterChildren(group: CoverageChapterGroup) {
+    const first = group.rows[0];
+    const retryRow = group.rows.find(row => coverageState(row) === 'failed');
+    const confirmRow = group.rows.find(row => coverageState(row) === 'responded' && row.task_id);
+    return (
+      <div className="coverage-chapter-body">
+        <Space wrap size={8} className="coverage-chapter-actions">
+          <Button size="small" onClick={() => openEditor(first)} data-testid={`coverage-edit-section-${group.taskId || group.key}`}>
+            跳编辑台修改该段
+          </Button>
+          {canWrite && group.warnings.length > 0 && (
+            <Button size="small" disabled={busy} data-testid={`coverage-dismiss-${group.taskId || group.key}`}
+              onClick={() => void dismissWarnings(first, group.warnings)}>
+              已核无误，消警
+            </Button>
+          )}
+          {canWrite && confirmRow && !group.confirmed && (
+            <Button size="small" type="primary" ghost disabled={busy} data-testid={`coverage-confirm-${group.taskId || group.key}`}
+              onClick={() => void confirm(confirmRow)}>
+              确认本节
+            </Button>
+          )}
+          {canWrite && retryRow && (
+            <Button size="small" loading={running === retryRow.task_id} disabled={busy || !!running}
+              data-testid={`coverage-retry-${group.taskId || group.key}`}
+              onClick={() => void retry(retryRow)}>
+              重试本节
+            </Button>
+          )}
+        </Space>
+        {group.warnings.length > 0 && (
+          <Alert
+            type="warning"
+            showIcon
+            className="coverage-warning-detail"
+            data-testid={`coverage-warning-detail-${group.taskId || group.key}`}
+            message={`核验警示 ${group.warnings.length} 条`}
+            description={(
+              <ul>
+                {group.warnings.map(warning => <li key={warning}>{warning}</li>)}
+              </ul>
+            )}
+          />
+        )}
+        <div className="coverage-requirement-list">
+          {group.rows.map(row => <RequirementLine key={`${row.task_id}-${row.requirement_id}`} row={row} onOpenEditor={openEditor} />)}
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div data-testid="coverage-view">
-      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 8 }}>
+    <div data-testid="coverage-view" className="coverage-qc">
+      <div className="coverage-qc-header">
+        <div>
+          <h2>导出前质检台</h2>
+          <div className="muted">按章节处理负偏离、失败与核验警示，确认后再导出。</div>
+        </div>
+        <Space wrap>
+          <Button onClick={() => navigate('editor')}>回编辑台</Button>
+          <Button
+            type="primary"
+            data-testid="coverage-go-export"
+            onClick={() => navigate('export')}
+          >
+            {counts.issues > 0 ? '前往导出页（内部稿可导出）' : '确认无误，前往导出'}
+          </Button>
+        </Space>
+      </div>
+
+      <div className="coverage-stat-row">
+        <Card size="small"><span className="muted">待处理问题 </span><strong data-testid="coverage-stat-issues">{counts.issues}</strong></Card>
         <Card size="small"><span className="muted">已响应 </span><strong data-testid="coverage-stat-responded">{stats.responded}</strong></Card>
         <Card size="small"><span className="muted">生成中 </span><strong data-testid="coverage-stat-generating">{stats.generating}</strong></Card>
         <Card size="small"><span className="muted">失败 </span><strong data-testid="coverage-stat-failed">{stats.failed}</strong></Card>
         <Card size="small"><span className="muted">待人工确认 </span><strong data-testid="coverage-stat-confirm">{stats.confirm}</strong></Card>
       </div>
+
+      {counts.issues > 0 && (
+        <Alert
+          type="warning"
+          showIcon
+          className="coverage-qc-blocker"
+          data-testid="coverage-qc-blocker"
+          message={`还有 ${counts.issues} 条要求分布在 ${counts.issueChapters} 个章节待处理`}
+        />
+      )}
       {honesty.degraded && (
         <Alert
           type="warning"
           showIcon
-          style={{ marginBottom: 8 }}
+          className="coverage-inline-alert"
           data-testid="parse-honesty-warning"
           message="解析结果不完整"
           description={honesty.text}
-          action={<Button size="small" onClick={() => navigate('parse')}>回到解析核对</Button>}
+          action={<Button size="small" onClick={() => navigate('tender')}>回到解析核对</Button>}
         />
       )}
       {validation && validation.passed === false && (
         <Alert
           type="warning"
           showIcon
-          style={{ marginBottom: 8 }}
+          className="coverage-inline-alert"
           data-testid="plan-validation-warning"
           message="生成计划校验未全部通过"
           description={(validation.issues || []).join('；')}
@@ -174,7 +312,7 @@ export function CoverageView() {
       {rejections.length > 0 && (
         <Collapse
           size="small"
-          style={{ marginBottom: 8 }}
+          className="coverage-inline-alert"
           data-testid="coverage-rejections"
           items={[{
             key: 'rejection',
@@ -189,136 +327,63 @@ export function CoverageView() {
           }]}
         />
       )}
-      <Card size="small" styles={{ body: { padding: 0 } }}>
-        <div style={{ padding: 8 }}>
+
+      <Card size="small" className="coverage-qc-card" styles={{ body: { padding: 0 } }}>
+        <div className="coverage-qc-toolbar">
+          <Segmented<CoverageFocus>
+            data-testid="coverage-focus-switch"
+            value={focus}
+            onChange={value => setFocus(value)}
+            options={[
+              { value: 'issues', label: `待处理问题 ${counts.issues}` },
+              { value: 'scoring', label: `高分评分点核对 ${counts.scoring}` },
+              { value: 'all', label: `全部技术要求 ${counts.total}` },
+            ]}
+          />
           <Input
             allowClear
             placeholder="搜索要求 / 章节"
             value={search}
             onChange={event => setSearch(event.target.value)}
-            style={{ width: 'min(320px, 100%)' }}
+            className="coverage-qc-search"
             data-testid="coverage-search"
           />
         </div>
-        <Table
-          rowKey={row => `${row.task_id}-${row.requirement_id}`}
-          size="small"
-          pagination={{ pageSize: 12, size: 'small' }}
-          scroll={{ x: 1080 }}
-          dataSource={rows}
-          onRow={row => ({
-            style: { cursor: 'pointer' },
-            onClick: () => navigate('editor'),
-            'data-testid': `coverage-row-${row.requirement_id}`,
-          })}
-          columns={[
-            {
-              title: '招标要求',
-              dataIndex: 'text',
-              width: 320,
-              ellipsis: true,
-              render: (value: string, row) => (
-                <>
-                  <Tooltip title={value} placement="topLeft"><div className="coverage-cell-text">{value}</div></Tooltip>
-                  {row.kind === 'scoring' && row.score_item && (
-                    <Tag color="blue">{row.score_item}{row.score != null ? ` ${row.score}分` : ''}</Tag>
-                  )}
-                  {row.is_rejection_criterion && <Tag color="red">废标相关</Tag>}
-                </>
-              ),
-            },
-            {
-              title: '风险',
-              dataIndex: 'risk_level',
-              width: 100,
-              render: (value: string) => (
-                <Tag color={value === 'critical' ? 'red' : value === 'high' ? 'orange' : 'default'}>
-                  {RISK_LABEL[value] || value}
-                </Tag>
-              ),
-            },
-            {
-              title: '原文出处',
-              width: 140,
-              render: (_, row) => (
-                <span className="muted">
-                  {row.source_filename || '招标文件'}
-                  {row.source_page != null ? ` · p.${row.source_page}` : ''}
-                </span>
-              ),
-            },
-            {
-              title: '目标章节',
-              width: 180,
-              render: (_, row) => (
-                <Button type="link" size="small" onClick={event => {
-                  event.stopPropagation();
-                  if (row.outline_title) storePrefill(workspace.project.id, { section: row.task_id || row.outline_title, instruction: coverageInstruction(row) });
-                  navigate('editor');
-                }}>
-                  {[row.outline_number, row.outline_title].filter(Boolean).join(' ') || '未挂目录'}
-                </Button>
-              ),
-            },
-            {
-              title: '响应状态',
-              width: 150,
-              render: (_, row) => (
-                <span data-testid={`coverage-state-${row.requirement_id}`}>
-                  <Tag color={stateColor(row)}>{coverageLabel(row)}</Tag>
-                  {row.response_status === 'confirmed' && <Tag color="green">已人工确认</Tag>}
-                  {row.failure_reason && <div className="muted coverage-failure-reason">{failureReasonLabel(row.failure_reason)}</div>}
-                  {canWrite && coverageState(row) === 'failed' && (
-                    <Button size="small" type="link" loading={running === row.task_id} disabled={busy || !!running}
-                      data-testid={`coverage-retry-${row.requirement_id}`}
-                      onClick={event => { event.stopPropagation(); void retry(row); }}>重试本节</Button>
-                  )}
-                </span>
-              ),
-            },
-            {
-              title: '知识库检索',
-              width: 150,
-              render: (_, row) => <span data-testid={`coverage-rag-${row.requirement_id}`}><RagCell rag={row.rag} /></span>,
-            },
-            {
-              title: '人工确认',
-              width: 170,
-              render: (_, row) => (row.confirm_reasons ?? []).length ? (
-                <span data-testid={`coverage-confirm-${row.requirement_id}`}>
-                  {(row.confirm_reasons ?? []).map(reason => <Tag key={reason} color="gold">{reason}</Tag>)}
-                  {canWrite && (row.verify_warnings ?? []).length > 0 && (
-                    <Popover
-                      title="核验警示明细"
-                      content={(
-                        <div style={{ maxWidth: 420 }}>
-                          {(row.verify_warnings ?? []).map(w => <div key={w} style={{ marginBottom: 6 }}>{w}</div>)
-                          }
-                          <Button size="small" type="primary" disabled={busy}
-                            data-testid={`coverage-dismiss-${row.requirement_id}`}
-                            onClick={event => { event.stopPropagation(); void dismissWarnings(row); }}>已核无误，消除警示</Button>
-                        </div>
-                      )}
-                    >
-                      <Button size="small" type="link" disabled={busy}
-                        data-testid={`coverage-warnings-${row.requirement_id}`}
-                        onClick={event => event.stopPropagation()}>消警</Button>
-                    </Popover>
-                  )}
-                  {canWrite && coverageState(row) === 'responded' && (
-                    <Button size="small" type="link" disabled={busy}
-                      onClick={event => { event.stopPropagation(); void confirm(row); }}>确认</Button>
-                  )}
-                </span>
-              ) : null,
-            },
-          ]}
-        />
+        {groups.length === 0 ? (
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description={focus === 'issues' ? '当前没有待处理问题' : '没有匹配的技术要求'}
+            data-testid="coverage-empty"
+          />
+        ) : (
+          <Collapse
+            className="coverage-chapter-collapse"
+            data-testid="coverage-chapter-collapse"
+            items={groups.map(group => {
+              const state = groupState(group);
+              return {
+                key: group.key,
+                label: (
+                  <div className="coverage-chapter-label" data-testid={`coverage-chapter-${group.taskId || group.key}`}>
+                    <span className="coverage-chapter-title">{[group.outlineNumber, group.outlineTitle].filter(Boolean).join(' ')}</span>
+                    <span className="muted">{group.rows.length} 条</span>
+                    <Tag color={state.color}>{state.label}</Tag>
+                    {group.issueRows.length > 0 && <Tag color="red">待处理 {group.issueRows.length}</Tag>}
+                    {group.warnings.length > 0 && <Tag color="gold">警示 {group.warnings.length}</Tag>}
+                    {group.maxScore != null && <Tag color="blue">{group.maxScore} 分</Tag>}
+                  </div>
+                ),
+                children: chapterChildren(group),
+              };
+            })}
+          />
+        )}
       </Card>
+
       {filteredRows.length > 0 && (
         <Collapse
           size="small"
-          style={{ marginTop: 8 }}
+          className="coverage-filtered-panel"
           data-testid="filtered-clause-panel"
           items={[{
             key: 'filtered-clauses',

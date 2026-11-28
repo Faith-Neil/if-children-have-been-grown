@@ -10,14 +10,26 @@
 
 | 编号 | 更新日期 | 文档 | 层级/模块 | 版本 | 状态 | 关联 Issue/任务 | 说明 |
 |---|---|---|---|---|---|---|---|
-| D-1107 | 2026-11-28 | [ISSUE-060：招标条款清洗分流与强制模型规划目录](../issues/ISSUE-060.md) | Issue | outline-llm-req-cleaning-r1 | in-review | ISSUE-060 / TV-M0-T31～T33 | 重庆中烟真标残句与非技术条款清洗分流、假负偏离加固、强制模型两阶段目录规划与真实 MySQL 验证 |
-| D-1108 | 2026-11-28 | [TV-M0-T31 交付](delivery/TV-M0-T31.md) | 交付说明 | outline-llm-req-cleaning-r1 | in-review | ISSUE-060 / TV-M0-T31 | 招标条款残句清洗、技术/非技术分流与假负偏离加固交付记录 |
+| D-1107 | 2026-11-28 | [ISSUE-060：招标条款清洗分流与强制模型规划目录](../issues/ISSUE-060.md) | Issue | outline-llm-req-cleaning-r1 | closed | ISSUE-060 / TV-M0-T31～T33 | 重庆中烟真标残句与非技术条款清洗分流、假负偏离加固、强制模型两阶段目录规划与真实 MySQL 验证；PR #57 已合入 |
+| D-1108 | 2026-11-28 | [TV-M0-T31 交付](delivery/TV-M0-T31.md) | 交付说明 | outline-llm-req-cleaning-r1 | done | ISSUE-060 / TV-M0-T31 | 招标条款残句清洗、技术/非技术分流与假负偏离加固交付记录 |
 | D-1109 | 2026-11-28 | [TV-M0-T31 代码说明](code/TV-M0-T31.md) | 代码说明 | outline-llm-req-cleaning-r1 | 当前 | ISSUE-060 / TV-M0-T31 | 条款清洗、分流与系统假判断清理实现说明 |
-| D-1110 | 2026-11-28 | [TV-M0-T32 交付](delivery/TV-M0-T32.md) | 交付说明 | outline-llm-req-cleaning-r1 | in-review | ISSUE-060 / TV-M0-T32 | 强制模型两阶段目录规划、失败上浮与全量均衡挂载交付记录 |
+| D-1110 | 2026-11-28 | [TV-M0-T32 交付](delivery/TV-M0-T32.md) | 交付说明 | outline-llm-req-cleaning-r1 | done | ISSUE-060 / TV-M0-T32 | 强制模型两阶段目录规划、失败上浮与全量均衡挂载交付记录 |
 | D-1111 | 2026-11-28 | [TV-M0-T32 代码说明](code/TV-M0-T32.md) | 代码说明 | outline-llm-req-cleaning-r1 | 当前 | ISSUE-060 / TV-M0-T32 | 两阶段目录、JSON 截断修复、评分加权仲裁与前端重跑入口说明 |
-| D-1112 | 2026-11-28 | [TV-M0-T33 交付](delivery/TV-M0-T33.md) | 交付说明 | outline-llm-req-cleaning-r1 | in-review | ISSUE-060 / TV-M0-T33 | 重庆中烟真实 MySQL 与内网模型实证、回归留档交付记录 |
+| D-1112 | 2026-11-28 | [TV-M0-T33 交付](delivery/TV-M0-T33.md) | 交付说明 | outline-llm-req-cleaning-r1 | done | ISSUE-060 / TV-M0-T33 | 重庆中烟真实 MySQL 与内网模型实证、回归留档交付记录 |
 | D-1113 | 2026-11-28 | [TV-M0-T33 代码说明](code/TV-M0-T33.md) | 代码说明 | outline-llm-req-cleaning-r1 | 当前 | ISSUE-060 / TV-M0-T33 | 验证卡无独立业务代码的边界说明 |
 | D-1114 | 2026-11-28 | [ISSUE-060 重庆中烟真实环境验证](testing/2026-11-28-iss060-cq-real-validation.md) | 验证记录 | outline-llm-req-cleaning-r1 | 当前 | ISSUE-060 / TV-M0-T33 | 真实 MySQL 3407、内网 qwen3:30b 目录实证、清洗统计与局限 |
+| D-1115 | 2026-11-28 | [ISSUE-061：覆盖视图重构为导出前质检台、编辑台工具栏修复与遗留前端缺陷清零](../issues/ISSUE-061.md) | Issue | frontend-final-ux-qc-r1 | in-review | ISSUE-061 / FE-UX-COVERAGE-QC-DOCK～FE-UX-RELEASE-QUALITY-GATE | 上线前最后一轮前端体验与收官：覆盖质检台、导出闭环、编辑台工具栏、遗留缺陷与测试清零 |
+| D-1116 | 2026-11-28 | [FE-UX-COVERAGE-QC-DOCK 交付](delivery/FE-UX-COVERAGE-QC-DOCK.md) | 交付说明 | frontend-final-ux-qc-r1 | in-review | ISSUE-061 / FE-UX-COVERAGE-QC-DOCK | 覆盖视图三聚焦、按章聚合折叠、警示原地闭环交付 |
+| D-1117 | 2026-11-28 | [FE-UX-COVERAGE-QC-DOCK 代码说明](code/FE-UX-COVERAGE-QC-DOCK.md) | 代码说明 | frontend-final-ux-qc-r1 | 当前 | ISSUE-061 / FE-UX-COVERAGE-QC-DOCK | 覆盖质检纯逻辑与章节聚合实现说明 |
+| D-1118 | 2026-11-28 | [FE-UX-EXPORT-QC-LOOP 交付](delivery/FE-UX-EXPORT-QC-LOOP.md) | 交付说明 | frontend-final-ux-qc-r1 | in-review | ISSUE-061 / FE-UX-EXPORT-QC-LOOP | 导出阻断直达质检台与返回导出闭环交付 |
+| D-1119 | 2026-11-28 | [FE-UX-EXPORT-QC-LOOP 代码说明](code/FE-UX-EXPORT-QC-LOOP.md) | 代码说明 | frontend-final-ux-qc-r1 | 当前 | ISSUE-061 / FE-UX-EXPORT-QC-LOOP | 导出阻断汇总与质检台导航状态实现说明 |
+| D-1120 | 2026-11-28 | [FE-UX-EDITOR-TOOLBAR-FIX 交付](delivery/FE-UX-EDITOR-TOOLBAR-FIX.md) | 交付说明 | frontend-final-ux-qc-r1 | in-review | ISSUE-061 / FE-UX-EDITOR-TOOLBAR-FIX | 工具栏去重、单行布局、窄屏助手抽屉与 409 恢复交付 |
+| D-1121 | 2026-11-28 | [FE-UX-EDITOR-TOOLBAR-FIX 代码说明](code/FE-UX-EDITOR-TOOLBAR-FIX.md) | 代码说明 | frontend-final-ux-qc-r1 | 当前 | ISSUE-061 / FE-UX-EDITOR-TOOLBAR-FIX | 编辑台工具栏状态徽章、响应式抽屉与恢复路径说明 |
+| D-1122 | 2026-11-28 | [FE-UX-LEGACY-BUG-CLEARANCE 交付](delivery/FE-UX-LEGACY-BUG-CLEARANCE.md) | 交付说明 | frontend-final-ux-qc-r1 | in-review | ISSUE-061 / FE-UX-LEGACY-BUG-CLEARANCE | 项目列表、解析核对、审计检索、后台设置与 RAGFlow 密钥遗留 Bug 清零交付 |
+| D-1123 | 2026-11-28 | [FE-UX-LEGACY-BUG-CLEARANCE 代码说明](code/FE-UX-LEGACY-BUG-CLEARANCE.md) | 代码说明 | frontend-final-ux-qc-r1 | 当前 | ISSUE-061 / FE-UX-LEGACY-BUG-CLEARANCE | 服务端筛选分页、设置权限边界与密钥显式清除实现说明 |
+| D-1124 | 2026-11-28 | [FE-UX-RELEASE-QUALITY-GATE 交付](delivery/FE-UX-RELEASE-QUALITY-GATE.md) | 交付说明 | frontend-final-ux-qc-r1 | in-review | ISSUE-061 / FE-UX-RELEASE-QUALITY-GATE | main 基线测试清理与上线前质量门禁交付 |
+| D-1125 | 2026-11-28 | [FE-UX-RELEASE-QUALITY-GATE 代码说明](code/FE-UX-RELEASE-QUALITY-GATE.md) | 代码说明 | frontend-final-ux-qc-r1 | 当前 | ISSUE-061 / FE-UX-RELEASE-QUALITY-GATE | 过时测试清理、公司设置契约补齐与验证命令说明 |
+| D-1126 | 2026-11-28 | [ISSUE-061 上线前前端收官验证](testing/2026-11-28-iss061-final-ux-verification.md) | 验证记录 | frontend-final-ux-qc-r1 | 当前 | ISSUE-061 / FE-UX 五卡 | 类型、构建、单测、后端、OpenAPI、Playwright 与局限登记 |
 | D-1098 | 2026-11-28 | [P0-SEC-MODEL-AUDIT-HOTFIX 交付](delivery/P0-SEC-MODEL-AUDIT-HOTFIX.md) | 交付说明 | p0-security-export-deploy-hotfix-r1 | done | ISSUE-059 / P0-SEC-MODEL-AUDIT-HOTFIX | 平台模型安全红线、密钥轮换、公网备用模型丢弃边界与审计授权/策略保存止血交付记录 |
 | D-1099 | 2026-11-27 | [P0-EXPORT-STATE-HOTFIX 交付](delivery/P0-EXPORT-STATE-HOTFIX.md) | 交付说明 | p0-security-export-deploy-hotfix-r1 | done | ISSUE-059 / P0-EXPORT-STATE-HOTFIX | 检查过期误判、保存提交死锁恢复与进度写入一致性止血交付记录 |
 | D-1100 | 2026-11-28 | [P0-CONFIG-KB-HOTFIX 交付](delivery/P0-CONFIG-KB-HOTFIX.md) | 交付说明 | p0-security-export-deploy-hotfix-r1 | done | ISSUE-059 / P0-CONFIG-KB-HOTFIX | 平台配置生效、RAGFlow 密钥清除/继承/超时边界、项目负责人绑模型、知识库重建与种子账号止血交付记录 |
@@ -48,7 +60,7 @@
 | D-1094 | 2026-11-27 | [FE-UX-STREAMING-VERIFICATION 代码说明](code/FE-UX-STREAMING-VERIFICATION.md) | 代码 | frontend-ux-streaming-r1 | 当前 | ISSUE-058 / FE-UX-STREAMING-VERIFICATION | 流式测试验收代码说明 |
 | D-1095 | 2026-11-27 | [流式编辑体验验收留档](testing/FE-UX-STREAMING-VERIFICATION-2026-11-27.md) | 验证 | frontend-ux-streaming-r1 | 当前 | ISSUE-058 / FE-UX-STREAMING-* | 滚动跟随/单列表格/阶段时序修复后全量复跑口径 |
 | D-1070 | 2026-11-27 | [ISSUE-057：前端主链路体验修复、现代视觉与动效升级、多分辨率响应式精修](../issues/ISSUE-057.md) | Issue | frontend-ux-visual-responsive-r1 | closed | ISSUE-057 | 前端体验、视觉 Token、响应式与四视口巡检 |
-| D-1071 | 2026-11-27 | [FE-UX 任务卡](tasks/FE-UX.md) | 任务 | frontend-ux-streaming-r1 | done | ISSUE-057 / ISSUE-058 | FE-UX-MAINFLOW-COPY～FE-UX-PLAYWRIGHT-VIEWPORTS done；FE-UX-STREAMING-RENDER～FE-UX-STREAMING-VERIFICATION done |
+| D-1071 | 2026-11-28 | [FE-UX 任务卡](tasks/FE-UX.md) | 任务 | frontend-final-ux-qc-r1 | 当前 | ISSUE-057 / ISSUE-058 / ISSUE-061 | FE-UX-MAINFLOW-COPY～FE-UX-STREAMING-VERIFICATION done；新增 ISSUE-061 五张上线前收官卡 |
 | D-1061 | 2026-11-27 | [ISSUE-056：双管理员权限隔离、后台模块精简与任务中心核实](../issues/ISSUE-056.md) | Issue | admin-rbac-cleanup-r1 | closed | ISSUE-056 | 双管理员权限隔离、后台模块精简与任务中心核实 |
 | D-1062 | 2026-11-27 | [ADMIN-RBAC-PLATFORM-SPLIT 交付](delivery/ADMIN-RBAC-PLATFORM-SPLIT.md) | 交付说明 | admin-rbac-cleanup-r1 | done | ISSUE-056 / ADMIN-RBAC-PLATFORM-SPLIT | 平台安全策略、真实审计与后台分家进行中证据 |
 | D-1063 | 2026-11-27 | [ADMIN-RBAC-PLATFORM-SPLIT 代码说明](code/ADMIN-RBAC-PLATFORM-SPLIT.md) | 代码说明 | admin-rbac-cleanup-r1 | 当前 | ISSUE-056 / ADMIN-RBAC-PLATFORM-SPLIT | 安全策略与审计实现 |
@@ -1077,7 +1089,7 @@
 | D-943 | 2026-11-03 | [技术标响应教程](reference/writing/02-技术标响应教程.md) | 编写方法 | writing-method-1 | 原文 | 技术分册 MVP | 三级标题八股、偏离和检查 |
 | D-944 | 2026-11-03 | [技术分册 MVP](decisions/2026-11-03-technical-volume-mvp.md) | 决策 | tech-volume-mvp-1 | 生效 | ISSUE-047 | 2026-11-03 确认的技术分册路径；代码未改 |
 | D-945 | 2026-11-03 | [ISSUE-047：技术分册 MVP](../issues/ISSUE-047.md) | Issue | tech-volume-mvp-1 | in-progress | ISSUE-047 | 决定已确认；T01 in-review，T02～T07 planned |
-| D-946 | 2026-11-28 | [TV-M0 任务卡](tasks/TV-M0.md) | 任务 | outline-llm-req-cleaning-r1 | 当前 | ISSUE-047 / ISSUE-053 / ISSUE-054 / ISSUE-060 | T01～T33；新增 TV-M0-T31～T33 |
+| D-946 | 2026-11-28 | [TV-M0 任务卡](tasks/TV-M0.md) | 任务 | outline-llm-req-cleaning-r1 | 当前 | ISSUE-047 / ISSUE-053 / ISSUE-054 / ISSUE-060 | T01～T33；TV-M0-T31～T33 已随 PR #57 收口为 done |
 | D-947 | 2026-11-03 | [TV-M0-T01 交付](delivery/TV-M0-T01.md) | 任务交付 | tv-m0-1 | in-review | ISSUE-047 / TV-M0-T01 | 侧栏与新建项目入口 |
 | D-948 | 2026-11-03 | [TV-M0-T01 代码说明](code/TV-M0-T01.md) | 代码说明 | tv-m0-1 | 当前 | ISSUE-047 / TV-M0-T01 | 导航与创建请求 |
 | D-949 | 2026-11-03 | [TV-M0-T02 交付](delivery/TV-M0-T02.md) | 任务交付 | tv-m0-1 | in-review | ISSUE-047 / TV-M0-T02 | 历史标书上传 |

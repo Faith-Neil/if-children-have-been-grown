@@ -3,6 +3,7 @@
 # 没有单独绑定模型的项目，各任务按对应表取首选与备用，主模型失败时改用表里的备用；敏感项目首选不是本地时拒绝。
 
 import json
+import re
 
 import httpx
 import pytest
@@ -20,12 +21,22 @@ def routed():
         calls.append(request.url.host)
         if request.url.host == "down.local":
             return httpx.Response(503, json={})
-        return httpx.Response(200, json={"choices": [{"message": {"content": "每月开展一次例行巡检"}}]})
+        # 本标检索命中时预检要求样例引用真实 [标:…]；从提示词回抄一个合法标记。
+        try:
+            messages = json.loads(request.content.decode("utf-8")).get("messages") or []
+            prompt = "\n".join(str(item.get("content") or "") for item in messages)
+        except Exception:
+            prompt = ""
+        cites = re.findall(r"\[标:[^\]]+\]", prompt)
+        content = "每月开展一次例行巡检" + (cites[-1] if cites else "")
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
     with TestClient(create_app(model_transport=httpx.MockTransport(handler))) as client:
+        platform = login(client, "admin")
         admin = login(client, "alpha-company-admin")
-        for ident, host, local in (("local-a", "down.local", True), ("local-b", "local-b.local", True), ("cloud-c", "cloud.example", False)):
-            created = client.post("/api/v1/model-configs", headers=admin, json={
-                "id": ident, "base_url": f"http://{host}", "model": ident, "is_local": local, "allow_sensitive": local,
+        # 模型管理已收口平台管理员；测试夹具由平台管理员代建 alpha 租户配置，路由本身仍由公司管理员保存。
+        for ident, host, local in (("local-a", "down.local", True), ("local-b", "local-b.local", True), ("cloud-c", "cloud.internal", False)):
+            created = client.post("/api/v1/model-configs", headers=platform, json={
+                "id": ident, "company_id": "alpha", "base_url": f"http://{host}", "model": ident, "is_local": local, "allow_sensitive": local,
                 "stream_enabled": False})
             assert created.status_code in (200, 409), created.text
         yield client, admin, calls
@@ -72,7 +83,7 @@ def test_unbound_projects_follow_the_route_and_fall_back_to_its_backup(routed):
     events = [json.loads(b.split("data: ", 1)[1]) for b in resp.text.split("\n\n") if "data: " in b]
     assert events[0]["model"] == "local-a" and events[0]["fallback_model"] == "local-b"
     batch = events[-1]["batch"]
-    assert {s["model"] for s in batch["samples"]} == {"local-b"} and "cloud.example" not in calls
+    assert {s["model"] for s in batch["samples"]} == {"local-b"} and "cloud.internal" not in calls
 
     _put(client, admin, [{"task": "assistant_suggest", "primary_config_id": "cloud-c", "fallback_config_id": None}])
     flow.write("", {"sensitive": True}, "PATCH")

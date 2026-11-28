@@ -1152,6 +1152,17 @@
             }
           },
           {
+            "name": "sensitive",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(|sensitive|normal)$",
+              "default": "",
+              "title": "Sensitive"
+            }
+          },
+          {
             "name": "authorization",
             "in": "header",
             "required": false,
@@ -31178,16 +31189,130 @@
             "description": "审计动作过滤"
           },
           {
-            "name": "limit",
+            "name": "operator",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "操作人账号过滤",
+              "title": "Operator"
+            },
+            "description": "操作人账号过滤"
+          },
+          {
+            "name": "keyword",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "综合关键词检索",
+              "default": "",
+              "title": "Keyword"
+            },
+            "description": "综合关键词检索"
+          },
+          {
+            "name": "result",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(|success|failed)$",
+              "description": "操作结果过滤",
+              "default": "",
+              "title": "Result"
+            },
+            "description": "操作结果过滤"
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(|sensitive|lock|key|cloud|project)$",
+              "description": "审计分类过滤，与前端分类口径一致",
+              "default": "",
+              "title": "Category"
+            },
+            "description": "审计分类过滤，与前端分类口径一致"
+          },
+          {
+            "name": "date_start",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 40,
+              "description": "起始边界：YYYY-MM-DD 或带时区偏移的 ISO 8601，含起点",
+              "default": "",
+              "title": "Date Start"
+            },
+            "description": "起始边界：YYYY-MM-DD 或带时区偏移的 ISO 8601，含起点"
+          },
+          {
+            "name": "date_end",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 40,
+              "description": "结束边界：YYYY-MM-DD 或带时区偏移的 ISO 8601，不含终点；纯日期按次日 00:00:00 解释",
+              "default": "",
+              "title": "Date End"
+            },
+            "description": "结束边界：YYYY-MM-DD 或带时区偏移的 ISO 8601，不含终点；纯日期按次日 00:00:00 解释"
+          },
+          {
+            "name": "page",
             "in": "query",
             "required": false,
             "schema": {
               "type": "integer",
-              "maximum": 200,
               "minimum": 1,
-              "default": 100,
-              "title": "Limit"
+              "default": 1,
+              "title": "Page"
             }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Page Size"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 200,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "兼容旧客户端的返回上限",
+              "title": "Limit"
+            },
+            "description": "兼容旧客户端的返回上限"
           },
           {
             "name": "authorization",
@@ -44477,6 +44602,123 @@
         }
       }
     },
+    "/api/v1/task-model-routes/options": {
+      "get": {
+        "summary": "任务路由可用模型候选（只读，不含密钥）",
+        "description": "公司管理员任务路由专用候选池；范围与保存校验一致：本公司及平台 system 池的非示例、非公网端点模型。",
+        "operationId": "listTaskModelRouteOptions",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskModelRouteOptions"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              }
+            }
+          },
+          "422": {
+            "description": "字段或请求内容校验失败。响应体为 code、message、details、traceId，traceId 与响应头 X-Request-ID 相同。code 与 HTTP 状态的唯一对应见 components.x-error-status。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              }
+            }
+          },
+          "500": {
+            "description": "后端演示服务异常",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或演示会话失效。响应体为 code、message、details、traceId，traceId 与响应头 X-Request-ID 相同。code 与 HTTP 状态的唯一对应见 components.x-error-status。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              }
+            }
+          },
+          "403": {
+            "description": "无权限或缺少所需角色。响应体为 code、message、details、traceId，traceId 与响应头 X-Request-ID 相同。code 与 HTTP 状态的唯一对应见 components.x-error-status。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              }
+            }
+          },
+          "409": {
+            "description": "版本、状态或来源冲突。响应体为 code、message、details、traceId，traceId 与响应头 X-Request-ID 相同。code 与 HTTP 状态的唯一对应见 components.x-error-status。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}/chapters/{chapter_id}/paragraph-locks": {
       "get": {
         "summary": "本章锁定的段落",
@@ -46545,6 +46787,24 @@
         ],
         "title": "AuditEventResponse"
       },
+      "AuditFacetItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "AuditFacetItem"
+      },
       "AuditListResponse": {
         "properties": {
           "events": {
@@ -46639,17 +46899,41 @@
             "type": "integer",
             "title": "Total"
           },
+          "page": {
+            "type": "integer",
+            "title": "Page"
+          },
+          "page_size": {
+            "type": "integer",
+            "title": "Page Size"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/AuditLogItem"
             },
             "type": "array",
             "title": "Items"
+          },
+          "operators": {
+            "items": {
+              "$ref": "#/components/schemas/AuditFacetItem"
+            },
+            "type": "array",
+            "title": "Operators"
+          },
+          "companies": {
+            "items": {
+              "$ref": "#/components/schemas/AuditFacetItem"
+            },
+            "type": "array",
+            "title": "Companies"
           }
         },
         "type": "object",
         "required": [
           "total",
+          "page",
+          "page_size",
           "items"
         ],
         "title": "AuditLogListResponse"
@@ -48330,6 +48614,24 @@
             "title": "Assistant Paste Match Ratio",
             "description": "粘贴识别重合比例（0.5～1.0）：达到时该段来源记为对话助手撰写",
             "default": 0.8
+          },
+          "session_timeout_minutes": {
+            "type": "integer",
+            "title": "Session Timeout Minutes",
+            "description": "会话超时时长（分钟，范围 30～480）",
+            "default": 120
+          },
+          "dup_min_chars": {
+            "type": "integer",
+            "title": "Dup Min Chars",
+            "description": "本公司历史内容查重连续相同字数（最小 4）",
+            "default": 8
+          },
+          "custom_settings": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Custom Settings",
+            "description": "企业自定义合规扩展项"
           },
           "updated_at": {
             "anyOf": [
@@ -62599,6 +62901,67 @@
         ],
         "title": "TaskModelRouteInput"
       },
+      "TaskModelRouteOption": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "company_id": {
+            "type": "string",
+            "title": "Company Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "is_local": {
+            "type": "boolean",
+            "title": "Is Local"
+          },
+          "allow_sensitive": {
+            "type": "boolean",
+            "title": "Allow Sensitive"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "company_id",
+          "name",
+          "provider",
+          "model",
+          "is_local",
+          "allow_sensitive"
+        ],
+        "title": "TaskModelRouteOption"
+      },
+      "TaskModelRouteOptions": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TaskModelRouteOption"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "TaskModelRouteOptions"
+      },
       "TaskModelRoutes": {
         "properties": {
           "tasks": {
@@ -63836,6 +64199,91 @@
             ],
             "title": "Company Name",
             "description": "企业名称"
+          },
+          "password_min_length": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password Min Length",
+            "description": "密码最少位数（只能调严，范围 8～32）"
+          },
+          "password_min_char_classes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password Min Char Classes",
+            "description": "密码字符类别数（范围 3～4）"
+          },
+          "max_login_attempts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Login Attempts",
+            "description": "连续登录失败锁定次数（范围 1～5）"
+          },
+          "loop_max_rounds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Loop Max Rounds",
+            "description": "章节生成最大循环轮数（范围 1～5）"
+          },
+          "session_timeout_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Timeout Minutes",
+            "description": "会话超时时长（分钟，范围 30～480）"
+          },
+          "dup_min_chars": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dup Min Chars",
+            "description": "本公司历史内容查重连续相同字数"
+          },
+          "custom_settings": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Settings",
+            "description": "企业自定义合规扩展项"
           },
           "edit_lock_timeout_minutes": {
             "anyOf": [
