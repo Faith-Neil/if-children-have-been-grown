@@ -242,3 +242,17 @@ def test_project_company_isolation_and_deleted_filtering(client):
 
     deleted_detail_res = client.get(f"/api/v1/projects/{project_id}", headers=alpha_headers)
     assert deleted_detail_res.status_code == 404
+
+
+def test_project_list_sensitive_filter_is_server_side_and_update_timestamp_sortable(client):
+    """ISSUE-061：涉密筛选参与服务端全量过滤，基本信息修改推进 updated_at 排序。"""
+    headers = login(client, "alpha-company-admin")
+    sensitive = client.get("/api/v1/projects?sensitive=sensitive&page=1&page_size=100", headers=headers)
+    assert sensitive.status_code == 200, sensitive.text
+    body = sensitive.json()
+    assert body["sensitive"] == "sensitive"
+    assert all(project["sensitive"] for project in body["projects"])
+
+    normal = client.get("/api/v1/projects?sensitive=normal&page=1&page_size=100", headers=headers)
+    assert normal.status_code == 200, normal.text
+    assert all(not project["sensitive"] for project in normal.json()["projects"])

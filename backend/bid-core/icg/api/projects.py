@@ -52,9 +52,10 @@ def include_project_routes(application, service: DemoService, current_user) -> N
                          page_size: Annotated[int, Query(ge=1, le=100)] = 20,
                          sort: Annotated[str, Query(pattern="^(last_accessed_at|updated_at|created_at)$")] = "last_accessed_at",
                          keyword: Annotated[str, Query(max_length=200)] = "",
-                         status: Annotated[str, Query(pattern="^(|preparing|writing|reviewing|completed)$")] = ""):
+                         status: Annotated[str, Query(pattern="^(|preparing|writing|reviewing|completed)$")] = "",
+                         sensitive: Annotated[str, Query(pattern="^(|sensitive|normal)$")] = ""):
         return service.projects(user, page=page, page_size=page_size, sort=sort,
-                                keyword=keyword, status=status)
+                                keyword=keyword, status=status, sensitive=sensitive)
 
     @application.post("/api/v1/projects", response_model=ProjectResponse, operation_id="createV1Project",
                       responses=v1_error_responses(401, 403, 409, 428))

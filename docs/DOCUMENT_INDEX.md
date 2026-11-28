@@ -18,7 +18,18 @@
 | D-1112 | 2026-11-28 | [TV-M0-T33 交付](delivery/TV-M0-T33.md) | 交付说明 | outline-llm-req-cleaning-r1 | done | ISSUE-060 / TV-M0-T33 | 重庆中烟真实 MySQL 与内网模型实证、回归留档交付记录 |
 | D-1113 | 2026-11-28 | [TV-M0-T33 代码说明](code/TV-M0-T33.md) | 代码说明 | outline-llm-req-cleaning-r1 | 当前 | ISSUE-060 / TV-M0-T33 | 验证卡无独立业务代码的边界说明 |
 | D-1114 | 2026-11-28 | [ISSUE-060 重庆中烟真实环境验证](testing/2026-11-28-iss060-cq-real-validation.md) | 验证记录 | outline-llm-req-cleaning-r1 | 当前 | ISSUE-060 / TV-M0-T33 | 真实 MySQL 3407、内网 qwen3:30b 目录实证、清洗统计与局限 |
-| D-1115 | 2026-11-28 | [ISSUE-061：覆盖视图重构为导出前质检台、编辑台工具栏修复与遗留前端缺陷清零](../issues/ISSUE-061.md) | Issue | frontend-final-ux-qc-r1 | in-progress | ISSUE-061 / FE-UX-COVERAGE-QC-DOCK～FE-UX-RELEASE-QUALITY-GATE | 上线前最后一轮前端体验与收官：覆盖质检台、导出闭环、编辑台工具栏、遗留缺陷与测试清零 |
+| D-1115 | 2026-11-28 | [ISSUE-061：覆盖视图重构为导出前质检台、编辑台工具栏修复与遗留前端缺陷清零](../issues/ISSUE-061.md) | Issue | frontend-final-ux-qc-r1 | in-review | ISSUE-061 / FE-UX-COVERAGE-QC-DOCK～FE-UX-RELEASE-QUALITY-GATE | 上线前最后一轮前端体验与收官：覆盖质检台、导出闭环、编辑台工具栏、遗留缺陷与测试清零 |
+| D-1116 | 2026-11-28 | [FE-UX-COVERAGE-QC-DOCK 交付](delivery/FE-UX-COVERAGE-QC-DOCK.md) | 交付说明 | frontend-final-ux-qc-r1 | in-review | ISSUE-061 / FE-UX-COVERAGE-QC-DOCK | 覆盖视图三聚焦、按章聚合折叠、警示原地闭环交付 |
+| D-1117 | 2026-11-28 | [FE-UX-COVERAGE-QC-DOCK 代码说明](code/FE-UX-COVERAGE-QC-DOCK.md) | 代码说明 | frontend-final-ux-qc-r1 | 当前 | ISSUE-061 / FE-UX-COVERAGE-QC-DOCK | 覆盖质检纯逻辑与章节聚合实现说明 |
+| D-1118 | 2026-11-28 | [FE-UX-EXPORT-QC-LOOP 交付](delivery/FE-UX-EXPORT-QC-LOOP.md) | 交付说明 | frontend-final-ux-qc-r1 | in-review | ISSUE-061 / FE-UX-EXPORT-QC-LOOP | 导出阻断直达质检台与返回导出闭环交付 |
+| D-1119 | 2026-11-28 | [FE-UX-EXPORT-QC-LOOP 代码说明](code/FE-UX-EXPORT-QC-LOOP.md) | 代码说明 | frontend-final-ux-qc-r1 | 当前 | ISSUE-061 / FE-UX-EXPORT-QC-LOOP | 导出阻断汇总与质检台导航状态实现说明 |
+| D-1120 | 2026-11-28 | [FE-UX-EDITOR-TOOLBAR-FIX 交付](delivery/FE-UX-EDITOR-TOOLBAR-FIX.md) | 交付说明 | frontend-final-ux-qc-r1 | in-review | ISSUE-061 / FE-UX-EDITOR-TOOLBAR-FIX | 工具栏去重、单行布局、窄屏助手抽屉与 409 恢复交付 |
+| D-1121 | 2026-11-28 | [FE-UX-EDITOR-TOOLBAR-FIX 代码说明](code/FE-UX-EDITOR-TOOLBAR-FIX.md) | 代码说明 | frontend-final-ux-qc-r1 | 当前 | ISSUE-061 / FE-UX-EDITOR-TOOLBAR-FIX | 编辑台工具栏状态徽章、响应式抽屉与恢复路径说明 |
+| D-1122 | 2026-11-28 | [FE-UX-LEGACY-BUG-CLEARANCE 交付](delivery/FE-UX-LEGACY-BUG-CLEARANCE.md) | 交付说明 | frontend-final-ux-qc-r1 | in-review | ISSUE-061 / FE-UX-LEGACY-BUG-CLEARANCE | 项目列表、解析核对、审计检索、后台设置与 RAGFlow 密钥遗留 Bug 清零交付 |
+| D-1123 | 2026-11-28 | [FE-UX-LEGACY-BUG-CLEARANCE 代码说明](code/FE-UX-LEGACY-BUG-CLEARANCE.md) | 代码说明 | frontend-final-ux-qc-r1 | 当前 | ISSUE-061 / FE-UX-LEGACY-BUG-CLEARANCE | 服务端筛选分页、设置权限边界与密钥显式清除实现说明 |
+| D-1124 | 2026-11-28 | [FE-UX-RELEASE-QUALITY-GATE 交付](delivery/FE-UX-RELEASE-QUALITY-GATE.md) | 交付说明 | frontend-final-ux-qc-r1 | in-review | ISSUE-061 / FE-UX-RELEASE-QUALITY-GATE | main 基线测试清理与上线前质量门禁交付 |
+| D-1125 | 2026-11-28 | [FE-UX-RELEASE-QUALITY-GATE 代码说明](code/FE-UX-RELEASE-QUALITY-GATE.md) | 代码说明 | frontend-final-ux-qc-r1 | 当前 | ISSUE-061 / FE-UX-RELEASE-QUALITY-GATE | 过时测试清理、公司设置契约补齐与验证命令说明 |
+| D-1126 | 2026-11-28 | [ISSUE-061 上线前前端收官验证](testing/2026-11-28-iss061-final-ux-verification.md) | 验证记录 | frontend-final-ux-qc-r1 | 当前 | ISSUE-061 / FE-UX 五卡 | 类型、构建、单测、后端、OpenAPI、Playwright 与局限登记 |
 | D-1098 | 2026-11-28 | [P0-SEC-MODEL-AUDIT-HOTFIX 交付](delivery/P0-SEC-MODEL-AUDIT-HOTFIX.md) | 交付说明 | p0-security-export-deploy-hotfix-r1 | done | ISSUE-059 / P0-SEC-MODEL-AUDIT-HOTFIX | 平台模型安全红线、密钥轮换、公网备用模型丢弃边界与审计授权/策略保存止血交付记录 |
 | D-1099 | 2026-11-27 | [P0-EXPORT-STATE-HOTFIX 交付](delivery/P0-EXPORT-STATE-HOTFIX.md) | 交付说明 | p0-security-export-deploy-hotfix-r1 | done | ISSUE-059 / P0-EXPORT-STATE-HOTFIX | 检查过期误判、保存提交死锁恢复与进度写入一致性止血交付记录 |
 | D-1100 | 2026-11-28 | [P0-CONFIG-KB-HOTFIX 交付](delivery/P0-CONFIG-KB-HOTFIX.md) | 交付说明 | p0-security-export-deploy-hotfix-r1 | done | ISSUE-059 / P0-CONFIG-KB-HOTFIX | 平台配置生效、RAGFlow 密钥清除/继承/超时边界、项目负责人绑模型、知识库重建与种子账号止血交付记录 |

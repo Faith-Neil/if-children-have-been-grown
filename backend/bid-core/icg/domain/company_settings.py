@@ -60,6 +60,10 @@ class CompanySettingsModel(BaseModel):
     # 招标解析 (PRD §5.2.2 规则 2：低于阈值的条目高亮提示人工核对)
     parse_confidence_threshold: float = Field(default=0.8, description="解析置信度高亮阈值（0.5～0.99，示例 0.8）")
     assistant_paste_match_ratio: float = Field(default=0.8, description="粘贴识别重合比例（0.5～1.0）：达到时该段来源记为对话助手撰写")
+    # 会话与查重扩展
+    session_timeout_minutes: int = Field(default=120, description="会话超时时长（分钟，范围 30～480）")
+    dup_min_chars: int = Field(default=8, description="本公司历史内容查重连续相同字数（最小 4）")
+    custom_settings: dict[str, Any] = Field(default_factory=dict, description="企业自定义合规扩展项")
     # 审计与扩展
     updated_at: str | None = Field(default=None, description="最后更新时间（ISO 8601）")
     updated_by: str | None = Field(default=None, description="最后更新人账号ID")
@@ -67,6 +71,13 @@ class CompanySettingsModel(BaseModel):
 
 class UpdateCompanySettingsRequest(BaseModel):
     company_name: str | None = Field(default=None, description="企业名称")
+    password_min_length: int | None = Field(default=None, description="密码最少位数（只能调严，范围 8～32）")
+    password_min_char_classes: int | None = Field(default=None, description="密码字符类别数（范围 3～4）")
+    max_login_attempts: int | None = Field(default=None, description="连续登录失败锁定次数（范围 1～5）")
+    loop_max_rounds: int | None = Field(default=None, description="章节生成最大循环轮数（范围 1～5）")
+    session_timeout_minutes: int | None = Field(default=None, description="会话超时时长（分钟，范围 30～480）")
+    dup_min_chars: int | None = Field(default=None, description="本公司历史内容查重连续相同字数")
+    custom_settings: dict[str, Any] | None = Field(default=None, description="企业自定义合规扩展项")
     edit_lock_timeout_minutes: int | None = Field(default=None, description="编辑锁超时时间（分钟，只能调严 <= 60，下限 6）")
     edit_lock_heartbeat_seconds: int | None = Field(default=None, description="编辑锁心跳间隔（秒，范围 15～120）")
     editor_autosave_seconds: int | None = Field(default=None, description="自动保存间隔（秒，范围 5～60）")

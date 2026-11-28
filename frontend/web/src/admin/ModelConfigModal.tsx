@@ -2,7 +2,7 @@
 // 它解决什么问题：支持查看、切换、新建与编辑租户大模型端点（/api/v1/model-configs），校验敏感项目本地模型标记，提供连通性测试与乐观锁防覆盖。
 
 import React, { useEffect, useState } from 'react';
-import { App, Alert, Button, Card, Col, Divider, Form, Input, Modal, Radio, Row, Select, Space, Spin, Switch, Tag, Typography } from 'antd';
+import { App, Alert, Button, Card, Col, Divider, Form, Input, InputNumber, Modal, Radio, Row, Select, Space, Spin, Switch, Tag, Typography } from 'antd';
 import {
   ApiOutlined,
   CheckCircleOutlined,
@@ -131,6 +131,8 @@ export function ModelConfigModal({
         allow_sensitive: true,
         stream_enabled: true,
         json_mode_enabled: false,
+        timeout_seconds: 60,
+        max_tokens: 1024,
       });
     } else if (activeConfig) {
       form.setFieldsValue({
@@ -144,6 +146,8 @@ export function ModelConfigModal({
         allow_sensitive: activeConfig.allow_sensitive,
         stream_enabled: activeConfig.stream_enabled,
         json_mode_enabled: activeConfig.json_mode_enabled,
+        timeout_seconds: activeConfig.timeout_seconds ?? 60,
+        max_tokens: activeConfig.max_tokens ?? 1024,
         fallback_config_id: activeConfig.fallback_config_id ?? undefined,
       });
     }
@@ -196,6 +200,8 @@ export function ModelConfigModal({
           allow_sensitive: Boolean(values.allow_sensitive),
           stream_enabled: Boolean(values.stream_enabled),
           json_mode_enabled: Boolean(values.json_mode_enabled),
+          timeout_seconds: Number(values.timeout_seconds || 60),
+          max_tokens: Number(values.max_tokens || 1024),
           fallback_config_id: values.fallback_config_id ?? '',
         };
         if (values.id) payload.id = values.id;
@@ -216,6 +222,8 @@ export function ModelConfigModal({
           allow_sensitive: Boolean(values.allow_sensitive),
           stream_enabled: Boolean(values.stream_enabled),
           json_mode_enabled: Boolean(values.json_mode_enabled),
+          timeout_seconds: Number(values.timeout_seconds || 60),
+          max_tokens: Number(values.max_tokens || 1024),
           fallback_config_id: values.fallback_config_id ?? '',
         };
         // 密钥传参语义：若与掩码一致则传回掩码（保持不变）；若输入新内容则传入加密
@@ -510,13 +518,18 @@ export function ModelConfigModal({
               </Col>
             </Row>
 
-            <Alert
-              type="info"
-              showIcon
-              message="生成超时与输出长度由系统按章节类型自动分档"
-              description="管理员只需维护模型服务地址、模型名、密钥与部署属性；温度、超时和输出长度不作为连接配置手工调整。"
-              style={{ marginBottom: 16 }}
-            />
+            <Row gutter={16}>
+              <Col span={12}>
+                <Form.Item name="timeout_seconds" label="生成超时（秒）" rules={[{ required: true, message: '请填写生成超时' }]}>
+                  <InputNumber min={1} max={600} style={{ width: '100%' }} data-testid="model-timeout-input" />
+                </Form.Item>
+              </Col>
+              <Col span={12}>
+                <Form.Item name="max_tokens" label="单次输出上限（tokens）" rules={[{ required: true, message: '请填写输出上限' }]}>
+                  <InputNumber min={1} max={1000000} style={{ width: '100%' }} data-testid="model-max-tokens-input" />
+                </Form.Item>
+              </Col>
+            </Row>
 
             <Form.Item noStyle shouldUpdate={(prev, next) => prev.is_local !== next.is_local}>
               {() => (

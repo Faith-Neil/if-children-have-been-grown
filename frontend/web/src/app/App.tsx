@@ -452,7 +452,7 @@ export default function App() {
           onQueryProjects={(query) => {
             const params = new URLSearchParams({
               page: String(query.page), page_size: String(query.page_size),
-              sort: query.sort || 'last_accessed_at', keyword: query.keyword || '', status: query.status || '',
+              sort: query.sort || 'last_accessed_at', keyword: query.keyword || '', status: query.status || '', sensitive: query.sensitive || '',
             });
             return request(`/api/v1/projects?${params.toString()}`, activeToken.current);
           }} session={applicationSession} currentUser={user} busy={busy} search={search} token={token} createButton={<Can perform="project:create"><Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateOpen(true)} disabled={busy || !sessionAllowsAction(applicationSession, 'projects.create')}>新建项目</Button></Can>} library={library} libraryRevision={libraryRevision} slaTemplates={slaTemplates} slaTemplatesRevision={slaTemplatesRevision} readLibrary={readLibrary} readSlaTemplates={readSlaTemplates} libraryMutate={libraryMutate} jobs={jobs} onOpenProject={openProject} onDeleteProject={id => deleteProject(id).catch(report)} onOpenCreateProject={() => setCreateOpen(true)} onRequestPath={requestPath} onRetryJob={handleRetryJob} onCancelJob={handleCancelJob} report={report} />

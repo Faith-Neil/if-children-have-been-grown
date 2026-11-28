@@ -41,6 +41,10 @@ TV-M0-T21 为 in-review：按节修改候选写入前查数字，找不到依据
 
 [ISSUE-054](../issues/ISSUE-054.md) 已由 PM 复核签收并关闭：TV-M0-T22～T30 全部 done。最终 T29/T30 复核显示，导出层单项目硬编码已移除并改为 Global Fact Sheet + Verifier 动态校验；`.audit/final-round-t30/` 偏离表 49/49 唯一条款、通用兜底清零、0 负偏离、0 串标，兜底池 3 条按 2 章并发提炼全部通过，新鲜导出 13.548 秒、缓存复导 3.898 秒。
 
+## ISSUE-061 上线前前端收官（2026-11-28）
+
+[ISSUE-061](../issues/ISSUE-061.md) 与 FE-UX-COVERAGE-QC-DOCK～FE-UX-RELEASE-QUALITY-GATE 五卡已进入 in-review。覆盖视图改为导出前质检台；编辑台工具栏、窄屏助手、导出阻断引导、项目列表、审计检索、后台设置与 RAGFlow 密钥遗留问题已修复。前端类型检查、生产构建、全量单测、受影响后端测试、OpenAPI 契约与 4 条 Playwright 关键巡检通过，证据见 [验证登记](testing/2026-11-28-iss061-final-ux-verification.md)。未合并、未发布，待 PM 复核；真实客户项目仍需现场复核，不声称完整两卷导出已上线。
+
 ## 公司开通与账号归属（2026-11-09）
 
 [ISSUE-052](../issues/ISSUE-052.md) / ADMIN-PROVISION-T01～T04 均为 in-review：平台管理员可 `POST /api/v1/companies` 开通公司并建首个管理员；顶栏隐藏公司名；`/admin/companies/:id` 管人；项目与双库 `${company_id}::` 隔离有回归测试。浏览器与真实 MySQL/RAGFlow 未跑。不标 done。不合并 PR #8。

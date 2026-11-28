@@ -41,6 +41,7 @@ export function RagflowConfigModal({
   const [loading, setLoading] = useState(false);
   const [config, setConfig] = useState<RagflowConfigData | null>(null);
   const [form] = Form.useForm();
+  const useApiKey = Form.useWatch('use_api_key', form);
 
   // 连通性测试状态
   const [testing, setTesting] = useState(false);
@@ -66,6 +67,7 @@ export function RagflowConfigModal({
       form.setFieldsValue({
         base_url: data.base_url,
         api_key: data.api_key_masked || '',
+        use_api_key: data.has_api_key,
         dataset_ids: (data.dataset_ids || []).join(', '),
         timeout_seconds: data.timeout_seconds || 30,
         is_enabled: data.is_enabled ?? true,
@@ -93,7 +95,8 @@ export function RagflowConfigModal({
         base_url: values.base_url,
         timeout_seconds: values.timeout_seconds,
       };
-      if (apiKeyTouched) {
+      if (values.use_api_key === false) payload.api_key = '';
+      else if (apiKeyTouched) {
         payload.api_key = values.api_key ?? '';
       }
       const res = await request<{
@@ -143,6 +146,7 @@ export function RagflowConfigModal({
       form.setFieldsValue({
         base_url: updated.base_url,
         api_key: updated.api_key_masked || '',
+        use_api_key: updated.has_api_key,
         dataset_ids: (updated.dataset_ids || []).join(', '),
         timeout_seconds: updated.timeout_seconds,
         is_enabled: updated.is_enabled,
@@ -285,13 +289,22 @@ export function RagflowConfigModal({
             </Form.Item>
 
             <Form.Item
+              name="use_api_key"
+              label="访问认证方式"
+              valuePropName="checked"
+              tooltip="关闭表示明确不使用 API Key；保存新地址时不会把旧密钥带过去。"
+            >
+              <Switch checkedChildren="使用密钥" unCheckedChildren="不使用密钥" data-testid="ragflow-use-api-key-switch" />
+            </Form.Item>
+            <Form.Item
               name="api_key"
               label="RAGFlow API Key"
               tooltip="已采用 Fernet 对称加密保护。不编辑则保持原密钥或部署继承不变；主动清空表示清除，输入新密钥将自动覆盖。"
             >
               <Input.Password
                 prefix={<KeyOutlined style={{ color: '#8c8c8c' }} />}
-                placeholder="ragflow-..."
+                placeholder={useApiKey === false ? '已选择不使用密钥' : 'ragflow-...'}
+                disabled={useApiKey === false}
                 onChange={() => setApiKeyTouched(true)}
               />
             </Form.Item>

@@ -40,8 +40,12 @@ class ProjectSettingsMixin(ProjectLifecycleMixin, ProjectSettingsGroupsMixin):
             after = {**{f: getattr(project, f, None) for f in TRACKED_FIELDS if hasattr(project, f)},
                      **(workflow.get("basic_info") or {})}
             # 人工修改标记（PRD 5.1.4 第 1 项）：值真的变了才标，保存相同内容不留痕
-            mark_manual_edits(workflow, [f for f in TRACKED_FIELDS if after.get(f) != before.get(f)], principal,
+            changed_fields = [f for f in TRACKED_FIELDS if after.get(f) != before.get(f)]
+            mark_manual_edits(workflow, changed_fields, principal,
                               iso_time(self.demo._now()))
+            if changed_fields:
+                project.updated_by = principal.user.id
+                project.updated_at = self.demo._now()
             if identity_changed:
                 # R19 关联投标冲突（APP-M2-T096 / PRD §5.1.2 规则 2）：未填写说明则整次修改不保存
                 from .related_bids import require_ack

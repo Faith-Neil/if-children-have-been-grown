@@ -732,11 +732,11 @@
 | [TV-M0-T31](tasks/TV-M0.md#tv-m0-t31) | 招标条款残句清洗、技术/非技术分流与假负偏离加固 | done | — | [ISSUE-060](../issues/ISSUE-060.md) | [交付](delivery/TV-M0-T31.md) |
 | [TV-M0-T32](tasks/TV-M0.md#tv-m0-t32) | 强制模型两阶段目录规划、失败上浮与全量均衡挂载 | done | [TV-M0-T31](tasks/TV-M0.md#tv-m0-t31) | [ISSUE-060](../issues/ISSUE-060.md) | [交付](delivery/TV-M0-T32.md) |
 | [TV-M0-T33](tasks/TV-M0.md#tv-m0-t33) | 重庆中烟真实 MySQL 验证、前后对比实证与回归留档 | done | [TV-M0-T31](tasks/TV-M0.md#tv-m0-t31)、[TV-M0-T32](tasks/TV-M0.md#tv-m0-t32) | [ISSUE-060](../issues/ISSUE-060.md) | [交付](delivery/TV-M0-T33.md) |
-| [FE-UX-COVERAGE-QC-DOCK](tasks/FE-UX.md#fe-ux-coverage-qc-dock) | 覆盖视图重构为导出前质检台 | in-progress | PR #57 已合入 main | [ISSUE-061](../issues/ISSUE-061.md) | `docs/delivery/FE-UX-COVERAGE-QC-DOCK.md` |
-| [FE-UX-EXPORT-QC-LOOP](tasks/FE-UX.md#fe-ux-export-qc-loop) | 导出阻断与覆盖质检台闭环 | ready | [FE-UX-COVERAGE-QC-DOCK](tasks/FE-UX.md#fe-ux-coverage-qc-dock) | [ISSUE-061](../issues/ISSUE-061.md) | `docs/delivery/FE-UX-EXPORT-QC-LOOP.md` |
-| [FE-UX-EDITOR-TOOLBAR-FIX](tasks/FE-UX.md#fe-ux-editor-toolbar-fix) | 编辑台工具栏与窄屏助手修复 | ready | PR #55/#57 已合入 main | [ISSUE-061](../issues/ISSUE-061.md) | `docs/delivery/FE-UX-EDITOR-TOOLBAR-FIX.md` |
-| [FE-UX-LEGACY-BUG-CLEARANCE](tasks/FE-UX.md#fe-ux-legacy-bug-clearance) | PR #52～#56 遗留前端真实 Bug 清零 | ready | PR #52～#57 已合入 main | [ISSUE-061](../issues/ISSUE-061.md) | `docs/delivery/FE-UX-LEGACY-BUG-CLEARANCE.md` |
-| [FE-UX-RELEASE-QUALITY-GATE](tasks/FE-UX.md#fe-ux-release-quality-gate) | 上线前测试清零与收官验证登记 | ready | 前四张任务卡完成初版 | [ISSUE-061](../issues/ISSUE-061.md) | `docs/delivery/FE-UX-RELEASE-QUALITY-GATE.md` |
+| [FE-UX-COVERAGE-QC-DOCK](tasks/FE-UX.md#fe-ux-coverage-qc-dock) | 覆盖视图重构为导出前质检台 | in-review | PR #57 已合入 main | [ISSUE-061](../issues/ISSUE-061.md) | `docs/delivery/FE-UX-COVERAGE-QC-DOCK.md` |
+| [FE-UX-EXPORT-QC-LOOP](tasks/FE-UX.md#fe-ux-export-qc-loop) | 导出阻断与覆盖质检台闭环 | in-review | [FE-UX-COVERAGE-QC-DOCK](tasks/FE-UX.md#fe-ux-coverage-qc-dock) | [ISSUE-061](../issues/ISSUE-061.md) | `docs/delivery/FE-UX-EXPORT-QC-LOOP.md` |
+| [FE-UX-EDITOR-TOOLBAR-FIX](tasks/FE-UX.md#fe-ux-editor-toolbar-fix) | 编辑台工具栏与窄屏助手修复 | in-review | PR #55/#57 已合入 main | [ISSUE-061](../issues/ISSUE-061.md) | `docs/delivery/FE-UX-EDITOR-TOOLBAR-FIX.md` |
+| [FE-UX-LEGACY-BUG-CLEARANCE](tasks/FE-UX.md#fe-ux-legacy-bug-clearance) | PR #52～#56 遗留前端真实 Bug 清零 | in-review | PR #52～#57 已合入 main | [ISSUE-061](../issues/ISSUE-061.md) | `docs/delivery/FE-UX-LEGACY-BUG-CLEARANCE.md` |
+| [FE-UX-RELEASE-QUALITY-GATE](tasks/FE-UX.md#fe-ux-release-quality-gate) | 上线前测试清零与收官验证登记 | in-review | 前四张任务卡完成初版 | [ISSUE-061](../issues/ISSUE-061.md) | `docs/delivery/FE-UX-RELEASE-QUALITY-GATE.md` |
 <!-- task-board:end -->
 
 ## 每次推进的同步顺序

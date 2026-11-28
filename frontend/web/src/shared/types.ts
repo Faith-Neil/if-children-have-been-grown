@@ -180,6 +180,7 @@ export type ProjectListQuery = {
   sort?: 'last_accessed_at' | 'updated_at' | 'created_at';
   keyword?: string;
   status?: string;
+  sensitive?: 'sensitive' | 'normal' | '';
 };
 
 export type ProjectListResult = {

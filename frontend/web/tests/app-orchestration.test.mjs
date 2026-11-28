@@ -13,6 +13,7 @@ import * as reviews from '../src/library/library-review.ts';
 import * as team from '../src/project/project-team.ts';
 import * as guards from '../src/shell/route-guard.ts';
 import * as conflicts from '../src/editor/editor-conflict.ts';
+import * as fingerprint from '../src/editor/fingerprint-recovery.ts';
 
 function sourceFunctions(filename, component) {
   const source = readFileSync(new URL(`../src/${filename}`, import.meta.url), 'utf8');
@@ -47,7 +48,7 @@ function runSource(context, source) {
 
 function contextFor(names) {
   const initialPath = '/projects/p-one/editor';
-  const context = { ...api, ...sessions, ...routes, ...leaves, ...reviews, ...team, ...guards, ...conflicts, Error, TypeError,
+  const context = { ...api, ...sessions, ...routes, ...leaves, ...reviews, ...team, ...guards, ...conflicts, ...fingerprint, Error, TypeError,
     user: account, token: 'token-A', epoch: { current: 1 }, sessionRequest: { current: 0 }, activeToken: { current: 'token-A' },
     currentSession: { current: { company_id: 'alpha', account_id: account.id } }, currentAuthorization: { current: session() },
     currentLibrary: { current: {} }, currentTemplates: { current: {} }, projectId: { current: 'p-one' },
@@ -59,7 +60,7 @@ function contextFor(names) {
   context.modal.confirm = options => { context.confirmations.push(options); };
   context.message.error = value => { context.errors.push(value); };
   context.sessionStorage = { getItem() { return null; }, setItem() {}, removeItem() {} };
-  for (const key of ['SessionBoot', 'LibrarySnapshot', 'TemplatesSnapshot', 'Projects', 'Jobs', 'ApplicationSession', 'Token', 'User', 'Workspace', 'EditorDirty', 'CreateOpen', 'TaskDrawer', 'AccessLost', 'Denied', 'DeniedDetails', 'Loading', 'Missing', 'Nav', 'Tab', 'Busy', 'Notice', 'SourceAdvice', 'Lease', 'Versions', 'VersionsOpen']) {
+  for (const key of ['SessionBoot', 'LibrarySnapshot', 'CompanyDetailId', 'CompanyDisplayName', 'TemplatesSnapshot', 'Projects', 'Jobs', 'ApplicationSession', 'Token', 'User', 'Workspace', 'EditorDirty', 'CreateOpen', 'TaskDrawer', 'AccessLost', 'Denied', 'DeniedDetails', 'Loading', 'Missing', 'Nav', 'Tab', 'Busy', 'Notice', 'SourceAdvice', 'Lease', 'Versions', 'VersionsOpen']) {
     context[`set${key}`] = value => {
       const name = key[0].toLowerCase() + key.slice(1);
       context[name] = typeof value === 'function' ? value(context[name]) : value;
@@ -134,57 +135,52 @@ test('a current request and an unassociated manual validation error remain visib
   assert.deepEqual(context.errors, ['当前字段无效（追踪号 field-check）', '人工核对仍未完成']); assert.equal(context.activeToken.current, 'token-A');
 });
 
-for (const status of [500, 403]) test(`a failed ${status} page load retains dirty editor state and retry requires another confirmation`, async () => {
-  const context = contextFor(navigationFunctions); let failure = true;
+test('same-project tab navigation uses the loaded workspace and keeps the dirty guard honest', async () => {
+  const context = contextFor(navigationFunctions);
+  let reads = 0;
   context.loadSession = async () => { const approved = session(); context.currentAuthorization.current = approved; return approved; };
-  context.request = async () => { if (failure) throw new api.ApiError(status, 'WORKSPACE_FAILED', '合成工作区读取失败'); return workspace(); };
+  context.request = async () => { reads++; return workspace(); };
   context.logout = () => {};
   const target = '/projects/p-one/analyze';
-  context.requestPath(target); assert.equal(context.confirmations.length, 1); context.confirmations[0].onOk(); await settle();
-  assert.equal(context.tab, 'editor'); assert.equal(context.dirtyRef.current, true); assert.equal(context.armedLeave.current, false);
+  context.requestPath(target);
+  assert.equal(context.confirmations.length, 1);
+  context.confirmations[0].onCancel?.();
+  assert.equal(context.tab, 'editor');
+  assert.equal(context.dirtyRef.current, true);
+  context.requestPath(target);
+  assert.equal(context.confirmations.length, 2);
+  context.confirmations[1].onOk();
+  await settle();
+  assert.equal(context.tab, 'analyze');
+  assert.equal(context.dirtyRef.current, false);
   assert.equal(context.window.location.pathname, target);
-  failure = false; context.requestPath(target); await settle();
-  assert.equal(context.confirmations.length, 2); assert.equal(context.tab, 'editor'); assert.equal(context.dirtyRef.current, true);
-  context.confirmations[1].onCancel?.(); assert.equal(context.tab, 'editor');
-  context.requestPath(target); context.confirmations[2].onOk(); await settle();
-  assert.equal(context.tab, 'analyze'); assert.equal(context.dirtyRef.current, false);
-  assert.equal(context.window.history.entries.length, 2); assert.equal(context.indexRef.current, 1);
+  assert.equal(context.window.history.entries.length, 2);
+  assert.equal(context.indexRef.current, 1);
+  assert.equal(reads, 0); // 同一项目页签切换不重新拉取工作区，因此不存在“切页请求失败后仍停留”的旧语义。
 });
 
-test('after a failed push, back to the retained editor and canceled forward preserve the history stack', async () => {
-  const context = contextFor(navigationFunctions); let failure = true;
+test('same-project browser back and forward preserve the indexed history stack', async () => {
+  const context = contextFor(navigationFunctions);
   context.loadSession = async () => { const approved = session(); context.currentAuthorization.current = approved; return approved; };
-  context.request = async () => { if (failure) throw new api.ApiError(500, 'WORKSPACE_FAILED', '合成读取失败'); return workspace(); };
-  context.logout = () => {}; context.attachHistory();
-  context.requestPath('/projects/p-one/analyze'); context.confirmations[0].onOk(); await settle();
-  failure = false; context.window.history.go(-1); await settle();
-  assert.equal(context.window.location.pathname, '/projects/p-one/editor'); assert.equal(context.confirmations.length, 1);
-  assert.equal(context.indexRef.current, 0); assert.equal(context.tab, 'editor'); assert.equal(context.dirtyRef.current, true);
-  context.window.history.go(1); await settle(); assert.equal(context.confirmations.length, 2);
-  assert.equal(context.window.history.position, 0); context.confirmations[1].onCancel();
-  assert.equal(context.window.history.entries.length, 2); assert.equal(context.tab, 'editor'); assert.equal(context.dirtyRef.current, true);
-  context.window.history.go(1); await settle(); assert.equal(context.confirmations.length, 3);
-  context.confirmations[2].onOk(); await settle();
-  assert.equal(context.window.history.position, 1); assert.equal(context.indexRef.current, 1);
-  assert.equal(context.tab, 'analyze'); assert.equal(context.dirtyRef.current, false); assert.equal(context.window.history.entries.length, 2);
-});
-
-test('a confirmed forward that fails keeps the displayed editor and its next retry remains guarded', async () => {
-  const context = contextFor(navigationFunctions); let failure = true;
-  context.loadSession = async () => { const approved = session(); context.currentAuthorization.current = approved; return approved; };
-  context.request = async () => { if (failure) throw new api.ApiError(500, 'WORKSPACE_FAILED', '合成前进读取失败'); return workspace(); };
-  context.logout = () => {}; context.attachHistory();
-  context.requestPath('/projects/p-one/analyze'); context.confirmations[0].onOk(); await settle();
-  failure = false; context.window.history.go(-1); await settle();
-  failure = true; context.window.history.go(1); await settle(); context.confirmations[1].onOk(); await settle();
-  assert.equal(context.window.history.position, 1); assert.equal(context.indexRef.current, 1);
-  assert.equal(context.tab, 'editor'); assert.equal(context.dirtyRef.current, true); assert.equal(context.displayedPathRef.current, '/projects/p-one/editor');
-  context.requestPath('/projects/p-one/analyze'); assert.equal(context.confirmations.length, 3); context.confirmations[2].onCancel?.();
-  assert.equal(context.tab, 'editor'); assert.equal(context.dirtyRef.current, true); assert.equal(context.window.history.entries.length, 2);
-  failure = false; context.window.history.go(-1); await settle();
-  assert.equal(context.window.history.position, 0); assert.equal(context.indexRef.current, 0); assert.equal(context.confirmations.length, 3);
-  context.window.history.go(1); await settle(); context.confirmations[3].onOk(); await settle();
-  assert.equal(context.tab, 'analyze'); assert.equal(context.dirtyRef.current, false); assert.equal(context.window.history.entries.length, 2);
+  context.request = async () => workspace();
+  context.logout = () => {};
+  context.attachHistory();
+  context.requestPath('/projects/p-one/analyze');
+  context.confirmations[0].onOk();
+  await settle();
+  assert.equal(context.tab, 'analyze');
+  context.window.history.go(-1);
+  await settle();
+  assert.equal(context.window.location.pathname, '/projects/p-one/editor');
+  assert.equal(context.indexRef.current, 0);
+  assert.equal(context.tab, 'editor');
+  context.window.history.go(1);
+  await settle();
+  assert.equal(context.window.location.pathname, '/projects/p-one/analyze');
+  assert.equal(context.window.history.position, 1);
+  assert.equal(context.indexRef.current, 1);
+  assert.equal(context.tab, 'analyze');
+  assert.equal(context.window.history.entries.length, 2);
 });
 
 test('an old mutation 403 cannot reload or freeze the new account project', async t => {

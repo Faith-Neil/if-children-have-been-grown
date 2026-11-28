@@ -146,7 +146,7 @@
 
 | 字段 | 内容 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | in-review |
 | 估算 | 4小时 |
 | 关联 Issue | [ISSUE-061](../../issues/ISSUE-061.md) |
 | 依赖 | PR #57 已合入 main |
@@ -168,7 +168,7 @@
 
 | 字段 | 内容 |
 |---|---|
-| 状态 | ready |
+| 状态 | in-review |
 | 估算 | 3小时 |
 | 关联 Issue | [ISSUE-061](../../issues/ISSUE-061.md) |
 | 依赖 | [FE-UX-COVERAGE-QC-DOCK](FE-UX.md#fe-ux-coverage-qc-dock) |
@@ -189,7 +189,7 @@
 
 | 字段 | 内容 |
 |---|---|
-| 状态 | ready |
+| 状态 | in-review |
 | 估算 | 4小时 |
 | 关联 Issue | [ISSUE-061](../../issues/ISSUE-061.md) |
 | 依赖 | PR #55/#57 已合入 main |
@@ -211,7 +211,7 @@
 
 | 字段 | 内容 |
 |---|---|
-| 状态 | ready |
+| 状态 | in-review |
 | 估算 | 4小时 |
 | 关联 Issue | [ISSUE-061](../../issues/ISSUE-061.md) |
 | 依赖 | PR #52～#57 已合入 main |
@@ -233,7 +233,7 @@
 
 | 字段 | 内容 |
 |---|---|
-| 状态 | ready |
+| 状态 | in-review |
 | 估算 | 4小时 |
 | 关联 Issue | [ISSUE-061](../../issues/ISSUE-061.md) |
 | 依赖 | 前四张任务卡完成初版 |

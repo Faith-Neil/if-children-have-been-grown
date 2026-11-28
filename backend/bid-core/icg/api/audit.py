@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from icg.domain.domain import DemoService, DomainError, Principal
 from icg.domain import security_audit
+from icg.domain.company_settings import company_display_name
 from icg.domain.platform_security import is_platform_admin
 from icg.domain.workflow_schemas import v1_error_responses
 
@@ -26,9 +27,18 @@ class AuditLogItem(BaseModel):
     details: dict[str, Any] = Field(default_factory=dict)
 
 
+class AuditFacetItem(BaseModel):
+    id: str
+    name: str
+
+
 class AuditLogListResponse(BaseModel):
     total: int
+    page: int
+    page_size: int
     items: list[AuditLogItem]
+    operators: list[AuditFacetItem] = Field(default_factory=list)
+    companies: list[AuditFacetItem] = Field(default_factory=list)
 
 
 def _event_company(event: dict, accounts: dict[str, Any]) -> str | None:
@@ -41,6 +51,12 @@ def _event_company(event: dict, accounts: dict[str, Any]) -> str | None:
     return None
 
 
+def _account_name(account: Any, fallback: str) -> str:
+    if account is None:
+        return fallback
+    return getattr(account, "display_name", "") or getattr(account, "name", "") or fallback
+
+
 def include_audit_routes(application, service: DemoService, current_user) -> None:
     router = APIRouter(prefix="/api/v1", responses=v1_error_responses(401, 403, 422, 500))
 
@@ -48,7 +64,12 @@ def include_audit_routes(application, service: DemoService, current_user) -> Non
     def list_audit_logs(
         company_id: Annotated[str | None, Query(description="公司租户ID；平台管理员可指定，公司管理员只能为本公司")] = None,
         action: Annotated[str | None, Query(description="审计动作过滤")] = None,
-        limit: Annotated[int, Query(ge=1, le=200)] = 100,
+        operator: Annotated[str | None, Query(description="操作人账号过滤")] = None,
+        keyword: Annotated[str, Query(max_length=200, description="综合关键词检索")] = "",
+        result: Annotated[str, Query(pattern="^(|success|failed)$", description="操作结果过滤")] = "",
+        page: Annotated[int, Query(ge=1)] = 1,
+        page_size: Annotated[int, Query(ge=1, le=100)] = 20,
+        limit: Annotated[int | None, Query(ge=1, le=200, description="兼容旧客户端的返回上限")] = None,
         user: Principal = Depends(current_user),
     ):
         from icg.domain.project_access import ROLE_COMPANY_ADMIN, normalize_role
@@ -61,21 +82,64 @@ def include_audit_routes(application, service: DemoService, current_user) -> Non
             if company_id and company_id != user.user.company_id:
                 raise DomainError(403, "FORBIDDEN", "公司管理员只能查看本公司审计日志。")
             company_id = user.user.company_id
+
         state = service.repository.read()
         accounts = state.accounts
         rows: list[AuditLogItem] = []
+        needle = (keyword or "").strip().lower()
         for event in reversed(security_audit.events(state, action=action)):
             tenant = _event_company(event, accounts)
             if company_id and tenant != company_id:
                 continue
+            operator_id = event.get("operator") or "system"
+            if operator and operator not in {operator_id, event.get("user_id"), event.get("target_user_id")}:
+                continue
+            failed = "failed" in str(event.get("action") or "") or bool(event.get("error"))
+            if result == "failed" and not failed:
+                continue
+            if result == "success" and failed:
+                continue
             details = {k: v for k, v in event.items()
                        if k not in {"id", "action", "operator", "user_id", "target_user_id", "company_id", "timestamp", "at"}}
-            rows.append(AuditLogItem(id=event["id"], action=event["action"], operator=event.get("operator", "system"),
+            if needle:
+                haystack = " ".join(str(value or "") for value in (
+                    event.get("id"), event.get("action"), operator_id, event.get("user_id"),
+                    event.get("target_user_id"), tenant, details,
+                )).lower()
+                if needle not in haystack:
+                    continue
+            rows.append(AuditLogItem(id=event["id"], action=event["action"], operator=operator_id,
                                      user_id=event.get("user_id"), target_user_id=event.get("target_user_id"),
                                      company_id=tenant, timestamp=float(event.get("timestamp") or 0),
                                      at=event.get("at") or "", details=details))
-            if len(rows) >= limit:
-                break
-        return {"total": len(rows), "items": rows}
+
+        total = len(rows)
+        size = limit or page_size
+        start = (page - 1) * size
+        page_rows = rows[start:start + size]
+
+        visible_accounts = [account for account in accounts.values()
+                            if platform or account.company_id == user.user.company_id]
+        operator_ids = {account.id for account in visible_accounts}
+        all_events = security_audit.events(state)
+        if any((event.get("operator") or "system") == "system" for event in all_events):
+            operator_ids.add("system")
+        operators = [
+            AuditFacetItem(id=oid, name=_account_name(accounts.get(oid), oid))
+            for oid in sorted(operator_ids)
+            if oid
+        ]
+        company_ids = {account.company_id for account in visible_accounts if account.company_id != "system"}
+        for event in all_events:
+            tenant = _event_company(event, accounts)
+            if tenant and (platform or tenant == user.user.company_id):
+                company_ids.add(tenant)
+        companies = [
+            AuditFacetItem(id=cid, name=company_display_name(state, cid))
+            for cid in sorted(company_ids)
+            if cid
+        ]
+        return {"total": total, "page": page, "page_size": size, "items": page_rows,
+                "operators": operators, "companies": companies}
 
     application.include_router(router)

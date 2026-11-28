@@ -72,7 +72,7 @@ test('the actual supplement callback uses application history, then dirty editor
     ignorePop: { current: false }, pendingLeave: { current: null }, prompting: { current: false }, modal: { confirm: value => confirmations.push(value) }, message: { error() {} }, confirmations,
     loadSession: async () => { context.currentAuthorization.current = approved; return approved; }, request: async () => workspace(), refreshGlobal: async () => {},
   };
-  for (const key of ['Workspace', 'Loading', 'Missing', 'AccessLost', 'Nav', 'Tab', 'Denied', 'EditorDirty']) context[`set${key}`] = value => { const name = key[0].toLowerCase() + key.slice(1); context[name] = typeof value === 'function' ? value(context[name]) : value; };
+  for (const key of ['Workspace', 'CompanyDetailId', 'CompanyDisplayName', 'Loading', 'Missing', 'AccessLost', 'Nav', 'Tab', 'Denied', 'EditorDirty']) context[`set${key}`] = value => { const name = key[0].toLowerCase() + key.slice(1); context[name] = typeof value === 'function' ? value(context[name]) : value; };
   const history = { entries: [{ path: initial, state: { app: true, idx: 0 } }], position: 0,
     get state() { return this.entries[this.position].state; },
     pushState(state, _title, path) { this.entries.splice(this.position + 1); this.entries.push({ state, path }); this.position++; },

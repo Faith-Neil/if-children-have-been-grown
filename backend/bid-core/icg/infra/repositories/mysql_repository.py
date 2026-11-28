@@ -131,7 +131,7 @@ class MysqlConnectionRepository:
                 connection.execute(text("UPDATE demo_project SET " + ", ".join(assignments) + " WHERE id = :id"), params)
 
     def list_project_summaries(self, user: Any, *, page: int | None, page_size: int,
-                               sort: str, keyword: str, status: str, response: Any) -> dict:
+                               sort: str, keyword: str, status: str, response: Any, sensitive: str = "") -> dict:
         state = DemoState()
         with self.engine.begin() as connection:
             hot_reads.load_projects(connection, self, state)
@@ -147,6 +147,10 @@ class MysqlConnectionRepository:
                     or needle in (project.tender_number or "").lower()]
         if status:
             rows = [project for project in rows if project.status == status]
+        if sensitive == "sensitive":
+            rows = [project for project in rows if bool(project.sensitive)]
+        elif sensitive == "normal":
+            rows = [project for project in rows if not bool(project.sensitive)]
         key = sort if sort in ("last_accessed_at", "updated_at", "created_at") else "last_accessed_at"
         rows.sort(key=lambda project: getattr(project, key, None) or 0, reverse=True)
         total = len(rows)
@@ -157,7 +161,8 @@ class MysqlConnectionRepository:
         else:
             size = page_size
         return {"projects": [response(project) for project in rows], "total": total,
-                "page": page, "page_size": size, "sort": key, "keyword": keyword or "", "status": status or ""}
+                "page": page, "page_size": size, "sort": key, "keyword": keyword or "", "status": status or "",
+                "sensitive": sensitive or ""}
 
     def read_chapter(self, chapter_id: str) -> dict | None:
         return read_chapter(self.engine, chapter_id)

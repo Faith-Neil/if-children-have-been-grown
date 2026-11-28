@@ -60,3 +60,23 @@ def test_platform_admin_role_account_global_access(client):
     headers = login(client, "platform-admin")
     res = client.get("/api/v1/audit-logs", headers=headers)
     assert res.status_code == 200, res.text
+
+
+def test_audit_logs_support_pagination_keyword_result_and_facets(client):
+    """ISSUE-061：审计检索不再只截取最新 100 条，分页元数据与真实筛选项由服务端返回。"""
+    headers = login(client, "admin")
+    first = client.get("/api/v1/audit-logs?page=1&page_size=1", headers=headers)
+    assert first.status_code == 200, first.text
+    body = first.json()
+    assert body["total"] >= 1 and body["page"] == 1 and body["page_size"] == 1
+    assert len(body["items"]) == 1
+    assert isinstance(body["operators"], list) and isinstance(body["companies"], list)
+
+    second = client.get("/api/v1/audit-logs?page=2&page_size=1", headers=headers)
+    assert second.status_code == 200, second.text
+    if body["total"] > 1:
+        assert second.json()["items"][0]["id"] != body["items"][0]["id"]
+
+    keyword = client.get("/api/v1/audit-logs?keyword=alpha&result=success", headers=headers)
+    assert keyword.status_code == 200, keyword.text
+    assert all("failed" not in row["action"] for row in keyword.json()["items"])
