@@ -43,6 +43,7 @@ import { request } from '../shared/api.ts';
 import {
   computeAuditSummaryStats,
   filterAuditLogs,
+  mapServerAuditLog,
   formatMaskedKeyFingerprint,
   formatMonospaceTime,
   getAuditActionMeta,
@@ -100,6 +101,8 @@ export function AuditLogPage({
     if (operatorKeyword) params.set('operator', operatorKeyword);
     if (companyFilter !== 'all') params.set('company_id', companyFilter);
     if (resultFilter !== 'all') params.set('result', resultFilter);
+    if (dateRange[0]) params.set('date_start', dateRange[0]);
+    if (dateRange[1]) params.set('date_end', dateRange[1]);
     request<{ items: Array<Record<string, any>>; total?: number; operators?: Array<{ id: string; name: string }>; companies?: Array<{ id: string; name: string }> }>(`/api/v1/audit-logs?${params.toString()}`, token, 'GET')
       .then(data => {
         if (!current) return;
@@ -108,22 +111,7 @@ export function AuditLogPage({
         setOperatorOptions(data.operators || []);
         setCompanyOptions(data.companies || []);
         setServerTotal(typeof data.total === 'number' ? data.total : (data.items || []).length);
-        setApiLogs((data.items || []).map(item => ({
-          id: item.id,
-          occurred_at: item.at,
-          user_id: item.user_id || item.operator || 'system',
-          user_name: operatorNames.get(item.user_id || item.operator || 'system') || operatorNames.get(item.operator) || item.user_id || item.operator || 'system',
-          company_id: item.company_id || '',
-          company_name: companyNames.get(item.company_id || '') || item.company_id || '',
-          action: item.action,
-          action_label: item.action,
-          category: 'project',
-          target_type: 'system',
-          target_id: item.target_user_id || item.user_id || item.company_id || item.id,
-          detail: item.details || {},
-          result: item.action?.includes('failed') ? 'failed' : 'success',
-          ip: '-',
-        })));
+        setApiLogs((data.items || []).map(item => mapServerAuditLog(item, operatorNames, companyNames)));
       })
       .catch(() => {
         if (!current) return;
@@ -131,7 +119,7 @@ export function AuditLogPage({
         setServerTotal(0);
       });
     return () => { current = false; };
-  }, [serverMode, token, page, pageSize, actionFilter, operatorKeyword, companyFilter, projectKeyword, searchKeyword, resultFilter]);
+  }, [serverMode, token, page, pageSize, actionFilter, operatorKeyword, companyFilter, projectKeyword, searchKeyword, resultFilter, dateRange]);
   const allLogs = useMemo(() => propLogs || apiLogs, [propLogs, apiLogs]);
 
   const [selectedEntry, setSelectedEntry] = useState<AuditLogEntry | null>(null);
@@ -487,6 +475,7 @@ export function AuditLogPage({
                 } else {
                   setDateRange([dates[0].format('YYYY-MM-DD'), dates[1].format('YYYY-MM-DD')]);
                 }
+                setPage(1);
               }}
             />
           </Col>
@@ -584,7 +573,7 @@ export function AuditLogPage({
         <Table<AuditLogEntry>
           rowKey="id"
           columns={columns}
-          dataSource={filteredLogs}
+          dataSource={serverMode ? allLogs : filteredLogs}
           pagination={serverMode ? {
             current: page,
             pageSize,

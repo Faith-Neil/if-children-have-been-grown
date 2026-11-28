@@ -19,7 +19,7 @@
 
 ## 上线前前端体验与收官（2026-11-28，当前焦点）
 
-[ISSUE-061](../issues/ISSUE-061.md) 已登记并开工：覆盖视图重构为导出前质检台、编辑台工具栏修复、PR #52～#56 遗留前端缺陷清零、main 基线测试修复与上线前验证登记。FE-UX-COVERAGE-QC-DOCK 为 in-progress，其余四张收官卡为 ready；本轮最高推进至 in-review，不擅自标 done。本地真实 MySQL 端口为 3407；`.audit/` 真实客户导出文件严禁入库，Git 暂存必须逐文件执行。
+[ISSUE-061](../issues/ISSUE-061.md) 处于 in-review：PR #58 已创建但未合并，覆盖视图已重构为导出前质检台，编辑台工具栏、PR #52～#56 遗留前端缺陷、main 基线测试与 Devin Review 收尾问题已按任务卡修复。FE-UX-COVERAGE-QC-DOCK、FE-UX-EXPORT-QC-LOOP、FE-UX-EDITOR-TOOLBAR-FIX、FE-UX-LEGACY-BUG-CLEARANCE、FE-UX-RELEASE-QUALITY-GATE 五张卡均保持 in-review，不擅自标 done。本地真实 MySQL 端口为 3407；`.audit/` 真实客户导出文件严禁入库，Git 暂存必须逐文件执行。
 
 ## P0 安全/导出/配置/部署止血（2026-11-27，当前焦点）
 

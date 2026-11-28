@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from datetime import date, datetime, time
 from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
@@ -57,6 +58,17 @@ def _account_name(account: Any, fallback: str) -> str:
     return getattr(account, "display_name", "") or getattr(account, "name", "") or fallback
 
 
+def _local_date_boundary(value: str, *, end: bool) -> float:
+    """把 YYYY-MM-DD 查询条件转成服务器本地时区边界；结束日包含 23:59:59.999999。"""
+    try:
+        day = date.fromisoformat(value)
+    except ValueError as exc:
+        raise DomainError(422, "VALIDATION_ERROR", "审计日期必须使用 YYYY-MM-DD 格式。", {"value": value}) from exc
+    tz = datetime.now().astimezone().tzinfo
+    boundary = time.max if end else time.min
+    return datetime.combine(day, boundary, tzinfo=tz).timestamp()
+
+
 def include_audit_routes(application, service: DemoService, current_user) -> None:
     router = APIRouter(prefix="/api/v1", responses=v1_error_responses(401, 403, 422, 500))
 
@@ -67,6 +79,8 @@ def include_audit_routes(application, service: DemoService, current_user) -> Non
         operator: Annotated[str | None, Query(description="操作人账号过滤")] = None,
         keyword: Annotated[str, Query(max_length=200, description="综合关键词检索")] = "",
         result: Annotated[str, Query(pattern="^(|success|failed)$", description="操作结果过滤")] = "",
+        date_start: Annotated[str, Query(max_length=10, description="起始日期 YYYY-MM-DD，按服务器本地时区 00:00:00 起算")] = "",
+        date_end: Annotated[str, Query(max_length=10, description="结束日期 YYYY-MM-DD，按服务器本地时区 23:59:59.999999 截止")] = "",
         page: Annotated[int, Query(ge=1)] = 1,
         page_size: Annotated[int, Query(ge=1, le=100)] = 20,
         limit: Annotated[int | None, Query(ge=1, le=200, description="兼容旧客户端的返回上限")] = None,
@@ -83,6 +97,11 @@ def include_audit_routes(application, service: DemoService, current_user) -> Non
                 raise DomainError(403, "FORBIDDEN", "公司管理员只能查看本公司审计日志。")
             company_id = user.user.company_id
 
+        start_ts = _local_date_boundary(date_start, end=False) if date_start else None
+        end_ts = _local_date_boundary(date_end, end=True) if date_end else None
+        if start_ts is not None and end_ts is not None and start_ts > end_ts:
+            raise DomainError(422, "VALIDATION_ERROR", "审计起始日期不能晚于结束日期。")
+
         state = service.repository.read()
         accounts = state.accounts
         rows: list[AuditLogItem] = []
@@ -90,6 +109,11 @@ def include_audit_routes(application, service: DemoService, current_user) -> Non
         for event in reversed(security_audit.events(state, action=action)):
             tenant = _event_company(event, accounts)
             if company_id and tenant != company_id:
+                continue
+            occurred = float(event.get("timestamp") or 0)
+            if start_ts is not None and occurred < start_ts:
+                continue
+            if end_ts is not None and occurred > end_ts:
                 continue
             operator_id = event.get("operator") or "system"
             if operator and operator not in {operator_id, event.get("user_id"), event.get("target_user_id")}:
@@ -122,7 +146,14 @@ def include_audit_routes(application, service: DemoService, current_user) -> Non
                             if platform or account.company_id == user.user.company_id]
         operator_ids = {account.id for account in visible_accounts}
         all_events = security_audit.events(state)
-        if any((event.get("operator") or "system") == "system" for event in all_events):
+        tenant_scoped_events = []
+        for event in all_events:
+            tenant = _event_company(event, accounts)
+            if platform or tenant == user.user.company_id:
+                tenant_scoped_events.append(event)
+        # CWE-203：company_admin 的 system 选项只能由本公司可见审计记录推出；
+        # 其他租户的系统自动锁定/解锁事件不得把 system 选项泄露到本公司筛选器。
+        if any((event.get("operator") or "system") == "system" for event in tenant_scoped_events):
             operator_ids.add("system")
         operators = [
             AuditFacetItem(id=oid, name=_account_name(accounts.get(oid), oid))

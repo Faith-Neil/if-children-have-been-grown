@@ -34,6 +34,13 @@
 | TASK_BOARD / PROJECT_STATUS | 已同步 in-review |
 | DOCUMENT_INDEX | 已登记本交付、代码说明与验证记录 |
 
+## Devin Review 收尾修正
+
+- 新增审计服务端模式、任务路由只读候选接口与章节排序测试；前端全量单元测试更新为 730 passed / 0 failed。
+- 修复既有 `test_task_model_routes.py` 夹具：模型配置按平台管理员权限边界由平台管理员代建，路由仍由公司管理员保存；同时适配引用标记预检。
+- OpenAPI 契约已重新导出并检查，新增任务路由候选接口与审计日期参数纳入 `spec/openapi/demo-v1.json`。
+
+
 ## 风险与后续
 
 真实客户项目仍需 PM 在 3407 MySQL 与内网模型环境复核；本轮不声称完整两卷导出已上线。

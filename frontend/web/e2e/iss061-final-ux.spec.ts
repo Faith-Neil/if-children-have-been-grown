@@ -50,7 +50,7 @@ test('narrow editor opens the writing assistant as a right drawer', async ({ pag
   await expect(page.locator('.assistant-drawer')).toContainText('写作助手');
 });
 
-test('coverage quality dashboard folds by chapter and dismisses a warning in place', async ({ page }) => {
+test('editor export guidance enters coverage quality dashboard, dismissal stays unconfirmed, then export page opens', async ({ page }) => {
   let dismissed = false;
   const warning = '正文缺少服务期限的量化指标';
   const rows = [
@@ -60,9 +60,14 @@ test('coverage quality dashboard folds by chapter and dismisses a warning in pla
   await page.route('**/api/v1/projects/alpha-project/workspace', async route => {
     const response = await route.fetch();
     const body = await response.json();
-    body.technical_outline = { ...(body.technical_outline || {}), chapter_id: body.chapters?.[0]?.id || 'alpha-tech' };
+    body.technical_outline = {
+      ...(body.technical_outline || {}),
+      chapter_id: body.chapters?.[0]?.id || 'alpha-tech',
+      headings: [{ level: 1, title: '运维保障', task_id: 'qc-task', requirement_ids: ['qc-r1', 'qc-r2'] }],
+    };
     if (body.chapters?.[0]?.permissions) body.chapters[0].permissions.generate = true;
-    body.coverage_rows = rows.map(row => dismissed ? { ...row, verify_warnings: [], confirm_reasons: [], response_status: 'confirmed' } : row);
+    // 消警只清除警示与待确认原因，绝不能替用户把本节标记为已人工确认。
+    body.coverage_rows = rows.map(row => dismissed ? { ...row, verify_warnings: [], confirm_reasons: [] } : row);
     body.filtered_clause_rows = [{ requirement_id: 'qc-filtered', text: '投标文件的格式要求', requirement_scope: 'non_technical', source_filename: '招标文件.pdf', source_page: 3 }];
     await route.fulfill({ response, json: body });
   });
@@ -70,7 +75,15 @@ test('coverage quality dashboard folds by chapter and dismisses a warning in pla
     dismissed = true;
     await route.fulfill({ status: 200, json: { revision: 99, dismissed: [warning] } });
   });
-  await login(page, '/projects/alpha-project/analyze');
+  await login(page, '/projects/alpha-project/editor');
+  await expect(page.getByTestId('main-path-export')).toBeVisible();
+  await page.getByTestId('main-path-export').click();
+  const exportGuideModal = page.getByTestId('export-qc-guide-modal').locator('.ant-modal');
+  await expect(exportGuideModal).toBeVisible();
+  await expect(exportGuideModal).toContainText('2 条覆盖质检提醒');
+  await page.getByTestId('export-go-qc-btn').click();
+
+  await expect(page).toHaveURL(/\/projects\/alpha-project\/analyze$/);
   await expect(page.getByTestId('coverage-view')).toBeVisible();
   await expect(page.getByTestId('coverage-focus-switch')).toContainText('待处理问题');
   await expect(page.getByTestId('filtered-clause-panel')).toContainText('已过滤的非技术与残句条款');
@@ -78,7 +91,12 @@ test('coverage quality dashboard folds by chapter and dismisses a warning in pla
   await expect(page.getByTestId('coverage-warning-detail-qc-task')).toContainText(warning);
   await page.getByTestId('coverage-dismiss-qc-task').click();
   await expect(page.getByTestId('coverage-warning-detail-qc-task')).toHaveCount(0);
+  await expect(page.getByTestId('coverage-confirm-qc-task')).toBeVisible();
+  await expect(page.getByTestId('coverage-row-qc-r1')).not.toContainText('已人工确认');
   await expect(page.getByTestId('coverage-go-export')).toBeEnabled();
+  await page.getByTestId('coverage-go-export').click();
+  await expect(page).toHaveURL(/\/projects\/alpha-project\/export$/);
+  await expect(page.getByTestId('export-generate-btn')).toBeVisible();
 });
 
 test('commit fingerprint 409 can recover, then editing can continue and save again', async ({ page }) => {

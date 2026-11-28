@@ -59,3 +59,12 @@ test('顶部统计使用未筛选的全量覆盖行', () => {
   ];
   assert.deepEqual(coverageQcCounts(rows), { total: 3, issues: 1, issueChapters: 1, scoring: 1, highScore: 1 });
 });
+
+test('章节状态排序让失败与负偏离章节排在已完成章节前', () => {
+  const groups = groupCoverageRows([
+    row({ requirement_id: 'done', task_id: 'done-task', outline_number: '1', outline_title: '已完成', generation_status: 'generated', response_status: 'confirmed' }),
+    row({ requirement_id: 'failed', task_id: 'failed-task', outline_number: '2', outline_title: '失败章节', generation_status: 'failed' }),
+    row({ requirement_id: 'negative', task_id: 'negative-task', outline_number: '3', outline_title: '负偏离章节', generation_status: 'generated', response_type: 'deviate' }),
+  ]);
+  assert.deepEqual(groups.map(group => group.taskId), ['failed-task', 'negative-task', 'done-task']);
+});

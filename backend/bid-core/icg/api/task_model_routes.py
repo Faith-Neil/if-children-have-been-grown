@@ -27,6 +27,20 @@ class TaskModelRoutes(ResponseBody):
     updated_at: str | None = None
 
 
+class TaskModelRouteOption(ResponseBody):
+    id: str
+    company_id: str
+    name: str
+    provider: str
+    model: str
+    is_local: bool
+    allow_sensitive: bool
+
+
+class TaskModelRouteOptions(ResponseBody):
+    items: list[TaskModelRouteOption]
+
+
 class TaskModelRouteInput(RequestBody):
     task: str = Field(min_length=1, max_length=60)
     primary_config_id: str | None = Field(default=None, max_length=120, description="空为沿用项目绑定或本公司默认模型")
@@ -45,6 +59,13 @@ def include_task_model_route_routes(application, service: DemoService, current_u
                 summary="本公司任务与模型对应表")
     def get_routes(user: Principal = Depends(current_user)):
         return routes.get(user)
+
+
+    @router.get("/task-model-routes/options", response_model=TaskModelRouteOptions, operation_id="listTaskModelRouteOptions",
+                summary="任务路由可用模型候选（只读，不含密钥）",
+                description="公司管理员任务路由专用候选池；范围与保存校验一致：本公司及平台 system 池的非示例、非公网端点模型。")
+    def get_options(user: Principal = Depends(current_user)):
+        return routes.options(user)
 
     @router.put("/task-model-routes", response_model=TaskModelRoutes, operation_id="updateTaskModelRoute",
                 summary="保存任务与模型对应表（公司管理员）",

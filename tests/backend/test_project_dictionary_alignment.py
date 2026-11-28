@@ -86,11 +86,11 @@ def test_project_snapshot_and_database_persistence():
     )
     state.projects[proj.id] = proj
 
-    # 验证快照元组包含全部 18 列
+    # 验证快照元组包含全部 20 列（含最近访问与项目状态）
     snapshot = _project_snapshot(state)
     assert proj.id in snapshot
     snap_tuple = snapshot[proj.id]
-    assert len(snap_tuple) == 18
+    assert len(snap_tuple) == 20
     assert snap_tuple[0] == "快照测试"
     assert snap_tuple[1] == "alpha"
     assert snap_tuple[2] == 2
@@ -109,12 +109,14 @@ def test_project_snapshot_and_database_persistence():
     assert snap_tuple[15] == 1760001000.0
     assert snap_tuple[16] == 2
     assert snap_tuple[17] is False
+    assert snap_tuple[18] is None
+    assert snap_tuple[19] == "preparing"
 
-    # 验证 _save_projects 对 18 元组与旧 6 元组的兼容解构
+    # 验证 _save_projects 对 20 元组与旧 6 元组的兼容解构
     mock_connection = MagicMock()
     mock_connection.execute.return_value.rowcount = 1
 
-    # 新版 18 元组保存
+    # 新版 20 元组保存
     _save_projects(
         connection=mock_connection,
         before_projects={},
@@ -256,3 +258,42 @@ def test_project_list_sensitive_filter_is_server_side_and_update_timestamp_sorta
     normal = client.get("/api/v1/projects?sensitive=normal&page=1&page_size=100", headers=headers)
     assert normal.status_code == 200, normal.text
     assert all(not project["sensitive"] for project in normal.json()["projects"])
+
+
+def test_sensitive_only_change_updates_timestamp_but_repeat_save_does_not(client):
+    """仅切换 sensitive 也推进最近更新排序；重复保存相同 sensitive 不更新时间，也不扩大人工修改标记范围。"""
+    from uuid import uuid4
+
+    headers = login(client, "alpha-manager")
+    service = client.app.state.service
+
+    def project_snapshot():
+        state = service.repository.read()
+        return state.projects["alpha-project"]
+
+    def patch_sensitive(value):
+        project = project_snapshot()
+        return client.patch("/api/v1/projects/alpha-project", headers={
+            **headers, "If-Match": str(project.revision), "Idempotency-Key": str(uuid4()),
+        }, json={"sensitive": value})
+
+    original = project_snapshot()
+    assert original.sensitive is False
+    unchanged = patch_sensitive(False)
+    assert unchanged.status_code == 200, unchanged.text
+    assert project_snapshot().updated_at == original.updated_at
+    assert "sensitive" not in unchanged.json().get("manual_edits", {})
+
+    changed = patch_sensitive(True)
+    assert changed.status_code == 200, changed.text
+    first_time = project_snapshot().updated_at
+    assert first_time is not None and first_time != original.updated_at
+    assert "sensitive" not in changed.json().get("manual_edits", {})
+
+    repeated = patch_sensitive(True)
+    assert repeated.status_code == 200, repeated.text
+    assert project_snapshot().updated_at == first_time
+
+    listed = client.get("/api/v1/projects?sort=updated_at&page=1&page_size=100", headers=headers)
+    assert listed.status_code == 200, listed.text
+    assert listed.json()["projects"][0]["id"] == "alpha-project"

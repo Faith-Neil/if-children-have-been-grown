@@ -5,14 +5,15 @@ import type { ModelConfigItem } from './model-config-core.ts';
 
 export type TaskRoute = { task: string; name: string; local_only: boolean; primary_config_id: string | null; fallback_config_id: string | null };
 export type TaskRoutes = { tasks: TaskRoute[]; revision: number; updated_by?: string | null; updated_at?: string | null };
+export type TaskRouteModelOption = Pick<ModelConfigItem, 'id' | 'name' | 'provider' | 'model' | 'is_local'>;
 
-const label = (c: ModelConfigItem) => `${c.name} (${c.model})${c.is_local ? ' · 本地' : ' · 非本地'}`;
+const label = (c: TaskRouteModelOption) => `${c.name} (${c.model})${c.is_local ? ' · 本地' : ' · 非本地'}`;
 
-export function routePrimaryOptions(configs: ModelConfigItem[], row: TaskRoute) {
+export function routePrimaryOptions(configs: TaskRouteModelOption[], row: TaskRoute) {
   return configs.filter(c => c.provider !== 'demo').map(c => ({ value: c.id, label: label(c), disabled: row.local_only && !c.is_local }));
 }
 
-export function routeFallbackOptions(configs: ModelConfigItem[], row: TaskRoute) {
+export function routeFallbackOptions(configs: TaskRouteModelOption[], row: TaskRoute) {
   const primary = configs.find(c => c.id === row.primary_config_id);
   return configs.filter(c => c.provider !== 'demo' && c.id !== row.primary_config_id)
     .map(c => ({ value: c.id, label: label(c), disabled: (row.local_only || !!primary?.is_local) && !c.is_local }));

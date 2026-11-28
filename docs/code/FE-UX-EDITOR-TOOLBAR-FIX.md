@@ -1,7 +1,7 @@
 # FE-UX-EDITOR-TOOLBAR-FIX：代码解释
 
 - 对应任务、Issue、交付文档：FE-UX-EDITOR-TOOLBAR-FIX / ISSUE-061 / [交付](../delivery/FE-UX-EDITOR-TOOLBAR-FIX.md)
-- 日期、实际代码路径、提交 / PR：2026-11-28；frontend/web/src/editor/EditorPage.tsx、frontend/web/src/shared/styles.css、e2e/iss061-final-ux.spec.ts；PR 待创建
+- 日期、实际代码路径、提交 / PR：2026-11-28；frontend/web/src/editor/EditorPage.tsx、frontend/web/src/shared/styles.css、e2e/iss061-final-ux.spec.ts；PR #58（待复核，未合入）
 
 ## 改了什么以及为什么
 

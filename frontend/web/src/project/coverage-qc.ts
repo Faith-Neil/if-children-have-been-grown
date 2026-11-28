@@ -109,8 +109,8 @@ export function groupCoverageRows(rows: CoverageRow[]): CoverageChapterGroup[] {
     if (row.score != null && (group.maxScore == null || row.score > group.maxScore)) group.maxScore = row.score;
   }
   return Array.from(groups.values()).sort((a, b) => {
-    const aState = Math.min(...a.rows.map(stateRank), 0);
-    const bState = Math.min(...b.rows.map(stateRank), 0);
+    const aState = Math.min(...a.rows.map(stateRank));
+    const bState = Math.min(...b.rows.map(stateRank));
     if (aState !== bState) return bState - aState;
     return a.outlineNumber.localeCompare(b.outlineNumber, 'zh-CN', { numeric: true }) || a.outlineTitle.localeCompare(b.outlineTitle, 'zh-CN');
   });

@@ -1,11 +1,11 @@
 # FE-UX-EXPORT-QC-LOOP：代码解释
 
 - 对应任务、Issue、交付文档：FE-UX-EXPORT-QC-LOOP / ISSUE-061 / [交付](../delivery/FE-UX-EXPORT-QC-LOOP.md)
-- 日期、实际代码路径、提交 / PR：2026-11-28；frontend/web/src/editor/EditorPage.tsx、frontend/web/src/project/export-checks-core.ts；PR 待创建
+- 日期、实际代码路径、提交 / PR：2026-11-28；frontend/web/src/editor/EditorPage.tsx、frontend/web/src/project/CoverageView.tsx、frontend/web/src/project/coverage-qc.ts；PR #58（待复核，未合入）
 
 ## 改了什么以及为什么
 
-导出阻断弹窗携带待处理数量直达质检台，质检台主按钮返回导出。原行为把关键核对分散在逐行平铺、重复控件或只限当前分页/最新 100 条的数据切面中，用户在导出前无法形成可靠闭环。
+导出引导弹窗将覆盖质检提醒与检查阻断分开计数，同时提供质检台处理和继续前往导出页两个入口。覆盖质检问题只作为导出前提醒，不硬阻断内部稿；正式递交版仍由导出页状态和服务端门禁决定。
 
 ## 入口和调用顺序
 

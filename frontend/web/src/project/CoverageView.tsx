@@ -263,10 +263,9 @@ export function CoverageView() {
           <Button
             type="primary"
             data-testid="coverage-go-export"
-            disabled={counts.issues > 0}
             onClick={() => navigate('export')}
           >
-            确认无误，前往导出
+            {counts.issues > 0 ? '前往导出页（内部稿可导出）' : '确认无误，前往导出'}
           </Button>
         </Space>
       </div>

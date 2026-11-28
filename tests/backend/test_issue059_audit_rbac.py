@@ -80,3 +80,66 @@ def test_audit_logs_support_pagination_keyword_result_and_facets(client):
     keyword = client.get("/api/v1/audit-logs?keyword=alpha&result=success", headers=headers)
     assert keyword.status_code == 200, keyword.text
     assert all("failed" not in row["action"] for row in keyword.json()["items"])
+
+
+def _seed_security_event(client, ident, action, operator, user_id, moment):
+    def seed(state):
+        state.security_audit[ident] = {
+            "id": ident, "action": action, "operator": operator, "user_id": user_id,
+            "timestamp": moment.timestamp(), "at": moment.isoformat(),
+        }
+    client.app.state.service.repository.transaction(seed)
+
+
+def test_system_operator_option_never_leaks_across_tenants(client):
+    """CWE-203 回归：beta 租户的系统自动事件不得让 alpha 管理员看到 system 筛选项。"""
+    from datetime import datetime, timezone
+
+    headers = login(client, "alpha-company-admin")
+    now = datetime.now(timezone.utc)
+    _seed_security_event(client, "sec-beta-system-only", "user.locked", "system", "beta-editor", now)
+    before = client.get("/api/v1/audit-logs", headers=headers)
+    assert before.status_code == 200, before.text
+    assert "system" not in {item["id"] for item in before.json()["operators"]}
+
+    _seed_security_event(client, "sec-alpha-system", "user.locked", "system", "alpha-editor", now)
+    after = client.get("/api/v1/audit-logs", headers=headers)
+    assert after.status_code == 200, after.text
+    assert "system" in {item["id"] for item in after.json()["operators"]}
+
+
+def test_audit_date_filter_is_applied_before_total_and_pagination(client):
+    """跨页回归：起止日期先过滤再算 total；结束日按服务器本地时区包含当天 23:59:59。"""
+    from datetime import date, datetime, time, timedelta
+
+    headers = login(client, "alpha-company-admin")
+    local_tz = datetime.now().astimezone().tzinfo
+    target = date(2026, 1, 2)
+
+    def at(clock):
+        return datetime.combine(target, clock, tzinfo=local_tz)
+
+    for index in range(20):
+        _seed_security_event(client, f"date-in-{index}", "audit.date_probe", "alpha-editor", "alpha-editor",
+                             at(time.min) + timedelta(minutes=index + 1))
+    _seed_security_event(client, "date-end-boundary", "audit.date_probe", "alpha-editor", "alpha-editor", at(time(23, 59, 59)))
+    _seed_security_event(client, "date-start-boundary", "audit.date_probe", "alpha-editor", "alpha-editor", at(time.min))
+    _seed_security_event(client, "date-before", "audit.date_probe", "alpha-editor", "alpha-editor",
+                         datetime.combine(target - timedelta(days=1), time(23, 59, 59), tzinfo=local_tz))
+    _seed_security_event(client, "date-after", "audit.date_probe", "alpha-editor", "alpha-editor",
+                         datetime.combine(target + timedelta(days=1), time.min, tzinfo=local_tz))
+
+    base = "/api/v1/audit-logs?action=audit.date_probe&date_start=2026-01-02&date_end=2026-01-02&page_size=10"
+    page2 = client.get(f"{base}&page=2", headers=headers)
+    assert page2.status_code == 200, page2.text
+    assert page2.json()["total"] == 22
+    assert len(page2.json()["items"]) == 10
+    page3 = client.get(f"{base}&page=3", headers=headers)
+    assert page3.status_code == 200, page3.text
+    assert page3.json()["total"] == 22
+    assert len(page3.json()["items"]) == 2
+
+    page1 = client.get(f"{base}&page=1", headers=headers).json()
+    ids = {row["id"] for row in page1["items"] + page2.json()["items"] + page3.json()["items"]}
+    assert "date-start-boundary" in ids and "date-end-boundary" in ids
+    assert "date-before" not in ids and "date-after" not in ids

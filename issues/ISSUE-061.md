@@ -14,13 +14,13 @@
 | 最后更新日期 | 2026-11-28 |
 | revision | frontend-final-ux-qc-r1 |
 | 关联 Task | [FE-UX-COVERAGE-QC-DOCK](../docs/tasks/FE-UX.md#fe-ux-coverage-qc-dock)、[FE-UX-EXPORT-QC-LOOP](../docs/tasks/FE-UX.md#fe-ux-export-qc-loop)、[FE-UX-EDITOR-TOOLBAR-FIX](../docs/tasks/FE-UX.md#fe-ux-editor-toolbar-fix)、[FE-UX-LEGACY-BUG-CLEARANCE](../docs/tasks/FE-UX.md#fe-ux-legacy-bug-clearance)、[FE-UX-RELEASE-QUALITY-GATE](../docs/tasks/FE-UX.md#fe-ux-release-quality-gate) |
-| 关联 PR | 未创建 |
+| 关联 PR | [PR #58](https://github.com/Faith-Neil/if-children-have-been-grown/pull/58)，待复核未合入 |
 | 本地验收 | 已执行，见 `docs/testing/2026-11-28-iss061-final-ux-verification.md` |
 | 合入 | 未合入 |
 | 发布 | 未发布 |
-| 交付说明 | 待补：`docs/delivery/FE-UX-COVERAGE-QC-DOCK.md` 等五卡交付 |
-| 代码 / 流程解释 | 待补：`docs/code/FE-UX-COVERAGE-QC-DOCK.md` 等五卡说明 |
-| 验证记录 | 待补：`docs/testing/` 上线前前端收官验证登记 |
+| 交付说明 | `docs/delivery/FE-UX-COVERAGE-QC-DOCK.md` 等五卡交付已登记 |
+| 代码 / 流程解释 | `docs/code/FE-UX-COVERAGE-QC-DOCK.md` 等五卡说明已登记 |
+| 验证记录 | `docs/testing/2026-11-28-iss061-final-ux-verification.md` |
 
 ## 现象与证据
 
@@ -44,11 +44,11 @@
 
 | Task ID | 输入与目标 | 涉及路径 | 验收 | 当前状态 |
 |---|---|---|---|---|
-| [FE-UX-COVERAGE-QC-DOCK](../docs/tasks/FE-UX.md#fe-ux-coverage-qc-dock) | 覆盖视图重构为导出前质检台：三聚焦视图、按章折叠、警示原地闭环 | `frontend/web/src/project/`、前端测试 | AC-01～AC-04 | in-progress |
-| [FE-UX-EXPORT-QC-LOOP](../docs/tasks/FE-UX.md#fe-ux-export-qc-loop) | 导出阻断弹窗直达质检台，质检台主按钮返回/执行导出 | `frontend/web/src/editor/`、`frontend/web/src/project/`、前端测试 | AC-05～AC-06 | ready |
-| [FE-UX-EDITOR-TOOLBAR-FIX](../docs/tasks/FE-UX.md#fe-ux-editor-toolbar-fix) | 删除重复生成按钮、状态徽章收敛、窄屏写作助手与 409 恢复浏览器验证 | `frontend/web/src/editor/`、`frontend/web/src/styles.css` 或实际样式文件、Playwright | AC-07～AC-09 | ready |
-| [FE-UX-LEGACY-BUG-CLEARANCE](../docs/tasks/FE-UX.md#fe-ux-legacy-bug-clearance) | 清零项目列表、解析核对跳转、审计日志、后台设置与 RAGFlow 密钥遗留 Bug | `frontend/web/src/project/`、`frontend/web/src/admin/`、前后端受影响测试 | AC-10～AC-14 | ready |
-| [FE-UX-RELEASE-QUALITY-GATE](../docs/tasks/FE-UX.md#fe-ux-release-quality-gate) | 清理 main 基线破损测试并跑通上线前验收门禁 | `frontend/web/tests/`、`tests/backend/`、`docs/testing/`、OpenAPI/治理脚本 | AC-15～AC-18 | ready |
+| [FE-UX-COVERAGE-QC-DOCK](../docs/tasks/FE-UX.md#fe-ux-coverage-qc-dock) | 覆盖视图重构为导出前质检台：三聚焦视图、按章折叠、警示原地闭环 | `frontend/web/src/project/`、前端测试 | AC-01～AC-04 | in-review |
+| [FE-UX-EXPORT-QC-LOOP](../docs/tasks/FE-UX.md#fe-ux-export-qc-loop) | 导出阻断弹窗直达质检台，质检台主按钮返回/执行导出 | `frontend/web/src/editor/`、`frontend/web/src/project/`、前端测试 | AC-05～AC-06 | in-review |
+| [FE-UX-EDITOR-TOOLBAR-FIX](../docs/tasks/FE-UX.md#fe-ux-editor-toolbar-fix) | 删除重复生成按钮、状态徽章收敛、窄屏写作助手与 409 恢复浏览器验证 | `frontend/web/src/editor/`、`frontend/web/src/styles.css` 或实际样式文件、Playwright | AC-07～AC-09 | in-review |
+| [FE-UX-LEGACY-BUG-CLEARANCE](../docs/tasks/FE-UX.md#fe-ux-legacy-bug-clearance) | 清零项目列表、解析核对跳转、审计日志、后台设置与 RAGFlow 密钥遗留 Bug | `frontend/web/src/project/`、`frontend/web/src/admin/`、前后端受影响测试 | AC-10～AC-14 | in-review |
+| [FE-UX-RELEASE-QUALITY-GATE](../docs/tasks/FE-UX.md#fe-ux-release-quality-gate) | 清理 main 基线破损测试并跑通上线前验收门禁 | `frontend/web/tests/`、`tests/backend/`、`docs/testing/`、OpenAPI/治理脚本 | AC-15～AC-18 | in-review |
 
 ## 验收条目
 
@@ -58,15 +58,15 @@
 | AC-02 | 默认按章节聚合折叠为状态卡片，展示标题、覆盖条款数、响应/确认状态与核验警示条数；展开后才看逐条要求，消除重复刷屏 | 本地通过；见验证登记 \|
 | AC-03 | 章节卡片内可直接展开核验警示原文，并提供「跳编辑台修改该段」「已核无误，消警」「确认本节」；保留哈希防篡改与消警留痕 | 本地通过；见验证登记 \|
 | AC-04 | 保留 PR #57 底部默认折叠「已过滤的非技术与残句条款」只读查阅区 | 本地通过；见验证登记 \|
-| AC-05 | 编辑台导出命中阻断项时弹窗提供「去覆盖质检台处理（共 N 项）」，点击直达筛选好的待处理问题视图 | 本地通过；见验证登记 \|
-| AC-06 | 覆盖质检台顶部提供清晰主按钮「确认无误，前往/执行导出」，形成生成 → 质检消警 → 导出闭环 | 本地通过；见验证登记 \|
+| AC-05 | 编辑台导出存在质检提醒或检查阻断时，弹窗同时提供「去覆盖质检台处理」与「仍前往导出页（可导出内部稿）」，数量口径明确区分，点击质检入口直达筛选好的待处理问题视图 | 本地通过；见验证登记 \|
+| AC-06 | 覆盖质检台顶部提供清晰导出入口；质检提醒不硬阻断内部稿，正式递交版继续由导出页与服务端门禁拦截，形成生成 → 质检消警 → 导出闭环 | 本地通过；见验证登记 \|
 | AC-07 | 富文本格式工具栏不再出现重复的第二个蓝色「开始生成」按钮，仅保留顶栏流程操作区入口 | 本地通过；见验证登记 \|
 | AC-08 | `自动保存已暂停` 与 `未保存修改` 合并为紧凑状态徽章；1280px/1440px 下版本、保存草稿、提交本节单行对齐不换行不贴边溢出 | 本地通过；见验证登记 \|
 | AC-09 | 窄屏编辑台可打开写作助手；补齐「提交 409 → 点击恢复 → 继续编辑再保存」真实浏览器交互验证 | 本地通过；见验证登记 \|
 | AC-10 | 项目列表最近更新排序纳入基本信息修改时间；涉密筛选走后端全量过滤；删除项目成功后自动刷新当前分页 | 本地通过；见验证登记 \|
 | AC-11 | 解析核对按钮不再误跳覆盖视图，正确指向解析核对视图 | 本地通过；见验证登记 \|
-| AC-12 | 审计日志支持分页/服务端检索，不再局限最新 100 条；筛选器下拉提供真实账号与公司操作 | 本地通过；见验证登记 \|
-| AC-13 | 模型管理仅限 `platform_admin`；公司管理员侧隐藏不可操作空管理卡片但可配置任务路由；平台管理员助手输出上限与超时配置透传核查并修复 | 本地通过；见验证登记 \|
+| AC-12 | 审计日志支持分页、关键词/操作人/日期服务端检索，不再局限最新 100 条或本地二次过滤；筛选器下拉提供真实账号与公司操作，system 选项不跨租户泄露 | 本地通过；见验证登记 \|
+| AC-13 | 模型管理仅限 `platform_admin`；公司管理员侧隐藏不可操作空管理卡片，并通过租户授权只读候选接口正常配置任务路由；平台管理员助手输出上限与超时配置透传核查并修复 | 本地通过；见验证登记 \|
 | AC-14 | RAGFlow 密钥为空时提供显式「不使用密钥」操作，平台管理员可直接修改地址并保存且不报 422 | 本地通过；见验证登记 \|
 | AC-15 | 14 条 main 基线过时前端单测修复或清理，与当前已上线功能一致；前端全量单元测试 0 failed | 本地通过；见验证登记 \|
 | AC-16 | `tests/backend/test_compliance_rules_scope.py::test_r29_...` 因 `password_min_length` 缺失导致的既有失败修复 | 本地通过；见验证登记 \|
@@ -79,7 +79,7 @@
 |---|---|---|---|---|
 | PRD | 无影响：本轮是既有导出前检查与编辑台主链路的体验/缺陷修复，不扩大产品范围、不改变业务规则 | `docs/PRD.md` | frontend-final-ux-qc-r1 / ISSUE-061 / 2026-11-28 | 已核对 |
 | ROADMAP | 无影响：不调整里程碑顺序，仅完成上线前收官质量门禁 | `docs/ROADMAP.md` | 同上 | 已核对 |
-| ARCHITECTURE | 有影响：覆盖视图状态聚合、导出阻断跳转与前端状态流变化 | `docs/ARCHITECTURE.md` | 同上 | 待同步 |
+| ARCHITECTURE | 有影响：覆盖视图状态聚合、导出阻断跳转与前端状态流变化 | `docs/ARCHITECTURE.md` | 同上 | 已同步 |
 | TASK_BOARD | 有影响：新增五张 FE-UX 收官任务卡 | `docs/TASK_BOARD.md` | 同上 | 已登记 |
 | PROJECT_STATUS | 有影响：记录 ISSUE-060 收口与 ISSUE-061 开工 | `docs/PROJECT_STATUS.md` | 同上 | 已登记 |
 | DOCUMENT_INDEX | 有影响：登记 ISSUE-061 与后续交付/验证文档 | `docs/DOCUMENT_INDEX.md` | 同上 | 已登记 |
@@ -90,6 +90,7 @@
 |---|---|---|---|
 | 2026-11-28 | frontend-final-ux-qc-r1 / in-progress | 已基于 PR #57 合入后的 main 切出 `feat/iss-061-coverage-dashboard-and-fe-polish`；完成 ISSUE-060 收口前置提交并登记本轮五张任务卡；下一步实施覆盖质检台 | 用户本轮指令 |
 | 2026-11-28 | frontend-final-ux-qc-r1 / in-review | 五张任务卡实现与本地验收完成；类型、构建、前端单测、受影响后端测试、OpenAPI 与 4 条 Playwright 关键巡检通过；任务/Issue 保持 in-review，待 PM 复核，不合并 | `docs/testing/2026-11-28-iss061-final-ux-verification.md` |
+| 2026-11-28 | frontend-final-ux-qc-r1 / in-review | Devin Review 收尾清零：恢复内部稿导出通道并明确弹窗计数，修复章节排序、审计跨租户 system 选项/服务端日期过滤/操作人映射、公司管理员任务模型候选 403 与 sensitive 更新排序；架构与状态文档已同步，任务/Issue 保持 in-review，待 PM 复核，不合并 | `docs/testing/2026-11-28-iss061-final-ux-verification.md` |
 
 ## 本地验收与后续合入发布
 

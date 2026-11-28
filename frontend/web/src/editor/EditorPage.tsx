@@ -72,6 +72,7 @@ import { deriveBlockerSummary } from '../project/export-checks-core.ts';
 export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirtyChange: (dirty: boolean) => void; initialChapterId?: string }) {
   const { workspace, user, token, busy: projectBusy, mutate, reload, report, navigate } = useProject();
   const { modal } = AntApp.useApp();
+  const [exportGuide, setExportGuide] = useState<{ coverageIssueCount: number; blockerCount: number } | null>(null);
   const breakpoint = useBreakpoint();
   const [directoryCollapsed, setDirectoryCollapsed] = useState(false);
   const [unassignedModalOpen, setUnassignedModalOpen] = useState(false);
@@ -861,17 +862,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
       navigate('export');
       return;
     }
-    const total = coverageIssueCount || blockerCount;
-    modal.confirm({
-      title: '导出前还有阻断项',
-      content: `当前存在 ${coverageIssueCount} 条覆盖质检问题${blockerCount ? `、${blockerCount} 项检查阻断` : ''}。先在覆盖质检台按章节处理并消警，再执行导出。`,
-      okText: `去覆盖质检台处理（共 ${total} 项）`,
-      cancelText: '留在编辑台',
-      onOk: () => {
-        storeCoverageFocus(workspace.project.id, 'issues');
-        navigate('analyze');
-      },
-    });
+    setExportGuide({ coverageIssueCount, blockerCount });
   }
 
   const generatedDirectory: GeneratedDirectory | null = technicalOutline && outlineChapter && technicalOutline.headings.length > 0 ? {
@@ -1288,6 +1279,29 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
         onNavigateToEditor={id => { selectChapter(id); setOutlineDrawerOpen(false); }}
       />
     </Drawer>
+
+    {/* 导出前质检引导：内部稿仍可前往导出页，正式递交版继续由导出页与服务端门禁拦截。 */}
+    <Modal
+      title="导出前还有质检事项"
+      open={!!exportGuide}
+      onCancel={() => setExportGuide(null)}
+      width="min(560px, 92vw)"
+      data-testid="export-qc-guide-modal"
+      footer={<Space>
+        <Button onClick={() => setExportGuide(null)} data-testid="export-guide-stay-btn">留在编辑台</Button>
+        <Button onClick={() => { setExportGuide(null); navigate('export'); }} data-testid="export-continue-btn">仍前往导出页（可导出内部稿）</Button>
+        <Button type="primary" onClick={() => { setExportGuide(null); storeCoverageFocus(workspace.project.id, 'issues'); navigate('analyze'); }} data-testid="export-go-qc-btn">
+          去覆盖质检台处理（质检提醒 {exportGuide?.coverageIssueCount ?? 0} 条）
+        </Button>
+      </Space>}
+    >
+      <Alert
+        type="warning"
+        showIcon
+        message={`当前有 ${exportGuide?.coverageIssueCount ?? 0} 条覆盖质检提醒、${exportGuide?.blockerCount ?? 0} 项检查阻断。`}
+        description="覆盖质检提醒用于导出前处理引导，不会拦截内部稿；正式递交版是否可导出，仍以导出页的导出类型与服务端门禁为准。"
+      />
+    </Modal>
 
     {/* 8. 正文版本冲突检测与合并弹窗 */}
     <Modal

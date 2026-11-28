@@ -1,7 +1,7 @@
 # FE-UX-COVERAGE-QC-DOCK：代码解释
 
 - 对应任务、Issue、交付文档：FE-UX-COVERAGE-QC-DOCK / ISSUE-061 / [交付](../delivery/FE-UX-COVERAGE-QC-DOCK.md)
-- 日期、实际代码路径、提交 / PR：2026-11-28；frontend/web/src/project/CoverageView.tsx、coverage-qc.ts、coverage-qc.test.mjs；PR 待创建
+- 日期、实际代码路径、提交 / PR：2026-11-28；frontend/web/src/project/CoverageView.tsx、coverage-qc.ts、coverage-qc.test.mjs；PR #58（待复核，未合入）
 
 ## 改了什么以及为什么
 
@@ -17,7 +17,7 @@
 
 ## 关键判断与异常
 
-负偏离、生成失败、废标待核和未消警警示进入待处理问题；模型管理仍仅限 platform_admin，公司管理员只配置任务路由；RAGFlow 显式“不使用密钥”才传空串，未触碰密钥时保持掩码/继承语义。
+负偏离、生成失败、废标待核和未消警警示进入待处理问题；章节排序按组内最高风险状态排列，不再被恒为 0 的排序键压平。消警只清除警示与待确认原因，不替用户确认本节；确认仍走既有服务端接口和留痕。
 
 ## 验证与限制
 

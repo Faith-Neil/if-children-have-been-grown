@@ -1,7 +1,7 @@
 # FE-UX-RELEASE-QUALITY-GATE：代码解释
 
 - 对应任务、Issue、交付文档：FE-UX-RELEASE-QUALITY-GATE / ISSUE-061 / [交付](../delivery/FE-UX-RELEASE-QUALITY-GATE.md)
-- 日期、实际代码路径、提交 / PR：2026-11-28；frontend/web/tests、tests/backend、spec/openapi/demo-v1.json、docs/testing；PR 待创建
+- 日期、实际代码路径、提交 / PR：2026-11-28；frontend/web/tests、tests/backend、spec/openapi/demo-v1.json、docs/testing；PR #58（待复核，未合入）
 
 ## 改了什么以及为什么
 

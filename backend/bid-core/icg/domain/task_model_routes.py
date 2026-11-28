@@ -98,6 +98,30 @@ class TaskModelRouteService:
     def get(self, principal: Principal) -> dict:
         return public(self.demo.repository.read(), principal.user.company_id)
 
+    def options(self, principal: Principal) -> dict:
+        """任务路由只读候选池：与保存校验同一租户/端点口径，绝不返回密钥或密文。"""
+        self._admin(principal)
+        state = self.demo.repository.read()
+        company = principal.user.company_id
+        from icg.infra.model_config_storage import is_public_endpoint_config, placeholder_default
+        items = []
+        for cfg in state.model_configs.values():
+            if cfg.company_id not in (company, "system"):
+                continue
+            if cfg.provider == "demo" or placeholder_default(cfg) or is_public_endpoint_config(cfg):
+                continue
+            items.append({
+                "id": cfg.id,
+                "company_id": cfg.company_id,
+                "name": cfg.name,
+                "provider": cfg.provider,
+                "model": cfg.model,
+                "is_local": cfg.is_local,
+                "allow_sensitive": cfg.allow_sensitive,
+            })
+        items.sort(key=lambda item: (item["company_id"] != company, item["name"], item["id"]))
+        return {"items": items}
+
     def update(self, principal: Principal, payload: dict, expected: int | None) -> dict:
         self._admin(principal)
         company = principal.user.company_id
