@@ -49,6 +49,12 @@
 - 覆盖质检章节排序先按章内最高质检风险，再按状态与章节号；已生成但含负偏离章节排在无问题待生成章节前。
 - 用户指定放行的 3 条 Investigate（`iss061-final-ux.spec.ts:96`、`task_model_routes.py:108`、`audit.py:140`）未修改。
 
+## 合入后补充（2026-11-29）
+
+- PR #58 已合入 main（`aaad478`）。Devin Review 合入后遗留黄灯「敏感审计筛选漏掉改密记录」已在 `fix/pre-release-hotfix` 修复：`backend/bid-core/icg/api/audit.py` 与 `frontend/web/src/admin/audit-log-core.ts` 将实际写入的 `user.change_password` 归入 sensitive，旧名 `user.password_change` 保留兼容。
+- `python -m pytest tests/backend/test_issue059_audit_rbac.py -q`：12 passed（新增 `test_audit_sensitive_category_includes_real_password_change_events`）。
+- `node --test frontend/web/tests/unit/audit-server-mode.test.mjs frontend/web/tests/unit/audit-company-pages.test.mjs`：14 passed（新增「真实改密事件 user.change_password 归入敏感分类」）。
+
 ## 局限与诚实边界
 
 - Playwright 覆盖质检台用例通过路由注入合成覆盖行验证交互闭环；没有宣称重庆中烟 161 行真实项目已在 3407 MySQL 中完成质检。
