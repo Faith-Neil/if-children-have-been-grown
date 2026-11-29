@@ -642,6 +642,23 @@ def section_body(content: str, number: str, title: str) -> str:
     return "\n".join(kept).strip()
 
 
+def replace_section_body(content: str, number: str, title: str, body: str) -> str:
+    """把 content 中 `{number} {title}` 一节的正文原位替换为 body（与 _assemble 同版式：
+    标题行 + 正文行 + 空行）。找不到该标题行时原样返回，绝不拼错位置覆盖别节。"""
+    lines = (content or "").splitlines()
+    marker = f"{number} {title}"
+    start = next((index for index, line in enumerate(lines) if line.strip() == marker), None)
+    if start is None:
+        return content or ""
+    end = next((index for index in range(start + 1, len(lines)) if HEADING.match(lines[index].strip())), len(lines))
+    replacement = [marker]
+    body_lines = [line for line in str(body or "").splitlines()]
+    replacement.extend(body_lines)
+    replacement.append("")
+    merged = lines[:start] + replacement + lines[end:]
+    return "\n".join(merged)
+
+
 def inconsistent(body: str, row: dict) -> bool:
     if not body.strip() or body.strip() == "待补":
         return False

@@ -40,6 +40,14 @@ _NON_TECH_RULES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"产品质量安全指标检测报告|第三方质量检测机构检测|标的物出现质量问题"), "business_or_packaging"),
     (re.compile(r"签署本合同|甲方的权利义务|乙方的权利义务"), "business_or_packaging"),
     (re.compile(r"不得挂靠|挂靠其他单位|受让或租用"), "business_or_packaging"),
+    # 廉洁/反商业贿赂/违约解除：合同廉洁与违约责任条款，不是技术方案响应内容（重庆中烟实证 T-49～T-55/T-99）。
+    (re.compile(r"廉洁|廉政|回扣|商业贿赂|串通谋利|好处费|谋取不正当|违约金|解除合同|没收.{0,4}保证金"), "integrity"),
+    # 甲方/招标人/采购人义务与责任：纯对方配合义务（提供环境/设施/人员/培训安排/保密义务），
+    # 投标人无法在技术方案里替对方响应（实证 T-34～T-45）。
+    (re.compile(r"^\s*(?:甲方|招标人|采购人|业主).{0,30}(?:责任|义务|提供|委派|安排|组织|应|须|有权|不得|负责|承担)"), "counterparty_duty"),
+    (re.compile(r"(?:甲方|招标人|采购人).{0,12}(?:不得泄漏|不得泄露|保密义务|予以保密)"), "counterparty_duty"),
+    # 投标人通用诚信/真实性/履约承诺函：格式承诺而非技术服务要求（实证 T-24～T-29/T-115/T-117/T-118）。
+    (re.compile(r"(?:真实性|有效性|诚信|信用|履约|投标文件|合同签订|服务期限|服务履约)承诺|承诺函|^\s*我方承诺|^\s*如果我方中标|我方保证在|不良行为.{0,6}名单|同意.{0,12}纳入"), "commitment"),
 ]
 
 # 技术义务/SLA 语境。它们出现在混合句中时，不能因「合同履行过程中」等合同模板前缀
@@ -89,7 +97,12 @@ def _has_technical_obligation(text: str) -> bool:
 _LEADING_BROKEN = re.compile(r"^[)）\]】〉》」』，,、;；:：|]+")
 _TRAILING_DANGLING = re.compile(r"[:：,，、;；(（【\[]\s*$")
 # 以孤立的否定/连词/介词收尾，语义必然未完（如「……，不」「……未经许可不」「……，提」）。
-_TRAILING_INCOMPLETE_WORD = re.compile(r"(?:不|未|和|及|或|且|并|所|按|向|由|对|将|被|使|提)\s*$")
+_TRAILING_INCOMPLETE_WORD = re.compile(r"(?:不|未|和|及|或|且|并|所|按|向|由|对|将|被|使|提|时)\s*$")
+# 以「等」收尾的孤立枚举残尾（如「系统迁移、容灾及应急演练等」），没有动作词承接时不是完整要求。
+_DANGLING_ENUMERATION = re.compile(r"等[；;。]?\s*$")
+# 表单抬头字段（项目名称：……）与表格脚注（注：……）：表格噪声，不是可响应要求。
+_FORM_LABEL = re.compile(r"^\s*(?:项目名称|招标编号|项目编号|标段名称|采购编号|招标人|投标人)\s*[:：]")
+_FOOTNOTE = re.compile(r"^\s*注\s*[:：]")
 _ORDINAL_HEADING = re.compile(r"^第[0-9一二三四五六七八九十百千]+[条章节篇][、\s]*\S{0,14}$")
 _CHINESE_SECTION_HEADING = re.compile(r"^[一二三四五六七八九十]+[、.．]\s*\S{1,14}$")
 _GENERIC_HEADINGS = frozenset({"运维服务范围", "运维服务要求"})
@@ -145,6 +158,12 @@ def fragment_signals(text: str) -> list[str]:
         signals.append("no_cjk_content")
     if len(compact) <= 4 and not SERVICE.search(blob) and not _ACTION_WORD.search(blob):
         signals.append("short_no_action")
+    if _DANGLING_ENUMERATION.search(blob) and not _STRONG_ACTION.search(blob):
+        signals.append("dangling_enumeration")
+    if _FORM_LABEL.match(blob):
+        signals.append("form_label")
+    if _FOOTNOTE.match(blob):
+        signals.append("footnote")
     return signals
 
 
@@ -304,7 +323,8 @@ def _valid_completion(candidate: str, fragment: str) -> bool:
     if not _balanced(blob):
         return False
     signals = fragment_signals(blob)
-    hard = {"leading_broken_punct", "trailing_dangling_punct", "unbalanced_brackets", "table_noise"}
+    hard = {"leading_broken_punct", "trailing_dangling_punct", "unbalanced_brackets", "table_noise",
+            "form_label", "footnote"}
     sentence_closed = bool(_SENTENCE_END.search(blob[-2:]))
     return not any(
         signal in hard and not (signal == "trailing_dangling_punct" and sentence_closed)
@@ -649,6 +669,51 @@ def clean_requirement_row(row: dict, page_text: str = "") -> dict[str, Any]:
     return patch
 
 
+def _compact_key(text: str) -> str:
+    return re.sub(r"[\s，,、；;。()（）:：|★]+", "", str(text or ""))
+
+
+def merge_near_duplicates(workflow: dict, audit: dict[str, Any]) -> int:
+    """合并同一原文句衍生的近重复对（实证 T-61/T-62、T-80/T-81、T-07/T-56）：
+    同一文件内一条条款的紧凑文本完整包含另一条（且短条长度 ≥8、长度比 ≥0.4，防止
+    「中间件」类合法短项被误并），短条标记 merged_into 指向完整句，保留长条。"""
+    rows = [
+        row for row in (workflow.get("requirements") or {}).values()
+        if isinstance(row, dict) and row.get("technical_clause") and not row.get("merged_into")
+        and not row.get("manually_edited") and row.get("status") != "rejected"
+    ]
+    by_file: dict[str, list[dict]] = {}
+    for row in rows:
+        file_id = str((row.get("source") or {}).get("file_id") or "")
+        by_file.setdefault(file_id, []).append(row)
+    merged_count = 0
+    for file_rows in by_file.values():
+        keyed = []
+        for row in file_rows:
+            key = _compact_key(row.get("text") or "")
+            if len(key) >= 8:
+                keyed.append((key, row))
+        keyed.sort(key=lambda item: len(item[0]))
+        for index, (short_key, short_row) in enumerate(keyed):
+            if short_row.get("merged_into"):
+                continue
+            for long_key, long_row in keyed[index + 1:]:
+                if long_row is short_row or long_row.get("merged_into"):
+                    continue
+                if short_key == long_key or len(short_key) / max(1, len(long_key)) < 0.4:
+                    continue
+                if short_key in long_key:
+                    short_row["merged_into"] = long_row.get("id")
+                    short_row["merge_reason"] = "near_duplicate_substring"
+                    merged_count += 1
+                    audit.setdefault("near_duplicates", []).append({
+                        "merged": short_row.get("id"), "kept": long_row.get("id"),
+                        "text": str(short_row.get("text") or "")[:80],
+                    })
+                    break
+    return merged_count
+
+
 def clean_technical_requirements(workflow: dict) -> dict[str, Any]:
     """工作流级清洗：技术条款逐条分流。audit 落盘 workflow['technical_clause_cleaning'] 供查阅。
 
@@ -684,6 +749,7 @@ def clean_technical_requirements(workflow: dict) -> dict[str, Any]:
         clear_stale_judgment_fields(row)
         audit["checked"] += 1
         _collect_audit(audit, row)
+    merge_near_duplicates(workflow, audit)
     workflow["technical_clause_cleaning"] = audit
     return audit
 

@@ -116,6 +116,18 @@ def split_subjective(line: str) -> list[str]:
     return points if len(points) >= 2 else []
 
 
+_TOC_DOT_LEADER = re.compile(r"[.…·]{4,}")
+_TOC_CHAPTERS = re.compile(r"第[0-9一二三四五六七八九十百]+[章节篇]")
+
+
+def toc_noise_line(line: str) -> bool:
+    """目录页噪声行：点线引导符或连续两个以上章/节名连排（如「第一章 招标公告 第二章 投标人须知」）。
+    这类行即使含「无效/废标」字眼也只是目录条目，不是废标条款本体（ISSUE-061 实证噪声）。"""
+    if _TOC_DOT_LEADER.search(line):
+        return True
+    return len(_TOC_CHAPTERS.findall(line)) >= 2 and len(line) <= 80
+
+
 def capture_pre_drop_lines(pages: list[str]) -> dict[str, list[str]]:
     """在 DROP 生效前抄下格式行和废标行。返回的条款列表不因此增加。"""
     format_lines: list[str] = []
@@ -137,8 +149,33 @@ def capture_pre_drop_lines(pages: list[str]) -> dict[str, list[str]]:
                 else:
                     collecting = False
             if REJECT_LINE.search(line) and DROP.search(line) and line not in rejection_lines:
-                rejection_lines.append(line)
+                if not toc_noise_line(line):
+                    rejection_lines.append(line)
     return {"format_lines": format_lines, "rejection_lines": rejection_lines}
+
+
+def normalize_rejection_pair(text: str, quote: str) -> tuple[str, str]:
+    """修复废标条目 text/quote 正反义错位（实证 {"text": "允许再分包", "quote": "不允许"}）：
+    quote 是残缺短否定（不/未/禁止/不得 开头且不足 6 字）时，否定词必须并回 text，
+    否则否定被截断反转后整条红线含义颠倒。"""
+    clean_text = str(text or "").strip()
+    clean_quote = str(quote or "").strip()
+    if not clean_text or not clean_quote:
+        return clean_text, clean_quote
+    if len(clean_quote) <= 5 and re.match(r"^(?:不允许|不得|禁止|不应|不能|不|未)", clean_quote):
+        if not clean_text.startswith(clean_quote) and not re.match(r"^(?:不|未|禁|应|须|需)", clean_text):
+            # 否定词与被否定的动词词干重叠时去叠词：quote「不允许」+ text「允许再分包」→「不允许再分包」。
+            # 词干是否定词之后的动词部分：「不允许」的词干是「允许」（只剥否定字），
+            # 「不得/禁止」本身已含否定谓语、无词干可剥。
+            if clean_quote.startswith(("不", "未")) and len(clean_quote) > 1:
+                stem = clean_quote[1:]
+            else:
+                stem = ""
+            tail = clean_text[len(stem):] if stem and clean_text.startswith(stem) else clean_text
+            joined = clean_quote + tail
+            if len(joined) <= 40:
+                return joined, clean_quote
+    return clean_text, clean_quote
 
 
 def extract_technical_clauses(pages: list[str]) -> list[TechnicalClause]:
@@ -266,8 +303,9 @@ def apply_technical_extract(
                 items = sidecar.setdefault("rejection_items", [])
                 if line and not any(item.get("quote") == line for item in items):
                     chunk_id = resolve_chunk_id(workflow, file_id, pages, clause.page, line)
+                    item_text, item_quote = normalize_rejection_pair(clause.text, line)
                     items.append({
-                        "text": clause.text, "quote": line, "page": clause.page,
+                        "text": item_text, "quote": item_quote, "page": clause.page,
                         "file_id": file_id, "chunk_id": chunk_id,
                         "category": clause.extra.get("category") or "",
                     })

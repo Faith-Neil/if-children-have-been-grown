@@ -25,6 +25,7 @@ class TaskModelRoutes(ResponseBody):
     revision: int
     updated_by: str | None = None
     updated_at: str | None = None
+    default_model_config_id: str | None = Field(default=None, description="公司默认项目模型：未显式绑定模型的项目统一继承")
 
 
 class TaskModelRouteOption(ResponseBody):
@@ -49,6 +50,7 @@ class TaskModelRouteInput(RequestBody):
 
 class TaskModelRoutesUpdate(RequestBody):
     routes: list[TaskModelRouteInput] = Field(max_length=20)
+    default_model_config_id: str | None = Field(default=None, max_length=120, description="空为清除公司默认项目模型；省略字段表示不改动")
 
 
 def include_task_model_route_routes(application, service: DemoService, current_user) -> None:
@@ -73,6 +75,6 @@ def include_task_model_route_routes(application, service: DemoService, current_u
     def put_routes(body: TaskModelRoutesUpdate, user: Principal = Depends(current_user),
                    if_match: str | None = Header(default=None)):
         expected = int(if_match.strip('"')) if if_match and if_match.strip('"').isdigit() else None
-        return routes.update(user, body.model_dump(), expected)
+        return routes.update(user, body.model_dump(exclude_unset=True), expected)
 
     application.include_router(router)

@@ -561,11 +561,23 @@ class TenderOrchestratorMixin:
             "technical_promises": dict(workflow.get("technical_promises") or {}),
             "tree_model": provider,
         }
+        plan_error: Exception | None = None
         try:
             from icg.domain.technical_digest_outline import plan_technical_outline
-            plan = plan_technical_outline(draft)
+            try:
+                plan = plan_technical_outline(draft)
+            except Exception as exc:  # 规划层未预料异常：绝不能吞掉失败事实（ISSUE-061）
+                plan_error = exc
+                plan = {"headings": [], "tasks": [], "validation": {"passed": False, "issues": [str(exc)[:120]]}}
         finally:
             draft.pop("tree_model", None)
+        if plan_error is not None:
+            draft["tree_model_failed"] = True
+            draft["outline_reason"] = (
+                f"模型两阶段目录规划异常（{type(plan_error).__name__}），已自动重试仍失败；"
+                "请点击「重新生成目录」重试。"
+            )
+            draft["outline_model_error"] = {"type": type(plan_error).__name__, "message": str(plan_error)[:200]}
         headings = plan.get("headings") or []
         tasks = plan.get("tasks") or []
         source = draft.get("outline_source") or ""
@@ -646,7 +658,31 @@ class TenderOrchestratorMixin:
             }
             return {"ok": True}
 
-        self.repository.transaction(lambda state: self._apply_matrix_patch(state, principal, project_id, write_outline))
+        try:
+            self.repository.transaction(lambda state: self._apply_matrix_patch(state, principal, project_id, write_outline))
+        except Exception as exc:
+            # 失败必达（ISSUE-061）：哪怕写回事务本身失败（版本竞争/权限中途变化等），
+            # 也用独立异常保护事务把 tree_model_failed 与原因落库，杜绝项目永远停在
+            # 「模型正在编排目录」的假中间态。补写也失败时如实抛出，由解析任务记失败。
+            import logging
+            logging.getLogger(__name__).warning("outline writeback failed for %s: %s", project_id, type(exc).__name__)
+
+            def write_failure(state, project, actual):
+                actual["tree_model_failed"] = True
+                actual["outline_reason"] = (
+                    f"目录编排结果写回失败（{type(exc).__name__}），请点击「重新生成目录」重试。"
+                )
+                outline = actual.get("technical_outline")
+                if isinstance(outline, dict):
+                    outline["tree_model_failed"] = True
+                    outline["outline_reason"] = actual["outline_reason"]
+                return {"ok": False}
+
+            try:
+                self.repository.transaction(lambda state: self._apply_matrix_patch(state, principal, project_id, write_failure))
+            except Exception:
+                logging.getLogger(__name__).exception("outline failure-record writeback also failed for %s", project_id)
+            raise
 
     def rebuild_technical_outline_model(self, principal: Principal, project_id: str) -> dict:
         """用当前三张清单重跑真实本地模型目录编排。

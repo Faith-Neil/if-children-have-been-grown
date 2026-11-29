@@ -78,6 +78,18 @@ class Account:
 class Principal:
     user: Account
     session_token: str
+    # 后台任务执行身份：HTTP 入口已完成完整鉴权后，解析/目录/正文生成等长任务的
+    # 后台写回使用 task_execution=True 的身份，不再要求登录会话仍在 state.sessions 存活
+    # （会话按 session_timeout_minutes 过期清理后，长任务写回不得因此丢产出）。
+    # 项目归属/成员关系/账号停用锁定等校验一律保留，见 DemoService._project。
+    task_execution: bool = False
+
+
+def task_principal(principal: Principal) -> Principal:
+    """把已鉴权的用户身份转换为后台任务执行身份；保留 operator/company 审计归属。"""
+    if principal.task_execution:
+        return principal
+    return replace(principal, task_execution=True)
 
 
 @dataclass
@@ -471,6 +483,20 @@ class DemoService:
         elif cfg is None and routed is not None:
             cfg, route_backup = routed
         if cfg is None and project is not None:
+            # 公司默认项目模型（ISSUE-061）：未显式绑定的项目统一继承，展示与运行同一链路。
+            from .task_model_routes import company_default_model_id
+            default_id = company_default_model_id(state, project.company_id)
+            default_cfg = state.model_configs.get(default_id) if default_id else None
+            if default_cfg is not None and default_cfg.company_id in (project.company_id, "system"):
+                cfg = default_cfg
+        if cfg is None and project is not None and task != "chapter_generation":
+            # 公司「章节长文写作」路由首选作跨任务公司级兜底：/admin/rules 全切后
+            # 未绑定项目不再漂移到任意最新配置或进程兜底。
+            from .task_model_routes import resolve as resolve_route
+            chapter_route = resolve_route(state, project.company_id, "chapter_generation")
+            if chapter_route is not None:
+                cfg, route_backup = chapter_route
+        if cfg is None and project is not None:
             from icg.infra.model_config_storage import saved_company_model
             cfg = saved_company_model(state, project.company_id)
         return cfg, route_backup
@@ -684,6 +710,7 @@ class DemoService:
         if role in READONLY_SYSTEM_ROLES or role not in ("member", "company_admin", "platform_admin"):
             raise DomainError(403, "FORBIDDEN", "当前账号只能查看，不能执行此操作。")
 
+
     @staticmethod
     def _project(state: DemoState, principal: Principal, project_id: str) -> Project:
         from .project_access import is_platform_super, member
@@ -691,15 +718,22 @@ class DemoService:
         account = state.accounts.get(principal.user.id)
         if project is None or project.is_deleted or account is None:
             raise DomainError(404, "NOT_FOUND", "未找到有权访问的项目。")
+        if principal.task_execution:
+            # 后台任务执行身份：登录会话可能已按超时策略过期清理，不再复查会话存活性；
+            # 但项目被删/跨公司/被移出成员/账号停用锁定等归属与权限事实仍逐次实时校验，
+            # 账号一旦不可用，进行中的写回立即失败，不借任务身份越权。
+            if getattr(account, "status", "active") in ("disabled", "locked") or getattr(account, "is_locked", False):
+                raise DomainError(404, "NOT_FOUND", "任务发起人账号已停用或锁定，写回被拒绝。")
+        session_alive = principal.task_execution or state.sessions.get(principal.session_token) == account.id
         from icg.domain.project_access import normalize_role
         if is_platform_super(account):
-            if state.sessions.get(principal.session_token) != account.id:
+            if not session_alive:
                 raise DomainError(404, "NOT_FOUND", "未找到有权访问的项目。")
             return project
         same_company = project.company_id == account.company_id
         company_admin = same_company and normalize_role(account.role) == "company_admin"
         if (not same_company
-                or state.sessions.get(principal.session_token) != account.id
+                or not session_alive
                 or (member(state, project_id, account.id) is None and not company_admin)):
             raise DomainError(404, "NOT_FOUND", "未找到有权访问的项目。")
         return project

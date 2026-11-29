@@ -132,8 +132,11 @@ export default function ProjectSettingsPage() {
         </Card>
           <div data-testid="project-model-config-panel" className="project-model-row">
             <Space>
-              <span data-testid="project-current-model-name">{projectModel ? `${projectModel.name} (${projectModel.model})` : '默认全局模型'}</span>
-              {projectModel?.is_local ? <Tag color="cyan">本地模型</Tag> : <Tag>未单独绑定</Tag>}
+              <span data-testid="project-current-model-name">{projectModel ? `${projectModel.name} (${projectModel.model})` : '未单独绑定模型'}</span>
+              {projectModel
+                ? <Tag color="blue" data-testid="model-source-badge">项目单独指定</Tag>
+                : <Tag data-testid="model-source-badge">跟随公司默认</Tag>}
+              {projectModel?.is_local && <Tag color="cyan">本地模型</Tag>}
               {workspace.project.sensitive && <Tag color="orange" data-testid="project-sensitive-badge">涉密</Tag>}
             </Space>
             <Button data-testid="open-model-config-btn" onClick={() => setModelModalOpen(true)}>配置项目模型</Button>
@@ -149,18 +152,26 @@ export default function ProjectSettingsPage() {
           </div>
           <div data-testid="structure-model-route" className="project-model-row">
             <span>目录、抽取与偏离</span>
-            <Select
-              aria-label="目录、抽取与偏离"
-              data-testid="structure-model-select"
-              style={{ minWidth: 320 }}
-              placeholder="未指定"
-              disabled={!canChooseStructure || !structureRoutes || structureSaving}
-              loading={structureSaving}
-              value={structurePrimary}
-              options={structureModelOptions(structureConfigs, { systemOnly: user?.role === 'platform_admin' })}
-              onChange={value => { void saveStructureModel(value ?? null); }}
-              allowClear
-            />
+            {canChooseStructure ? (
+              <Select
+                aria-label="目录、抽取与偏离"
+                data-testid="structure-model-select"
+                style={{ minWidth: 320 }}
+                placeholder="未指定"
+                disabled={!structureRoutes || structureSaving}
+                loading={structureSaving}
+                value={structurePrimary}
+                options={structureModelOptions(structureConfigs, { systemOnly: user?.role === 'platform_admin' })}
+                onChange={value => { void saveStructureModel(value ?? null); }}
+                allowClear
+              />
+            ) : (
+              <span data-testid="structure-model-readonly" className="secondary-text">
+                {structurePrimary
+                  ? `跟随公司统一配置（${structureConfigs.find(item => item.id === structurePrimary)?.name ?? structurePrimary}）`
+                  : '跟随公司统一配置'}{'　'}由公司管理员在管理后台「任务与模型」统一配置
+              </span>
+            )}
           </div>
         </Card>
         {!technicalOnly(workspace) && <Collapse items={[{

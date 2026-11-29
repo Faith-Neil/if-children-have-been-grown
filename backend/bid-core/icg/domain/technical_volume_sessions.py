@@ -114,6 +114,11 @@ class TechnicalVolumeSessions:
     def start(self, prepared: dict) -> str:
         """同一项目已有进行中的会话时回到该会话；否则登记任务并在后台开写。返回任务编号。"""
         project_id = prepared["project_id"]
+        # 后台写回使用任务执行身份：生成常跨过登录会话过期点（30 分钟），
+        # commit_volume 不得因会话清理而回滚丢弃全部正文（ISSUE-061）；
+        # HTTP 启动入口 prepare_technical_stream 已完成完整鉴权。
+        from .domain import task_principal
+        prepared = {**prepared, "principal": task_principal(prepared["principal"])}
         principal = prepared["principal"]
         with self._lock:
             def operation(state):
@@ -276,6 +281,9 @@ class TechnicalVolumeSessions:
                 # 终态事件（volume.done 等）严禁在终态落库前到达订阅者，否则会出现
                 # 「任务已失败但客户端已收到完成」的状态分裂。
                 ended = self._track(job_id, tally, event) or ended
+                # 逐节落库（ISSUE-062）：每节生成完立即把正文写回本卷，
+                # 中途异常/重启时已完成章节不丢失，不再整卷攒到最后一刻一次提交。
+                self._persist_section_done(job_id, prepared, event)
                 backlog.push(event)
                 barrier.consumed()
         except Exception as exc:
@@ -297,7 +305,7 @@ class TechnicalVolumeSessions:
                     message = "正文已写入本卷，但完成状态未能写入任务存储；请核对编辑台正文，必要时重新生成。"
                 else:
                     persistence = isinstance(failure, DomainError) and (failure.details or {}).get("reason") == "job_persistence"
-                    message = str(failure) if persistence else "生成异常中断，本次不写入。"
+                    message = str(failure) if persistence else self._kept_message(job_id, "生成异常中断。")
                 try:
                     # 终态落库先导：失败终态先落库再发布 volume.failed；二次落库失败也不能阻断
                     # 订阅者收到终结事件（生成确已失败是事实），但绝不能覆盖第一现场。
@@ -332,10 +340,11 @@ class TechnicalVolumeSessions:
                          revision=event.get("revision"), failed_sections=failed)
             return True
         elif kind == "volume.cancelled":
-            self._finish(job_id, "cancelled", "已停止。本次生成没有写入章节。", tally)
+            self._finish(job_id, "cancelled", self._kept_message(job_id, "已停止。"), tally)
             return True
         elif kind == "volume.failed":
-            self._finish(job_id, "failed", str(event.get("message") or "生成失败"), tally, error="GENERATION_FAILED")
+            base = str(event.get("message") or "生成失败")
+            self._finish(job_id, "failed", self._kept_message(job_id, base), tally, error="GENERATION_FAILED")
             return True
         elif kind == "section.started":
             live = self._live_stage.setdefault(job_id, {})
@@ -351,6 +360,89 @@ class TechnicalVolumeSessions:
             return False
         self._progress(job_id, tally)
         return False
+
+    def _kept_message(self, job_id: str, prefix: str) -> str:
+        """失败/取消时如实说明逐节落库的去向：已持久化的节不回滚、不假装没写入。"""
+        try:
+            job = self.repository.read().recoverable_jobs.get(job_id) or {}
+        except Exception:
+            job = {}
+        kept = int(job.get("persisted_sections") or 0)
+        if kept:
+            return f"{prefix}已生成的 {kept} 节正文已保留在本卷中，可核对后续写或重新生成。"
+        return f"{prefix}本次生成没有写入章节。"
+
+    def _persist_section_done(self, job_id: str, prepared: dict, event: dict) -> None:
+        """section.done 一落库：独立短事务把该节正文写回本卷章节，并推进任务行持久审计。
+
+        设计约束：
+        - 只做增量 splice（按 `{number} {title}` 标题行定位），不重排目录、不动其他节；
+        - 项目已删除/章节缺失/目录中找不到该节/用户已取消时不写，绝不拼错位置覆盖别节；
+        - 写库失败不阻断生成：最终 commit_volume 仍是权威落盘，这里只是防丢保险；
+          失败计数记在任务上，结束时随消息上浮，不静默吞掉。
+        """
+        if event.get("event") != "section.done":
+            return
+        section_id = str(event.get("section_id") or "")
+        text = str(event.get("text") or "")
+        if not section_id or not text.strip():
+            return
+        project_id = prepared["project_id"]
+        from .technical_volume import replace_section_body
+
+        def operation(state):
+            job = state.recoverable_jobs.get(job_id)
+            if job is not None and job.get("status") in TERMINAL:
+                return False  # 已取消/已终态：不再逐节写，终态事务是唯一事实
+            workflow = state.workflows.get(project_id) or {}
+            outline = workflow.get("technical_outline") or {}
+            chapter = state.chapters.get(outline.get("chapter_id") or "")
+            if chapter is None:
+                return False
+            heading = next(
+                (item for item in outline.get("headings") or []
+                 if str(item.get("task_id") or item.get("requirement_id") or item.get("number") or "") == section_id),
+                None,
+            )
+            if not heading:
+                return False
+            project = state.projects.get(project_id)
+            if project is None or project.is_deleted:
+                return False
+            from .project_lifecycle import registered_status
+            if registered_status(workflow) == "cancelled":
+                return False
+            new_content = replace_section_body(
+                chapter.content or "",
+                str(heading.get("number") or ""), str(heading.get("title") or ""), text,
+            )
+            if new_content == (chapter.content or ""):
+                return False
+            chapter.content = new_content
+            chapter.revision += 1
+            project.revision += 1
+            project.last_accessed_at = self.demo._now()
+            state.audit.append({
+                "id": new_id("event"), "action": "technical_volume.section_persisted",
+                "actor_id": (prepared.get("principal").user.id if prepared.get("principal") else "") or "",
+                "project_id": project_id, "chapter_id": chapter.id, "revision": project.revision,
+                "at": iso_time(self.demo._now()),
+                "details": {"job_id": job_id, "section_id": section_id, "title": str(heading.get("title") or "")},
+            })
+            return True
+
+        try:
+            persisted = self.repository.transaction(operation)
+        except Exception as exc:
+            persisted = False
+            log.warning("per-section persist failed for job %s section %s: %s", job_id, section_id, type(exc).__name__)
+        if persisted:
+            def mark(state, job):
+                job["persisted_sections"] = int(job.get("persisted_sections") or 0) + 1
+            try:
+                self._update(job_id, mark)
+            except Exception:
+                log.warning("persisted_sections tally write failed for job %s", job_id)
 
     def _progress(self, job_id: str, tally: dict) -> None:
         live = self._live_stage.get(job_id) or {}

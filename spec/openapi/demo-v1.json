@@ -62996,6 +62996,18 @@
               }
             ],
             "title": "Updated At"
+          },
+          "default_model_config_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Model Config Id",
+            "description": "公司默认项目模型：未显式绑定模型的项目统一继承"
           }
         },
         "additionalProperties": true,
@@ -63015,6 +63027,19 @@
             "type": "array",
             "maxItems": 20,
             "title": "Routes"
+          },
+          "default_model_config_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Model Config Id",
+            "description": "空为清除公司默认项目模型；省略字段表示不改动"
           }
         },
         "additionalProperties": false,

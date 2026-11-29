@@ -724,6 +724,11 @@ class GenerationOrchestratorMixin:
                 })
             except Exception as exc:
                 message = getattr(exc, "message", None) or str(exc) or "本节生成失败"
+                if isinstance(exc, DomainError) and exc.code == "NOT_FOUND":
+                    # 任务执行身份下会话过期不再阻断写回；NOT_FOUND 只可能是项目被删、
+                    # 跨公司/被移出成员或发起人账号被停用锁定——如实区分权限事实，不混为会话问题。
+                    message = ("正文提交被拒绝：项目已删除、归属已变更或发起人账号已停用，"
+                               "已生成的各节正文以逐节落库为准保留在本卷，请核对后处理。")
                 inbox.put({"event": "volume.failed", "message": message})
             finally:
                 inbox.put(None)
