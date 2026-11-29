@@ -4,13 +4,13 @@
 
 # 文档更新索引
 
-维护版本：g1.1。更新日期：2026-11-30。当前实现关联：ISSUE-007 / ISSUE-005 / ISSUE-006 / ISSUE-027 / APP-M1 / APP-M2-T003 / APP-M2-T004 / APP-M2-T005 / APP-M2-T006 / APP-M2-T007 / APP-M2-T009 / APP-M2-T014 / APP-M2-T015 / APP-M2-T016 / APP-M2-T017 / APP-M2-T018 / APP-M2-T020 / APP-M2-T195 / APP-M2-T196 / APP-M2-T181 / APP-M2-T182 / BE-CHECKS-EXPORT-ALIGN；离线检查：ISSUE-012 / APP-M2-T008；范围评审：ISSUE-005 / FE-M0-T03；模型决定：ISSUE-010 / AI-01（closed / in-review；业务库为 MySQL 8，嵌入与向量库为 RAGFlow）；兼容适配器：ISSUE-011 / AI-02（done）；检索骨架：ISSUE-016 / AI-03（closed / done，仅内存）；检索实现：ISSUE-037 / AI-04、AI-05、AI-06（in-progress / in-review，假服务、只读客户端与证据候选改走 RAGFlow 接线）；当前登记：ISSUE-065 / BE-ISS065-T01～BE-ISS065-T05（in-review，PR 待创建）；PR #60 已合入 main（9e8d440）。文档入口统一使用本文件，规则见 [WORKFLOW](governance/WORKFLOW.md)。历史交付维持当时版本与事实；整个ICG来源清单以D-050登记。
+维护版本：g1.1。更新日期：2026-11-30。当前实现关联：ISSUE-007 / ISSUE-005 / ISSUE-006 / ISSUE-027 / APP-M1 / APP-M2-T003 / APP-M2-T004 / APP-M2-T005 / APP-M2-T006 / APP-M2-T007 / APP-M2-T009 / APP-M2-T014 / APP-M2-T015 / APP-M2-T016 / APP-M2-T017 / APP-M2-T018 / APP-M2-T020 / APP-M2-T195 / APP-M2-T196 / APP-M2-T181 / APP-M2-T182 / BE-CHECKS-EXPORT-ALIGN；离线检查：ISSUE-012 / APP-M2-T008；范围评审：ISSUE-005 / FE-M0-T03；模型决定：ISSUE-010 / AI-01（closed / in-review；业务库为 MySQL 8，嵌入与向量库为 RAGFlow）；兼容适配器：ISSUE-011 / AI-02（done）；检索骨架：ISSUE-016 / AI-03（closed / done，仅内存）；检索实现：ISSUE-037 / AI-04、AI-05、AI-06（in-progress / in-review，假服务、只读客户端与证据候选改走 RAGFlow 接线）；当前登记：ISSUE-065 / BE-ISS065-T01～BE-ISS065-T05（in-review，[PR #61](https://github.com/Faith-Neil/if-children-have-been-grown/pull/61) 已创建未合并）；PR #60 已合入 main（9e8d440）。文档入口统一使用本文件，规则见 [WORKFLOW](governance/WORKFLOW.md)。历史交付维持当时版本与事实；整个ICG来源清单以D-050登记。
 
 编号保持稳定。每次新增、修改、移动、归档文档更新路径、日期、版本、状态、关联 Issue/任务和说明；有替代文件时保留来源。治理版本与业务文档/软件版本独立，参考产品原文以文内版本为准。
 
 | 编号 | 更新日期 | 文档 | 层级/模块 | 版本 | 状态 | 关联 Issue/任务 | 说明 |
 |---|---|---|---|---|---|---|---|
-| D-1152 | 2026-11-30 | [ISSUE-065：技术卷写作质量与 DOCX 导出确定性清洗、跨章口径账本及企业级 Prompt 升级](../issues/ISSUE-065.md) | Issue | writing-quality-docx-polish-r1 | in-progress | ISSUE-065 / BE-ISS065-T01～T05 | 表格防炸裂、标题编号纠偏、内部痕迹清理、上游条款分流、质检口径、Volume Writing Ledger 与 30B 写作 Prompt 升级；PR 待创建 |
+| D-1152 | 2026-11-30 | [ISSUE-065：技术卷写作质量与 DOCX 导出确定性清洗、跨章口径账本及企业级 Prompt 升级](../issues/ISSUE-065.md) | Issue | writing-quality-docx-polish-r1 | in-progress | ISSUE-065 / BE-ISS065-T01～T05 | 表格防炸裂、标题编号纠偏、内部痕迹清理、上游条款分流、质检口径、Volume Writing Ledger 与 30B 写作 Prompt 升级；[PR #61](https://github.com/Faith-Neil/if-children-have-been-grown/pull/61) 已创建未合并 |
 | D-1153 | 2026-11-30 | [ISS065-WRITING-QUALITY-DOCX-POLISH 任务卡](tasks/ISS065-WRITING-QUALITY-DOCX-POLISH.md) | 任务 | writing-quality-docx-polish-r1 | in-progress | ISSUE-065 / BE-ISS065-T01～T05 | 五张任务卡：导出清洗、上游分流、口径账本、Prompt 结构、质量检出与验证 |
 | D-1154 | 2026-11-30 | [BE-ISS065-T01 交付](delivery/BE-ISS065-T01.md) | 交付说明 | writing-quality-docx-polish-r1 | in-review | ISSUE-065 / BE-ISS065-T01 | 正文/DOCX 清洗交付 |
 | D-1155 | 2026-11-30 | [BE-ISS065-T02 交付](delivery/BE-ISS065-T02.md) | 交付说明 | writing-quality-docx-polish-r1 | in-review | ISSUE-065 / BE-ISS065-T02 | 上游清洗交付 |

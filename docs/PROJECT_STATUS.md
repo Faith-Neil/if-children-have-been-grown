@@ -10,7 +10,7 @@
 
 [ISSUE-065](../issues/ISSUE-065.md) 已登记并开工：范围为技术卷正文后处理与 DOCX 导出确定性清洗、上游条款清洗与质检口径修补、Volume Writing Ledger 跨章口径一致、千问 30B 企业级服务方案 Prompt 升级，以及质量 8 条新检出规则与离线实样本回归。任务卡为 [BE-ISS065-T01](tasks/ISS065-WRITING-QUALITY-DOCX-POLISH.md#be-iss065-t01)～[BE-ISS065-T05](tasks/ISS065-WRITING-QUALITY-DOCX-POLISH.md#be-iss065-t05)，当前均为 in-progress；完成后最高仅 in-review，严禁擅自标 done 或 closed。
 
-PR #60 已合入 main（merge commit `9e8d440455e3dc96904372e51b9e6216f155ae11`），ISSUE-065 分支 `feat/iss-065-writing-quality-and-docx-polish` 基于该 main。关联 PR 尚未创建；本轮验证以单元测试、集成测试与已有真实文本样本离线回归为主，不等待 30B 重跑整卷，不触碰或提交 `.audit/`。
+PR #60 已合入 main（merge commit `9e8d440455e3dc96904372e51b9e6216f155ae11`），ISSUE-065 分支 `feat/iss-065-writing-quality-and-docx-polish` 基于该 main。关联 [PR #61](https://github.com/Faith-Neil/if-children-have-been-grown/pull/61)（已创建未合并）；本轮验证以单元测试、集成测试与已有真实文本样本离线回归为主，不等待 30B 重跑整卷，不触碰或提交 `.audit/`。
 
 ## 写标主流程、动态质检、写作助手与 RAGFlow 调优（2026-11-30，当前焦点）
 

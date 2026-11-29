@@ -4,7 +4,7 @@
 
 # ISS065-WRITING-QUALITY-DOCX-POLISH：写作质量、导出清洗、口径账本与企业级 Prompt
 
-日期：2026-11-30。关联 [ISSUE-065](../../issues/ISSUE-065.md)。分支 `feat/iss-065-writing-quality-and-docx-polish`；关联 PR 尚未创建。
+日期：2026-11-30。关联 [ISSUE-065](../../issues/ISSUE-065.md)。分支 `feat/iss-065-writing-quality-and-docx-polish`；关联 [PR #61](https://github.com/Faith-Neil/if-children-have-been-grown/pull/61)（已创建未合并）。
 
 五张卡开工时登记为 in-progress；实现、交付、验证完成后最高只能转 in-review。QA 签署、PD 产品验收、主 Agent 确认与人类 PM 核准未完成前，严禁标 done；ISSUE-065 严禁 closed。本轮只做确定性工程优化与离线回归，不等待 30B 重跑整卷，不触碰或提交 `.audit/`。
 
