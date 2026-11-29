@@ -631,15 +631,50 @@ def _leaves(outline: dict) -> list[dict]:
     ]
 
 
-def section_body(content: str, number: str, title: str) -> str:
+def outline_heading_markers(outline: dict) -> frozenset:
+    """已确认目录的真实标题行集合（`{number} {title}`）。章节正文边界只能以它们为准：
+    成功节正文里内嵌的编号小标题（如 `1.1.1 巡检步骤`）不是目录标题行，绝不能当成节边界截断。"""
+    return frozenset(
+        f"{item.get('number')} {item.get('title')}".strip()
+        for item in outline.get("headings") or []
+        if item.get("number") and item.get("title")
+    )
+
+
+def _boundary(line: str, markers: frozenset | None) -> bool:
+    stripped = line.strip()
+    if markers is not None:
+        return stripped in markers
+    return bool(HEADING.match(stripped))
+
+
+def section_body(content: str, number: str, title: str, markers: frozenset | None = None) -> str:
     lines = (content or "").splitlines()
     marker = f"{number} {title}"
     start = next((index + 1 for index, line in enumerate(lines) if line.strip() == marker), None)
     if start is None:
         return ""
-    end = next((index for index in range(start, len(lines)) if HEADING.match(lines[index].strip())), len(lines))
+    end = next((index for index in range(start, len(lines)) if _boundary(lines[index], markers)), len(lines))
     kept = [line for line in lines[start:end] if line.strip() != "需要核对"]
     return "\n".join(kept).strip()
+
+
+def replace_section_body(content: str, number: str, title: str, body: str, markers: frozenset | None = None) -> str:
+    """把 content 中 `{number} {title}` 一节的正文原位替换为 body（与 _assemble 同版式：
+    标题行 + 正文行 + 空行）。找不到该标题行时原样返回，绝不拼错位置覆盖别节。
+    传入 markers（已确认目录真实标题行）时按目录边界截断，正文内嵌编号小标题不再误作节边界。"""
+    lines = (content or "").splitlines()
+    marker = f"{number} {title}"
+    start = next((index for index, line in enumerate(lines) if line.strip() == marker), None)
+    if start is None:
+        return content or ""
+    end = next((index for index in range(start + 1, len(lines)) if _boundary(lines[index], markers)), len(lines))
+    replacement = [marker]
+    body_lines = [line for line in str(body or "").splitlines()]
+    replacement.extend(body_lines)
+    replacement.append("")
+    merged = lines[:start] + replacement + lines[end:]
+    return "\n".join(merged)
 
 
 def inconsistent(body: str, row: dict) -> bool:
@@ -663,9 +698,10 @@ def review_titles(workflow: dict, content: str) -> list[str]:
     outline = workflow.get("technical_outline") or {}
     rows = {row.get("id"): row for row in _clauses(workflow)}
     found = []
+    markers = outline_heading_markers(outline)
     for heading in _leaves(outline):
         row = rows.get(heading.get("requirement_id"))
-        body = section_body(content, heading.get("number") or "", heading.get("title") or "")
+        body = section_body(content, heading.get("number") or "", heading.get("title") or "", markers)
         if row and inconsistent(body, row):
             found.append(heading.get("title") or "")
     return found
@@ -912,21 +948,26 @@ def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dic
         if emit is not None:
             emit({"event": "section.cancelled", "section_id": key})
         return {"key": key, "title": title, "cancelled": True, "audit": rag_audit}
-    except Exception:
+    except Exception as exc:
+        from icg.infra.openai_model import RetryableModelError
+        transport = isinstance(exc, RetryableModelError) and "transport" in str(exc).lower()
         if emit is not None:
-            emit({"event": "section.failed", "section_id": key, "message": "本节生成失败"})
+            emit({"event": "section.failed", "section_id": key, "message": "本节生成失败",
+                  "transport_error": transport})
         fallback = (
             f"[待人工补充：本节正文]「{title}」自动生成失败，请按下列要求人工补写。\n"
             + "\n".join(f"- {row.get('extracted_summary') or row.get('text') or ''}" for row in req_rows[:8])
         )
+        failure_note = ("模型服务连接中断或不可用，请检查模型服务状态后重试。" if transport
+                        else "模型生成失败，可单节重试。")
         task_patch = {
             "generation_status": "failed", "response_status": "gap", "rag": rag_summary(rag_audit, searched_at=_now_iso()),
-            "failure_reason": "模型生成失败，可单节重试。",
+            "failure_reason": failure_note,
         } if task is not None else None
         patch_task(task_patch)
         return {
             "key": key, "title": title, "failed": True, "body": fallback, "audit": rag_audit,
-            "task": task, "task_patch": task_patch,
+            "task": task, "task_patch": task_patch, "transport_error": transport,
         }
     if emit is not None:
         emit({"event": "section.done", "section_id": key, "text": body})
@@ -943,7 +984,7 @@ def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dic
 
 def write_volume(state: Any, project_id: str, workflow: dict, section: str | None, model: Any,
                  *, knowledge_base: Any = None, on_event: Callable[[dict], None] | None = None,
-                 cancel: Any = None) -> dict:
+                 cancel: Any = None, retry_failed: bool = False) -> dict:
     """按确认目录任务叶子写正文。目录顺序不改。失败的节保留原正文。先检索本标，公司库只作可引用证据，并记审计。
     on_event 收到节流事件。多节同时生成时，进行中的模型调用不超过章内并发上限（ICG_SECTION_CONCURRENCY，默认 2）。
     cancel 置位后，还没写完的节保留原正文。"""
@@ -960,6 +1001,14 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
         headings = select_section(headings, section)
         if not headings:
             raise DomainError(404, "NOT_FOUND", "没有这一节。")
+    if retry_failed and not section:
+        # 只重试失败章节：已成功生成的节保持原样，不重跑、不重复消耗模型配额。
+        headings = [
+            item for item in headings
+            if ((tasks.get(item.get("task_id") or "") or {}).get("generation_status") == "failed")
+        ]
+        if not headings:
+            raise DomainError(409, "NO_FAILED_SECTIONS", "没有失败章节需要重试。")
     # 写作规划卡：全书叶子节一次生成，检索配额与写作指令都按卡执行
     blueprints = dict(workflow.get("writing_blueprints") or {})
     for item in headings:
@@ -976,8 +1025,9 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
         blueprints[key] = build_section_blueprint(item, item_rows, item_task, _section_weight(item_rows, item_task))
     workflow["writing_blueprints"] = blueprints
     current = chapter.content or ""
+    markers = outline_heading_markers(outline)
     bodies = {
-        _leaf_key(item): section_body(current, item.get("number") or "", item.get("title") or "")
+        _leaf_key(item): section_body(current, item.get("number") or "", item.get("title") or "", markers)
         for item in _leaves(outline)
     }
     failed: list[str] = []
@@ -990,6 +1040,59 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
         with emit_lock:
             on_event(event)
 
+    # 断连熔断（ISSUE-063）：模型服务宕机时每节各自重试只会把任务拖成十几分钟空转。
+    # 连续 transport 失败达到上限即开路：剩余节不再发起模型调用，直接如实记失败，
+    # 事件流下发明确原因，前端可提示用户检查模型服务后单节/整卷重试。
+    circuit_limit = int(os.environ.get("ICG_SECTION_CIRCUIT_LIMIT") or 3)
+    breaker = {"consecutive": 0, "open": False, "announced": False, "lock": threading.Lock()}
+
+    def breaker_note(patch: dict) -> None:
+        """按节结果推进熔断计数；transport 失败连续累计，任何非传输结果归零。"""
+        if patch.get("cancelled"):
+            return
+        with breaker["lock"]:
+            if patch.get("transport_error"):
+                breaker["consecutive"] += 1
+                if breaker["consecutive"] >= circuit_limit and not breaker["open"]:
+                    breaker["open"] = True
+                    if not breaker["announced"]:
+                        breaker["announced"] = True
+                        emit({
+                            "event": "volume.circuit_open",
+                            "message": f"连续 {breaker['consecutive']} 节模型连接失败，判定模型服务中断或不可用；剩余章节不再重试，请检查模型服务状态后重新生成失败章节。",
+                        })
+            elif patch.get("body") and not patch.get("failed"):
+                breaker["consecutive"] = 0
+
+    def breaker_open() -> bool:
+        with breaker["lock"]:
+            return bool(breaker["open"])
+
+    def circuit_skip(heading: dict) -> dict:
+        """熔断开路后的节：不发模型调用，直接产出诚实失败占位。"""
+        key = _leaf_key(heading)
+        title = heading.get("title") or ""
+        req_ids = list(heading.get("requirement_ids") or [])
+        task = tasks.get(heading.get("task_id") or "") if heading.get("task_id") else None
+        rows_for_fallback = [rows[rid] for rid in req_ids if rid in rows]
+        fallback = (
+            f"[待人工补充：本节正文]「{title}」自动生成失败，请按下列要求人工补写。\n"
+            + "\n".join(f"- {row.get('extracted_summary') or row.get('text') or ''}" for row in rows_for_fallback[:8])
+        )
+        emit({"event": "section.failed", "section_id": key,
+              "message": "模型服务连接中断或不可用，请检查模型服务状态后重试。", "transport_error": True})
+        task_patch = {
+            "generation_status": "failed", "response_status": "gap",
+            "failure_reason": "模型服务连接中断或不可用，请检查模型服务状态后重试。",
+        } if task is not None else None
+        if task_patch and emit is not None and heading.get("task_id"):
+            emit({"event": "task.patched", "task_id": heading["task_id"], "section_title": title, **task_patch})
+        return {
+            "key": key, "title": title, "failed": True, "body": fallback,
+            "audit": {"section": title, "task_id": heading.get("task_id"), "skipped": "circuit_open"},
+            "task": task, "task_patch": task_patch, "transport_error": True,
+        }
+
     if on_event is not None and headings:
         emit({
             "event": "sections.fanout",
@@ -1000,11 +1103,15 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
     all_leaves = _leaves(outline)
 
     def draft(heading: dict, plan_ctx: dict | None = None) -> dict:
+        if breaker_open():
+            return circuit_skip(heading)
         listener = emit if on_event is not None else None
-        return _draft_one(
+        patch = _draft_one(
             heading, rows, tasks, model, workflow, knowledge_base, company_id, listener, cancel,
             plan_ctx=plan_ctx,
         )
+        breaker_note(patch)
+        return patch
 
     # 一级章间串行 + 章内并发：每完成一个一级章提炼 running_summary 传给后续章节，保证全书口径一致
     groups: list[tuple[str, list[dict]]] = []

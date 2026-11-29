@@ -719,6 +719,15 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
     return runDirectoryStream({ section });
   }
 
+  function retryFailedSections() {
+    return runDirectoryStream({ retryFailed: true });
+  }
+
+  // 失败章节计数：任务记录在 generation_status=failed 时可一键只重试这些节
+  const failedSectionCount = Object.values(workspace.response_tasks ?? {}).filter(
+    (task: { generation_status?: string | null }) => task?.generation_status === 'failed',
+  ).length;
+
   // 离开编辑台只断订阅，会话仍在服务端跑；回来时接上同一会话
   const liveSession = activeVolumeSession(workspace.jobs, workspace.project.id);
   useEffect(() => {
@@ -726,7 +735,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
     void runDirectoryStream({ jobId: liveSession.id }).catch(() => undefined);
   }, [liveSession?.id, !!technicalOutline, !!outlineChapter]);
 
-  async function runDirectoryStream(source: { section?: string; jobId?: string }) {
+  async function runDirectoryStream(source: { section?: string; jobId?: string; retryFailed?: boolean }) {
     if (streamLive.current || !token || !technicalOutline || !outlineChapter) return;
     const section = source.section;
     const target = technicalOutline.chapter_id;
@@ -763,6 +772,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
         revision: workspace.revision,
         jobId: source.jobId,
         section,
+        retryFailed: source.retryFailed,
         headings: technicalOutline.headings,
         baseContent: base,
         signal: controller.signal,
@@ -1055,6 +1065,13 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
                 else void generateDirectory().catch(() => undefined);
               }}
             >{streamChrome.label}</Button>
+            {!streaming && failedSectionCount > 0 && generatedDirectory.confirmed && (
+              <Button
+                data-testid="main-path-retry-failed"
+                disabled={!!generatedDirectory.busy || !generatedDirectory.canGenerate}
+                onClick={() => void retryFailedSections().catch(() => undefined)}
+              >重试失败章节（{failedSectionCount}）</Button>
+            )}
             <Button data-testid="main-path-export" onClick={openExportPath}>导出</Button>
             <Button type="link" data-testid="main-path-coverage" onClick={() => navigate('analyze')}>覆盖视图</Button>
           </div>

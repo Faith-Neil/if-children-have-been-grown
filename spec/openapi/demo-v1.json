@@ -29252,7 +29252,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ModelConfigResponse"
+                  "$ref": "#/components/schemas/ProjectModelConfigResponse"
                 }
               }
             },
@@ -51747,6 +51747,12 @@
             ],
             "title": "Section",
             "description": "只重新生成这一节：节键（任务编号）或标题，节键优先；不填则按顺序写全部可写的节"
+          },
+          "retry_failed": {
+            "type": "boolean",
+            "title": "Retry Failed",
+            "description": "只重试失败章节：已成功的节保持原样不重跑；与 section 同时传时以 section 为准",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -57413,17 +57419,21 @@
       "ProjectModelConfigBindingRequest": {
         "properties": {
           "model_config_id": {
-            "type": "string",
-            "maxLength": 120,
-            "minLength": 1,
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Model Config Id"
           }
         },
         "additionalProperties": false,
         "type": "object",
-        "required": [
-          "model_config_id"
-        ],
         "title": "ProjectModelConfigBindingRequest"
       },
       "ProjectModelConfigBindingResponse": {
@@ -57433,17 +57443,143 @@
             "title": "Project Id"
           },
           "model_config_id": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Model Config Id"
           }
         },
         "additionalProperties": true,
         "type": "object",
         "required": [
-          "project_id",
-          "model_config_id"
+          "project_id"
         ],
         "title": "ProjectModelConfigBindingResponse"
+      },
+      "ProjectModelConfigResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "company_id": {
+            "type": "string",
+            "title": "Company Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          },
+          "base_url": {
+            "type": "string",
+            "title": "Base Url"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "is_local": {
+            "type": "boolean",
+            "title": "Is Local"
+          },
+          "allow_sensitive": {
+            "type": "boolean",
+            "title": "Allow Sensitive"
+          },
+          "stream_enabled": {
+            "type": "boolean",
+            "title": "Stream Enabled",
+            "default": true
+          },
+          "json_mode_enabled": {
+            "type": "boolean",
+            "title": "Json Mode Enabled",
+            "default": false
+          },
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "has_api_key": {
+            "type": "boolean",
+            "title": "Has Api Key"
+          },
+          "api_key_masked": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key Masked"
+          },
+          "timeout_seconds": {
+            "type": "number",
+            "title": "Timeout Seconds",
+            "default": 60.0
+          },
+          "max_tokens": {
+            "type": "integer",
+            "title": "Max Tokens",
+            "default": 1024
+          },
+          "fallback_config_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback Config Id",
+            "description": "备用模型配置；主模型超时、连接失败、5xx 或限流时改用"
+          },
+          "bound": {
+            "type": "boolean",
+            "title": "Bound",
+            "description": "true=项目显式单独指定；false=继承公司默认或兜底"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "project",
+              "company_default",
+              "company_fallback"
+            ],
+            "title": "Source",
+            "description": "project=项目显式绑定；company_default=公司默认项目模型；company_fallback=公司已存/平台兜底"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "company_id",
+          "name",
+          "provider",
+          "base_url",
+          "model",
+          "is_local",
+          "allow_sensitive",
+          "revision",
+          "has_api_key",
+          "bound",
+          "source"
+        ],
+        "title": "ProjectModelConfigResponse",
+        "description": "项目模型读取契约：展示口径与运行时继承链一致，必须显式区分项目绑定与继承来源。"
       },
       "ProjectPartnerInput": {
         "properties": {
@@ -62996,6 +63132,18 @@
               }
             ],
             "title": "Updated At"
+          },
+          "default_model_config_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Model Config Id",
+            "description": "公司默认项目模型：未显式绑定模型的项目统一继承"
           }
         },
         "additionalProperties": true,
@@ -63015,6 +63163,19 @@
             "type": "array",
             "maxItems": 20,
             "title": "Routes"
+          },
+          "default_model_config_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Model Config Id",
+            "description": "空为清除公司默认项目模型；省略字段表示不改动"
           }
         },
         "additionalProperties": false,
@@ -64872,6 +65033,7 @@
               "MODEL_UNAVAILABLE",
               "NOT_FOUND",
               "NOT_MERGED",
+              "NO_FAILED_SECTIONS",
               "NO_TEXT",
               "OCR_REQUIRED",
               "OLD_PASSWORD_INCORRECT",
@@ -67272,6 +67434,7 @@
           "MANAGED_DOCUMENT",
           "MATRIX_MAPPING_MISSING",
           "NOT_MERGED",
+          "NO_FAILED_SECTIONS",
           "OMISSIONS_PENDING",
           "PARAGRAPH_ALREADY_LOCKED",
           "PARAGRAPH_LOCKED",

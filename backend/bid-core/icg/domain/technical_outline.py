@@ -74,7 +74,59 @@ def assign_numbers(items: list[dict]) -> list[dict]:
             "mount_ids": list(item.get("mount_ids") or []),
             "constraint_ids": list(item.get("constraint_ids") or []),
         })
-    return cleaned
+    return enforce_leaf_mounts(cleaned)
+
+
+def _is_leaf_at(headings: list[dict], index: int) -> bool:
+    return index + 1 >= len(headings) or int(headings[index + 1].get("level") or 1) <= int(headings[index].get("level") or 1)
+
+
+def enforce_leaf_mounts(headings: list[dict]) -> list[dict]:
+    """结构不变量：拥有子章节的父节点绝不挂载条款、绝不生成写作任务（ISSUE-061）。
+    父节点上的挂载一律下推到其首个叶子后代（保持顺序、去重）；没有叶子后代时
+    挂载判无效退回未挂载池，由 confirm_directory 409 闸门与人工兜底，绝不留在父节点上。"""
+    for index, item in enumerate(headings):
+        if _is_leaf_at(headings, index):
+            continue
+        rids = list(item.get("requirement_ids") or [])
+        if not rids and item.get("requirement_id"):
+            rids = [item["requirement_id"]]
+        extras = list(item.get("score_refs") or []) + list(item.get("mount_ids") or []) + list(item.get("constraint_ids") or [])
+        if not rids and not extras and not item.get("task_id"):
+            continue
+        descendant = None
+        base_level = int(item.get("level") or 1)
+        for follow in range(index + 1, len(headings)):
+            level = int(headings[follow].get("level") or 1)
+            if level <= base_level:
+                break
+            if _is_leaf_at(headings, follow):
+                descendant = headings[follow]
+                break
+        if descendant is not None and rids:
+            merged = list(descendant.get("requirement_ids") or [])
+            for rid in rids:
+                if rid and rid not in merged:
+                    merged.append(rid)
+            descendant["requirement_ids"] = merged
+            descendant["requirement_id"] = merged[0] if merged else None
+        for key in ("score_refs", "mount_ids", "constraint_ids"):
+            values = list(item.get(key) or [])
+            if not values:
+                continue
+            if descendant is not None:
+                target = list(descendant.get(key) or [])
+                for value in values:
+                    if value and value not in target:
+                        target.append(value)
+                descendant[key] = target
+        item["requirement_ids"] = []
+        item["requirement_id"] = None
+        item["task_id"] = None
+        item["score_refs"] = []
+        item["mount_ids"] = []
+        item["constraint_ids"] = []
+    return headings
 
 
 def arrange(rows: list[dict]) -> list[dict]:
@@ -121,6 +173,14 @@ def arrange(rows: list[dict]) -> list[dict]:
 
     if not drafted:
         return []
+    # 规则草稿标题去重：同源条款常抽出同名行（如两处「运维服务范围」），
+    # 重复章名会让目录校验 duplicate_titles 失败、确认被 409 拦截；同名叶子按出现顺序加序号后缀。
+    counts: dict[str, int] = {}
+    for item in drafted:
+        title = str(item.get("title") or "")
+        counts[title] = counts.get(title, 0) + 1
+        if counts[title] > 1:
+            item["title"] = f"{title}（{counts[title]}）"
     return assign_numbers(drafted)
 
 
@@ -132,7 +192,9 @@ def render(headings: list[dict]) -> str:
 def _clauses(workflow: dict) -> list[dict]:
     return [
         row for row in (workflow.get("requirements") or {}).values()
-        if row.get("technical_clause") and row.get("status") != "rejected"
+        # merged_into 短条款统一排除：目录校验、未挂载池与确认门禁只对保留的完整句记账，
+        # 不得让已并入的短条款再占一个挂载名额或制造假「未挂载」拦截。
+        if row.get("technical_clause") and row.get("status") != "rejected" and not row.get("merged_into")
     ]
 
 
@@ -288,6 +350,13 @@ def _sync_response_tasks(workflow: dict, headings: list[dict], chapter_id: str) 
 
     for idx, item in enumerate(headings):
         is_leaf = idx + 1 >= len(headings) or headings[idx + 1]["level"] <= item["level"]
+        if not is_leaf:
+            # 父节点绝不兼作叶子任务：挂载已在 assign_numbers/enforce_leaf_mounts 下推，
+            # 这里兜底清掉任何残留的父节点任务痕迹，plan_validation 与任务构建才一致。
+            item["task_id"] = None
+            item["requirement_id"] = None
+            item["requirement_ids"] = []
+            continue
         rids = list(item.get("requirement_ids") or [])
         if not rids and item.get("requirement_id"):
             rids = [item["requirement_id"]]
@@ -413,11 +482,19 @@ def replace_outline(state: Any, project_id: str, workflow: dict, headings: list[
     chapter.content = text
     workflow["plan_confirmed"] = False
     previous = workflow.get("technical_outline") or {}
+    # plan_validation 必须对最终合并树重算（ISSUE-061）：人工重排/重挂后旧校验快照
+    # 与目录事实脱节，会出现「已挂载却仍报未挂载/未映射」的矛盾结论。
+    from icg.domain.technical_response_plan import validate_plan
+    rows = [row for row in (workflow.get("requirements") or {}).values()
+            if row.get("technical_clause") and row.get("status") != "rejected"]
+    validation = validate_plan(rows, list((workflow.get("response_tasks") or {}).values()), cleaned)
+    workflow["plan_validation"] = validation
     workflow["technical_outline"] = {
         "title": chapter.title,
         "chapter_id": chapter.id,
         "text": text,
         "headings": cleaned,
+        "plan_validation": validation,
         "outline_source": previous.get("outline_source") or workflow.get("outline_source") or "",
         "tree_model_failed": bool(previous.get("tree_model_failed") or workflow.get("tree_model_failed")),
         "outline_reason": previous.get("outline_reason") or workflow.get("outline_reason") or "",
@@ -546,6 +623,41 @@ def writer_model_label(stored: Any) -> dict[str, Any] | None:
     return {"name": name, "is_real": bool(is_real), "is_local": bool(is_local)}
 
 
+def reconcile_outline_state(state: Any, project_id: str, workflow: dict) -> dict[str, str] | None:
+    """陈旧「模型正在编排目录」中间态自愈对账（ISSUE-061）。
+
+    解析写回事务曾因登录会话过期整体回滚，tree_model_failed 没来得及落库，
+    项目会永远停在 outline_source=rule + 「正在编排」的假中间态。这里按事实对账：
+    当前项目若不存在活跃（非终态）解析任务，编排就不可能还在进行——
+    接口层直接呈现失败态与「重新生成目录」语境，不再让用户空等。
+    只读接口不反写 workflow；重跑解析/重跑目录成功后状态自然覆盖。"""
+    from icg.domain.technical_chapter_tree import TREE_PENDING
+
+    stored = workflow.get("technical_outline") or {}
+    reason = str(stored.get("outline_reason") or workflow.get("outline_reason") or "")
+    if reason != TREE_PENDING:
+        return None
+    if stored.get("tree_model_failed") or workflow.get("tree_model_failed"):
+        return None
+    active = any(
+        job.get("project_id") == project_id and job.get("type") == "parse"
+        and job.get("status") not in ("completed", "failed", "cancelled")
+        for job in (getattr(state, "recoverable_jobs", None) or {}).values()
+    )
+    if active:
+        return None
+    latest_error = ""
+    parse_jobs = [job for job in (getattr(state, "recoverable_jobs", None) or {}).values()
+                  if job.get("project_id") == project_id and job.get("type") == "parse"]
+    if parse_jobs:
+        latest = sorted(parse_jobs, key=lambda job: str(job.get("created_at") or ""))[-1]
+        latest_error = str((latest.get("error") or {}).get("message") or "")
+    detail = f"（{latest_error[:80]}）" if latest_error else ""
+    return {
+        "outline_reason": f"模型目录编排已失败{detail}，当前目录是规则草稿；请点击「重新生成目录」重试。",
+    }
+
+
 def workspace_fields(state: Any, project_id: str, workflow: dict) -> dict[str, Any]:
     from icg.domain.technical_sources import technical_only
     from icg.domain.technical_fact_sheet import build_global_fact_sheet
@@ -566,6 +678,7 @@ def workspace_fields(state: Any, project_id: str, workflow: dict) -> dict[str, A
     stored = workflow.get("technical_outline")
     outline = None
     missing: list[str] = []
+    stale_failed = reconcile_outline_state(state, project_id, workflow)
     if stored:
         pool = unassigned_pool(workflow, stored.get("headings") or [])
         missing = [row["id"] for row in uncovered(state, project_id, workflow)]
@@ -576,8 +689,8 @@ def workspace_fields(state: Any, project_id: str, workflow: dict) -> dict[str, A
             "missing": missing,
             "unassigned_requirements": pool,
             "outline_source": stored.get("outline_source") or workflow.get("outline_source") or "",
-            "tree_model_failed": bool(stored.get("tree_model_failed") or workflow.get("tree_model_failed")),
-            "outline_reason": stored.get("outline_reason") or workflow.get("outline_reason") or "",
+            "tree_model_failed": bool(stored.get("tree_model_failed") or workflow.get("tree_model_failed") or stale_failed),
+            "outline_reason": str((stale_failed or {}).get("outline_reason") or stored.get("outline_reason") or workflow.get("outline_reason") or ""),
         }
     confirmed = bool(workflow.get("plan_confirmed")) and outline is not None
     from icg.domain.technical_volume import deviation_note, review_titles
@@ -636,8 +749,8 @@ def workspace_fields(state: Any, project_id: str, workflow: dict) -> dict[str, A
         "extract_timeout_count": int(workflow.get("extract_timeout_count") or 0),
         "extract_pages_read": int((workflow.get("technical_extract_model") or {}).get("pages_read") or 0),
         "outline_source": (stored or {}).get("outline_source") or workflow.get("outline_source") or "",
-        "tree_model_failed": bool((stored or {}).get("tree_model_failed") or workflow.get("tree_model_failed")),
-        "outline_reason": (stored or {}).get("outline_reason") or workflow.get("outline_reason") or "",
+        "tree_model_failed": bool((stored or {}).get("tree_model_failed") or workflow.get("tree_model_failed") or stale_failed),
+        "outline_reason": str((stale_failed or {}).get("outline_reason") or (stored or {}).get("outline_reason") or workflow.get("outline_reason") or ""),
     }
 
 

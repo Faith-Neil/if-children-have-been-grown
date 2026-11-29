@@ -81,7 +81,7 @@ def _time_boundary(value: str, *, end: bool) -> float:
 
 def _audit_category(action: str) -> str:
     """与前端审计分类口径一致的事件类别推导。"""
-    if action in {"sensitive.reveal", "user.password_change"}:
+    if action in {"sensitive.reveal", "user.change_password", "user.password_change"}:
         return "sensitive"
     if action.startswith("lock."):
         return "lock"

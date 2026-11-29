@@ -9,7 +9,7 @@ const configs = [cfg('local-a', true), cfg('local-b', true), cfg('cloud-c', fals
 const row = (primary, local_only = false) => ({ task: 't', name: 't', local_only, primary_config_id: primary, fallback_config_id: null });
 
 const cases = [
-  ['primary options hide demo', routePrimaryOptions(configs, row(null)).map(o => o.value), ['local-a', 'local-b', 'cloud-c']],
+  ['primary options hide demo', routePrimaryOptions(configs, row(null)).map(o => o.value), ['', 'local-a', 'local-b', 'cloud-c']],
   ['local-only primary disables cloud', routePrimaryOptions(configs, row(null, true)).filter(o => o.disabled).map(o => o.value), ['cloud-c']],
   ['fallback excludes primary', routeFallbackOptions(configs, row('local-a')).map(o => o.value), ['local-b', 'cloud-c']],
   ['local primary disables cloud fallback', routeFallbackOptions(configs, row('local-a')).filter(o => o.disabled).map(o => o.value), ['cloud-c']],

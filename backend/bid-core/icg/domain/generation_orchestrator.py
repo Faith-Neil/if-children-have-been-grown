@@ -671,6 +671,7 @@ class GenerationOrchestratorMixin:
                     snapshot, project_id, workflow, (payload.get("section") or "").strip() or None, provider,
                     knowledge_base=getattr(self.demo, "knowledge_base", None),
                     on_event=on_event, cancel=cancel,
+                    retry_failed=bool(payload.get("retry_failed")),
                 )
                 if cancel is not None and cancel.is_set():
                     inbox.put({"event": "volume.cancelled", "chapter_id": result.get("chapter_id") or ""})
@@ -710,6 +711,7 @@ class GenerationOrchestratorMixin:
                     return self._write(
                         principal, project_id, "chapter.generate", payload, expected, prepared["key"],
                         lambda state, project, actual: self._apply_technical_volume(state, actual, principal, drafted),
+                        fingerprint_expected=prepared["expected"],
                     )
 
                 try:
@@ -724,6 +726,11 @@ class GenerationOrchestratorMixin:
                 })
             except Exception as exc:
                 message = getattr(exc, "message", None) or str(exc) or "本节生成失败"
+                if isinstance(exc, DomainError) and exc.code == "NOT_FOUND":
+                    # 任务执行身份下会话过期不再阻断写回；NOT_FOUND 只可能是项目被删、
+                    # 跨公司/被移出成员或发起人账号被停用锁定——如实区分权限事实，不混为会话问题。
+                    message = ("正文提交被拒绝：项目已删除、归属已变更或发起人账号已停用，"
+                               "已生成的各节正文以逐节落库为准保留在本卷，请核对后处理。")
                 inbox.put({"event": "volume.failed", "message": message})
             finally:
                 inbox.put(None)
@@ -750,6 +757,7 @@ class GenerationOrchestratorMixin:
         result = write_volume(
             state, project_id, workflow, (payload.get("section") or "").strip() or None, provider,
             knowledge_base=knowledge_base,
+            retry_failed=bool(payload.get("retry_failed")),
         )
         drafted_chapter = state.chapters[result["chapter_id"]]
         return {
@@ -772,7 +780,10 @@ class GenerationOrchestratorMixin:
         if chapter is None:
             raise DomainError(404, "NOT_FOUND", "没有服务方案这一章。")
         chapter.content = drafted["content"]
-        chapter.revision = drafted["revision"]
+        # 版本号严禁从启动快照回写（drafted["revision"] 是生成开始时快照章节 +1）：
+        # 逐节落库期间 live 版本已单调推进（如 r11→r12→r13），快照覆盖会让版本倒退（回退到 r11/r12），
+        # 编辑台乐观锁与导出留痕全部失真。必须以数据库当前实时版本单调递增。
+        chapter.revision = int(getattr(chapter, "revision", 0) or 0) + 1
         live_tasks = dict(actual.get("response_tasks") or {})
         for key in ("response_tasks", "technical_rag_audit", "technical_quality", "writer_model", "needs_regeneration", "constraint_check", "chapter_summaries", "technical_verify"):
             if drafted.get(key) is not None:

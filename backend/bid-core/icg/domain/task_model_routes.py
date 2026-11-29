@@ -54,6 +54,13 @@ def problems(state: DemoState, company_id: str, task: str, primary_id: str | Non
     return found
 
 
+def company_default_model_id(state: DemoState, company_id: str) -> str | None:
+    """公司默认项目模型：未显式绑定模型的项目在运行时与展示层统一继承它。"""
+    saved = (state.service_stores.get(STORE) or {}).get(company_id) or {}
+    value = str(saved.get("default_model_config_id") or "").strip()
+    return value or None
+
+
 def public(state: DemoState, company_id: str) -> dict:
     saved = (state.service_stores.get(STORE) or {}).get(company_id) or {}
     current = saved.get("routes") or {}
@@ -61,6 +68,7 @@ def public(state: DemoState, company_id: str) -> dict:
                        "primary_config_id": (current.get(code) or {}).get("primary_config_id"),
                        "fallback_config_id": (current.get(code) or {}).get("fallback_config_id")}
                       for code, (name, local_only) in TASKS.items()],
+            "default_model_config_id": saved.get("default_model_config_id") or None,
             "revision": saved.get("revision", 0), "updated_by": saved.get("updated_by"), "updated_at": saved.get("updated_at")}
 
 
@@ -132,7 +140,7 @@ class TaskModelRouteService:
                 raise DomainError(409, "REVISION_CONFLICT", "任务与模型对应表已被他人修改，请刷新后再保存。",
                                   {"current_revision": saved.get("revision", 0)})
             issues, updated = [], dict(saved.get("routes") or {})
-            for item in payload["routes"]:
+            for item in payload.get("routes") or []:
                 task = item["task"]
                 if task not in TASKS:
                     issues.append(f"不认识的任务：{task}")
@@ -140,6 +148,23 @@ class TaskModelRouteService:
                 primary, fallback = item.get("primary_config_id") or None, item.get("fallback_config_id") or None
                 issues += problems(state, company, task, primary, fallback)
                 updated[task] = {"primary_config_id": primary, "fallback_config_id": fallback}
+            if "default_model_config_id" in payload:
+                default_id = str(payload.get("default_model_config_id") or "").strip() or None
+                if default_id:
+                    cfg = state.model_configs.get(default_id)
+                    if cfg is None or cfg.company_id not in (company, "system"):
+                        issues.append("公司默认项目模型不存在或不属于本公司")
+                    elif cfg.provider == "demo":
+                        issues.append("公司默认项目模型必须是真实模型")
+                    else:
+                        from icg.infra.model_config_storage import is_public_endpoint_config, placeholder_default
+                        if is_public_endpoint_config(cfg):
+                            issues.append("公司默认项目模型端点位于公网，严禁使用")
+                        elif placeholder_default(cfg):
+                            issues.append("公司默认项目模型不能是占位配置")
+                if issues:
+                    raise DomainError(422, "VALIDATION_ERROR", "；".join(issues))
+                saved["default_model_config_id"] = default_id
             if issues:
                 raise DomainError(422, "VALIDATION_ERROR", "；".join(issues))
             saved.update(routes=updated, revision=saved.get("revision", 0) + 1, updated_by=principal.user.id,

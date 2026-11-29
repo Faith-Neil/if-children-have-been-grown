@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { filterAuditLogs, mapServerAuditLog } from '../../src/admin/audit-log-core.ts';
+import { filterAuditLogs, getAuditActionMeta, mapServerAuditLog } from '../../src/admin/audit-log-core.ts';
 
 const page = readFileSync(new URL('../../src/admin/AuditLogPage.tsx', import.meta.url), 'utf8');
 const names = new Map([['alpha-editor', '甲公司编写人'], ['system', '系统']]);
@@ -55,4 +55,13 @@ test('审计分类透传服务端，敏感数据调阅不混入普通登录记�
   assert.equal(sensitive.category, 'sensitive');
   assert.equal(login.category, 'project');
   assert.deepEqual(filterAuditLogs([sensitive, login], { category: 'sensitive' }).map(row => row.id), ['sec-sensitive']);
+});
+
+test('真实改密事件 user.change_password 归入敏感分类', () => {
+  const changed = mapServerAuditLog({
+    id: 'sec-change-password', action: 'user.change_password', operator: 'alpha-editor', user_id: 'alpha-editor',
+    company_id: 'alpha', at: '2026-01-02T10:02:00+00:00', details: { forced: true },
+  }, names, companies);
+  assert.equal(changed.category, 'sensitive');
+  assert.equal(getAuditActionMeta('user.change_password').label, '修改密码');
 });

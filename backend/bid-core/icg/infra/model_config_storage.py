@@ -8,7 +8,7 @@ import hashlib
 import os
 import time
 from dataclasses import dataclass, field
-from typing import Any, Mapping
+from typing import Any, Literal, Mapping
 
 import httpx
 from cryptography.fernet import Fernet
@@ -310,12 +310,20 @@ class ModelConfigTestResponse(ResponseBody):
 
 
 class ProjectModelConfigBindingRequest(RequestBody):
-    model_config_id: str = Field(min_length=1, max_length=120)
+    # None 表示解绑：恢复跟随公司默认（ISSUE-063 终审热修）
+    model_config_id: str | None = Field(default=None, min_length=1, max_length=120)
 
 
 class ProjectModelConfigBindingResponse(ResponseBody):
     project_id: str
-    model_config_id: str
+    model_config_id: str | None = None
+
+
+class ProjectModelConfigResponse(ModelConfigResponse):
+    """项目模型读取契约：展示口径与运行时继承链一致，必须显式区分项目绑定与继承来源。"""
+    bound: bool = Field(description="true=项目显式单独指定；false=继承公司默认或兜底")
+    source: Literal["project", "company_default", "company_fallback"] = Field(
+        description="project=项目显式绑定；company_default=公司默认项目模型；company_fallback=公司已存/平台兜底")
 
 
 def validate_endpoint_url(url: str, *, field: str = "base_url") -> str:
@@ -635,18 +643,23 @@ class ModelConfigService:
                     raise DomainError(403, "PROJECT_LEAD_REQUIRED", "只有项目负责人或公司管理员能为项目选择模型配置。")
             # 候选池统一按「目标项目所属公司 + 平台 system」计算（平台超管代绑时不能用操作者自身租户）
             pool_company = project.company_id
-            cfg = state.model_configs.get(config_id)
-            if cfg is None or cfg.company_id not in (pool_company, "system"):
+            cfg = state.model_configs.get(config_id) if config_id else None
+            if config_id and (cfg is None or cfg.company_id not in (pool_company, "system")):
                 raise DomainError(404, "NOT_FOUND", "未找到该模型配置。")
-            # CWE-200：无论项目是否涉密，公网端点一律不得绑定——绑定不能成为绕过公网过滤的后门
-            if is_public_endpoint_config(cfg):
-                raise DomainError(422, "VALIDATION_ERROR", "公网端点模型不得绑定到项目：标书正文严禁发往公网。", {"field": "model_config_id"})
+            if config_id and cfg is not None:
+                # CWE-200：无论项目是否涉密，公网端点一律不得绑定——绑定不能成为绕过公网过滤的后门
+                if is_public_endpoint_config(cfg):
+                    raise DomainError(422, "VALIDATION_ERROR", "公网端点模型不得绑定到项目：标书正文严禁发往公网。", {"field": "model_config_id"})
 
-            # 策略门禁：敏感项目尝试绑定非本地或未标记敏感可用的模型
-            validate_model_config_for_project(project.sensitive, cfg)
+                # 策略门禁：敏感项目尝试绑定非本地或未标记敏感可用的模型
+                validate_model_config_for_project(project.sensitive, cfg)
 
-            state.project_model_configs[project_id] = config_id
-            return {"project_id": project_id, "model_config_id": config_id}
+            if config_id:
+                state.project_model_configs[project_id] = config_id
+            else:
+                # 恢复跟随公司默认：清除显式绑定，运行时与展示统一回到继承链。
+                state.project_model_configs.pop(project_id, None)
+            return {"project_id": project_id, "model_config_id": config_id or None}
 
         return self.repository.transaction(operation)
 
@@ -674,17 +687,24 @@ class ModelConfigService:
         return self.repository.transaction(operation)
 
     def get_project_config(self, principal: Principal, project_id: str) -> dict[str, Any]:
-        company_id = principal.user.company_id
+        """项目模型读取：明确区分「项目单独指定」与继承来源，展示与运行时同一继承链。
 
+        source 口径：project=项目显式绑定；company_default=公司默认项目模型；
+        company_fallback=公司已存/平台兜底（saved_company_model 隐式选取，口径待淘汰）。"""
         def operation(state: DemoState):
             project = self.service._project(state, principal, project_id)
             config_id = state.project_model_configs.get(project_id)
             if config_id and config_id in state.model_configs:
-                return state.model_configs[config_id].to_public_dict()
+                return {**state.model_configs[config_id].to_public_dict(), "bound": True, "source": "project"}
+            from icg.domain.task_model_routes import company_default_model_id
+            default_id = company_default_model_id(state, project.company_id)
+            default_cfg = state.model_configs.get(default_id) if default_id else None
+            if default_cfg is not None and default_cfg.company_id in (project.company_id, "system"):
+                return {**default_cfg.to_public_dict(), "bound": False, "source": "company_default"}
             chosen = saved_company_model(state, project.company_id)
             if chosen is None:
                 raise DomainError(404, "NOT_FOUND", "还没有可用的模型配置。请先添加模型。")
-            return chosen.to_public_dict()
+            return {**chosen.to_public_dict(), "bound": False, "source": "company_fallback"}
 
         return self.repository.transaction(operation)
 
@@ -740,7 +760,7 @@ def include_model_config_routes(application, service: DemoService, current_user)
         """兼容路由：只读绑定候选列表。"""
         return config_service.list_bindable(user, project_id)
 
-    @router.get("/projects/{project_id}/model-config", response_model=ModelConfigResponse,
+    @router.get("/projects/{project_id}/model-config", response_model=ProjectModelConfigResponse,
                 operation_id="getProjectModelConfig")
     def get_project_model_config(project_id: str, response: Response, user: Principal = Depends(current_user)):
         """获取项目绑定的模型配置（未单独绑定时返回公司默认配置）。"""

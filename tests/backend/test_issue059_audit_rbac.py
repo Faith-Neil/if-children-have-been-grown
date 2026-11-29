@@ -189,6 +189,21 @@ def test_audit_category_filter_excludes_ordinary_login_from_sensitive_results(cl
     assert all(not row["action"].startswith("user.login") for row in res.json()["items"])
 
 
+def test_audit_sensitive_category_includes_real_password_change_events(client):
+    """改密事务实际写入 user.change_password，敏感分类筛选必须包含它。"""
+    from datetime import datetime, timezone
+
+    headers = login(client, "alpha-company-admin")
+    now = datetime.now(timezone.utc)
+    _seed_security_event(client, "category-change-password", "user.change_password", "alpha-editor", "alpha-editor", now)
+
+    sensitive = client.get("/api/v1/audit-logs?category=sensitive&page_size=50", headers=headers)
+    project = client.get("/api/v1/audit-logs?category=project&page_size=50", headers=headers)
+    assert sensitive.status_code == 200 and project.status_code == 200
+    assert "category-change-password" in {row["id"] for row in sensitive.json()["items"]}
+    assert "category-change-password" not in {row["id"] for row in project.json()["items"]}
+
+
 def test_audit_operator_filter_matches_only_actual_actor_not_affected_user(client):
     """Alice 为 Bob 解锁时，operator=Bob 不返回该事件；keyword 仍可检索受影响账号。"""
     from datetime import datetime, timezone

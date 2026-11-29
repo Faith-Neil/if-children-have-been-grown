@@ -40,6 +40,14 @@ _NON_TECH_RULES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"产品质量安全指标检测报告|第三方质量检测机构检测|标的物出现质量问题"), "business_or_packaging"),
     (re.compile(r"签署本合同|甲方的权利义务|乙方的权利义务"), "business_or_packaging"),
     (re.compile(r"不得挂靠|挂靠其他单位|受让或租用"), "business_or_packaging"),
+    # 廉洁/反商业贿赂/违约解除：合同廉洁与违约责任条款，不是技术方案响应内容（重庆中烟实证 T-49～T-55/T-99）。
+    (re.compile(r"廉洁|廉政|回扣|商业贿赂|串通谋利|好处费|谋取不正当|违约金|解除合同|没收.{0,4}保证金"), "integrity"),
+    # 甲方/招标人/采购人义务与责任：纯对方配合义务（提供环境/设施/人员/培训安排/保密义务），
+    # 投标人无法在技术方案里替对方响应（实证 T-34～T-45）。
+    (re.compile(r"^\s*(?:甲方|招标人|采购人|业主).{0,30}(?:责任|义务|提供|委派|安排|组织|应|须|有权|不得|负责|承担)"), "counterparty_duty"),
+    (re.compile(r"(?:甲方|招标人|采购人).{0,12}(?:不得泄漏|不得泄露|保密义务|予以保密)"), "counterparty_duty"),
+    # 投标人通用诚信/真实性/履约承诺函：格式承诺而非技术服务要求（实证 T-24～T-29/T-115/T-117/T-118）。
+    (re.compile(r"(?:真实性|有效性|诚信|信用|履约|投标文件|合同签订|服务期限|服务履约)承诺|承诺函|^\s*我方承诺|^\s*如果我方中标|我方保证在|不良行为.{0,6}名单|同意.{0,12}纳入"), "commitment"),
 ]
 
 # 技术义务/SLA 语境。它们出现在混合句中时，不能因「合同履行过程中」等合同模板前缀
@@ -85,11 +93,23 @@ def _has_technical_obligation(text: str) -> bool:
     return bool(_TECHNICAL_OBLIGATION.search(blob))
 
 
+# 投标人侧义务动词：技术义务豁免只对「投标人/乙方须/应/不得……」这类投标人自身义务生效，
+# 纯甲方义务、纯违约后果句不因碰巧出现技术词被撤销分流。
+_BIDDER_OBLIGATION = re.compile(
+    r"(?:投标人|供应商|服务商|承包商|中标人|乙方|我方).{0,8}(?:须|应|应当|必须|需要|不得|承诺|保证)"
+)
+
+
 # ---------------------------------------------------------------- 残句结构信号
 _LEADING_BROKEN = re.compile(r"^[)）\]】〉》」』，,、;；:：|]+")
 _TRAILING_DANGLING = re.compile(r"[:：,，、;；(（【\[]\s*$")
 # 以孤立的否定/连词/介词收尾，语义必然未完（如「……，不」「……未经许可不」「……，提」）。
-_TRAILING_INCOMPLETE_WORD = re.compile(r"(?:不|未|和|及|或|且|并|所|按|向|由|对|将|被|使|提)\s*$")
+_TRAILING_INCOMPLETE_WORD = re.compile(r"(?:不|未|和|及|或|且|并|所|按|向|由|对|将|被|使|提|时)\s*$")
+# 以「等」收尾的孤立枚举残尾（如「系统迁移、容灾及应急演练等」），没有动作词承接时不是完整要求。
+_DANGLING_ENUMERATION = re.compile(r"等[；;。]?\s*$")
+# 表单抬头字段（项目名称：……）与表格脚注（注：……）：表格噪声，不是可响应要求。
+_FORM_LABEL = re.compile(r"^\s*(?:项目名称|招标编号|项目编号|标段名称|采购编号|招标人|投标人)\s*[:：]")
+_FOOTNOTE = re.compile(r"^\s*注\s*[:：]")
 _ORDINAL_HEADING = re.compile(r"^第[0-9一二三四五六七八九十百千]+[条章节篇][、\s]*\S{0,14}$")
 _CHINESE_SECTION_HEADING = re.compile(r"^[一二三四五六七八九十]+[、.．]\s*\S{1,14}$")
 _GENERIC_HEADINGS = frozenset({"运维服务范围", "运维服务要求"})
@@ -122,6 +142,13 @@ def fragment_signals(text: str) -> list[str]:
     signals: list[str] = []
     if not blob:
         return ["empty"]
+    # 硬规则（ISSUE-063 终审热修）：以下两类残块一律算残句，不受动作词白名单豁免——
+    # 1. 连接词开头+分号结尾的截断尾（如「或提供咨询服务；」），是枚举行被拦腰截断的残骸；
+    # 2. 孤立章节标题残块（如「第六条、乙方服务承诺」），是合同章标题不是服务要求。
+    if re.match(r"^[或及与和并、，].*[;；]\s*$", blob) and len(blob) <= 40:
+        signals.append("dangling_conjunction_tail")
+    if re.match(r"^第[一二三四五六七八九十百千0-9]+[条章节]、?.{0,18}$", blob) and not re.search(r"[。；;]", blob):
+        signals.append("bare_clause_heading")
     compact = _compact(blob)
     if len(compact) <= 1:
         signals.append("too_short")
@@ -145,6 +172,12 @@ def fragment_signals(text: str) -> list[str]:
         signals.append("no_cjk_content")
     if len(compact) <= 4 and not SERVICE.search(blob) and not _ACTION_WORD.search(blob):
         signals.append("short_no_action")
+    if _DANGLING_ENUMERATION.search(blob) and not _STRONG_ACTION.search(blob):
+        signals.append("dangling_enumeration")
+    if _FORM_LABEL.match(blob):
+        signals.append("form_label")
+    if _FOOTNOTE.match(blob):
+        signals.append("footnote")
     return signals
 
 
@@ -198,6 +231,13 @@ def non_tech_category(text: str) -> str:
                 # 让矩阵正常生成响应、R09 正常核验服务期承诺与负偏离（单一事实来源）。
                 return ""
             if _has_technical_obligation(blob) and category in {"qualification", "business_or_packaging"}:
+                return ""
+            # 独立投标人技术义务豁免（终审复核）：廉洁/甲方义务/承诺类违约措辞若与投标人真实技术义务
+            # 同句（如「投标人须在故障发生后30分钟内恢复服务，否则甲方有权解除合同」），
+            # 技术义务部分必须进技术清单响应，不能因「解除合同」等违约措辞整体误分流。
+            # 豁免前提是句中确有投标人侧义务动词，纯违约句、纯甲方义务句不受影响。
+            if (category in {"integrity", "counterparty_duty", "commitment"}
+                    and _has_technical_obligation(blob) and _BIDDER_OBLIGATION.search(blob)):
                 return ""
             return category
     if "合同履行过程中" in blob and not _has_technical_obligation(blob):
@@ -304,7 +344,8 @@ def _valid_completion(candidate: str, fragment: str) -> bool:
     if not _balanced(blob):
         return False
     signals = fragment_signals(blob)
-    hard = {"leading_broken_punct", "trailing_dangling_punct", "unbalanced_brackets", "table_noise"}
+    hard = {"leading_broken_punct", "trailing_dangling_punct", "unbalanced_brackets", "table_noise",
+            "form_label", "footnote"}
     sentence_closed = bool(_SENTENCE_END.search(blob[-2:]))
     return not any(
         signal in hard and not (signal == "trailing_dangling_punct" and sentence_closed)
@@ -649,6 +690,79 @@ def clean_requirement_row(row: dict, page_text: str = "") -> dict[str, Any]:
     return patch
 
 
+def _compact_key(text: str) -> str:
+    return re.sub(r"[\s，,、；;。()（）:：|★]+", "", str(text or ""))
+
+
+def _row_independent_scoring_or_redline(row: dict) -> bool:
+    """带独立评分属性或红线属性的条款：即使文本近乎包含，也不许并入其他条款——
+    它们的评分点/废标约束必须独立挂载与核验，合并会让评分点或红线凭空消失。"""
+    if row.get("score_item") or row.get("section_kind") == "scoring" or isinstance(row.get("score"), (int, float)):
+        return True
+    return bool(
+        row.get("clause_role") == "rejection_constraint"
+        or row.get("requirement_type") == "rejection_item"
+        or row.get("is_rejection_criterion")
+    )
+
+
+def _merge_position_compatible(short_row: dict, long_row: dict) -> bool:
+    """子串合并前核对原文位置：两条都来自带页码的原文且页码不同，
+    说明它们出自招标文件不同位置，「文本相似」更可能是两条独立要求而非同句衍生，不得合并。
+    任一方缺页码时不据此拦截（残句补全链路可能缺页），交由长度比与包含关系把关。"""
+    short_page = (short_row.get("source") or {}).get("page") or short_row.get("page")
+    long_page = (long_row.get("source") or {}).get("page") or long_row.get("page")
+    if short_page and long_page and short_page != long_page:
+        return False
+    return True
+
+
+def merge_near_duplicates(workflow: dict, audit: dict[str, Any]) -> int:
+    """合并同一原文句衍生的近重复对（实证 T-61/T-62、T-80/T-81、T-07/T-56）：
+    同一文件内一条条款的紧凑文本完整包含另一条（且短条长度 ≥8、长度比 ≥0.4，防止
+    「中间件」类合法短项被误并），短条标记 merged_into 指向完整句，保留长条。
+    合并前核对原文位置、评分属性与红线属性：不同来源页或带独立评分/红线的条款绝不误并。"""
+    rows = [
+        row for row in (workflow.get("requirements") or {}).values()
+        if isinstance(row, dict) and row.get("technical_clause") and not row.get("merged_into")
+        and not row.get("manually_edited") and row.get("status") != "rejected"
+    ]
+    by_file: dict[str, list[dict]] = {}
+    for row in rows:
+        file_id = str((row.get("source") or {}).get("file_id") or "")
+        by_file.setdefault(file_id, []).append(row)
+    merged_count = 0
+    for file_rows in by_file.values():
+        keyed = []
+        for row in file_rows:
+            key = _compact_key(row.get("text") or "")
+            if len(key) >= 8:
+                keyed.append((key, row))
+        keyed.sort(key=lambda item: len(item[0]))
+        for index, (short_key, short_row) in enumerate(keyed):
+            if short_row.get("merged_into"):
+                continue
+            for long_key, long_row in keyed[index + 1:]:
+                if long_row is short_row or long_row.get("merged_into"):
+                    continue
+                if short_key == long_key or len(short_key) / max(1, len(long_key)) < 0.4:
+                    continue
+                if _row_independent_scoring_or_redline(short_row) or _row_independent_scoring_or_redline(long_row):
+                    continue
+                if not _merge_position_compatible(short_row, long_row):
+                    continue
+                if short_key in long_key:
+                    short_row["merged_into"] = long_row.get("id")
+                    short_row["merge_reason"] = "near_duplicate_substring"
+                    merged_count += 1
+                    audit.setdefault("near_duplicates", []).append({
+                        "merged": short_row.get("id"), "kept": long_row.get("id"),
+                        "text": str(short_row.get("text") or "")[:80],
+                    })
+                    break
+    return merged_count
+
+
 def clean_technical_requirements(workflow: dict) -> dict[str, Any]:
     """工作流级清洗：技术条款逐条分流。audit 落盘 workflow['technical_clause_cleaning'] 供查阅。
 
@@ -684,6 +798,7 @@ def clean_technical_requirements(workflow: dict) -> dict[str, Any]:
         clear_stale_judgment_fields(row)
         audit["checked"] += 1
         _collect_audit(audit, row)
+    merge_near_duplicates(workflow, audit)
     workflow["technical_clause_cleaning"] = audit
     return audit
 

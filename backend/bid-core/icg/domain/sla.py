@@ -26,6 +26,30 @@ LABELS = {"satisfied": "满足", "not_satisfied": "不满足", "exceeds_capabili
           "missing": "未填写", "manual": "需人工判断", "not_required": "招标未要求", "unquantified": "招标未量化"}
 
 
+def normalize_sla_template_record(item):
+    if not isinstance(item, dict):
+        return item
+    normalized = deepcopy(item)
+    try:
+        revision = int(normalized.get("revision") or 1)
+    except (TypeError, ValueError):
+        revision = 1
+    normalized["revision"] = revision
+    if not str(normalized.get("version_no") or "").strip():
+        normalized["version_no"] = str(revision or 1)
+    if not str(normalized.get("edition") or "").strip():
+        normalized["edition"] = "standard"
+    if not str(normalized.get("service_hours") or "").strip():
+        normalized["service_hours"] = "h7x24"
+    if normalized.get("body_text") is None:
+        normalized["body_text"] = ""
+    if normalized.get("reason") is None:
+        normalized["reason"] = ""
+    if not isinstance(normalized.get("variables"), list):
+        normalized["variables"] = []
+    return normalized
+
+
 def unit_code(value):
     return UNIT_ALIASES.get(value, value)
 
@@ -132,7 +156,7 @@ def public_sla(state, project_id):
     selected = workflow.get("sla")
     if not selected:
         return None
-    template = state.sla_templates.get(selected["template_id"])
+    template = normalize_sla_template_record(state.sla_templates.get(selected["template_id"]))
     company = state.projects[project_id].company_id
     stale = (not template or template["company_id"] != company or template["status"] != "confirmed"
              or template["revision"] != selected["template_revision"])
@@ -272,7 +296,8 @@ class SlaService:
         state = self.repository.read()
         company = principal.user.company_id
         return {"revision": state.library_revisions.get(company, 1),
-                "items": [item for item in state.sla_templates.values() if item["company_id"] == company]}
+                "items": [normalize_sla_template_record(item) for item in state.sla_templates.values()
+                          if item["company_id"] == company]}
 
     @staticmethod
     def validate_template(item):
@@ -312,7 +337,7 @@ class SlaService:
                 return replay
             revision = state.library_revisions.get(company, 1)
             self.workflow._version(revision, expected)
-            previous = state.sla_templates.get(item_id) if item_id else None
+            previous = normalize_sla_template_record(state.sla_templates.get(item_id)) if item_id else None
             if item_id and (not previous or previous["company_id"] != company):
                 raise DomainError(404, "NOT_FOUND", "未找到本公司服务承诺模板。")
             if any(v is None for v in payload.values()):
@@ -364,7 +389,7 @@ class SlaService:
 
     def select(self, principal, project_id, payload, expected, key):
         def operation(state, project, workflow):
-            template = state.sla_templates.get(payload["template_id"])
+            template = normalize_sla_template_record(state.sla_templates.get(payload["template_id"]))
             if not template or template["company_id"] != project.company_id:
                 raise DomainError(404, "NOT_FOUND", "未找到本公司服务承诺模板。")
             if template["status"] != "confirmed":
@@ -403,7 +428,7 @@ class SlaService:
             raise DomainError(404, "NOT_FOUND", "未找到本项目服务承诺指标。")
         if public_sla(state, project_id)["template_stale"]:
             raise DomainError(409, "SLA_TEMPLATE_STALE", "请先刷新并核对当前已确认模板。")
-        return selected["values"][var_key], state.sla_templates[selected["template_id"]]
+        return selected["values"][var_key], normalize_sla_template_record(state.sla_templates[selected["template_id"]])
 
     def patch_value(self, principal, project_id, var_key, payload, expected, key):
         def operation(state, project, workflow):
@@ -507,7 +532,7 @@ class SlaService:
             sla = public_sla(state, project_id)
             if not sla:
                 raise DomainError(409, "SLA_TEMPLATE_REQUIRED", "请先选用并核对服务承诺模板。")
-            template = state.sla_templates[sla["template_id"]]
+            template = normalize_sla_template_record(state.sla_templates[sla["template_id"]])
             normalized_body = TEMPLATE_TOKEN.sub(lambda match: "{{sla:" + match.group(1) + "}}", template["body_text"])
             issues = sla_issues(state, project_id, (SimpleNamespace(id=template["id"], content=normalized_body),))
             issues.extend({"code": "SLA_FACT_UNCONFIRMED", "message": row["label"] + "尚未确认，不能进入承诺函。"}

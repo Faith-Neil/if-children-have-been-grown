@@ -16,6 +16,7 @@ export type AuditActionType =
   | 'project.create'
   | 'project.status_change'
   | 'evidence.modify'
+  | 'user.change_password'
   | 'user.password_change'
   | 'user.login'
   | 'user.login_failed'
@@ -268,6 +269,7 @@ export function getAuditActionMeta(action: AuditActionType): {
         color: 'default',
         description: '修改企业资质、业绩或服务承诺条款',
       };
+    case 'user.change_password':
     case 'user.password_change':
       return {
         label: '修改密码',

@@ -163,6 +163,10 @@ class ParseJobRunner:
         return body
 
     def submit(self, job_id: str, principal: Principal) -> None:
+        # 后台执行与写回一律使用任务执行身份：启动请求的完整鉴权已在 start/retry 入口完成，
+        # 解析（含目录编排回写）可能跨过登录会话 30 分钟过期点，写回不得因此丢产出（ISSUE-061）。
+        from .domain import task_principal
+        principal = task_principal(principal)
         with self._lock:
             if job_id in self._running:
                 return

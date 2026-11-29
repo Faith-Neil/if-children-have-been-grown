@@ -284,6 +284,30 @@ export function ModelConfigModal({
     }
   };
 
+  // 恢复跟随公司默认：清除项目显式绑定（后端接受空 model_config_id 解绑）
+  const handleUnbindProject = async () => {
+    if (!projectId) return;
+    setBinding(true);
+    setBindError(null);
+    try {
+      await request(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/model-config`,
+        token,
+        'POST',
+        { model_config_id: null }
+      );
+      setProjectBoundConfigId(null);
+      message.success('已恢复跟随公司默认模型');
+      onBound?.('');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '恢复跟随公司默认失败';
+      setBindError(msg);
+      message.error(msg);
+    } finally {
+      setBinding(false);
+    }
+  };
+
   return (
     <Modal
       open={open}
@@ -319,6 +343,15 @@ export function ModelConfigModal({
                 ghost={projectBoundConfigId !== activeConfig.id}
               >
                 {projectBoundConfigId === activeConfig.id ? '当前项目已生效' : '应用至当前项目'}
+              </Button>
+            )}
+            {canBind && projectId && !isCreatingNew && projectBoundConfigId && (
+              <Button
+                data-testid="unbind-project-model-btn"
+                loading={binding}
+                onClick={handleUnbindProject}
+              >
+                恢复跟随公司默认
               </Button>
             )}
           </Space>

@@ -18,7 +18,7 @@ from icg.domain.technical_digest import build_digest, digest_index
 # 阶段一：只规划章节骨架。高分评分项须独立成章/节；禁用兜底章名。
 SKELETON_SYSTEM = (
     "你在为技术服务方案设计章节目录骨架。只输出 JSON："
-    '{"nodes":[{"level":1,"title":"…"}]}。'
+    '{"nodes":[{"level":1,"title":"章节名"}]}。'
     "level 为 1～3，按阅读顺序排列，不跳级，不输出挂载内容。title 是不超过 16 字的章节名，"
     "不抄条款原文，不带编号，不带「第N章」「第N节」。"
     "依据技术需求清单与评分规则清单的分值权重设计骨架：高分评分项（尤其 15 分以上）应独立成章或设专节；"
@@ -31,18 +31,31 @@ SKELETON_SYSTEM = (
 # 阶段二：把全部清单编号挂到骨架叶子。全量、均衡、不重复、不遗漏。
 MOUNT_SYSTEM = (
     "你在为技术服务方案目录挂载响应要点。只输出 JSON："
-    '{"mounts":[{"node":"1.2","refs":["T-01","S-01-1"]}]}。'
+    '{"mounts":[{"node":"1.2","refs":["T-01","T-02"]}]}。'
     "node 必须是目录骨架里叶子节点的编号；refs 是挂到该叶子的清单编号。"
-    "每个清单编号必须且只能挂到一个叶子节点，按语义挂到最匹配的章节，一个都不许遗漏。"
+    "清单编号含技术编号（T-xx）与评分要点编号（S-xx-y），二者一样处理："
+    "每个编号必须且只能挂到一个叶子节点，按语义挂到最匹配的章节，一个都不许遗漏。"
     "高分评分要点必须挂到对应的核心技术章节；各叶子挂载数量按语义容量均衡分布，"
-    "严禁把大量编号集中堆进同一节。禁止编造清单外的编号。"
+    "单个叶子挂载不超过清单总数的四分之一，严禁把大量编号集中堆进同一节。"
+    "示例中的编号只是格式示范，严禁照抄；只能使用清单里真实存在的编号。禁止编造清单外的编号。"
 )
 FALLBACK_TITLE = "其他服务承诺"
 BANNED_CHAPTER_TITLES = frozenset({"其他服务承诺", "其他服务", "其他", "综合", "综合服务"})
 MODEL_FAILED = "模型两阶段目录规划失败"
 MAX_ATTEMPTS = 3  # 1 次首调 + 最多 2 次自动重试（ISSUE-060 AC-05）
 MIN_MOUNT_RATIO = 0.6  # 阶段二全量挂载的最低接受比例；残余漏挂进未挂载池而非兜底章
-MAX_LEAF_SHARE = 0.5  # 单叶挂载占比超过一半且叶子数 ≥3 视为倾倒，触发均衡重试
+MAX_LEAF_SHARE = 0.5  # 叶子数 3～7 时的单叶挂载占比上限；≥8 叶收紧到 0.25（见 leaf_share_cap）
+
+
+def leaf_share_cap(leaf_count: int) -> float:
+    """单叶挂载占比上限随叶子规模收紧：叶子越多越不允许堆叠。
+    ≥8 叶时上限 25%（重庆中烟实证：14 节规模下 1.2 一节堆 66 条占满 50% 上限，
+    其余 6 节各只挂 1 条）；3～7 叶维持 50%；不足 3 叶不强制。"""
+    if leaf_count >= 8:
+        return 0.25
+    if leaf_count >= 3:
+        return MAX_LEAF_SHARE
+    return 1.0
 TITLE_LIMIT = 18
 
 
@@ -99,21 +112,33 @@ def skeleton_user(workflow: dict, digest: dict) -> str:
     return "\n".join(lines)
 
 
-def mount_user(workflow: dict, digest: dict, skeleton: list[dict], feedback: str = "") -> str:
-    """阶段二输入：带编号的骨架叶子 + 全部有效 T/S 编号清单。"""
+MOUNT_BATCH_SIZE = 22  # 阶段二分批挂载：单批 20～25 条，超出分批后统一合并与均衡校验
+MOUNT_BATCH_THRESHOLD = 25
+
+
+def mount_user(workflow: dict, digest: dict, skeleton: list[dict], feedback: str = "",
+               only_refs: set[str] | None = None, batch_note: str = "") -> str:
+    """阶段二输入：带编号的骨架叶子 + 有效 T/S 编号清单。
+    only_refs 用于分批挂载：只列本批编号，避免长清单在小模型上下文里溢出失真。"""
     lines = ["目录骨架（只能挂到叶子节点编号）："]
     for node in skeleton:
         leaf = "（叶子）" if node.get("leaf") else ""
         lines.append(f"{node['number']} {node['title']}{leaf}")
+    tech_items = [item for item in digest.get("tech") or []
+                  if only_refs is None or item["id"] in only_refs]
     lines.append("技术需求清单（必须全部挂载）：")
-    lines += [f"{item['id']} {item['text']}" for item in digest.get("tech") or []] or ["（无）"]
+    lines += [f"{item['id']} {item['text']}" for item in tech_items] or ["（无）"]
     lines.append("评分要点清单（必须全部挂载）：")
     point_lines: list[str] = []
     for group in digest.get("scoring") or []:
         score = f"（{group['score']:g} 分）" if isinstance(group.get("score"), (int, float)) else ""
         for point in group["points"]:
+            if only_refs is not None and point["id"] not in only_refs:
+                continue
             point_lines.append(f"{point['id']} {point['text']} 〔{group['item']}{score}〕")
     lines += point_lines or ["（无）"]
+    if batch_note:
+        lines.append(batch_note)
     if feedback:
         lines.append(feedback)
     return "\n".join(lines)
@@ -298,10 +323,29 @@ def _expand_refs(refs: Any, index: dict[str, list[str]]) -> list[str]:
     return found
 
 
+def _first_leaf_descendant(skeleton: list[dict], number: str) -> str:
+    """非叶子节点编号 → 其首个叶子后代编号；找不到（编号不存在或本身已是叶子）返回空串。
+    模型把编号挂到父节点时自动下推，保证「父节点绝不兼作叶子任务」的结构不变量。"""
+    position = next((index for index, node in enumerate(skeleton) if node.get("number") == number), None)
+    if position is None:
+        return ""
+    base_level = int(skeleton[position].get("level") or 1)
+    for node in skeleton[position + 1:]:
+        level = int(node.get("level") or 1)
+        if level <= base_level:
+            break
+        if node.get("leaf"):
+            return str(node.get("number") or "")
+    return ""
+
+
 def _normalize_mounts(raw_mounts: Any, skeleton: list[dict], index: dict[str, list[str]]) -> tuple[dict[str, list[str]], list[str]]:
-    """返回 叶子编号 → 清单编号 映射与无效条目原因。每条编号只保留首次挂载。"""
+    """返回 叶子编号 → 清单编号 映射与无效条目原因。每条编号只保留首次挂载。
+    挂到非叶子父节点的编号自动下推到首个叶子后代（结构不变量：父节点绝不兼作叶子任务）；
+    只有编号在骨架里完全不存在（连下推目标都没有）才记 non_leaf_node 问题。"""
     leaf_numbers = {node["number"] for node in skeleton if node.get("leaf")}
     leaf_titles = {node["title"]: node["number"] for node in skeleton if node.get("leaf")}
+    all_numbers = {node["number"] for node in skeleton}
     mounts: dict[str, list[str]] = {}
     used: set[str] = set()
     problems: list[str] = []
@@ -312,7 +356,9 @@ def _normalize_mounts(raw_mounts: Any, skeleton: list[dict], index: dict[str, li
         key = re.sub(r"\s", "", str(entry.get("node") or entry.get("number") or ""))
         if key not in leaf_numbers:
             title_key = str(entry.get("node") or entry.get("title") or "").strip()
-            key = leaf_titles.get(title_key, "")
+            key = leaf_titles.get(title_key) or key  # 标题查不到时保留原编号，供父节点下推判断
+        if key not in leaf_numbers and key in all_numbers:
+            key = _first_leaf_descendant(skeleton, key)
         if key not in leaf_numbers:
             if entry.get("refs"):
                 problems.append("non_leaf_node")
@@ -495,12 +541,13 @@ def _select_merged_mounts(
     ordered = sorted(candidates, key=lambda item: _mount_quality(item, weights), reverse=True)
     best: dict[str, list[str]] | None = None
     best_key: tuple[float, int, float] | None = None
-    enforce_share = leaf_count >= 3
-    max_leaf_count = max(1, int(len(expected) * MAX_LEAF_SHARE)) if enforce_share else None
+    cap = leaf_share_cap(leaf_count)
+    enforce_share = cap < 1.0
+    max_leaf_count = max(1, int(len(expected) * cap)) if enforce_share else None
     min_mounted = len(expected) * MIN_MOUNT_RATIO
     for base in ordered:
         merged = _merge_missing_mounts(base, ordered, expected, weights, max_leaf_count)
-        if enforce_share and _max_leaf_share(merged, len(expected)) > MAX_LEAF_SHARE:
+        if enforce_share and _max_leaf_share(merged, len(expected)) > cap:
             continue
         key = _mount_quality(merged, weights)
         if key[1] < min_mounted:
@@ -590,7 +637,7 @@ def build_from_mounts(workflow: dict, digest: dict, skeleton: list[dict], mounts
     missing_rids = sorted({rid for ref in missing_refs for rid in (index.get(ref) or [])})
     rows = [
         row for row in reqs.values()
-        if row.get("technical_clause") and row.get("status") != "rejected"
+        if row.get("technical_clause") and row.get("status") != "rejected" and not row.get("merged_into")
     ]
     check = validate_plan(rows, tasks, headings)
     check["unmounted_digest_refs"] = missing_refs
@@ -641,6 +688,13 @@ def _stage_skeleton(workflow: dict, digest: dict, model: Any) -> tuple[list[dict
     return [], _failure_record("skeleton", MAX_ATTEMPTS, last_error, invalid)
 
 
+def _mount_batches(expected: list[str]) -> list[list[str]]:
+    """待挂载编号超过阈值时按 20～25 条分批；不超过时单批即全量。"""
+    if len(expected) <= MOUNT_BATCH_THRESHOLD:
+        return [list(expected)]
+    return [expected[index:index + MOUNT_BATCH_SIZE] for index in range(0, len(expected), MOUNT_BATCH_SIZE)]
+
+
 def _stage_mount(
     workflow: dict, digest: dict, model: Any, skeleton: list[dict], index: dict[str, list[str]],
 ) -> tuple[dict[str, list[str]], dict[str, Any] | None]:
@@ -650,18 +704,44 @@ def _stage_mount(
     invalid = False
     candidates: list[dict[str, list[str]]] = []
     weights = _ref_weights(digest)
+    batches = _mount_batches(expected)
+    batched = len(batches) > 1
     for attempt in range(1, MAX_ATTEMPTS + 1):
-        user = mount_user(workflow, digest, skeleton, feedback=feedback)
-        try:
-            raw = _call_json(model, MOUNT_SYSTEM, user)
-        except Exception as exc:
-            last_error = _error_detail(exc)
-            continue
-        payload = repair_json_payload(raw)
-        mounts, problems = _normalize_mounts(payload.get("mounts") or payload.get("nodes"), skeleton, index)
+        # 每次尝试把全部批次跑完再统一合并：单批失败记错误但不中断整次尝试，
+        # 覆盖与均衡校验始终针对合并后的全量挂载，防止分批间互相挤占同一叶子。
+        combined: dict[str, list[str]] = {}
+        combined_used: set[str] = set()
+        batch_problems: list[str] = []
+        batch_failed = False
+        for batch_index, batch in enumerate(batches, start=1):
+            note = ""
+            batch_refs = set(batch)
+            if batched:
+                note = f"本批为第 {batch_index}/{len(batches)} 批，只挂载本批列出的 {len(batch)} 条编号，其他编号不在本批输出。"
+            user = mount_user(workflow, digest, skeleton, feedback=feedback,
+                              only_refs=batch_refs if batched else None, batch_note=note)
+            try:
+                raw = _call_json(model, MOUNT_SYSTEM, user)
+            except Exception as exc:
+                last_error = _error_detail(exc)
+                batch_failed = True
+                continue
+            payload = repair_json_payload(raw)
+            mounts, problems = _normalize_mounts(payload.get("mounts") or payload.get("nodes"), skeleton, index)
+            batch_problems.extend(problems)
+            for node, refs in mounts.items():
+                bucket = combined.setdefault(node, [])
+                for ref in refs:
+                    # 跨批重复挂载只保留首次位置，保证一编号一节。
+                    if ref in combined_used or ref in bucket:
+                        continue
+                    combined_used.add(ref)
+                    bucket.append(ref)
+        mounts = {node: refs for node, refs in combined.items() if refs}
         if not mounts and expected:
             invalid = True
-            last_error = None
+            if not batch_failed:
+                last_error = None
             feedback = "上一次输出无法解析或没有有效挂载，必须按指定 JSON 格式输出。"
             continue
         mounted = {ref for refs in mounts.values() for ref in refs}
@@ -669,18 +749,20 @@ def _stage_mount(
         leaf_count = sum(1 for node in skeleton if node.get("leaf"))
         max_share = max((len(refs) for refs in mounts.values()), default=0) / max(1, len(expected))
         candidates.append(mounts)
+        problems = sorted(set(batch_problems))
         problems_text = "；".join(
             item for item in [
                 f"未挂载编号 {len(missing)} 个：{'、'.join(missing[:30])}，必须全部挂到叶子节点" if missing else "",
                 "node 必须是叶子节点编号" if "non_leaf_node" in problems else "",
                 "同一编号重复挂载：" + next((item.split(":", 1)[1] for item in problems if item.startswith("duplicate_refs:")), "") if any(item.startswith("duplicate_refs:") for item in problems) else "",
-                f"挂载过度集中在同一节（占 {max_share:.0%}），请按语义均衡分散到各章节" if leaf_count >= 3 and max_share > MAX_LEAF_SHARE else "",
+                f"挂载过度集中在同一节（占 {max_share:.0%}，上限 {leaf_share_cap(leaf_count):.0%}），请按语义均衡分散到各章节" if max_share > leaf_share_cap(leaf_count) else "",
             ] if item
         )
         if not problems_text:
             return mounts, None
         invalid = True
-        last_error = None
+        if not batch_failed:
+            last_error = None
         feedback = "上一次挂载有问题：" + problems_text + "。请重新输出完整 mounts。"
     if candidates:
         # 重试耗尽仍少量漏挂：只要存在有效候选，统一交合并仲裁。
@@ -692,7 +774,6 @@ def _stage_mount(
             return merged, None
         invalid = True
     return {}, _failure_record("mount", MAX_ATTEMPTS, last_error, invalid)
-
 
 def outline_two_stage(workflow: dict, digest: dict, model: Any) -> dict[str, Any] | None:
     """两阶段模型目录规划。任何阶段重试耗尽仍失败返回 None，失败细节写入 workflow['_outline_model_error']。"""

@@ -155,9 +155,13 @@ class WorkflowService(
         })
 
     def _write(self, principal: Principal, project_id: str, action: str, payload: dict,
-               expected: str | None, key: str | None, operation: Callable, audit_details: dict | None = None) -> dict:
+               expected: str | None, key: str | None, operation: Callable, audit_details: dict | None = None,
+               fingerprint_expected: str | None = None) -> dict:
+        # fingerprint_expected 与 expected 分离：expected 是乐观并发实时版本号（后台任务可能用
+        # live_revision 重试），而幂等回执指纹必须与客户端原始 If-Match 一致——客户端重放时
+        # 携带的是原始 If-Match，指纹按实时版本存储会让同键重放永远误判为 409 IDEMPOTENCY_CONFLICT。
         key = self._idempotency(key)
-        request_fingerprint = self._request_hash(action, payload, expected)
+        request_fingerprint = self._request_hash(action, payload, fingerprint_expected if fingerprint_expected is not None else expected)
 
         def transaction(state: DemoState):
             project = self.demo._project(state, principal, project_id)
