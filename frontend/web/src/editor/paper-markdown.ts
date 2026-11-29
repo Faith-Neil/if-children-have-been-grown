@@ -335,8 +335,14 @@ export function serializeDocWithMapping(doc: PaperNode): DocSerialization {
   return { markdown: em.parts.join(''), segments: em.segments };
 }
 
-/** 把 ProseMirror 选择位置换算成 Markdown 字符串偏移；边界落在结构符号区时钳到最近文本边缘。 */
-export function pmPositionToMarkdownOffset(serial: DocSerialization, pos: number): number {
+/**
+ * 把 ProseMirror 选择位置换算成 Markdown 字符串偏移。
+ * 边界语义按用途区分（加粗/下划线等格式标记不占 ProseMirror 位置，但占 Markdown 字符）：
+ * - start（选区起点）：落在格式切换边界时取后段起点，即选区从格式符号之内开始，不吞入前段结尾的闭合标记；
+ * - end（选区终点）：落在格式切换边界时取前段终点，即选区在格式符号之内结束，绝不吞入尾部闭合标记（如 `**`）；
+ * - caret（插入光标）：保持既有行为，取后段起点，插入发生在结构符号之外。
+ */
+export function pmPositionToMarkdownOffset(serial: DocSerialization, pos: number, side: 'start' | 'end' | 'caret' = 'caret'): number {
   if (pos <= 0) return 0;
   const segments = serial.segments;
   if (!segments.length) return serial.markdown.length;
@@ -344,16 +350,18 @@ export function pmPositionToMarkdownOffset(serial: DocSerialization, pos: number
     const seg = segments[i];
     const end = seg.pmStart + seg.length;
     if (pos < seg.pmStart) {
-      // 落在前一段与本段之间的结构区：钳到更近的一侧，平手取后段起点（结构符号之后）
+      // 落在前一段与本段之间的结构区：钳到更近的一侧，平手按边界用途取舍
       if (i === 0) return seg.mdStart;
       const prev = segments[i - 1];
       const prevEndPm = prev.pmStart + prev.length;
       const prevEndMd = prev.mdStart + prev.length;
-      return pos - prevEndPm <= seg.pmStart - pos ? prevEndMd : seg.mdStart;
+      if (pos - prevEndPm === seg.pmStart - pos) return side === 'end' ? prevEndMd : seg.mdStart;
+      return pos - prevEndPm < seg.pmStart - pos ? prevEndMd : seg.mdStart;
     }
     if (pos <= end) {
-      // 段尾同时是下一段起点时，优先下一段起点（插入到结构符号之外）
+      // 段尾同时是下一段起点（格式切换边界）：end 边界留前段（闭合标记之外），start/caret 进后段
       if (pos === end && i + 1 < segments.length && segments[i + 1].pmStart === pos) {
+        if (side === 'end') return seg.mdStart + seg.length;
         return segments[i + 1].mdStart;
       }
       return seg.mdStart + (pos - seg.pmStart);

@@ -332,6 +332,11 @@ class TechnicalSectionAssistant:
                 suffix = "" if not right or right.startswith(("\n", " ", "\t")) else "\n\n"
                 after_body = (left + prefix + text + suffix + right).strip()
             new_content = replace_section_body(chapter.content or "", number, title, after_body, markers)
+            # 撤销防覆盖的契约基准：after_body 必须与落库正文逐字一致。
+            # replace_section_body 组装时按行 split/join 会把候选文本里的 \r\n 规范成 LF，
+            # 直接用规范前的 after_body 会让前端撤销时的 expected_current_body 永远对不上、
+            # 包含 CRLF 的候选写入后无法撤销；这里从实际落库内容重新提取规范后的节正文。
+            after_body = section_body(new_content, number, title, markers)
             # 与普通编辑提交一致：锁定段落必须原样保留（可挪位置），否则拒绝写入（CWE-863）。
             from icg.domain.paragraph_locks import refuse_locked_change
             refuse_locked_change(state, chapter, new_content)

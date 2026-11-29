@@ -109,8 +109,9 @@ export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEd
     }
     return serializationCache.current!.serial;
   };
-  const markdownOffsetAt = (editorInstance: NonNullable<typeof editor>, pos: number) =>
-    pmPositionToMarkdownOffset(serializationOf(editorInstance), pos);
+  // 边界三分：选区起点/终点/插入光标在格式切换边界取不同侧（防吞闭合标记），详见 paper-markdown。
+  const markdownOffsetAt = (editorInstance: NonNullable<typeof editor>, pos: number, side: 'start' | 'end' | 'caret' = 'caret') =>
+    pmPositionToMarkdownOffset(serializationOf(editorInstance), pos, side);
 
   useEffect(() => {
     editor?.setEditable(editable && !generating);
@@ -259,8 +260,8 @@ export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEd
         selectionRef.current?.(null);
         return;
       }
-      const start = markdownOffsetAt(editor, from);
-      const end = markdownOffsetAt(editor, to);
+      const start = markdownOffsetAt(editor, from, 'start');
+      const end = markdownOffsetAt(editor, to, 'end');
       const text = markdown.slice(start, end) || editor.state.doc.textBetween(from, to, '\n');
       selectionRef.current?.(text
         ? { start, end, text }
@@ -300,8 +301,8 @@ export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEd
       if (!editor) return null;
       const { from, to } = editor.state.selection;
       if (from === to) return null;
-      const start = markdownOffsetAt(editor, from);
-      const end = markdownOffsetAt(editor, to);
+      const start = markdownOffsetAt(editor, from, 'start');
+      const end = markdownOffsetAt(editor, to, 'end');
       const text = serializationOf(editor).markdown.slice(start, end) || editor.state.doc.textBetween(from, to, '\n');
       return text ? { start, end, text } : null;
     },

@@ -105,3 +105,15 @@ test('UNDO_CONFLICT 与 PARAGRAPH_LOCKED 有明确用户提示', () => {
   assert.match(applyErrorNotice({ status: 423, code: 'LOCK_LOST' }), /编辑权已失效/);
   assert.match(applyErrorNotice({ status: 409, code: 'VERSION_CONFLICT' }), /正文或选区已变化/);
 });
+
+test('切到无小节章节后 replace_selection 残留不锁整章发送', async () => {
+  const { selectionModeBlocked } = await import('../../src/editor/technical-section-apply-core.ts');
+  // 小节页：选 replace_selection 且无选区 → 锁定
+  assert.equal(selectionModeBlocked({ sectionMode: true, asking: false, applyMode: 'replace_selection', selectionAvailable: false }), true);
+  // 小节页有选区 → 不锁
+  assert.equal(selectionModeBlocked({ sectionMode: true, asking: false, applyMode: 'replace_selection', selectionAvailable: true }), false);
+  // 切到无小节章节（整章模式）：applyMode 残留 replace_selection 也不锁
+  assert.equal(selectionModeBlocked({ sectionMode: false, asking: false, applyMode: 'replace_selection', selectionAvailable: false }), false);
+  // 问答输入态永不锁
+  assert.equal(selectionModeBlocked({ sectionMode: true, asking: true, applyMode: 'replace_selection', selectionAvailable: false }), false);
+});

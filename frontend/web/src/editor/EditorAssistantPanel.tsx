@@ -4,7 +4,7 @@
 import React, { useEffect, useState } from 'react';
 import { Alert, Button, Checkbox, Input, Select, Space, Tabs, Tag, Tooltip } from 'antd';
 import { numberIssues, TECH_CHIPS, type SectionOption } from './technical-assistant.ts';
-import { applyModeLabel } from './technical-section-apply-core.ts';
+import { applyModeLabel, selectionModeBlocked as selectionModeBlockedCore } from './technical-section-apply-core.ts';
 import { ArrowUpOutlined } from '@ant-design/icons';
 import { AiTag } from '../library/BusinessTags.tsx';
 import { WritingSources } from './WritingInputPreview.tsx';
@@ -114,7 +114,8 @@ export function EditorAssistantPanel({
   const setDraft = asking ? setAskDraft : setInstruction;
   const assistantLocked = technicalAssistant && (generating || !draftReady);
   const sectionMode = technicalAssistant && sections.length > 0;
-  const selectionModeBlocked = technicalAssistant && !asking && applyMode === 'replace_selection' && !selectionAvailable;
+  // 整章模式不消费 applyMode：小节页残留的 replace_selection 不得锁死整章发送（守卫在 core 内）。
+  const selectionModeBlocked = selectionModeBlockedCore({ sectionMode: Boolean(sectionMode), asking, applyMode, selectionAvailable });
   const sendDisabled = assistantLocked || (asking
     ? !askDraft.trim()
     : combinedBusy || !canGenerate || !chapter || !instruction.trim() || modified || (technicalAssistant && !held)

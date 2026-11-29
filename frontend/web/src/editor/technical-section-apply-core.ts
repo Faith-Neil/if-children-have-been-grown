@@ -195,6 +195,15 @@ export function applyModeLabel(mode: SectionApplyMode): string {
   return '替换当前节正文';
 }
 
+/**
+ * 选区写入模式缺选区时锁发送——但只在有小节的章节里成立。
+ * 整章模式（sectionMode=false）根本不消费 applyMode：用户在小节页选过 replace_selection 后
+ * 切到无小节章节，残留的 applyMode 不得把整章建议的发送按钮锁死。
+ */
+export function selectionModeBlocked(input: { sectionMode: boolean; asking: boolean; applyMode: SectionApplyMode; selectionAvailable: boolean }): boolean {
+  return input.sectionMode && !input.asking && input.applyMode === 'replace_selection' && !input.selectionAvailable;
+}
+
 export function applyErrorNotice(error: unknown): string {
   const status = typeof error === 'object' && error !== null && 'status' in error ? Number((error as { status?: unknown }).status) : 0;
   const code = typeof error === 'object' && error !== null && 'code' in error ? String((error as { code?: unknown }).code) : '';

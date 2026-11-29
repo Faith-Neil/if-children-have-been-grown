@@ -478,3 +478,110 @@ def test_undo_rejected_after_human_modification_but_allowed_when_untouched(clien
         "applied_revision": committed.json()["revision"],
     }, headers=headers)
     assert untouched.status_code == 200, untouched.text
+
+
+def test_crlf_candidate_applies_then_undo_succeeds(client):
+    """候选文本带 \r\n：落库后 after_body 按 LF 规范返回，立即撤销不再被误判 UNDO_CONFLICT。"""
+    headers, project_id, _events = _generate(client)
+    _workspace, row, chapter_id = _first_task_and_chapter(client, headers, project_id)
+    lease_token = _acquire_lock(client, headers, chapter_id)
+    path = f"/api/v1/projects/{project_id}/technical-sections/apply"
+    state = client.app.state.service.repository.read()
+    crlf_text = "第一段含责任人。\r\n第二段含频次与时限。\r\n第三段收尾。"
+    applied = client.post(path, json={
+        "section": row["task_id"], "mode": "replace_section", "text": crlf_text,
+        "base_revision": state.chapters[chapter_id].revision, "lease_token": lease_token,
+    }, headers=headers)
+    assert applied.status_code == 200, applied.text
+    result = applied.json()
+    assert "\r" not in result["after_body"], "after_body 必须与落库 LF 规范一致"
+    assert "第一段含责任人。" in result["after_body"]
+    state = client.app.state.service.repository.read()
+    assert "\r\n" not in state.chapters[chapter_id].content
+
+    undo = client.post(path, json={
+        "section": row["task_id"], "mode": "replace_section", "text": result["before_body"],
+        "base_revision": result["chapter_revision"], "lease_token": lease_token,
+        "expected_current_body": result["after_body"], "applied_revision": result["chapter_revision"],
+    }, headers=headers)
+    assert undo.status_code == 200, undo.text
+    state = client.app.state.service.repository.read()
+    assert "第一段含责任人。" not in state.chapters[chapter_id].content
+
+    # 对照：CRLF 写入后人工再改本节，撤销仍正确拒绝（409 UNDO_CONFLICT）
+    lease_token = _acquire_lock(client, headers, chapter_id)
+    crlf_applied = client.post(path, json={
+        "section": row["task_id"], "mode": "replace_section", "text": crlf_text,
+        "base_revision": client.app.state.service.repository.read().chapters[chapter_id].revision,
+        "lease_token": lease_token,
+    }, headers=headers)
+    assert crlf_applied.status_code == 200, crlf_applied.text
+    redone = crlf_applied.json()
+    human_content = redone["content"].replace("第三段收尾。", "第三段收尾。人工追加的验收口径。")
+    committed = client.post(f"/api/chapters/{chapter_id}/versions", headers=headers, json={
+        "lease_token": lease_token, "base_revision": redone["chapter_revision"],
+        "content": human_content, "idempotency_key": str(uuid4()),
+        "input_fingerprint": redone["input_fingerprint"],
+    })
+    assert committed.status_code == 200, committed.text
+    stale = client.post(path, json={
+        "section": row["task_id"], "mode": "replace_section", "text": redone["before_body"],
+        "base_revision": committed.json()["revision"], "lease_token": lease_token,
+        "expected_current_body": redone["after_body"], "applied_revision": redone["chapter_revision"],
+    }, headers=headers)
+    assert stale.status_code == 409 and stale.json()["code"] == "UNDO_CONFLICT", stale.text
+
+
+def test_undo_after_editing_other_section_keeps_both_bodies_correct(client):
+    """仅修改另一小节后撤销本节：本节回滚到写前正文，另一节保留人工修改。"""
+    from icg.domain.technical_volume import outline_heading_markers, replace_section_body, section_body
+    headers, project_id, _events = _generate(client)
+    workspace = client.get(f"/api/v1/projects/{project_id}/workspace", headers=headers).json()
+    rows = workspace["coverage_rows"]
+    assert len(rows) >= 2, "需要至少两节才能构造跨节场景"
+    row_a, row_b = rows[0], rows[1]
+    chapter_id = workspace["technical_outline"]["chapter_id"]
+    outline = workspace["technical_outline"]
+    markers = outline_heading_markers(outline)
+    headings = {str(h.get("task_id") or h.get("requirement_id") or ""): h for h in outline.get("headings") or []}
+    head_b = headings.get(str(row_b["task_id"]))
+    assert head_b, "第二节缺少目录标题"
+    lease_token = _acquire_lock(client, headers, chapter_id)
+    path = f"/api/v1/projects/{project_id}/technical-sections/apply"
+
+    state = client.app.state.service.repository.read()
+    assistant_text = "本节由助手写入的正文，含责任人、频次与时限。"
+    applied = client.post(path, json={
+        "section": row_a["task_id"], "mode": "replace_section", "text": assistant_text,
+        "base_revision": state.chapters[chapter_id].revision, "lease_token": lease_token,
+    }, headers=headers)
+    assert applied.status_code == 200, applied.text
+    result = applied.json()
+
+    # 人工只修改第二节（普通编辑提交链路）
+    number_b, title_b = str(head_b.get("number") or ""), str(head_b.get("title") or "")
+    content_now = result["content"]
+    before_b = section_body(content_now, number_b, title_b, markers)
+    assert before_b, "第二节写入前正文不能为空"
+    human_b = before_b + "人工在第二节补充的口径。"
+    human_content = replace_section_body(content_now, number_b, title_b, human_b, markers)
+    assert human_content != content_now
+    committed = client.post(f"/api/chapters/{chapter_id}/versions", headers=headers, json={
+        "lease_token": lease_token, "base_revision": result["chapter_revision"],
+        "content": human_content, "idempotency_key": str(uuid4()),
+        "input_fingerprint": result["input_fingerprint"],
+    })
+    assert committed.status_code == 200, committed.text
+
+    # 撤销第一节：第一节正文未被动过，必须允许且不伤第二节
+    undo = client.post(path, json={
+        "section": row_a["task_id"], "mode": "replace_section", "text": result["before_body"],
+        "base_revision": committed.json()["revision"], "lease_token": lease_token,
+        "expected_current_body": result["after_body"], "applied_revision": result["chapter_revision"],
+    }, headers=headers)
+    assert undo.status_code == 200, undo.text
+    final = client.app.state.service.repository.read().chapters[chapter_id].content
+    final_a = section_body(final, str(headings[str(row_a["task_id"])]["number"]), str(headings[str(row_a["task_id"])]["title"]), markers)
+    final_b = section_body(final, number_b, title_b, markers)
+    assert assistant_text not in final_a, "第一节应回滚到写前正文"
+    assert "人工在第二节补充的口径。" in final_b, "第二节人工修改必须保留"

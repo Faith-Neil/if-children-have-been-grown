@@ -128,3 +128,65 @@ test('空段落与越界位置：偏移钳制不越界', () => {
   assert.equal(pmPositionToMarkdownOffset(serial, 0), 0);
   assert.equal(pmPositionToMarkdownOffset(serial, 99999), serial.markdown.length);
 });
+
+/** 与生产一致的选区边界换算：起点用 start 侧、终点用 end 侧。 */
+function selectBounded(json, phrase, occurrence = 0) {
+  const serial = serializeDocWithMapping(json);
+  const positions = realTextPositions(json);
+  const target = positions.filter(item => item.text.includes(phrase))[occurrence];
+  assert.ok(target, `找不到文本节点: ${phrase}`);
+  const index = target.text.indexOf(phrase);
+  const from = pmPositionToMarkdownOffset(serial, target.pos + index, 'start');
+  const to = pmPositionToMarkdownOffset(serial, target.pos + index + phrase.length, 'end');
+  return { serial, from, to, text: serial.markdown.slice(from, to) };
+}
+
+test('选中完整加粗词：选区不吞入尾部闭合标记，替换后 ** 成对闭合', () => {
+  const json = markdownToDoc('原文 **巡检记录** 结束');
+  const { serial, from, to, text } = selectBounded(json, '巡检记录');
+  assert.equal(text, '巡检记录', `选区应只含加粗文字本身，实际: ${JSON.stringify(text)}`);
+  const replaced = serial.markdown.slice(0, from) + '专项检查' + serial.markdown.slice(to);
+  assert.equal(replaced, '原文 **专项检查** 结束');
+  assert.equal((replaced.match(/\*\*/g) || []).length, 2, '** 标记必须成对保留');
+});
+
+test('加粗在句尾无后继文本：完整选中同样不吞闭合标记', () => {
+  const json = markdownToDoc('最终结论 **完全满足**');
+  const { serial, from, to, text } = selectBounded(json, '完全满足');
+  assert.equal(text, '完全满足');
+  const replaced = serial.markdown.slice(0, from) + '部分满足' + serial.markdown.slice(to);
+  assert.equal(replaced, '最终结论 **部分满足**');
+});
+
+test('普通文本紧邻加粗：选中加粗前的普通词不越界吞入加粗起始标记', () => {
+  const json = markdownToDoc('请逐条响应招标文件要求');
+  const { serial, from, to, text } = selectBounded(json, '响应');
+  assert.equal(text, '响应');
+  const replaced = serial.markdown.slice(0, from) + '应答' + serial.markdown.slice(to);
+  assert.equal(replaced, '请逐条应答招标文件要求');
+});
+
+test('下划线词完整选中：替换后 <u></u> 标记闭合完整', () => {
+  const json = markdownToDoc('本项 <u>关键指标</u> 已核对');
+  const { serial, from, to, text } = selectBounded(json, '关键指标');
+  assert.equal(text, '关键指标', `选区应只含下划线文字本身，实际: ${JSON.stringify(text)}`);
+  const replaced = serial.markdown.slice(0, from) + '核心指标' + serial.markdown.slice(to);
+  assert.equal(replaced, '本项 <u>核心指标</u> 已核对');
+  assert.ok(replaced.includes('</u>'), '下划线闭合标记必须保留');
+});
+
+test('跨越加粗边界的选区：起点在普通文本、终点在加粗文本内，替换后标记闭合', () => {
+  const json = markdownToDoc('原文 **巡检记录** 结束');
+  const serial = serializeDocWithMapping(json);
+  const positions = realTextPositions(json);
+  const plain = positions.find(item => item.text.includes('原文'));
+  const bold = positions.find(item => item.text.includes('巡检记录'));
+  assert.ok(plain && bold);
+  // 从「原」字开始，到加粗词「巡检」结束（不含「记录」）
+  const from = pmPositionToMarkdownOffset(serial, plain.pos, 'start');
+  const to = pmPositionToMarkdownOffset(serial, bold.pos + 2, 'end');
+  const selected = serial.markdown.slice(from, to);
+  assert.equal(selected, '原文 **巡检', `跨边界选区应含起始标记，实际: ${JSON.stringify(selected)}`);
+  const replaced = serial.markdown.slice(0, from) + '新文 **抽查' + serial.markdown.slice(to);
+  assert.equal(replaced, '新文 **抽查记录** 结束');
+});

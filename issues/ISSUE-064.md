@@ -15,12 +15,12 @@
 | revision | workflow-qc-rag-writing-r1 |
 | 关联 Task | [BE-ISS064-T01](../docs/tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#be-iss064-t01)、[BE-ISS064-T02](../docs/tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#be-iss064-t02)、[BE-ISS064-T03](../docs/tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#be-iss064-t03)、[BE-ISS064-T04](../docs/tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#be-iss064-t04)、[FE-ISS064-T05](../docs/tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#fe-iss064-t05)、[FE-ISS064-T06](../docs/tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#fe-iss064-t06)、[FE-ISS064-T07](../docs/tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#fe-iss064-t07)、[QA-ISS064-T08](../docs/tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#qa-iss064-t08) |
 | 关联 PR | [PR #60](https://github.com/Faith-Neil/if-children-have-been-grown/pull/60)（分支 `feat/iss-064-workflow-qc-rag-writing`，已创建未合并） |
-| 本地验收 | 已登记：`docs/delivery/QA-ISS064-T08.md`（全量回归分流、前端 746 绿、Playwright 7/7、8710 真机冒烟）；RAGFlow 优化前后对比见 `docs/testing/iss064-ragflow-retrieval-tuning-2026-11-30.md` |
+| 本地验收 | 已登记：[QA-ISS064-T08](../docs/delivery/QA-ISS064-T08.md)（全量回归分流、前端单测全绿、Playwright 7/7、8710 真机冒烟、PR #60 两轮 review 清零证据）；RAGFlow 优化前后对比见 [iss064-ragflow-retrieval-tuning-2026-11-30](../docs/testing/iss064-ragflow-retrieval-tuning-2026-11-30.md) |
 | 合入 | 未合入 |
 | 发布 | 未发布 |
 | 交付说明 | 已补齐：`docs/delivery/BE-ISS064-T01.md`～`docs/delivery/QA-ISS064-T08.md` |
 | 代码 / 流程解释 | 已补齐：`docs/code/BE-ISS064-T01.md`～`docs/code/FE-ISS064-T07.md` |
-| 验证记录 | 已登记：`docs/delivery/QA-ISS064-T08.md` 与 `docs/testing/iss064-ragflow-retrieval-tuning-2026-11-30.md`；结论如实标注限制（raw 噪声未根治、真机完整写标链路未录） |
+| 验证记录 | 已登记：[QA-ISS064-T08](../docs/delivery/QA-ISS064-T08.md) 与 [iss064-ragflow-retrieval-tuning-2026-11-30](../docs/testing/iss064-ragflow-retrieval-tuning-2026-11-30.md)；结论如实标注限制（raw 噪声未根治、真机完整写标链路未录） |
 
 ## 现象与证据
 
@@ -39,11 +39,11 @@
 - 不处理范围：不放宽 `RULES_INCOMPLETE` / `CHECK_BLOCKER_EXISTS` 导出门禁；不把检索调优或写作助手闭环声称为正式可递交上线；不把公网模型或外部服务引入正文、Prompt、事实或方案片段链路；不修改真实客户材料与 `.audit/` 证据目录。
 - 依赖：PR #59 已合入 main（merge commit `4bf1a568dc9b32ead7ed0673225a50ab0c527204`）；分支 `feat/iss-064-workflow-qc-rag-writing` 基于该 main。真实 RAGFlow、本地 30B 模型、8710 与真实 MySQL 3407 的真机验证必须在 QA-ISS064-T08 中如实记录。
 
-## 当前实现取证边界（2026-11-30）
+## 当前实现取证边界（2026-11-30，复核后更新）
 
-- 本分支工作区存在尚未提交的业务代码改动，初步覆盖目录韧性、RAGFlow 检索、动态质量 8 条、批量节重生成与写作助手单节落库相关后端链路，以及重跑目录权限提示的前端契约消费；这些改动不等于验收通过。
-- FE-ISS064-T05～FE-ISS064-T07 的页面级重构与交互闭环、QA-ISS064-T08 的端到端/真机验证仍须按任务卡逐项核对；不得因本 Issue 登记为 in-review 而推定前端或 QA 已完成。
-- 本轮只做工程治理文档登记，不修改业务代码、不运行 Git 写操作、不创建 PR、不标任何任务 done。
+- 八张任务卡的实现与两轮 PR #60 review 修复均已提交到 `feat/iss-064-workflow-qc-rag-writing`（最新提交含访问控制、撤销防覆盖、模式绑定、偏移边界与 CRLF 规范化修复）；交付与验证证据集中登记在 [QA-ISS064-T08](../docs/delivery/QA-ISS064-T08.md)。
+- 证据边界保持诚实：全量后端回归 84 项失败中 81 项为干净 main 基线复现的存量失败；RAGFlow 调优是安全性与候选清洁度改进而非检索相关性全面提升；真机完整写标链路（真实 30B 逐节生成到导出）未执行，建议验收时安排受控真机演示。
+- 本 Issue 保持 in-review：QA 签署、PD 产品验收、主 Agent 确认与人类 PM 核准完成前，严禁标 done/closed。
 
 ## 实施任务与互链
 
@@ -62,14 +62,14 @@
 
 | 编号 | 可检查的完成条件 | 结果与证据 |
 |---|---|---|
-| AC-01 | 30B 冷加载下目录骨架调用按 420 秒档案执行；底层超时/连接错误作为 `ModelCallError` 原因链上浮；项目负责人、公司管理员、平台管理员可重跑目录，编写人/只读/外公司被拒绝 | 待 QA-ISS064-T08 复核 |
-| AC-02 | Query 不再重复拼接程序性套话；TOC/标题碎片过滤、近似去重、词面重叠重排、正分封顶式外项目降权、运行时脱敏、materials 0.35→0.25 自适应降阈、切块 profile 与 tender 索引过滤均有单测和真机前后对比 | 待 QA-ISS064-T08 复核 |
-| AC-03 | 质量 8 条输出 `status/checked/suggestion/affected_sections` 与覆盖统计；`outline_heading_markers` 防误截；`verify_warnings` 与套话/量化指标联动；`GenerateRequest.sections` 只重生成指定节并保留其他节和内部编号小标题 | 待 QA-ISS064-T08 复核 |
-| AC-04 | `POST /api/v1/projects/{project_id}/technical-sections/apply` 支持三种写入模式，同事务校验编辑权、编辑锁与版本；revision 单调递增，409 可复现，before/after 支持一键撤销，技术质检自动刷新 | 待 QA-ISS064-T08 复核 |
-| AC-05 | 项目页签顺序为 概览→招标文件→编辑台→覆盖视图→检查与导出→项目设置；招标文件页/编辑台/覆盖视图三处「下一步」主按钮可跳转；`/admin/rules` 公司默认模型体验口径一致 | 待 QA-ISS064-T08 复核 |
-| AC-06 | 覆盖视图质检台展示覆盖数与警示总览、命中章节明细、改写提示，支持「去编辑台调整」prefill、单节重生成、勾选批量重生成与完成后自动刷新；导出页不再写死质量 8 条提示 | 待 QA-ISS064-T08 复核 |
-| AC-07 | 写作助手自动绑定当前节标题、招标要点与质检警示；三种应用方式均有改前改后对比预览，应用后单节落库且可一键撤销 | 待 QA-ISS064-T08 复核 |
-| AC-08 | 前后端单测、Playwright 主流程、`export_openapi.py --check`、tsc、build、治理检查、8710 重启真机验证与 RAGFlow 优化前后对比报告全部如实登记；失败/跳过/受限项不得伪造通过 | 待 QA-ISS064-T08 复核 |
+| AC-01 | 30B 冷加载下目录骨架调用按 420 秒档案执行；底层超时/连接错误作为 `ModelCallError` 原因链上浮；项目负责人、公司管理员、平台管理员可重跑目录，编写人/只读/外公司被拒绝 | 证据已登记于 [QA-ISS064-T08](../docs/delivery/QA-ISS064-T08.md)，待 QA 签署复核 |
+| AC-02 | Query 不再重复拼接程序性套话；TOC/标题碎片过滤、近似去重、词面重叠重排、正分封顶式外项目降权、运行时脱敏、materials 0.35→0.25 自适应降阈、切块 profile 与 tender 索引过滤均有单测和真机前后对比 | 证据已登记于 [QA-ISS064-T08](../docs/delivery/QA-ISS064-T08.md)，待 QA 签署复核 |
+| AC-03 | 质量 8 条输出 `status/checked/suggestion/affected_sections` 与覆盖统计；`outline_heading_markers` 防误截；`verify_warnings` 与套话/量化指标联动；`GenerateRequest.sections` 只重生成指定节并保留其他节和内部编号小标题 | 证据已登记于 [QA-ISS064-T08](../docs/delivery/QA-ISS064-T08.md)，待 QA 签署复核 |
+| AC-04 | `POST /api/v1/projects/{project_id}/technical-sections/apply` 支持三种写入模式，同事务校验编辑权、编辑锁与版本；revision 单调递增，409 可复现，before/after 支持一键撤销，技术质检自动刷新 | 证据已登记于 [QA-ISS064-T08](../docs/delivery/QA-ISS064-T08.md)，待 QA 签署复核 |
+| AC-05 | 项目页签顺序为 概览→招标文件→编辑台→覆盖视图→检查与导出→项目设置；招标文件页/编辑台/覆盖视图三处「下一步」主按钮可跳转；`/admin/rules` 公司默认模型体验口径一致 | 证据已登记于 [QA-ISS064-T08](../docs/delivery/QA-ISS064-T08.md)，待 QA 签署复核 |
+| AC-06 | 覆盖视图质检台展示覆盖数与警示总览、命中章节明细、改写提示，支持「去编辑台调整」prefill、单节重生成、勾选批量重生成与完成后自动刷新；导出页不再写死质量 8 条提示 | 证据已登记于 [QA-ISS064-T08](../docs/delivery/QA-ISS064-T08.md)，待 QA 签署复核 |
+| AC-07 | 写作助手自动绑定当前节标题、招标要点与质检警示；三种应用方式均有改前改后对比预览，应用后单节落库且可一键撤销 | 证据已登记于 [QA-ISS064-T08](../docs/delivery/QA-ISS064-T08.md)，待 QA 签署复核 |
+| AC-08 | 前后端单测、Playwright 主流程、`export_openapi.py --check`、tsc、build、治理检查、8710 重启真机验证与 RAGFlow 优化前后对比报告全部如实登记；失败/跳过/受限项不得伪造通过 | 证据已登记于 [QA-ISS064-T08](../docs/delivery/QA-ISS064-T08.md)，待 QA 签署复核 |
 
 ## 六份基线 impact 与同步表
 
@@ -87,11 +87,12 @@
 | 日期 | revision / 状态 | 完成事实、问题与下一步 | 证据 / 复核人 |
 |---|---|---|---|
 | 2026-11-30 | workflow-qc-rag-writing-r1 / in-review | 按用户指令完成工程治理登记：创建 ISSUE-064、八张任务卡与看板锚点行，同步 PR #59 合入事实；PR #60 已创建未合并、未执行业务验收、未标 done。下一步由实现/QA/PD 按八张卡补齐交付、验证与产品验收 | 用户本轮指令 |
+| 2026-11-30 | workflow-qc-rag-writing-r1 / in-review | PR #60 两轮 review 意见全部清零并推送：段落锁/编辑租约两个 Critical、撤销防覆盖（UNDO_CONFLICT）、候选模式绑定、选区偏移边界（start/end/caret 三分）、CRLF 撤销、整章发送锁死；回归证据（后端聚焦 15/15、前端单测全绿、Playwright 7/7、OpenAPI 一致、治理检查通过）见 QA-ISS064-T08 | [QA-ISS064-T08](../docs/delivery/QA-ISS064-T08.md) |
 
 ## 本地验收与后续合入发布
 
-- 本地验收结论与日期：待 QA-ISS064-T08 执行；本登记不声称业务功能已验收。
-- 验证方式、通过及失败项、未覆盖范围：待 QA-ISS064-T08 在 `docs/testing/` 如实登记。
+- 本地验收结论与日期：2026-11-30 已执行并登记于 [QA-ISS064-T08](../docs/delivery/QA-ISS064-T08.md)（含两轮 review 清零回归）；本登记不声称业务功能已验收。
+- 验证方式、通过及失败项、未覆盖范围：已如实登记于 [QA-ISS064-T08](../docs/delivery/QA-ISS064-T08.md) 与 [iss064-ragflow-retrieval-tuning-2026-11-30](../docs/testing/iss064-ragflow-retrieval-tuning-2026-11-30.md)。
 - 六份基线同步与互链复核：本登记已同步 TASK_BOARD、PROJECT_STATUS、DOCUMENT_INDEX；PRD 与 ARCHITECTURE 待任务交付复核。
 - PR 状态：[PR #60](https://github.com/Faith-Neil/if-children-have-been-grown/pull/60) 已创建未合并（分支 `feat/iss-064-workflow-qc-rag-writing`）。
 - 合入提交与日期：未合入。

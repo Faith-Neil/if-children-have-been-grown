@@ -116,6 +116,15 @@ PR #60 收到 Devin Review 6 项意见（2 Critical + 3 Bug + 1 Investigate）�
 
 本轮回归证据：`test_iss064_workflow_qc_rag_writing.py` 13/13、`test_technical_assistant.py`+`test_readonly_member_writes.py`+`test_paragraph_locks.py`+`test_lock_autocommit.py` 23/23、前端 `pnpm test` 755/755、`tsc -b --noEmit` 零错误、OpenAPI 导出一致。`UNDO_CONFLICT` 已按冻结表流程登记入 409 错误码组。
 
+### 7.6 PR #60 Review 第三轮六项清零（2026-11-30 封板）
+
+| 编号 | 问题 | 修复与证据 |
+|---|---|---|
+| 1 | 选区终点吞加粗闭合符 | `pmPositionToMarkdownOffset` 边界三分（start/end/caret）：选区终点在格式切换边界取前段终点、绝不吞入尾部 `**`/`</u>`；PaperEditor 选区与光标全部走全量映射表，无旧截断逻辑残留；`paper-offset-mapping.test.mjs` 新增完整加粗词、句尾加粗、普通文本紧邻加粗、下划线、跨边界选区共 5 项回归，10/10 全绿 |
+| 2 | CRLF 候选写入后无法撤销 | apply 落库后从实际落库内容用 `section_body` 重提 `after_body`（LF 规范逐字一致）；新增 `test_crlf_candidate_applies_then_undo_succeeds`（CRLF 写入→立即撤销成功 + 人工再改后 409 UNDO_CONFLICT 对照）与 `test_undo_after_editing_other_section_keeps_both_bodies_correct`（仅改另一节后撤销本节，两节正文均正确），聚焦套件 15/15 |
+| 3 | 无小节章节发送按钮被锁死 | `selectionModeBlocked` 抽为 core 纯函数并加 `sectionMode` 守卫：整章模式不消费 applyMode，残留 replace_selection 不再锁发送；core 单测 4 项断言通过 |
+| 4 | ISSUE-064 残留占位 | 「待 QA-ISS064-T08 复核/执行」全部替换为实际证据链接；过期「取证边界」节重写为当前事实；复核记录追加本轮行；保持 in-review 与待签署项 |
+
 ### 8. QA 签署表
 
 | 卡ID | 结论 | 证据 | 是否建议 PM done |
