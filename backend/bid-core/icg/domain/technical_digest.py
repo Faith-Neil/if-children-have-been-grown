@@ -17,7 +17,10 @@ def _rows(workflow: dict) -> list[dict]:
     rows = []
     intercepted = []
     for row in (workflow.get("requirements") or {}).values():
-        if not row.get("technical_clause") or row.get("status") == "rejected" or row.get("section_kind") in NON_SERVICE_SECTION_KINDS:
+        # merged_into 短条款按统一合并契约排除（与 technical_matrix / 目录校验 / 未挂载池同口径）：
+        # 被并入的条款由保留它的完整句代表，不再作为独立的目录输入或评分点出现。
+        if (not row.get("technical_clause") or row.get("status") == "rejected"
+                or row.get("merged_into") or row.get("section_kind") in NON_SERVICE_SECTION_KINDS):
             continue
         scope = str(row.get("requirement_scope") or "")
         if scope in (SCOPE_NON_TECHNICAL, SCOPE_FRAGMENT):

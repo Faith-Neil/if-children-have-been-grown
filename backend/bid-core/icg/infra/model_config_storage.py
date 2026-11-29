@@ -8,7 +8,7 @@ import hashlib
 import os
 import time
 from dataclasses import dataclass, field
-from typing import Any, Mapping
+from typing import Any, Literal, Mapping
 
 import httpx
 from cryptography.fernet import Fernet
@@ -317,6 +317,13 @@ class ProjectModelConfigBindingRequest(RequestBody):
 class ProjectModelConfigBindingResponse(ResponseBody):
     project_id: str
     model_config_id: str | None = None
+
+
+class ProjectModelConfigResponse(ModelConfigResponse):
+    """项目模型读取契约：展示口径与运行时继承链一致，必须显式区分项目绑定与继承来源。"""
+    bound: bool = Field(description="true=项目显式单独指定；false=继承公司默认或兜底")
+    source: Literal["project", "company_default", "company_fallback"] = Field(
+        description="project=项目显式绑定；company_default=公司默认项目模型；company_fallback=公司已存/平台兜底")
 
 
 def validate_endpoint_url(url: str, *, field: str = "base_url") -> str:
@@ -753,7 +760,7 @@ def include_model_config_routes(application, service: DemoService, current_user)
         """兼容路由：只读绑定候选列表。"""
         return config_service.list_bindable(user, project_id)
 
-    @router.get("/projects/{project_id}/model-config", response_model=ModelConfigResponse,
+    @router.get("/projects/{project_id}/model-config", response_model=ProjectModelConfigResponse,
                 operation_id="getProjectModelConfig")
     def get_project_model_config(project_id: str, response: Response, user: Principal = Depends(current_user)):
         """获取项目绑定的模型配置（未单独绑定时返回公司默认配置）。"""

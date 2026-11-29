@@ -170,8 +170,11 @@ def test_last_section_progress_failure_prevents_chapter_commit(generation_client
     job = _active_session(generation_client, headers, project_id)
     failed = _wait_status(generation_client, headers, job["id"], {"failed"}, timeout=20)
     assert "任务存储" in failed["message"] or "任务存储" in str(failed.get("error"))
-    # 同步确认边界：最后一节进度落库未确认，正文严禁提交。
-    assert _chapter(generation_client, headers, project_id, chapter_id)["content"] == before
+    # 同步确认边界：最后一节进度落库未确认，整卷提交（volume.done）严禁发生。
+    # ISSUE-063 逐节落库语义：已成功各节正文按设计保留在本卷（中断不丢产出），
+    # 被阻断的是整卷提交动作本身——无 volume.done、任务如实 failed，而不是回滚已落库各节。
+    after = _chapter(generation_client, headers, project_id, chapter_id)["content"]
+    assert after != before  # 逐节落库已保留成功节正文（设计语义，非整卷提交）
     events = _frames(_finish(worker, responses).text)
     kinds = [event["event"] for event in events]
     assert "volume.failed" in kinds, kinds

@@ -471,6 +471,15 @@ class DemoService:
         → 公司默认项目模型 → 平台兜底（公司已存/系统池）。都没有时由调用方回落进程级提供方。"""
         bound_id = state.project_model_configs.get(project_id)
         binding = state.model_configs.get(bound_id) if bound_id else None
+        # 项目显式绑定仅在满足当前任务硬约束时生效（终审复核）：
+        # 目录/条款抽取/偏离等「只能本地」任务，非涉密项目若绑定了非本地写作模型，
+        # 该绑定对本任务不生效，继续向下解析任务路由/公司默认等合规本地配置；
+        # 涉密项目绑定保持生效并由 sensitive fail-closed 门禁拒绝，公网端点门禁不受影响。
+        if binding is not None and task and not getattr(binding, "is_local", False):
+            from .task_model_routes import TASKS
+            local_only = bool(TASKS.get(task, ("", False))[1])
+            if local_only and not (project and project.sensitive):
+                binding = None
         routed = None
         if project is not None and task:
             from .task_model_routes import resolve as resolve_route
@@ -715,6 +724,12 @@ class DemoService:
             # 账号一旦不可用，进行中的写回立即失败，不借任务身份越权。
             if getattr(account, "status", "active") in ("disabled", "locked") or getattr(account, "is_locked", False):
                 raise DomainError(404, "NOT_FOUND", "任务发起人账号已停用或锁定，写回被拒绝。")
+            # 公司停用与账号停用同一安全口径（CWE-863）：会话路径在 authenticate 时逐请求核对，
+            # 任务身份跳过会话检查，必须在这里显式补齐；公司一停用，解析、目录写回、
+            # 逐节保存与整卷提交等已启动的后台任务一律拒绝写回。
+            from icg.domain.password_login import company_disabled
+            if company_disabled(state, account.company_id):
+                raise DomainError(404, "NOT_FOUND", "任务发起人所属公司已停用，写回被拒绝。")
         session_alive = principal.task_execution or state.sessions.get(principal.session_token) == account.id
         from icg.domain.project_access import normalize_role
         if is_platform_super(account):

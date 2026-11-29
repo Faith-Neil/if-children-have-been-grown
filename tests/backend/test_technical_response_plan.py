@@ -1099,7 +1099,7 @@ def test_nodes_object_mounts_every_scoring_id_once():
     headings, _rewritten = build_chapter_tree(tasks, workflow, model=model)
     assert model.calls == 1
     assert model.profile is TREE_CALL
-    assert model.profile.max_tokens == 2000
+    assert model.profile.max_tokens == 8192
     assert JSON_CALL.max_tokens == 256
     assert workflow["outline_source"] == "model"
     owners = {}

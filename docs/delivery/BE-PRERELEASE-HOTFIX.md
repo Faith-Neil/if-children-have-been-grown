@@ -54,4 +54,26 @@
 
 ## 代码解释
 
+## 第三轮：Devin Review 终审复核清零（2026-11-29）
+
+| 项 | 修复 | 验证 |
+|---|---|---|
+| CWE-862 逐节落库越权 | `_persist_section_done` 每节落库前用 `DemoService._project` 实时复核发起人账号/公司/项目权限，撤权即抛错中止任务 | `test_per_section_persist_aborts_when_initiator_revoked_mid_generation` |
+| CWE-863 公司停用 | `task_execution` 身份显式校验 `company_disabled`，公司停用后解析/目录/逐节/整卷写回一律拒绝 | `test_task_execution_writeback_rejected_after_company_disabled` |
+| 版本号倒退 | `_apply_technical_volume` 改为基于 live 章节版本单调递增，不再用启动快照覆盖 | `test_commit_volume_revision_never_regresses_after_per_section_writes` |
+| retry_failed 截断 | `section_body`/`replace_section_body` 新增 `outline_heading_markers` 目录真实标题行定界，内嵌编号小标题不再误作节边界 | `test_retry_failed_preserves_nested_numbered_subheadings_in_untried_sections` |
+| merged_into 统一排除 | digest `_rows`、outline `_clauses`、validate_plan 行统一排除；合并前核对原文页、评分与红线属性 | `test_near_duplicate_merge_never_merges_scoring_redline_or_cross_page_rows`、`test_merged_into_rows_excluded_from_digest_outline_and_pool` |
+| 本地限定任务被绑定阻断 | 非涉密项目非本地绑定对 `local_only` 任务不生效，继续向下解析合规本地配置；涉密/公网 fail-closed 不变 | `test_non_local_binding_does_not_block_local_only_structure_task` |
+| 非技术分类误伤 SLA | integrity/counterparty_duty/commitment 启用投标人技术义务豁免（须含投标人侧义务动词） | `test_integrity_commitment_exemption_for_mixed_sla_sentences` |
+| 废标表格行误丢 | 含「否决/无效/废标」处置谓语的表格正文行保留，仅纯表头/多列编号碎片过滤 | `test_rejection_table_rows_with_clause_number_kept_header_noise_dropped` |
+| 凭据泄露 | 两份 ISSUE-062 文档中的本地验证口令替换为脱敏占位 | 全局检索，残余为开发种子口令设计文档与测试夹具（非生产凭据） |
+| retry_failed 透传 | 普通生成接口 `_draft_technical_volume` 与流式入口一致消费 `retry_failed` | `test_draft_technical_volume_passes_retry_failed` |
+| 项目模型契约 | 新增 `ProjectModelConfigResponse` 正式声明 `bound`/`source`，OpenAPI 已同步 | `test_project_model_config_response_declares_bound_and_source` |
+| 治理补齐 | `docs/tasks/P0-HOTFIX.md` 补 BE/FE-PRERELEASE-HOTFIX 任务卡，`docs/TASK_BOARD.md` 补条目 | 治理检查通过 |
+| 流式生成幂等重放回归 | `_write` 幂等指纹与乐观并发版本分离（`fingerprint_expected`），后台任务用 live 版本重试不再让同键重放误判 409 | `test_section_stream` 9 passed |
+| 进度屏障测试语义对齐 | 逐节落库设计下成功节正文按设计保留，被阻断的是整卷提交动作；更新断言为新语义 | `test_iss059_review_hotfix` 8 passed |
+| 目录树 max_tokens 陈旧断言 | `83574e9` 已将 TREE_CALL 提升到 8192，测试断言同步 | `test_technical_response_plan` 39 passed |
+
+回归证据：受影响后端 26 个测试文件 349+ passed / 0 新增 failed；仅存的 3 个失败为 `test_export_template_attachments.py` 既有 `MATRIX_RESPONSE_MISSING` 主流程问题（main 上同样失败，用户明确本轮不动）；凭据扫描确认 `X_2026` 为仓库开发种子账号统一口令，tests/ 内 69 处为登录夹具功能性使用，docs/issues 16 处为历史文档记录，非生产凭据泄露。
+
 见 `docs/code/BE-PRERELEASE-HOTFIX.md`。

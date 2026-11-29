@@ -118,6 +118,8 @@ def split_subjective(line: str) -> list[str]:
 
 _TOC_DOT_LEADER = re.compile(r"[.…·]{4,}")
 _TOC_CHAPTERS = re.compile(r"第[0-9一二三四五六七八九十百]+[章节篇]")
+# 完整废标判定谓语：表格正文行出现「否决/无效/废标」处置即视为真实红线，不是表头碎片。
+_REJECTION_DECISION = re.compile(r"否决其投标|按无效投标|作无效投标|无效投标处理|予以废标|按废标|废标处理|拒绝其投标")
 
 
 def toc_noise_line(line: str) -> bool:
@@ -127,8 +129,11 @@ def toc_noise_line(line: str) -> bool:
         return True
     # 含管道符的多列条款号/表头碎片（如「3.2.3 3.3.1 3.4.1 支付方式 投标有效期 | ……」）：
     # 条款表按行拆出时的表头残渣，不是废标红线本体（ISSUE-063 实证噪声）。
+    # 但含完整废标判定的表格正文行必须保留（终审复核）：「3.2.3 | 投标保证金 | 未缴纳保证金的，否决其投标」
+    # 是真实红线，不能因管道符+条款号形式被误丢；判定特征是出现「否决/无效/废标」的处置谓语。
     if line.count("|") >= 2 and re.search(r"\d+\.\d+", line):
-        return True
+        if not _REJECTION_DECISION.search(line):
+            return True
     return len(_TOC_CHAPTERS.findall(line)) >= 2 and len(line) <= 80
 
 

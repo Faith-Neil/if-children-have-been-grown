@@ -738,6 +738,8 @@
 | [FE-UX-LEGACY-BUG-CLEARANCE](tasks/FE-UX.md#fe-ux-legacy-bug-clearance) | PR #52～#56 遗留前端真实 Bug 清零 | in-review | PR #52～#57 已合入 main | [ISSUE-061](../issues/ISSUE-061.md) | `docs/delivery/FE-UX-LEGACY-BUG-CLEARANCE.md` |
 | [FE-UX-RELEASE-QUALITY-GATE](tasks/FE-UX.md#fe-ux-release-quality-gate) | 上线前测试清零与收官验证登记 | in-review | 前四张任务卡完成初版 | [ISSUE-061](../issues/ISSUE-061.md) | `docs/delivery/FE-UX-RELEASE-QUALITY-GATE.md` |
 | [P0-SLA-TEMPLATE-COMPAT-HOTFIX](tasks/P0-HOTFIX.md#p0-sla-template-compat-hotfix) | 历史 SLA 模板与附件缺字段兼容及测试残留清理 | in-review | PR #58 已合入 main；真实 MySQL 3407 可复现 | [ISSUE-062](../issues/ISSUE-062.md) | [交付](delivery/P0-SLA-TEMPLATE-COMPAT-HOTFIX.md) |
+| [BE-PRERELEASE-HOTFIX](tasks/P0-HOTFIX.md#be-prerelease-hotfix) | 后台任务会话解耦、逐节落库与目录/清单/模型链终审热修 | in-review | PR #58 已合入 main | [ISSUE-063](../issues/ISSUE-063.md) | [交付](delivery/BE-PRERELEASE-HOTFIX.md) |
+| [FE-PRERELEASE-HOTFIX](tasks/P0-HOTFIX.md#fe-prerelease-hotfix) | 招标文件页交互死锁解除与失败章节重试入口 | in-review | BE-PRERELEASE-HOTFIX | [ISSUE-063](../issues/ISSUE-063.md) | [交付](delivery/BE-PRERELEASE-HOTFIX.md) |
 <!-- task-board:end -->
 
 ## 每次推进的同步顺序

@@ -93,6 +93,13 @@ def _has_technical_obligation(text: str) -> bool:
     return bool(_TECHNICAL_OBLIGATION.search(blob))
 
 
+# 投标人侧义务动词：技术义务豁免只对「投标人/乙方须/应/不得……」这类投标人自身义务生效，
+# 纯甲方义务、纯违约后果句不因碰巧出现技术词被撤销分流。
+_BIDDER_OBLIGATION = re.compile(
+    r"(?:投标人|供应商|服务商|承包商|中标人|乙方|我方).{0,8}(?:须|应|应当|必须|需要|不得|承诺|保证)"
+)
+
+
 # ---------------------------------------------------------------- 残句结构信号
 _LEADING_BROKEN = re.compile(r"^[)）\]】〉》」』，,、;；:：|]+")
 _TRAILING_DANGLING = re.compile(r"[:：,，、;；(（【\[]\s*$")
@@ -224,6 +231,13 @@ def non_tech_category(text: str) -> str:
                 # 让矩阵正常生成响应、R09 正常核验服务期承诺与负偏离（单一事实来源）。
                 return ""
             if _has_technical_obligation(blob) and category in {"qualification", "business_or_packaging"}:
+                return ""
+            # 独立投标人技术义务豁免（终审复核）：廉洁/甲方义务/承诺类违约措辞若与投标人真实技术义务
+            # 同句（如「投标人须在故障发生后30分钟内恢复服务，否则甲方有权解除合同」），
+            # 技术义务部分必须进技术清单响应，不能因「解除合同」等违约措辞整体误分流。
+            # 豁免前提是句中确有投标人侧义务动词，纯违约句、纯甲方义务句不受影响。
+            if (category in {"integrity", "counterparty_duty", "commitment"}
+                    and _has_technical_obligation(blob) and _BIDDER_OBLIGATION.search(blob)):
                 return ""
             return category
     if "合同履行过程中" in blob and not _has_technical_obligation(blob):
@@ -680,10 +694,34 @@ def _compact_key(text: str) -> str:
     return re.sub(r"[\s，,、；;。()（）:：|★]+", "", str(text or ""))
 
 
+def _row_independent_scoring_or_redline(row: dict) -> bool:
+    """带独立评分属性或红线属性的条款：即使文本近乎包含，也不许并入其他条款——
+    它们的评分点/废标约束必须独立挂载与核验，合并会让评分点或红线凭空消失。"""
+    if row.get("score_item") or row.get("section_kind") == "scoring" or isinstance(row.get("score"), (int, float)):
+        return True
+    return bool(
+        row.get("clause_role") == "rejection_constraint"
+        or row.get("requirement_type") == "rejection_item"
+        or row.get("is_rejection_criterion")
+    )
+
+
+def _merge_position_compatible(short_row: dict, long_row: dict) -> bool:
+    """子串合并前核对原文位置：两条都来自带页码的原文且页码不同，
+    说明它们出自招标文件不同位置，「文本相似」更可能是两条独立要求而非同句衍生，不得合并。
+    任一方缺页码时不据此拦截（残句补全链路可能缺页），交由长度比与包含关系把关。"""
+    short_page = (short_row.get("source") or {}).get("page") or short_row.get("page")
+    long_page = (long_row.get("source") or {}).get("page") or long_row.get("page")
+    if short_page and long_page and short_page != long_page:
+        return False
+    return True
+
+
 def merge_near_duplicates(workflow: dict, audit: dict[str, Any]) -> int:
     """合并同一原文句衍生的近重复对（实证 T-61/T-62、T-80/T-81、T-07/T-56）：
     同一文件内一条条款的紧凑文本完整包含另一条（且短条长度 ≥8、长度比 ≥0.4，防止
-    「中间件」类合法短项被误并），短条标记 merged_into 指向完整句，保留长条。"""
+    「中间件」类合法短项被误并），短条标记 merged_into 指向完整句，保留长条。
+    合并前核对原文位置、评分属性与红线属性：不同来源页或带独立评分/红线的条款绝不误并。"""
     rows = [
         row for row in (workflow.get("requirements") or {}).values()
         if isinstance(row, dict) and row.get("technical_clause") and not row.get("merged_into")
@@ -708,6 +746,10 @@ def merge_near_duplicates(workflow: dict, audit: dict[str, Any]) -> int:
                 if long_row is short_row or long_row.get("merged_into"):
                     continue
                 if short_key == long_key or len(short_key) / max(1, len(long_key)) < 0.4:
+                    continue
+                if _row_independent_scoring_or_redline(short_row) or _row_independent_scoring_or_redline(long_row):
+                    continue
+                if not _merge_position_compatible(short_row, long_row):
                     continue
                 if short_key in long_key:
                     short_row["merged_into"] = long_row.get("id")

@@ -13,6 +13,7 @@ from icg.infra.model_config_storage import (
     ModelConfigTestResponse,
     ProjectModelConfigBindingRequest,
     ProjectModelConfigBindingResponse,
+    ProjectModelConfigResponse,
 )
 from icg.domain.workflow_schemas import v1_error_responses
 
@@ -74,7 +75,7 @@ def include_model_config_routes(application, service: DemoService, current_user)
         """项目负责人/公司管理员可用的只读绑定候选列表（绝不暴露明文密钥）；模型配置管理严格仅限平台管理员。"""
         return config_service.list_bindable(user, project_id)
 
-    @router.get("/projects/{project_id}/model-config", response_model=ModelConfigResponse,
+    @router.get("/projects/{project_id}/model-config", response_model=ProjectModelConfigResponse,
                 operation_id="getProjectModelConfig")
     def get_project_model_config(project_id: str, response: Response, user: Principal = Depends(current_user)):
         """获取项目绑定的模型配置（未单独绑定时返回公司默认配置）。"""

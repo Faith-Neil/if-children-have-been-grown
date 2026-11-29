@@ -192,7 +192,9 @@ def render(headings: list[dict]) -> str:
 def _clauses(workflow: dict) -> list[dict]:
     return [
         row for row in (workflow.get("requirements") or {}).values()
-        if row.get("technical_clause") and row.get("status") != "rejected"
+        # merged_into 短条款统一排除：目录校验、未挂载池与确认门禁只对保留的完整句记账，
+        # 不得让已并入的短条款再占一个挂载名额或制造假「未挂载」拦截。
+        if row.get("technical_clause") and row.get("status") != "rejected" and not row.get("merged_into")
     ]
 
 

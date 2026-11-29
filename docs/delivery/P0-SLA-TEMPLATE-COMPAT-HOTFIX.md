@@ -25,7 +25,7 @@
 
 - 日期、里程碑、Issue、任务卡：2026-11-29；上线前终审热修；[ISSUE-062](../../issues/ISSUE-062.md)；[P0-SLA-TEMPLATE-COMPAT-HOTFIX](../tasks/P0-HOTFIX.md#p0-sla-template-compat-hotfix)。
 - 分支、提交、PR：分支 `fix/pre-release-hotfix`；PR 未创建，未合并。
-- 本地验收状态：8710 已重启并通过真实账号实测；`alpha-manager / X_2026` 可继续全功能核对。
+- 本地验收状态：8710 已重启并通过真实账号实测；`alpha-manager / <本地验证测试口令，已脱敏>` 可继续全功能核对。
 - 合入 / 发布状态：未合入，未发布。
 
 ## 完成内容与变更文件

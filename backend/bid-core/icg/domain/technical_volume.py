@@ -631,26 +631,44 @@ def _leaves(outline: dict) -> list[dict]:
     ]
 
 
-def section_body(content: str, number: str, title: str) -> str:
+def outline_heading_markers(outline: dict) -> frozenset:
+    """已确认目录的真实标题行集合（`{number} {title}`）。章节正文边界只能以它们为准：
+    成功节正文里内嵌的编号小标题（如 `1.1.1 巡检步骤`）不是目录标题行，绝不能当成节边界截断。"""
+    return frozenset(
+        f"{item.get('number')} {item.get('title')}".strip()
+        for item in outline.get("headings") or []
+        if item.get("number") and item.get("title")
+    )
+
+
+def _boundary(line: str, markers: frozenset | None) -> bool:
+    stripped = line.strip()
+    if markers is not None:
+        return stripped in markers
+    return bool(HEADING.match(stripped))
+
+
+def section_body(content: str, number: str, title: str, markers: frozenset | None = None) -> str:
     lines = (content or "").splitlines()
     marker = f"{number} {title}"
     start = next((index + 1 for index, line in enumerate(lines) if line.strip() == marker), None)
     if start is None:
         return ""
-    end = next((index for index in range(start, len(lines)) if HEADING.match(lines[index].strip())), len(lines))
+    end = next((index for index in range(start, len(lines)) if _boundary(lines[index], markers)), len(lines))
     kept = [line for line in lines[start:end] if line.strip() != "需要核对"]
     return "\n".join(kept).strip()
 
 
-def replace_section_body(content: str, number: str, title: str, body: str) -> str:
+def replace_section_body(content: str, number: str, title: str, body: str, markers: frozenset | None = None) -> str:
     """把 content 中 `{number} {title}` 一节的正文原位替换为 body（与 _assemble 同版式：
-    标题行 + 正文行 + 空行）。找不到该标题行时原样返回，绝不拼错位置覆盖别节。"""
+    标题行 + 正文行 + 空行）。找不到该标题行时原样返回，绝不拼错位置覆盖别节。
+    传入 markers（已确认目录真实标题行）时按目录边界截断，正文内嵌编号小标题不再误作节边界。"""
     lines = (content or "").splitlines()
     marker = f"{number} {title}"
     start = next((index for index, line in enumerate(lines) if line.strip() == marker), None)
     if start is None:
         return content or ""
-    end = next((index for index in range(start + 1, len(lines)) if HEADING.match(lines[index].strip())), len(lines))
+    end = next((index for index in range(start + 1, len(lines)) if _boundary(lines[index], markers)), len(lines))
     replacement = [marker]
     body_lines = [line for line in str(body or "").splitlines()]
     replacement.extend(body_lines)
@@ -680,9 +698,10 @@ def review_titles(workflow: dict, content: str) -> list[str]:
     outline = workflow.get("technical_outline") or {}
     rows = {row.get("id"): row for row in _clauses(workflow)}
     found = []
+    markers = outline_heading_markers(outline)
     for heading in _leaves(outline):
         row = rows.get(heading.get("requirement_id"))
-        body = section_body(content, heading.get("number") or "", heading.get("title") or "")
+        body = section_body(content, heading.get("number") or "", heading.get("title") or "", markers)
         if row and inconsistent(body, row):
             found.append(heading.get("title") or "")
     return found
@@ -1006,8 +1025,9 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
         blueprints[key] = build_section_blueprint(item, item_rows, item_task, _section_weight(item_rows, item_task))
     workflow["writing_blueprints"] = blueprints
     current = chapter.content or ""
+    markers = outline_heading_markers(outline)
     bodies = {
-        _leaf_key(item): section_body(current, item.get("number") or "", item.get("title") or "")
+        _leaf_key(item): section_body(current, item.get("number") or "", item.get("title") or "", markers)
         for item in _leaves(outline)
     }
     failed: list[str] = []

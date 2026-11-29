@@ -637,7 +637,7 @@ def build_from_mounts(workflow: dict, digest: dict, skeleton: list[dict], mounts
     missing_rids = sorted({rid for ref in missing_refs for rid in (index.get(ref) or [])})
     rows = [
         row for row in reqs.values()
-        if row.get("technical_clause") and row.get("status") != "rejected"
+        if row.get("technical_clause") and row.get("status") != "rejected" and not row.get("merged_into")
     ]
     check = validate_plan(rows, tasks, headings)
     check["unmounted_digest_refs"] = missing_refs

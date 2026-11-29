@@ -303,6 +303,11 @@ class TechnicalVolumeSessions:
                     # 终态事务已把 completed 写进条目态、但任务行同步失败：正文很可能已提交，
                     # 严禁继续声称完成；如实改记失败并说明正文去向，且必须覆盖未落库的完成态。
                     message = "正文已写入本卷，但完成状态未能写入任务存储；请核对编辑台正文，必要时重新生成。"
+                elif isinstance(failure, DomainError) and failure.code == "NOT_FOUND":
+                    # 逐节落库权限复核中止（CWE-862）：如实说明撤权/停用事实与已保留节的去向，
+                    # 不得泛化成“生成异常中断”掩盖安全语义。
+                    message = self._kept_message(
+                        job_id, "生成已中止：发起人账号已停用、被移出项目或所属公司已停用，后续章节不再写入。")
                 else:
                     persistence = isinstance(failure, DomainError) and (failure.details or {}).get("reason") == "job_persistence"
                     message = str(failure) if persistence else self._kept_message(job_id, "生成异常中断。")
@@ -401,6 +406,13 @@ class TechnicalVolumeSessions:
             job = state.recoverable_jobs.get(job_id)
             if job is not None and job.get("status") in TERMINAL:
                 return False  # 已取消/已终态：不再逐节写，终态事务是唯一事实
+            # CWE-862：每次逐节落库前实时复核发起人权限事实，与整卷提交同一安全口径。
+            # 发起人账号停用/锁定、所属公司停用、被移出项目成员或跨公司一经发生，
+            # 这里直接抛 DomainError 中止整个生成任务，后续章节不再写入；
+            # 绝不能只在最终 commit_volume 才发现，中途的逐节写入同样是写回行为。
+            principal = prepared.get("principal")
+            if principal is not None:
+                self.demo._project(state, principal, project_id)
             workflow = state.workflows.get(project_id) or {}
             outline = workflow.get("technical_outline") or {}
             chapter = state.chapters.get(outline.get("chapter_id") or "")
@@ -419,9 +431,11 @@ class TechnicalVolumeSessions:
             from .project_lifecycle import registered_status
             if registered_status(workflow) == "cancelled":
                 return False
+            from .technical_volume import outline_heading_markers
             new_content = replace_section_body(
                 chapter.content or "",
                 str(heading.get("number") or ""), str(heading.get("title") or ""), text,
+                outline_heading_markers(outline),
             )
             if new_content == (chapter.content or ""):
                 return False
@@ -440,6 +454,10 @@ class TechnicalVolumeSessions:
 
         try:
             persisted = self.repository.transaction(operation)
+        except DomainError:
+            # 权限复核失败不是写库故障：必须中止生成任务本身（由 _run 按失败终态收尾），
+            # 不能按普通落库失败吞掉后继续写后续章节。
+            raise
         except Exception as exc:
             persisted = False
             log.warning("per-section persist failed for job %s section %s: %s", job_id, section_id, type(exc).__name__)

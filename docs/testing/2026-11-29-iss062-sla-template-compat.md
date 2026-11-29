@@ -23,7 +23,7 @@
 | `python backend/bid-core/export_openapi.py --check` | 通过，100% consistent |
 | `node scripts/check-project-governance.cjs` | 通过，911 份 Markdown、523 项任务、62 项 Issue |
 | 8710 `/health` | 200，`repository=mysql`、`persistent=true` |
-| `alpha-manager / X_2026` 登录 | 200 |
+| `alpha-manager / <本地验证测试口令，已脱敏>` 登录 | 200 |
 | `sla-hot` 未删除时 GET `/api/v1/sla/templates` | 200；返回 1 条，`version_no="1"`、`edition="standard"`、`service_hours="h7x24"`、`body_text=""`、`reason=""` |
 | 删除授权的 `sla-hot` 后 GET `/api/v1/sla/templates` | 200；数据库 `sla_template` 行数 0 |
 | GET `/api/v1/library` / `/api/v1/jobs` / `/api/v1/projects` | 均 200 |
