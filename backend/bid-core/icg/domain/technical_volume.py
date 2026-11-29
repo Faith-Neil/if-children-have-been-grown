@@ -562,6 +562,30 @@ def _section_user(title: str, rows: list[dict], task: dict | None, workflow: dic
     return "\n".join(parts)
 
 
+def is_model_infra_failure(exc: BaseException) -> bool:
+    """沿异常 cause 链判定是否为模型基础设施故障（transport 断连 / timeout 超时）。
+
+    流式与非流式调用在重试耗尽后统一包装为普通 ModelCallError 上浮，底层
+    RetryableModelError 只存在于 __cause__ 链；仅凭顶层类型判定会让熔断器对
+    服务器宕机（ReadError）彻底失聪。连续超时同样视为服务降级证据。
+    """
+    from icg.infra.openai_model import RetryableModelError
+
+    seen: BaseException | None = exc
+    depth = 0
+    while seen is not None and depth < 6:
+        if isinstance(seen, RetryableModelError):
+            text = str(seen).lower()
+            if "transport" in text or "timeout" in text:
+                return True
+        nxt = seen.__cause__ or (None if seen.__suppress_context__ else seen.__context__)
+        if nxt is seen:
+            break
+        seen = nxt
+        depth += 1
+    return False
+
+
 def produce_section(title: str, row: dict, model: Any, *, knowledge: str = "",
                     task: dict | None = None, requirements: list[dict] | None = None,
                     workflow: dict | None = None, on_delta: Callable[[str], None] | None = None,
@@ -922,6 +946,12 @@ def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dic
     forbid_silent_deviate_only("write_section")
 
     foreign_names = history_foreign_names(chunks, workflow)
+    # 合并检索侧在运行时脱敏前检测到的外项目专名（content-only 专名脱敏后在本体检测中不可见），
+    # 保证生成正文遮罩名单完整，杜绝跨项目串扰漏网。
+    for raw_name in rag_audit.get("foreign_names") or []:
+        if raw_name and raw_name not in foreign_names:
+            foreign_names.append(raw_name)
+    foreign_names.sort(key=len, reverse=True)
     if foreign_names and isinstance(workflow, dict):
         collected = workflow.setdefault("foreign_entity_names", [])
         for name in foreign_names:
@@ -949,8 +979,7 @@ def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dic
             emit({"event": "section.cancelled", "section_id": key})
         return {"key": key, "title": title, "cancelled": True, "audit": rag_audit}
     except Exception as exc:
-        from icg.infra.openai_model import RetryableModelError
-        transport = isinstance(exc, RetryableModelError) and "transport" in str(exc).lower()
+        transport = is_model_infra_failure(exc)
         if emit is not None:
             emit({"event": "section.failed", "section_id": key, "message": "本节生成失败",
                   "transport_error": transport})
@@ -984,7 +1013,7 @@ def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dic
 
 def write_volume(state: Any, project_id: str, workflow: dict, section: str | None, model: Any,
                  *, knowledge_base: Any = None, on_event: Callable[[dict], None] | None = None,
-                 cancel: Any = None, retry_failed: bool = False) -> dict:
+                 cancel: Any = None, retry_failed: bool = False, sections: list[str] | None = None) -> dict:
     """按确认目录任务叶子写正文。目录顺序不改。失败的节保留原正文。先检索本标，公司库只作可引用证据，并记审计。
     on_event 收到节流事件。多节同时生成时，进行中的模型调用不超过章内并发上限（ICG_SECTION_CONCURRENCY，默认 2）。
     cancel 置位后，还没写完的节保留原正文。"""
@@ -1001,6 +1030,14 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
         headings = select_section(headings, section)
         if not headings:
             raise DomainError(404, "NOT_FOUND", "没有这一节。")
+    elif sections:
+        wanted = {str(item or "").strip() for item in sections if str(item or "").strip()}
+        headings = [
+            item for item in headings
+            if str(item.get("task_id") or "") in wanted or _leaf_key(item) in wanted or str(item.get("title") or "") in wanted
+        ]
+        if not headings:
+            raise DomainError(404, "NOT_FOUND", "没有找到指定的小节。")
     if retry_failed and not section:
         # 只重试失败章节：已成功生成的节保持原样，不重跑、不重复消耗模型配额。
         headings = [
@@ -1160,12 +1197,12 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
         else:
             group_patches = [draft(item, ctx_for(item)) for item in group]
         patches.extend(group_patches)
-        if not section:
+        if not section and not sections:
             patch_map = {patch["key"]: patch for patch in group_patches}
             summary = _chapter_running_summary(group, patch_map)
             if summary:
                 summaries[top] = summary
-    if not section:
+    if not section and not sections:
         workflow["chapter_summaries"] = summaries
     for patch in patches:
         _apply_one(patch, bodies, failed, audits)
@@ -1242,7 +1279,7 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
         elif "verify_warnings" in task:
             task.pop("verify_warnings", None)
     chapter.revision = int(getattr(chapter, "revision", 1) or 1) + 1
-    if not failed and not section:
+    if not failed and not section and not sections:
         workflow["needs_regeneration"] = [
             item for item in (workflow.get("needs_regeneration") or []) if item != chapter.id
         ]

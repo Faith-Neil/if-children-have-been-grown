@@ -66,6 +66,9 @@ def test_rewrite_section_returns_checked_candidate(client):
     task_id = workspace["coverage_rows"][0]["task_id"]
     by_key = client.post(path, json={"section": task_id, "instruction": "补充季度健康检查"}, headers=headers)
     assert by_key.status_code == 200 and by_key.json()["section"] == title, by_key.text
+    # 契约回归：候选必须回传节键，前端按节键（而非标题）定位目录边界，否则同名/标题匹配会打不开写入预览。
+    assert body["section_key"] == task_id
+    assert by_key.json()["section_key"] == task_id
 
     missing = client.post(path, json={"section": "不存在的节", "instruction": "改"}, headers=headers)
     assert missing.status_code == 404

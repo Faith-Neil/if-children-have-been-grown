@@ -966,3 +966,20 @@ body{background:var(--icg-canvas);color:var(--icg-text)}
   .coverage-requirement-row{flex-direction:column}
   .coverage-requirement-row>.ant-btn{padding-left:0}
 }
+
+
+/* 覆盖视图质量核对台：折叠是一行总览，展开后按规则处理章节。 */
+.coverage-quality-console { margin: 12px 0; border: 1px solid #e5eaf3; border-radius: 10px; background: #fff; overflow: hidden; }
+.coverage-quality-summary { width: 100%; display: flex; align-items: center; gap: 10px; border: 0; background: #fff; padding: 12px 14px; cursor: pointer; text-align: left; }
+.coverage-quality-summary:hover { background: #f8faff; }
+.coverage-quality-icon .anticon { font-size: 16px; color: #d48806; }
+.coverage-quality-counts { margin-left: auto; color: #667085; font-size: 12px; }
+.coverage-quality-body { border-top: 1px solid #edf0f5; padding: 10px 14px 14px; }
+.coverage-quality-actions { display: flex; justify-content: flex-end; margin-bottom: 8px; }
+.coverage-quality-rule { display: grid; gap: 8px; }
+.quality-hit-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 8px 0; border-top: 1px solid #f0f2f5; }
+.quality-hit-main { display: grid; gap: 3px; min-width: 0; }
+.assistant-section-context { margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; background: #f6f8fb; display: grid; gap: 4px; font-size: 12px; }
+.assistant-context-line { color: #344054; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.assistant-context-warning { color: #b54708; }
+.section-apply-preview-text { white-space: pre-wrap; max-height: 52vh; overflow: auto; padding: 12px; border: 1px solid #edf0f5; border-radius: 8px; background: #fafafa; font-family: inherit; }

@@ -501,6 +501,7 @@ class RagflowRetrievalClient:
         company_id: str | None = None,
         embedding_model: str | None = None,
         parser_id: str = "general",
+        parser_config: dict[str, Any] | None = None,
     ) -> RagflowDataset:
         """创建数据集。若传入 company_id，自动注入租户前缀强隔离命名空间。"""
         if not isinstance(name, str) or not name.strip():
@@ -521,6 +522,8 @@ class RagflowRetrievalClient:
         }
         if embedding_model:
             payload["embedding_model"] = embedding_model.strip()
+        if parser_config:
+            payload["parser_config"] = dict(parser_config)
 
         body = self._send_request("POST", self.datasets_url, json_body=payload)
         data = body.get("data")

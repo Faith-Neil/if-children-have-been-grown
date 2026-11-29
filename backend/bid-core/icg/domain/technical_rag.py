@@ -18,28 +18,154 @@ from icg.domain.writing_knowledge_prompt import (
 )
 
 
+# 子串切除型停用词：只放程序性套话与不会在领域词内嵌的多字词；「服务/项目/方案」这类会嵌进
+# 「服务器/服务台/项目名称」的短词严禁子串切除，改由 _GENERIC_LONE_TERMS 精确匹配剔除。
+_SEARCH_STOPWORDS = {
+    "甲方", "乙方", "招标人", "投标人", "采购人", "本项目", "涉及", "相关", "根据", "进行", "提供",
+    "提出", "开展", "制定", "按照", "建立", "确保", "满足", "要求", "服务内容", "技术服务方案",
+    "实施步骤", "操作流程", "招标", "投标", "文件", "不超过", "不低于", "以内", "以上", "以下",
+}
+_HIGH_SIGNAL_TERM = re.compile(r"(?i)(?:IBM|AIX|Power|Oracle|SQL|MySQL|WebLogic|WebSphere|Tomcat|SLA|ITSS|ISO|RAC|CentOS|Linux|Redis|7×24|7\*24|5\*8|\d+(?:\.\d+)?小时|\d+(?:\.\d+)?分钟|[A-Za-z][A-Za-z0-9+._-]{1,})")
+# 连接字不做单字切分（会把「涉及/以及」这类词切碎产生残片），只按标点与空白分段。
+_SPLIT_RE = re.compile(r"[\s，,。；;：:、/／|｜（）()\[\]【】]+")
+
+
+# 碎片卫生：停用词中间切除后，碎片两端残留的虚字/连接字迭代修剪（如「每年对」修剪为频率词后剔除、
+# 「次健康巡检」→「健康巡检」）；泛化单词单独成词只增噪声，按精确匹配剔除（不做子串切除，
+# 避免误伤「系统巡检」这类复合词）。
+_PIECE_EDGE_TRIM_TAIL = "对和与及或并按向在将其于之的为每"
+_PIECE_EDGE_TRIM_HEAD = "对把从向将且各其凡均本次"
+_GENERIC_LONE_TERMS = {
+    "设备", "系统", "服务", "工作", "内容", "管理", "项目", "要求", "情况", "方面",
+    "方式", "过程", "结果", "其他", "部分", "水平", "能力", "措施", "方案", "每年", "每月",
+    "每周", "每日", "每季度", "年度", "月度",
+}
+
+
+def _trim_keyword_piece(piece: str) -> str:
+    text = piece
+    while len(text) > 2 and text[-1] in _PIECE_EDGE_TRIM_TAIL:
+        text = text[:-1]
+    while len(text) > 2 and text[0] in _PIECE_EDGE_TRIM_HEAD:
+        text = text[1:]
+    return text
+
+
+def extract_search_keywords(text: str, *, max_terms: int = 8) -> list[str]:
+    """抽取检索关键词：保留英文/SLA/型号与完整中文技术短语，去除程序性套话，绝不按字数截断词条。"""
+    terms: list[str] = []
+    stops = {w.lower() for w in _SEARCH_STOPWORDS}
+    for part in _SPLIT_RE.split(str(text or "")):
+        phrase = re.sub(r"^[★\s、．（）()]+", "", part or "").strip()
+        for token in _HIGH_SIGNAL_TERM.findall(phrase):
+            if token.lower() not in stops and token not in terms:
+                terms.append(token)
+        # 数字+度量词组先剥离（高信号正则已单独捕获 N小时/N分钟/5*8 等），避免「小时现场值守」这类度量残片。
+        phrase = re.sub(r"\d+(?:\.\d+)?\s*(?:小时|分钟|次|天|日|周|个月|季度|月|年)", " ", phrase)
+        for item in re.findall(r"[\u4e00-\u9fff]{2,}", phrase):
+            cleaned = item
+            for stop in sorted((w for w in _SEARCH_STOPWORDS if re.search(r"[\u4e00-\u9fff]", w)), key=len, reverse=True):
+                cleaned = cleaned.replace(stop, " ")
+            for piece in re.split(r"\s+", cleaned):
+                piece = _trim_keyword_piece(piece)
+                if len(piece) >= 2 and piece not in _GENERIC_LONE_TERMS and piece not in _SEARCH_STOPWORDS and piece not in terms:
+                    terms.append(piece)
+    out: list[str] = []
+    seen: set[str] = set()
+    for term in terms:
+        key = term.lower()
+        if key not in seen:
+            seen.add(key)
+            out.append(term)
+        if len(out) >= max_terms:
+            break
+    return out
+
+
+def _join_query_terms(title: str, points: list[str] | None = None, *, limit: int = 60) -> str:
+    terms: list[str] = []
+    for term in extract_search_keywords(title, max_terms=5):
+        if term not in terms:
+            terms.append(term)
+    for point in points or []:
+        for term in extract_search_keywords(point, max_terms=4):
+            if term not in terms:
+                terms.append(term)
+    query = ""
+    for term in terms:
+        candidate = f"{query} {term}".strip()
+        if query and len(candidate) > limit:
+            break
+        query = candidate
+    return query or str(title or "").strip()[:limit]
+
+
 def section_query(title: str, row: dict | None = None, *, task: dict | None = None,
                   requirements: list[dict] | None = None, points: list[str] | None = None) -> str:
-    """节标题，再加上标题里至多 3 个不少于 2 字的词，以及至多 2 条挂载要点。招标原文不进入检索词。"""
+    """用标题与挂载要点生成去噪检索词；招标原文整句不进入 query。"""
     del row, task, requirements
-    base = _title_query(title)
-    extra = [str(point).strip()[:20] for point in (points or []) if str(point or "").strip()][:2]
-    return " ".join([base, *extra]).strip() if extra else base
+    return _join_query_terms(title, list(points or [])[:3])
 
 
 def _title_query(title: str) -> str:
-    heading = str(title or "").strip()
-    words: list[str] = []
-    for token in re.findall(r"[0-9A-Za-z]{2,}|[\u4e00-\u9fff]{2,}", heading):
-        if token == heading or token in words:
-            continue
-        words.append(token)
-        if len(words) == 3:
-            break
-    if not words:
-        return heading
-    return f"{heading} {' '.join(words)}"
+    return _join_query_terms(title)
 
+
+def _chunk_text(item: Any) -> str:
+    return str((item.get("content") if isinstance(item, dict) else getattr(item, "content", "")) or "")
+
+
+def is_toc_chunk(text: str) -> bool:
+    lines = [line.strip() for line in str(text or "").splitlines() if line.strip()]
+    if not lines:
+        return False
+    toc_line = re.compile(r"(?:\t\d+\s*$|\.{4,}\s*\d+\s*$|…{2,}\s*\d+\s*$)")
+    hits = sum(1 for line in lines if toc_line.search(line))
+    if hits >= 2 or hits / len(lines) >= 0.4:
+        return True
+    joined = "\n".join(lines[:20])
+    return len(re.findall(r"第[一二三四五六七八九十0-9]+[章节]\s*\S+", joined)) >= 2 and ("目录" in joined[:80] or hits >= 1)
+
+
+def is_heading_stub(text: str) -> bool:
+    """识别目录标题壳；短但有实际证据/措施内容的切片不能误删。"""
+    effective = re.sub(r"\s+", "", str(text or "").strip())
+    if not effective or len(effective) >= 45:
+        return False
+    numbered = bool(re.match(r"^(?:第?[一二三四五六七八九十0-9]+[章节、.．]?|\d+(?:\.\d+)*[、.．]?)[一-鿿A-Za-z0-9]+$", effective))
+    generic_heading = bool(re.search(r"(?:概述|概览|介绍|说明|目标|范围|原则|架构|方案|流程)$", effective)) and not re.search(r"[。；;，,]", effective)
+    return numbered or generic_heading
+
+
+def dedupe_similar_chunks(chunks: list[dict]) -> list[dict]:
+    seen: set[str] = set()
+    kept: list[dict] = []
+    for chunk in chunks or []:
+        raw_signature = re.sub(r"\s+", "", str((chunk or {}).get("content") or ""))[:160]
+        signature = f"{retrieved_chunk_dataset_kind(chunk)}:{raw_signature}" if raw_signature else ""
+        if signature and signature in seen:
+            continue
+        if signature:
+            seen.add(signature)
+        kept.append(chunk)
+    return kept
+
+
+def rerank_chunks_by_query(chunks: list[dict], query: str) -> list[dict]:
+    keywords = [term.lower() for term in extract_search_keywords(query, max_terms=8)]
+    boiler = ("甲方应向乙方提供", "招标代理机构", "项目采购流程")
+    ranked: list[tuple[int, dict]] = []
+    for index, chunk in enumerate(chunks or []):
+        blob = f"{chunk.get('name') or ''} {chunk.get('content') or ''}".lower()
+        overlap = sum(1 for term in keywords if term and term in blob)
+        score = float(chunk.get("score") or 0) + min(0.15, 0.15 * overlap / max(1, len(keywords)))
+        if any(term in blob for term in boiler):
+            score -= 0.30
+        item = dict(chunk)
+        item["score"] = round(max(0.0, score), 4)
+        ranked.append((index, item))
+    ranked.sort(key=lambda pair: (-float(pair[1].get("score") or 0), pair[0]))
+    return [item for _, item in ranked]
 
 def dataset_presence(state: Any, company_id: str, workflow: dict | None = None) -> dict[str, Any]:
     """编辑台提示用：公司历史库与资料库（含三子库任一）是否已配置，以及本标索引是否已建。"""
@@ -248,6 +374,18 @@ def _filter_history_hits(hits: list[Any]) -> tuple[list[Any], int]:
             dropped += 1
             continue
         kept.append(hit)
+    def noisy(hit: Any) -> bool:
+        text = _chunk_text(hit)
+        return bool(text) and (is_toc_chunk(text) or is_heading_stub(text))
+
+    substantive = [hit for hit in kept if not noisy(hit)]
+    if substantive:
+        dropped += len(kept) - len(substantive)
+        kept = substantive
+    else:
+        strong = [hit for hit in kept if not _chunk_text(hit) or len(re.sub(r"\s+", "", _chunk_text(hit))) >= 20]
+        dropped += len(kept) - len(strong)
+        kept = strong
     return kept, dropped
 
 
@@ -287,6 +425,8 @@ def retrieve_dual(
     limit: int = 8,
     query_plan: Any = None,
     allow_fault_cases: bool = True,
+    history_user_meta: dict[str, str] | None = None,
+    workflow: dict | None = None,
 ) -> tuple[list[dict], dict]:
     """支持四物理库（history + manuals/fault_cases/products）并发检索与两库兼容检索。"""
     audit: dict[str, Any] = {
@@ -379,6 +519,7 @@ def retrieve_dual(
 
     chunks: list[dict] = []
     seen_doc_chunks: set[str] = set()
+    raw_history_shadows: list[dict] = []
     audit.setdefault("routes", [])
     for outcome in outcomes:
         kind_key, _label, hits, reason, err = outcome[:5]
@@ -408,6 +549,19 @@ def retrieve_dual(
             audit["skip_reason"] = reason
         for hit in hits:
             ch = _hit_to_chunk(hit, kind_key)
+            if kind_key == "history":
+                from icg.domain.kb_preprocess import desensitize_history_text
+                meta = dict(getattr(hit, "meta_fields", None) or {})
+                # 运行时脱敏前留存原始片段影子（仅内存、不进审计/不落库），
+                # 供外项目专名检测使用；否则 content-only 专名被脱敏后无法识别，正文遮罩会漏检。
+                raw_history_shadows.append({
+                    "name": ch.get("name") or "",
+                    "content": ch.get("content") or "",
+                    "meta_fields": meta,
+                    "dataset_kind": "history",
+                })
+                meta.update(history_user_meta or {})
+                ch["content"], _ = desensitize_history_text(ch.get("content") or "", meta)
             dedup_key = f"{kind_key}:{ch.get('document_id')}:{ch.get('chunk_id') or ch.get('id')}"
             if dedup_key in seen_doc_chunks:
                 continue
@@ -415,6 +569,27 @@ def retrieve_dual(
             chunks.append(ch)
             if len(audit["top"]) < 8:
                 audit["top"].append({"name": hit.name, "dataset_kind": ch["dataset_kind"], "score": hit.score})
+    if raw_history_shadows:
+        from icg.domain.writing_knowledge_prompt import history_foreign_names
+        foreign = history_foreign_names(raw_history_shadows, workflow)
+        if foreign:
+            # 仅专名清单进审计（与 audit.top 的文档名同级暴露面），原始片段本身绝不落审计。
+            audit["foreign_names"] = list(foreign)
+
+    def noisy_chunk(item: dict) -> bool:
+        text = str(item.get("content") or "")
+        return bool(text) and (is_toc_chunk(text) or is_heading_stub(text))
+
+    substantive_chunks = [item for item in chunks if not noisy_chunk(item)]
+    if substantive_chunks:
+        chunks = substantive_chunks
+    else:
+        chunks = [item for item in chunks if not str(item.get("content") or "") or len(re.sub(r"\s+", "", str(item.get("content") or ""))) >= 20]
+    chunks = dedupe_similar_chunks(chunks)
+    grouped: dict[str, list[dict]] = {}
+    for item in chunks:
+        grouped.setdefault(retrieved_chunk_dataset_kind(item), []).append(item)
+    chunks = [item for group in grouped.values() for item in rerank_chunks_by_query(group, query)]
     chunks.sort(key=lambda item: (-float(item.get("score") or 0), item.get("name") or ""))
     return chunks[: max(limit, 10)], audit
 
@@ -468,21 +643,45 @@ def knowledge_prompt_block(chunks: list[dict], workflow: dict | None = None) -> 
 
 def _demote_foreign_history(
     company_hits: list[dict], tender_hits: list[dict], workflow: dict | None,
+    *,
+    foreign: list[str] | None = None,
 ) -> list[dict]:
-    """外项目专名只降权，不从命中里删掉。"""
-    foreign = history_foreign_names([*tender_hits, *company_hits], workflow)
+    """外项目专名只降权，不从命中里删掉。
+
+    降权口径：命中内容与文档名在检索阶段已做运行时脱敏，残余外项目专名命中
+    一律封顶到「同库最低干净命中分数 × 0.9」之下（保持正分、保留参考、稳定排在
+    干净命中之后）；若整库没有干净命中，则仅做轻度乘性降权，避免无谓清零。
+    """
+    if foreign is None:
+        foreign = history_foreign_names([*tender_hits, *company_hits], workflow)
     if not foreign:
         return company_hits
+
+    def is_foreign(chunk: dict) -> bool:
+        if retrieved_chunk_dataset_kind(chunk) != "history":
+            return False
+        meta = chunk.get("meta_fields") if isinstance(chunk.get("meta_fields"), dict) else {}
+        meta_blob = " ".join(str(meta.get(k) or "") for k in ("purchaser", "client_name", "project_name"))
+        blob = f"{chunk.get('name') or ''} {chunk.get('content') or ''} {meta_blob}"
+        return any(name in blob for name in foreign)
+
+    clean_scores = [
+        float(chunk.get("score") or 0)
+        for chunk in company_hits
+        if retrieved_chunk_dataset_kind(chunk) == "history" and not is_foreign(chunk)
+    ]
+    cap = round(min(clean_scores) * 0.9, 4) if clean_scores else None
     ranked: list[dict] = []
     for chunk in company_hits:
-        if retrieved_chunk_dataset_kind(chunk) != "history":
+        if not is_foreign(chunk):
             ranked.append(chunk)
             continue
-        blob = f"{chunk.get('name') or ''} {chunk.get('content') or ''}"
-        if any(name in blob for name in foreign):
-            ranked.append({**chunk, "score": float(chunk.get("score") or 0) - 1.0})
+        score = float(chunk.get("score") or 0)
+        if cap is not None:
+            demoted = round(min(score, max(0.01, cap)), 4)
         else:
-            ranked.append(chunk)
+            demoted = round(max(0.01, score * 0.85), 4)
+        ranked.append({**chunk, "score": demoted})
     ranked.sort(key=lambda item: (-float(item.get("score") or 0), str(item.get("name") or "")))
     return ranked
 
@@ -552,8 +751,12 @@ def retrieve_for_section(
     blueprints = (workflow or {}).get("writing_blueprints") or {}
     blueprint = blueprints.get(str(section_key or "")) if section_key else None
     allow_fault = wants_fault_cases(query, points, blueprint)
+    from icg.domain.writing_knowledge_prompt import allowed_identity_names
+    allow_entities = "，".join(sorted(allowed_identity_names(workflow)))
     company_hits, company_audit = retrieve_dual(
         kb, company_id, query, limit=limit, query_plan=q_plan, allow_fault_cases=allow_fault,
+        history_user_meta={"deid_allow": allow_entities} if allow_entities else None,
+        workflow=workflow,
     )
     if not allow_fault:
         company_audit["fault_case_quota"] = "skipped_non_emergency_section"
@@ -573,7 +776,9 @@ def retrieve_for_section(
                 used_set.add(cid)
             kept.append(chunk)
         company_hits = kept
-    company_hits = _demote_foreign_history(company_hits, tender_hits, workflow)
+    company_hits = _demote_foreign_history(
+        company_hits, tender_hits, workflow, foreign=company_audit.get("foreign_names") or None,
+    )
 
     # 优先保住资料库（事实底座）与至多 3 条高分历史参考，本标补充检索最多占 3 槽
     mat_hits = [c for c in company_hits if retrieved_chunk_dataset_kind(c) == "materials"]
@@ -612,6 +817,7 @@ def retrieve_for_section(
         "manual_hits": int(company_audit.get("manual_hits") or 0),
         "fault_case_hits": int(company_audit.get("fault_case_hits") or 0),
         "history_excluded": int(company_audit.get("history_excluded") or 0),
+        "foreign_names": list(company_audit.get("foreign_names") or []),
         "routes": list(company_audit.get("routes") or []),
         "skip_reason": tender_audit.get("skip_reason") or company_audit.get("skip_reason") or "",
         "top": [

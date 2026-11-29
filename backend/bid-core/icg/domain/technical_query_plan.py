@@ -143,25 +143,31 @@ def _rule_plan(
     points: list[str] | None = None,
     target_models: list[str] | None = None,
 ) -> SectionQueryPlan:
-    from icg.domain.technical_rag import section_query
+    from icg.domain.technical_rag import extract_search_keywords, section_query
 
-    pts = [_clean_phrase(p, 22) for p in (points or []) if _clean_phrase(p, 22)][:3]
+    pts = [str(p).strip() for p in (points or []) if str(p or "").strip()][:3]
     models = [str(m).strip() for m in (target_models or []) if str(m).strip()][:3]
     sec_type = infer_section_type(f"{breadcrumb} {title}", pts)
     base_q = section_query(title, points=pts[:2])
     model_prefix = " ".join(models[:2])
+    keywords = extract_search_keywords("\n".join([title or "", *pts]), max_terms=8)
+    core = " ".join(keywords)[:60].strip() or base_q
 
-    history_q = " ".join(part for part in [title, *pts[:2], "技术服务方案 实施步骤"] if part).strip()[:80]
-    product_q = " ".join(part for part in [model_prefix, title, pts[0] if pts else "", "技术参数 高可用 原生能力"] if part).strip()[:80]
-    manual_q = " ".join(part for part in [model_prefix, title, *pts[:2], "操作流程 巡检规范 SOP"] if part).strip()[:80]
-    fault_q = " ".join(part for part in [model_prefix, title, pts[0] if pts else "", "故障排查 根因定位 应急处置"] if part).strip()[:80]
-    tender_q = " ".join(part for part in [base_q, "服务期限 响应要求 考核违约"] if part).strip()[:80]
+    def prefixed(query: str) -> str:
+        return " ".join(part for part in [model_prefix, query] if part).strip()[:80]
+
+    history_q = core
+    product_q = prefixed(core)
+    manual_q = prefixed(core)
+    fault_terms = extract_search_keywords("\n".join([title or "", pts[0] if pts else "", "故障 案例 处置"]), max_terms=6)
+    fault_q = prefixed(" ".join(fault_terms)[:60].strip() or core)
+    tender_q = base_q
 
     h_cond, p_cond, m_cond, f_cond = _build_metadata_conditions(sec_type, models)
     return SectionQueryPlan(
         section_type=sec_type,
         tender_query=tender_q or base_q,
-        history_queries=[history_q or base_q],
+        history_queries=list(dict.fromkeys(q for q in [history_q, base_q] if q))[:2],
         product_queries=[product_q or base_q],
         manual_queries=[manual_q or base_q],
         fault_case_queries=[fault_q or base_q],

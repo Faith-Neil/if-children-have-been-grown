@@ -15,7 +15,9 @@ test('sectionsOf keys sections by task so same-title sections stay separate', ()
     { level: 2, number: '1.3', title: '健康检查', task_id: 'k2' },
   ] };
   assert.deepEqual(sectionsOf(outline), [
-    { key: 'k1', label: '1.1 健康检查' }, { key: 'r1', label: '1.2 应急响应' }, { key: 'k2', label: '1.3 健康检查' },
+    { key: 'k1', label: '1.1 健康检查', number: '1.1', title: '健康检查' },
+    { key: 'r1', label: '1.2 应急响应', number: '1.2', title: '应急响应' },
+    { key: 'k2', label: '1.3 健康检查', number: '1.3', title: '健康检查' },
   ]);
   assert.deepEqual(sectionsOf(null), []);
 });
@@ -24,7 +26,7 @@ test('prefill is read once per project', () => {
   const store = memory();
   storePrefill('p1', { section: '健康检查', instruction: '补齐' }, store);
   assert.deepEqual(takePrefill('p2', store), null);
-  assert.deepEqual(takePrefill('p1', store), { section: '健康检查', instruction: '补齐' });
+  assert.deepEqual(takePrefill('p1', store), { section: '健康检查', instruction: '补齐', source: undefined, ruleId: undefined, outlineNumber: undefined, outlineTitle: undefined });
   assert.equal(takePrefill('p1', store), null);
   store.setItem('icg.assistant.prefill.p3', '{bad');
   assert.equal(takePrefill('p3', store), null);

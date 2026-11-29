@@ -79,9 +79,9 @@ def test_deploy_creates_bid_pipelines_and_binds_datasets(client, fake):
     history = fake.agents[result["datasets"]["history"]["pipeline_id"]]["dsl"]["components"]
     chunker = next(v for k, v in history.items() if k.startswith("TitleChunker"))["obj"]["params"]
     assert chunker["include_heading_content"] is True
-    assert chunker["chunk_token_cap"] == 1100
+    assert chunker["chunk_token_cap"] == 900  # ISSUE-064 调优契约：cap 1100→900，减少跨主题巨型块
     assert chunker["root_chunk_as_heading"] is False
-    assert chunker["hierarchy"] == 3
+    assert chunker["hierarchy"] == 2  # ISSUE-064 调优契约：hierarchy 3→2，减少标题壳嵌套碎片
     assert any("第[一二三四五六七八九十百]+章\\s*.+" in e for g in chunker["levels"] for e in g)
     # 真实样例「6.3Oracle…」：数字层级后可直接接字母/汉字
     assert any("(?=[A-Za-z" in e or "A-Za-z\\u4e00" in e for g in chunker["levels"] for e in g)

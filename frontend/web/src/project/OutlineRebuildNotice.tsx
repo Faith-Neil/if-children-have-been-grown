@@ -26,7 +26,7 @@ export function OutlineRebuildNotice({ onRebuilt, disabled }: { onRebuilt?: () =
   const failure = outlineFailureState(workspace);
   if (!failure.failed) return null;
 
-  const allowed = canRebuildOutlineModel(user, workspace.project.company_id);
+  const allowed = canRebuildOutlineModel(user, workspace.project.company_id, workspace.permissions);
 
   async function rebuild() {
     if (running) return;
@@ -62,7 +62,7 @@ export function OutlineRebuildNotice({ onRebuilt, disabled }: { onRebuilt?: () =
       showIcon
       data-testid="outline-model-failed"
       message="目录模型编排失败"
-      description={`${detail}${allowed ? '' : ' 需要公司管理员或平台管理员重跑模型目录。'}`}
+      description={`${detail}${allowed ? '' : ' 需要项目负责人或管理员权限重新生成目录。'}`}
       action={allowed ? (
         <Button
           size="small"

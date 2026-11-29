@@ -4,7 +4,7 @@
 
 # P0-HOTFIX：P0 安全/导出/配置/部署止血
 
-日期：2026-11-27。关联 [ISSUE-059](../../issues/ISSUE-059.md)。分支 `feat/iss-059-p0-security-export-deploy-hotfix`。2026-11-29 追加 [ISSUE-062](../../issues/ISSUE-062.md) 终审热修卡，分支 `fix/pre-release-hotfix`。
+日期：2026-11-27。关联 [ISSUE-059](../../issues/ISSUE-059.md)。分支 `feat/iss-059-p0-security-export-deploy-hotfix`。2026-11-29 追加 [ISSUE-062](../../issues/ISSUE-062.md) 与 [ISSUE-063](../../issues/ISSUE-063.md) 终审热修卡，原分支 `fix/pre-release-hotfix`；PR #59 已于 2026-11-29 合入 main（merge commit `4bf1a568dc9b32ead7ed0673225a50ab0c527204`），相关 in-review 状态不因合入改变。
 
 四张卡均为 done（2026-11-28 用户/人类 PM 按 PR #56 合入结果指示收口）。本轮为 PM 明确指示的例外收口：QA/PD 独立签署未执行，真实服务与真实容器编排未验证局限仍以验证登记为准。涉密零外泄、多租户强隔离与 `RULES_INCOMPLETE` / `CHECK_BLOCKER_EXISTS` 导出门禁底线不得因止血修复削弱。四卡交付与代码说明见 `docs/delivery/` 与 `docs/code/` 同名文档，验证口径登记于 [iss-059-p0-hotfix-verification](../testing/iss-059-p0-hotfix-verification.md)。
 
@@ -110,7 +110,7 @@
 | 状态 | in-review |
 | 估算 | 3小时 |
 | 关联 Issue | [ISSUE-062](../../issues/ISSUE-062.md) |
-| 依赖 | PR #58 已合入 main；本地真实 MySQL 3407 可复现 |
+| 依赖 | PR #59 已合入 main（merge commit `4bf1a568dc9b32ead7ed0673225a50ab0c527204`）；本地真实 MySQL 3407 可复现 |
 | 来源 | 用户 2026-11-29 终审热修指令，追踪号 `82a46231c10f4be7b0ff260b97d13ee7` |
 | 完成时交付 | `docs/delivery/P0-SLA-TEMPLATE-COMPAT-HOTFIX.md` |
 | 代码解释 | `docs/code/P0-SLA-TEMPLATE-COMPAT-HOTFIX.md` |
@@ -135,7 +135,7 @@
 | 状态 | in-review |
 | 估算 | 8小时 |
 | 关联 Issue | [ISSUE-063](../../issues/ISSUE-063.md) |
-| 依赖 | PR #58 已合入 main；重庆中烟真实项目取证可复现 |
+| 依赖 | PR #59 已合入 main（merge commit `4bf1a568dc9b32ead7ed0673225a50ab0c527204`）；重庆中烟真实项目取证可复现 |
 | 来源 | 用户 2026-11-29 预发布终审指令与 Devin Review 终审复核 |
 | 完成时交付 | `docs/delivery/BE-PRERELEASE-HOTFIX.md` |
 | 代码解释 | `docs/code/BE-PRERELEASE-HOTFIX.md` |
@@ -161,7 +161,7 @@
 | 状态 | in-review |
 | 估算 | 3小时 |
 | 关联 Issue | [ISSUE-063](../../issues/ISSUE-063.md) |
-| 依赖 | BE-PRERELEASE-HOTFIX 后端链路 |
+| 依赖 | PR #59 已合入 main（merge commit `4bf1a568dc9b32ead7ed0673225a50ab0c527204`）；BE-PRERELEASE-HOTFIX 后端链路 |
 | 来源 | 用户 2026-11-29 预发布终审指令 |
 | 完成时交付 | `docs/delivery/BE-PRERELEASE-HOTFIX.md` |
 | 代码解释 | `docs/code/BE-PRERELEASE-HOTFIX.md` |
@@ -177,3 +177,5 @@
 ## PM 收口记录
 
 2026-11-28：PR #56 已合入 main（f18708c），用户（人类 PM）指示 ISSUE-059 与四张任务卡收口为 closed / done；未发布。真实 RAGFlow/真实模型/真实浏览器/真实容器编排未验证局限不消除，留待后续部署或专项复核。
+
+2026-11-30：PR #59 已合入 main（merge commit `4bf1a568dc9b32ead7ed0673225a50ab0c527204`），覆盖 ISSUE-062 的 P0-SLA-TEMPLATE-COMPAT-HOTFIX、ISSUE-063 的 BE-PRERELEASE-HOTFIX 与 FE-PRERELEASE-HOTFIX，以及 ISSUE-061 密码修改审计分类后续修复。此处仅同步合入事实；ISSUE-062/063 及其三张热修卡仍保持 in-review，严禁据此标 done/closed。

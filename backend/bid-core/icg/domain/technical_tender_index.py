@@ -124,7 +124,16 @@ def _ensure_ragflow_dataset(kb: Any, company_id: str, project_id: str, index: di
         return index
     try:
         found = next((item for item in client.list_datasets(company_id=company_id, page_size=100) if item.name == name), None)
-        dataset_id = found.id if found is not None else client.create_dataset(suffix, company_id=company_id).id
+        if found is not None:
+            dataset_id = found.id
+        else:
+            try:
+                dataset_id = client.create_dataset(
+                    suffix, company_id=company_id,
+                    parser_config={"chunk_token_size": 640, "overlapped_percent": 15, "table_context_size": 2},
+                ).id
+            except TypeError:
+                dataset_id = client.create_dataset(suffix, company_id=company_id).id
         blob = "\n\n".join(
             f"[p{chunk.get('page')}] {chunk.get('text')}" for chunk in (index.get("chunks") or [])[:80]
         ).encode("utf-8")
@@ -202,6 +211,14 @@ def retrieve_tender(workflow: dict, query: str, *, kb: Any = None, company_id: s
         audit["tender_searched"] = True
         if not hits and not audit["skip_reason"]:
             audit["skip_reason"] = index.get("skip_reason") or "zero tender hits"
+    try:
+        from icg.domain.technical_rag import is_toc_chunk, rerank_chunks_by_query
+        substantive = [item for item in hits if not is_toc_chunk(item.get("content") or "")]
+        if substantive:
+            hits = substantive
+        hits = rerank_chunks_by_query(hits, query)[:limit]
+    except Exception:
+        pass
     audit["tender_hits"] = len(hits)
     audit["top"] = [{"name": item.get("name"), "dataset_kind": "tender", "score": item.get("score")} for item in hits[:8]]
     return hits, audit

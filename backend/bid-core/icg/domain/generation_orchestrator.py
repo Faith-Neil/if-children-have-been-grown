@@ -564,6 +564,12 @@ class GenerationOrchestratorMixin:
         section = (payload.get("section") or "").strip()
         if section and not select_section(_leaves(workflow["technical_outline"]), section):
             raise DomainError(404, "NOT_FOUND", "没有这一节。")
+        requested_sections = [str(item or "").strip() for item in (payload.get("sections") or []) if str(item or "").strip()]
+        if requested_sections and not section:
+            all_headings = _leaves(workflow["technical_outline"])
+            matched = [item for item in all_headings if any(select_section([item], wanted) for wanted in requested_sections)]
+            if not matched:
+                raise DomainError(404, "NOT_FOUND", "没有找到指定的小节。")
         return {
             "snapshot": snapshot, "workflow": workflow, "payload": payload, "expected": expected,
             "key": key, "principal": principal, "project_id": project_id,
@@ -672,6 +678,7 @@ class GenerationOrchestratorMixin:
                     knowledge_base=getattr(self.demo, "knowledge_base", None),
                     on_event=on_event, cancel=cancel,
                     retry_failed=bool(payload.get("retry_failed")),
+                    sections=list(payload.get("sections") or []) or None,
                 )
                 if cancel is not None and cancel.is_set():
                     inbox.put({"event": "volume.cancelled", "chapter_id": result.get("chapter_id") or ""})
@@ -758,6 +765,7 @@ class GenerationOrchestratorMixin:
             state, project_id, workflow, (payload.get("section") or "").strip() or None, provider,
             knowledge_base=knowledge_base,
             retry_failed=bool(payload.get("retry_failed")),
+            sections=list(payload.get("sections") or []) or None,
         )
         drafted_chapter = state.chapters[result["chapter_id"]]
         return {

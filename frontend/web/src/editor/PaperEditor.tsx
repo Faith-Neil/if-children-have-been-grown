@@ -13,6 +13,8 @@ import Placeholder from '@tiptap/extension-placeholder';
 import { docToMarkdown, markdownToDoc, sameMarkdown, type PaperNode } from './paper-markdown';
 import { estimatePaperPageCount, paperStackMinHeight } from './paper-pagination';
 import { StreamingPaperView, type StreamingStage } from './StreamingPaperView';
+import type { TechnicalHeading } from '../shared/types.ts';
+import { sectionAtOffset } from './technical-section-apply-core.ts';
 
 export interface PaperEditorHandle {
   undo: () => void;
@@ -26,6 +28,8 @@ export interface PaperEditorHandle {
   table: () => void;
   insertParagraph: (text: string) => void;
   caretOffset: () => number | null;
+  selectedText: () => { start: number; end: number; text: string } | null;
+  scrollToHeading: (number: string, title: string) => boolean;
   selectText: (phrase: string) => boolean;
 }
 
@@ -39,6 +43,8 @@ interface Props {
   onChange: (markdown: string) => void;
   onActivity?: () => void;
   onSelection?: (range: { start: number; end: number; text: string } | null) => void;
+  sectionHeadings?: TechnicalHeading[];
+  onSectionChange?: (section: { key: string; number: string; title: string } | null) => void;
 }
 
 function markdownOffset(doc: { cut: (from: number, to: number) => { toJSON: () => PaperNode } }, pos: number) {
@@ -46,15 +52,19 @@ function markdownOffset(doc: { cut: (from: number, to: number) => { toJSON: () =
   return docToMarkdown(doc.cut(0, pos).toJSON()).length;
 }
 
-export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEditor({ markdown, editable, generating, streamStage = '', streamFinishing = false, waitingForFirstText = false, onChange, onActivity, onSelection }, ref) {
+export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEditor({ markdown, editable, generating, streamStage = '', streamFinishing = false, waitingForFirstText = false, onChange, onActivity, onSelection, sectionHeadings = [], onSectionChange }, ref) {
   const incoming = useRef(markdown);
   incoming.current = markdown;
   const changeRef = useRef(onChange);
   const activityRef = useRef(onActivity);
   const selectionRef = useRef(onSelection);
+  const sectionChangeRef = useRef(onSectionChange);
+  const headingsRef = useRef(sectionHeadings);
   changeRef.current = onChange;
   activityRef.current = onActivity;
   selectionRef.current = onSelection;
+  sectionChangeRef.current = onSectionChange;
+  headingsRef.current = sectionHeadings;
   const sheetRef = useRef<HTMLDivElement>(null);
   const [pageCount, setPageCount] = useState(1);
   // 流式跟随的对象是活跃光标而不是整篇文档底部：多节标书写靠前章节时，写作位置在文档中部。
@@ -233,19 +243,25 @@ export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEd
     run();
     const reportSelection = () => {
       const { from, to } = editor.state.selection;
+      const caret = markdownOffset(editor.state.doc, from);
+      const currentSection = sectionAtOffset(incoming.current, headingsRef.current, caret);
+      sectionChangeRef.current?.(currentSection ? { key: currentSection.key, number: currentSection.number, title: currentSection.title } : null);
       if (from === to) {
         selectionRef.current?.(null);
         return;
       }
-      const text = editor.state.doc.textBetween(from, to, '\n');
+      const start = markdownOffset(editor.state.doc, from);
+      const end = markdownOffset(editor.state.doc, to);
+      const text = incoming.current.slice(start, end) || editor.state.doc.textBetween(from, to, '\n');
       selectionRef.current?.(text
-        ? { start: markdownOffset(editor.state.doc, from), end: markdownOffset(editor.state.doc, to), text }
+        ? { start, end, text }
         : null);
     };
     editor.on('create', run);
     editor.on('update', run);
     editor.on('transaction', run);
     editor.on('selectionUpdate', reportSelection);
+    editor.on('create', reportSelection);
     const surface = sheetRef.current?.querySelector('.paper-surface') as HTMLElement | null;
     const ro = surface ? new ResizeObserver(run) : null;
     if (surface && ro) ro.observe(surface);
@@ -254,6 +270,7 @@ export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEd
       editor.off('update', run);
       editor.off('transaction', run);
       editor.off('selectionUpdate', reportSelection);
+      editor.off('create', reportSelection);
       ro?.disconnect();
     };
   }, [editor, syncPageLayout]);
@@ -270,6 +287,25 @@ export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEd
     table: () => { editor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(); },
     insertParagraph: text => { editor?.chain().focus().insertContent({ type: 'paragraph', content: [{ type: 'text', text }] }).run(); },
     caretOffset: () => (editor ? markdownOffset(editor.state.doc, editor.state.selection.from) : null),
+    selectedText: () => {
+      if (!editor) return null;
+      const { from, to } = editor.state.selection;
+      if (from === to) return null;
+      const start = markdownOffset(editor.state.doc, from);
+      const end = markdownOffset(editor.state.doc, to);
+      const text = incoming.current.slice(start, end) || editor.state.doc.textBetween(from, to, '\n');
+      return text ? { start, end, text } : null;
+    },
+    scrollToHeading: (number, title) => {
+      const wanted = `${number} ${title}`.trim();
+      const surface = sheetRef.current?.querySelector('.paper-surface');
+      if (!(surface instanceof HTMLElement) || !wanted) return false;
+      const blocks = Array.from(surface.querySelectorAll('h1,h2,h3,h4,h5,h6,p'));
+      const target = blocks.find(node => (node.textContent ?? '').trim() === wanted);
+      if (!(target instanceof HTMLElement)) return false;
+      target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      return true;
+    },
     selectText: phrase => {
       if (!editor || !phrase) return false;
       let found: { from: number; to: number } | null = null;

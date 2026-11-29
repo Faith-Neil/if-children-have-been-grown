@@ -4,8 +4,13 @@
 - 优先级：P0
 - 状态：in-review
 - 负责人：backend / frontend
-- 关联任务：BE-PRERELEASE-HOTFIX、FE-PRERELEASE-HOTFIX
+- 关联任务：[BE-PRERELEASE-HOTFIX](../docs/tasks/P0-HOTFIX.md#be-prerelease-hotfix)、[FE-PRERELEASE-HOTFIX](../docs/tasks/P0-HOTFIX.md#fe-prerelease-hotfix)
 - 登记日期：2026-11-29
+- 最后更新日期：2026-11-30
+- revision：pre-release-hotfix-r1
+- 关联 PR：[PR #59](https://github.com/Faith-Neil/if-children-have-been-grown/pull/59) 已合入 main
+- 合入：已合入 main（merge commit `4bf1a568dc9b32ead7ed0673225a50ab0c527204`，2026-11-29）
+- 发布：未发布
 
 ## 背景与事故证据
 
@@ -17,7 +22,7 @@
 4. **P1 清单噪声**：残句/断句对/表头脚注漏网；廉洁、甲方义务、承诺函误分 technical；废标抽取混入目录页文本且 text/quote 正反义颠倒。
 5. **P1 模型口径割裂**：`/admin/rules` 全切 30B 后未绑定项目仍显示/命中 `qwen3.5:9b`，缺少公司默认项目模型统一继承链。
 
-## 修复范围（本分支 `fix/pre-release-hotfix`，不合 main）
+## 修复范围（原分支 `fix/pre-release-hotfix`；PR #59 已合入 main）
 
 - 后台任务写回身份解耦：`Principal.task_execution`；HTTP 入口完成完整鉴权，后台执行与写回不再复查会话存活，仍校验账号状态、项目存在与归属。
 - 正文逐节落库：`section.done` 独立短事务原位拼接落库，中断不丢已完成节。
@@ -39,6 +44,6 @@
 
 见 `docs/delivery/BE-PRERELEASE-HOTFIX.md` 与聚焦回归 `tests/backend/test_prerelease_hotfix.py`（15 项）。
 
-## 不关闭理由
+## 合入事实与不关闭理由
 
-等待用户在重庆中烟项目端到端复测后由 PM 确认。
+PR #59 已于 2026-11-29 合入 main，merge commit 为 `4bf1a568dc9b32ead7ed0673225a50ab0c527204`。本 Issue 与 BE-PRERELEASE-HOTFIX、FE-PRERELEASE-HOTFIX 仍保持 in-review；等待用户在重庆中烟项目端到端复测、QA/PD 复核后由 PM 确认，不标 done/closed。

@@ -16,3 +16,11 @@ const cases = [
   ['cloud primary allows any fallback', routeFallbackOptions(configs, row('cloud-c')).filter(o => o.disabled).map(o => o.value), []],
 ];
 for (const [name, actual, expected] of cases) test(name, () => assert.deepEqual(actual, expected));
+
+test('company default feeds the follow-default option and non-local default does not disable fallback choices', () => {
+  const follow = routePrimaryOptions(configs, row(null), cfg('cloud-c', false))[0];
+  assert.match(follow.label, /当前：cloud-c/);
+  const localDefault = routePrimaryOptions(configs, row(null), cfg('local-a', true))[0];
+  assert.match(localDefault.label, /当前：local-a/);
+  assert.deepEqual(routeFallbackOptions(configs, row('cloud-c')).filter(o => o.disabled).map(o => o.value), []);
+});

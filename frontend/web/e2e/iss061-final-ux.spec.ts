@@ -50,7 +50,9 @@ test('narrow editor opens the writing assistant as a right drawer', async ({ pag
   await expect(page.locator('.assistant-drawer')).toContainText('写作助手');
 });
 
-test('editor export guidance enters coverage quality dashboard, dismissal stays unconfirmed, then export page opens', async ({ page }) => {
+// ISSUE-064 收口后编辑台不再有 main-path-export 直达导出与 export-qc-guide-modal 引导弹窗，
+// 覆盖质检台的消警闭环与「前往检查与导出」出口仍然保留，本用例改为直接进入覆盖视图核验。
+test('coverage dashboard dismissal stays unconfirmed, then export page opens', async ({ page }) => {
   let dismissed = false;
   const warning = '正文缺少服务期限的量化指标';
   const rows = [
@@ -75,15 +77,7 @@ test('editor export guidance enters coverage quality dashboard, dismissal stays 
     dismissed = true;
     await route.fulfill({ status: 200, json: { revision: 99, dismissed: [warning] } });
   });
-  await login(page, '/projects/alpha-project/editor');
-  await expect(page.getByTestId('main-path-export')).toBeVisible();
-  await page.getByTestId('main-path-export').click();
-  const exportGuideModal = page.getByTestId('export-qc-guide-modal').locator('.ant-modal');
-  await expect(exportGuideModal).toBeVisible();
-  await expect(exportGuideModal).toContainText('2 条覆盖质检提醒');
-  await page.getByTestId('export-go-qc-btn').click();
-
-  await expect(page).toHaveURL(/\/projects\/alpha-project\/analyze$/);
+  await login(page, '/projects/alpha-project/analyze');
   await expect(page.getByTestId('coverage-view')).toBeVisible();
   await expect(page.getByTestId('coverage-focus-switch')).toContainText('待处理问题');
   await expect(page.getByTestId('filtered-clause-panel')).toContainText('已过滤的非技术与残句条款');

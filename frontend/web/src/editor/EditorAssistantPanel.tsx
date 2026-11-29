@@ -2,12 +2,12 @@
 // 它解决什么问题：解耦对话助手、整章候选建议、合规问题提示与写作来源面板，降低 EditorPage 行数。
 
 import React, { useEffect, useState } from 'react';
-import { Alert, Button, Checkbox, Input, Select, Space, Tabs, Tag } from 'antd';
-import { numberIssues, TECH_CHIPS, takePrefill, type SectionOption } from './technical-assistant.ts';
+import { Alert, Button, Checkbox, Input, Select, Space, Tabs, Tag, Tooltip } from 'antd';
+import { numberIssues, TECH_CHIPS, type SectionOption } from './technical-assistant.ts';
 import { ArrowUpOutlined } from '@ant-design/icons';
 import { AiTag } from '../library/BusinessTags.tsx';
 import { WritingSources } from './WritingInputPreview.tsx';
-import type { Candidate, Chapter, Workspace } from '../shared/types.ts';
+import type { Candidate, Chapter, SectionApplyMode, Workspace } from '../shared/types.ts';
 
 export interface EditorAssistantPanelProps {
   rightTab: string;
@@ -45,6 +45,13 @@ export interface EditorAssistantPanelProps {
   section?: string;
   setSection?: (value: string) => void;
   onSuggestSection?: () => void;
+  /** 当前节的挂载要求与质量警示；只展示少量，避免面板变成说明书。 */
+  sectionDetails?: { tenderPoints: string[]; qualityWarnings: string[]; source?: 'coverage' | 'quality' } | null;
+  selectionAvailable?: boolean;
+  onPreviewApply?: (candidate: Candidate, mode: SectionApplyMode) => void;
+  onUndoApply?: () => void;
+  undoAvailable?: boolean;
+  applying?: boolean;
 }
 
 const ASK_CHIPS = ['修改具体表述', '调整责任承诺', '补充客户结合段', '这一节依据是什么'];
@@ -80,6 +87,12 @@ export function EditorAssistantPanel({
   section = '',
   setSection,
   onSuggestSection,
+  sectionDetails = null,
+  selectionAvailable = false,
+  onPreviewApply,
+  onUndoApply,
+  undoAvailable = false,
+  applying = false,
 }: EditorAssistantPanelProps) {
   const [composer, setComposer] = useState<'ask' | 'chapter'>('ask');
   const [askDraft, setAskDraft] = useState('');
@@ -94,14 +107,6 @@ export function EditorAssistantPanel({
   const setDraft = asking ? setAskDraft : setInstruction;
   const assistantLocked = technicalAssistant && (generating || !draftReady);
   const sectionMode = technicalAssistant && sections.length > 0;
-  useEffect(() => {
-    if (!technicalAssistant) return;
-    const prefill = takePrefill(workspace.project.id);
-    if (!prefill) return;
-    setSection?.(prefill.section);
-    setInstruction(prefill.instruction);
-    setComposer('chapter');
-  }, [workspace.project.id, technicalAssistant]);
   const sendDisabled = assistantLocked || (asking
     ? !askDraft.trim()
     : combinedBusy || !canGenerate || !chapter || !instruction.trim() || modified || (technicalAssistant && !held)
@@ -161,6 +166,13 @@ export function EditorAssistantPanel({
                 disabled={assistantLocked}
               />
             )}
+            {sectionMode && sectionDetails && (sectionDetails.tenderPoints.length > 0 || sectionDetails.qualityWarnings.length > 0) && (
+              <div className="assistant-section-context" data-testid="assistant-section-context">
+                {sectionDetails.tenderPoints.slice(0, 2).map(point => <div key={point} className="assistant-context-line">招标要点：{point}</div>)}
+                {sectionDetails.qualityWarnings.slice(0, 2).map(warning => <div key={warning} className="assistant-context-warning">{warning}</div>)}
+                {(sectionDetails.tenderPoints.length + sectionDetails.qualityWarnings.length) > 4 && <div className="muted">还有 {sectionDetails.tenderPoints.length + sectionDetails.qualityWarnings.length - 4} 条上下文</div>}
+              </div>
+            )}
             {tools}
             {workspace.project.sensitive && <p className="chat-note">敏感项目，只使用本地服务。</p>}
             {candidate && (
@@ -197,11 +209,25 @@ export function EditorAssistantPanel({
                     {candidate.sources.map(src => <li key={`${src.dataset_kind}-${src.name}`}><Tag>{src.dataset_kind === 'history' ? '历史标书' : src.dataset_kind === 'materials' || src.dataset_kind === 'material' ? '资料库' : '本标'}</Tag>{src.name}</li>)}
                   </ul>
                 ) : <p className="muted">无知识库来源</p>)}
-                <Space wrap>
+                <Space wrap size={6}>
                   <Button size="small" type="link" onClick={onViewInput}>查看来源</Button>
-                  <Button size="small" type="primary" disabled={combinedBusy || !held || !chapter || !!candidateIssue || numbersPending} onClick={() => onShowDiff(candidate)}>
-                    {technicalAssistant ? '预览后写入' : '写入'}
-                  </Button>
+                  {technicalAssistant && onPreviewApply ? (
+                    <>
+                      <Button size="small" type="primary" loading={applying} disabled={combinedBusy || !held || !chapter || !!candidateIssue || numbersPending} onClick={() => onPreviewApply(candidate, 'replace_section')} data-testid="apply-replace-section">
+                        替换当前节正文
+                      </Button>
+                      <Tooltip title={selectionAvailable ? '' : '先在正文中选择要替换的文字'}>
+                        <Button size="small" disabled={!selectionAvailable || combinedBusy || !held || !chapter || !!candidateIssue || numbersPending} onClick={() => onPreviewApply(candidate, 'replace_selection')} data-testid="apply-replace-selection">
+                          替换选中片段
+                        </Button>
+                      </Tooltip>
+                      <Button size="small" disabled={combinedBusy || !held || !chapter || !!candidateIssue || numbersPending} onClick={() => onPreviewApply(candidate, 'insert_at_cursor')} data-testid="apply-insert-cursor">
+                        在光标处插入
+                      </Button>
+                    </>
+                  ) : (
+                    <Button size="small" type="primary" disabled={combinedBusy || !held || !chapter || !!candidateIssue || numbersPending} onClick={() => onShowDiff(candidate)}>写入</Button>
+                  )}
                 </Space>
               </div>
             )}
@@ -258,6 +284,11 @@ export function EditorAssistantPanel({
           {composer === 'chapter' && technicalAssistant && <span className="chat-note">{sectionMode ? '只改所选小节；候选先做废标检查，预览差异后再写入。' : '标书修改会生成可预览候选，确认后再写入。'}</span>}
           {composer === 'chapter' && modified && <span className="chat-note">先提交本节，再请求修改建议。</span>}
           {composer === 'chapter' && !sectionMode && !planCurrent && <span className="chat-note">先确认目录，再请求修改建议。</span>}
+          {technicalAssistant && undoAvailable && (
+            <Button size="small" type="link" onClick={onUndoApply} disabled={applying} data-testid="undo-section-apply" style={{ paddingInline: 0 }}>
+              撤销上次写入
+            </Button>
+          )}
         </div>
       )}
     </aside>

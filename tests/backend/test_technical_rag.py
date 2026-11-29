@@ -42,8 +42,9 @@ def test_section_query_for_database_inspection_omits_requirement_text():
     assert "检索目标" not in query
     assert query == "数据库巡检"
     punctuated = section_query("数据库巡检、备份恢复、故障响应、容灾切换")
-    assert punctuated == "数据库巡检、备份恢复、故障响应、容灾切换 数据库巡检 备份恢复 故障响应"
-    assert section_query("1、巡检、A、备份") == "1、巡检、A、备份 巡检 备份"
+    # ISSUE-064 降噪契约：检索 Query 只保留去重后的业务关键词，不再重复拼接原始带标点标题
+    assert punctuated == "数据库巡检 备份恢复 故障响应 容灾切换"
+    assert section_query("1、巡检、A、备份") == "巡检 备份"
 
 
 def test_dataset_presence_lists_missing_full_names():

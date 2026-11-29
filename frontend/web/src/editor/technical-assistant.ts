@@ -13,7 +13,10 @@ export const TECH_CHIPS: { label: string; instruction: string }[] = [
 export const sectionRewritePath = (projectId: string) =>
   `/api/v1/projects/${encodeURIComponent(projectId)}/technical-sections/rewrite`;
 
-export type SectionOption = { key: string; label: string };
+export const sectionApplyPath = (projectId: string) =>
+  `/api/v1/projects/${encodeURIComponent(projectId)}/technical-sections/apply`;
+
+export type SectionOption = { key: string; label: string; number?: string; title?: string };
 
 /** key 与后端节键一致（任务编号优先），同名小节各占一项。 */
 export function sectionsOf(outline: TechnicalOutline | null | undefined): SectionOption[] {
@@ -23,12 +26,12 @@ export function sectionsOf(outline: TechnicalOutline | null | undefined): Sectio
     const key = item.task_id || item.requirement_id;
     if (!key || seen.has(key)) continue;
     seen.add(key);
-    out.push({ key, label: [item.number, item.title].filter(Boolean).join(' ') });
+    out.push({ key, label: [item.number, item.title].filter(Boolean).join(' '), number: item.number, title: item.title });
   }
   return out;
 }
 
-export type AssistantPrefill = { section: string; instruction: string };
+export type AssistantPrefill = { section: string; instruction: string; source?: 'coverage' | 'quality'; ruleId?: number; outlineNumber?: string; outlineTitle?: string };
 const prefillKey = (projectId: string) => `icg.assistant.prefill.${projectId}`;
 
 export function storePrefill(projectId: string, value: AssistantPrefill, store: Pick<Storage, 'setItem'> = sessionStorage) {
@@ -41,7 +44,15 @@ export function takePrefill(projectId: string, store: Pick<Storage, 'getItem' | 
   store.removeItem(prefillKey(projectId));
   try {
     const value = JSON.parse(raw) as Partial<AssistantPrefill>;
-    return typeof value.section === 'string' && typeof value.instruction === 'string' ? { section: value.section, instruction: value.instruction } : null;
+    if (typeof value.section !== 'string' || typeof value.instruction !== 'string') return null;
+    return {
+      section: value.section,
+      instruction: value.instruction,
+      source: value.source === 'quality' ? 'quality' : value.source === 'coverage' ? 'coverage' : undefined,
+      ruleId: typeof value.ruleId === 'number' ? value.ruleId : undefined,
+      outlineNumber: typeof value.outlineNumber === 'string' ? value.outlineNumber : undefined,
+      outlineTitle: typeof value.outlineTitle === 'string' ? value.outlineTitle : undefined,
+    };
   } catch {
     return null;
   }

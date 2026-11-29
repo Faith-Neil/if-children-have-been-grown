@@ -174,11 +174,12 @@ PROFILES: dict[str, PipelineProfile] = {
         description="历史投标/响应文件原件（pdf/doc/docx）：按投标文件章节层级切块并保留章节路径；"
                     "LLM 抽取技术关键词并识别文档类型、章节类型、知识类型、技术领域、内容角色与复用价值，"
                     "同时抽取项目名称与投标日期。仅供参考，不作证据。",
+        chunk_token_cap=900,
         knowledge_kind="history",
         file_formats=("pdf", "docx", "doc"),
         chunker="title",
         heading_groups=[SCHEME_HEADING_GROUP] + BID_HEADING_GROUPS[1:],
-        hierarchy=3,
+        hierarchy=2,
         questions_top_n=0,
         keywords_top_n=10,
         keywords_prompt=HISTORY_KEYWORDS_PROMPT,
@@ -226,11 +227,12 @@ PROFILES: dict[str, PipelineProfile] = {
         description="企业权威资料原件（pdf/doc/docx/xls/xlsx/ppt/pptx）：产品说明书、技术参数、企业能力说明、"
                     "已验收案例、企业技术标准。按章节层级切块，LLM 抽取技术关键词并识别文档类型、章节类型、"
                     "知识类型、技术领域、内容角色与复用价值。作为事实依据，但不单独作为投标证据。",
+        chunk_token_cap=900,
         knowledge_kind="materials",
         file_formats=("pdf", "docx", "doc", "spreadsheet", "slides"),
         chunker="title",
         heading_groups=[SCHEME_HEADING_GROUP] + BID_HEADING_GROUPS[1:],
-        hierarchy=3,
+        hierarchy=2,
         questions_top_n=0,
         keywords_top_n=10,
         keywords_prompt=MATERIALS_KEYWORDS_PROMPT,

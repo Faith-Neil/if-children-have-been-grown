@@ -134,13 +134,8 @@ export function TenderPage() {
   async function parseFinished(job: JobProgressData) {
     const next = await reload().catch(error => { report(error); return undefined; });
     if (job.status === 'completed') {
+      // 主流程页签已按 招标文件→编辑台 排列；解析完成留在当前页，由用户显式点“下一步”。
       setParseJob(null);
-      if (technicalOnly) {
-        // 抽出为空留本页说明；有目录草稿则进编辑台确认目录（矩阵不再是闸门）。
-        if (!next?.technical_extract_empty && next?.technical_outline) navigate('editor');
-        return;
-      }
-      if (!next?.technical_extract_empty) navigate('analyze');
     }
   }
 
@@ -230,7 +225,10 @@ export function TenderPage() {
       {technicalOnly && extracted && workspace.technical_outline && !honesty.degraded && (
         <Alert type="success" showIcon className="page-notice" data-testid="technical-outline-ready"
           message="已拟技术目录草稿。"
-          action={<Button size="small" type="link" onClick={() => navigate('editor')}>去确认目录</Button>} />
+          action={<Space size={8}>
+            {!workspace.plan_confirmed && <Button size="small" type="link" onClick={() => navigate('editor')}>去确认目录</Button>}
+            <Button size="small" type="primary" onClick={() => navigate('editor')} data-testid="tender-next-editor">下一步：进入编辑台撰写</Button>
+          </Space>} />
       )}
       {technicalOnly && honesty.degraded && !parseJobActive && (
         <Alert type="warning" showIcon className="page-notice" data-testid="parse-honesty-warning"

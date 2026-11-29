@@ -575,9 +575,6 @@ export function ExportPage() {
         {technical && internalReason && <span className="muted">内部稿：{internalReason}</span>}
       </div>
       <aside className="check-export-side">
-        {technical && workspace.technical_quality && !workspace.technical_quality.passed && (
-          <Alert type="warning" showIcon data-testid="technical-quality-export-warning" message={workspace.technical_quality.warning || '质量八条未全部通过'} />
-        )}
         {technical && (workspace.technical_needs_review?.length ?? 0) > 0 && (
           <Alert type="warning" showIcon data-testid="technical-needs-review" message={`需要核对：${workspace.technical_needs_review?.join('、')}`} />
         )}
