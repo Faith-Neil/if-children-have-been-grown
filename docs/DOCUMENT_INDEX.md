@@ -34,6 +34,9 @@
 | D-1128 | 2026-11-29 | [P0-SLA-TEMPLATE-COMPAT-HOTFIX 交付](delivery/P0-SLA-TEMPLATE-COMPAT-HOTFIX.md) | 交付说明 | pre-release-hotfix-r1 | in-review | ISSUE-062 / P0-SLA-TEMPLATE-COMPAT-HOTFIX | SLA 与附件旧记录读取兼容、授权残留清理与扫描边界交付 |
 | D-1129 | 2026-11-29 | [P0-SLA-TEMPLATE-COMPAT-HOTFIX 代码说明](code/P0-SLA-TEMPLATE-COMPAT-HOTFIX.md) | 代码说明 | pre-release-hotfix-r1 | 当前 | ISSUE-062 / P0-SLA-TEMPLATE-COMPAT-HOTFIX | SLA 与附件归一化入口、写入口边界与测试清理说明 |
 | D-1130 | 2026-11-29 | [ISSUE-062 SLA 模板兼容热修验证](testing/2026-11-29-iss062-sla-template-compat.md) | 验证记录 | pre-release-hotfix-r1 | 当前 | ISSUE-062 / P0-SLA-TEMPLATE-COMPAT-HOTFIX | 单测、8710 实测、3407 扫描、MySQL 用例失败与残留限制 |
+| D-1131 | 2026-11-29 | [ISSUE-063：预发布热修——后台任务会话解耦、逐节落库、目录挂载治理、清单净化与公司默认项目模型](../issues/ISSUE-063.md) | Issue | pre-release-hotfix-r1 | in-review | ISSUE-063 / BE-PRERELEASE-HOTFIX | 终审热修：重庆中烟事故根因与四组缺陷修复登记 |
+| D-1132 | 2026-11-29 | [BE-PRERELEASE-HOTFIX 交付](delivery/BE-PRERELEASE-HOTFIX.md) | 交付说明 | pre-release-hotfix-r1 | in-review | ISSUE-063 / BE-PRERELEASE-HOTFIX | 会话解耦、逐节落库、挂载治理、清单净化、默认模型继承交付 |
+| D-1133 | 2026-11-29 | [BE-PRERELEASE-HOTFIX 代码说明](code/BE-PRERELEASE-HOTFIX.md) | 代码说明 | pre-release-hotfix-r1 | 当前 | ISSUE-063 / BE-PRERELEASE-HOTFIX | 模块地图与关键设计说明 |
 | D-1098 | 2026-11-28 | [P0-SEC-MODEL-AUDIT-HOTFIX 交付](delivery/P0-SEC-MODEL-AUDIT-HOTFIX.md) | 交付说明 | p0-security-export-deploy-hotfix-r1 | done | ISSUE-059 / P0-SEC-MODEL-AUDIT-HOTFIX | 平台模型安全红线、密钥轮换、公网备用模型丢弃边界与审计授权/策略保存止血交付记录 |
 | D-1099 | 2026-11-27 | [P0-EXPORT-STATE-HOTFIX 交付](delivery/P0-EXPORT-STATE-HOTFIX.md) | 交付说明 | p0-security-export-deploy-hotfix-r1 | done | ISSUE-059 / P0-EXPORT-STATE-HOTFIX | 检查过期误判、保存提交死锁恢复与进度写入一致性止血交付记录 |
 | D-1100 | 2026-11-28 | [P0-CONFIG-KB-HOTFIX 交付](delivery/P0-CONFIG-KB-HOTFIX.md) | 交付说明 | p0-security-export-deploy-hotfix-r1 | done | ISSUE-059 / P0-CONFIG-KB-HOTFIX | 平台配置生效、RAGFlow 密钥清除/继承/超时边界、项目负责人绑模型、知识库重建与种子账号止血交付记录 |
