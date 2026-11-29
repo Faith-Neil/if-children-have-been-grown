@@ -215,11 +215,12 @@ class ModelCallProfile:
     json_mode: bool
 
 
-JSON_CALL = ModelCallProfile(enable_thinking=False, max_tokens=256, timeout_seconds=20, json_mode=True)
+JSON_CALL = ModelCallProfile(enable_thinking=False, max_tokens=256, timeout_seconds=60, json_mode=True)
 # 36 个要点的目录 JSON 大约 700 字。256 会把 nodes 截成空数组，抽取和偏离仍用 JSON_CALL。
 # 三张清单（需求 / 评分 / 废标）一块约 600～900 字 JSON，256 会截断。
-EXTRACT_CALL = ModelCallProfile(enable_thinking=False, max_tokens=1200, timeout_seconds=60, json_mode=True)
-TREE_CALL = ModelCallProfile(enable_thinking=False, max_tokens=8192, timeout_seconds=300, json_mode=True)
+EXTRACT_CALL = ModelCallProfile(enable_thinking=False, max_tokens=1200, timeout_seconds=120, json_mode=True)
+TREE_CALL = ModelCallProfile(enable_thinking=False, max_tokens=8192, timeout_seconds=420, json_mode=True)
+SKELETON_CALL = ModelCallProfile(enable_thinking=False, max_tokens=4096, timeout_seconds=420, json_mode=True)
 SECTION_CALL = ModelCallProfile(enable_thinking=False, max_tokens=2048, timeout_seconds=120, json_mode=False)
 # 按章节权重分档（真机实测 max_tokens=1200 把 21/30 节在 1600~1850 字拦腰截断）：
 # 高分核心节 4096、普通支撑节 2048（默认）、简明承诺节 1200。
@@ -301,12 +302,14 @@ class OpenAICompatibleModelProvider:
             raise ModelCallError("instruction and content must be strings")
         attempts = self._config.retries + 1
         last_error: ModelCallError | None = None
-        for _ in range(attempts):
+        for attempt in range(attempts):
             try:
                 return self._once(instruction, content, profile)
             except RetryableModelError as error:
                 last_error = error
-        raise ModelCallError("openai-compatible model call failed") from last_error
+                if attempt + 1 < attempts and self._transport is None:
+                    time.sleep(min(3.0, 1.5 * (attempt + 1)))
+        raise ModelCallError(f"openai-compatible model call failed ({last_error})") from last_error
 
     def _api_key(self) -> str:
         if self._config.api_key is not None:
@@ -339,12 +342,12 @@ class OpenAICompatibleModelProvider:
             with httpx.Client(transport=self._transport, timeout=timeout,
                               follow_redirects=False, trust_env=False) as client:
                 response = client.post(url, headers=headers, json=payload)
-        except httpx.TimeoutException:
+        except httpx.TimeoutException as exc:
             _audit_profiled(profile, "error", {"url": url, "error": "timeout"})
-            raise RetryableModelError("timeout") from None
+            raise RetryableModelError(f"timeout: {type(exc).__name__}") from None
         except httpx.TransportError as exc:
             _audit_profiled(profile, "error", {"url": url, "error": "transport", "detail": type(exc).__name__})
-            raise RetryableModelError("transport") from None
+            raise RetryableModelError(f"transport: {type(exc).__name__}") from None
         raw_body = response.text or ""
         record: dict[str, Any] = {
             "url": url,
@@ -387,7 +390,7 @@ class OpenAICompatibleModelProvider:
         接口不支持流式时（返回普通 JSON）整段交给 on_delta 一次。"""
         attempts = self._config.retries + 1
         last_error: ModelCallError | None = None
-        for _ in range(attempts):
+        for attempt in range(attempts):
             emitted = [False]
 
             def relay(text: str) -> None:
@@ -399,7 +402,9 @@ class OpenAICompatibleModelProvider:
                 if emitted[0]:
                     raise ModelCallError("openai-compatible stream broke after partial output") from error
                 last_error = error
-        raise ModelCallError("openai-compatible model call failed") from last_error
+                if attempt + 1 < attempts and self._transport is None:
+                    time.sleep(min(3.0, 1.5 * (attempt + 1)))
+        raise ModelCallError(f"openai-compatible model call failed ({last_error})") from last_error
 
     def _stream_once(self, instruction: str, content: str, on_delta: Callable[[str], None], cancel: Any,
                      profile: ModelCallProfile | None = None) -> str:
@@ -506,12 +511,12 @@ class OpenAICompatibleModelProvider:
                             piece = candidate
                         collected.append(piece)
                         on_delta(piece)
-        except httpx.TimeoutException:
+        except httpx.TimeoutException as exc:
             _audit_profiled(profile, "error", {"url": url, "error": "timeout"})
-            raise RetryableModelError("timeout") from None
+            raise RetryableModelError(f"timeout: {type(exc).__name__}") from None
         except httpx.TransportError as exc:
             _audit_profiled(profile, "error", {"url": url, "error": "transport", "detail": type(exc).__name__})
-            raise RetryableModelError("transport") from None
+            raise RetryableModelError(f"transport: {type(exc).__name__}") from None
         if pending_error:
             text = "".join(pending_error)
             record_response(200, text)

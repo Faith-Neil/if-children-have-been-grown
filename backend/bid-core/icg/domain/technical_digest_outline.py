@@ -14,6 +14,7 @@ from typing import Any
 
 from icg.domain.domain import new_id
 from icg.domain.technical_digest import build_digest, digest_index
+from icg.infra.openai_model import SKELETON_CALL
 
 # 阶段一：只规划章节骨架。高分评分项须独立成章/节；禁用兜底章名。
 SKELETON_SYSTEM = (
@@ -650,10 +651,10 @@ def build_from_mounts(workflow: dict, digest: dict, skeleton: list[dict], mounts
 
 
 # ---------------------------------------------------------------- 模型调用与重试
-def _call_json(model: Any, system: str, user: str) -> str:
+def _call_json(model: Any, system: str, user: str, profile: Any = None) -> str:
     from icg.infra.openai_model import TREE_CALL, call_with_profile
 
-    return str(call_with_profile(model.suggest, system, user, profile=TREE_CALL) or "")
+    return str(call_with_profile(model.suggest, system, user, profile=profile or TREE_CALL) or "")
 
 
 def _failure_record(stage: str, attempts: int, detail: dict[str, Any] | None, invalid: bool) -> dict[str, Any]:
@@ -675,7 +676,7 @@ def _stage_skeleton(workflow: dict, digest: dict, model: Any) -> tuple[list[dict
     invalid = False
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
-            raw = _call_json(model, SKELETON_SYSTEM, user)
+            raw = _call_json(model, SKELETON_SYSTEM, user, profile=SKELETON_CALL)
         except Exception as exc:
             last_error = _error_detail(exc)
             continue

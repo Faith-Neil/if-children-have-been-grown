@@ -2,12 +2,13 @@
 // 它解决什么问题：解耦对话助手、整章候选建议、合规问题提示与写作来源面板，降低 EditorPage 行数。
 
 import React, { useEffect, useState } from 'react';
-import { Alert, Button, Checkbox, Input, Select, Space, Tabs, Tag } from 'antd';
-import { numberIssues, TECH_CHIPS, takePrefill, type SectionOption } from './technical-assistant.ts';
+import { Alert, Button, Checkbox, Input, Select, Space, Tabs, Tag, Tooltip } from 'antd';
+import { numberIssues, TECH_CHIPS, type SectionOption } from './technical-assistant.ts';
+import { applyModeLabel, selectionModeBlocked as selectionModeBlockedCore } from './technical-section-apply-core.ts';
 import { ArrowUpOutlined } from '@ant-design/icons';
 import { AiTag } from '../library/BusinessTags.tsx';
 import { WritingSources } from './WritingInputPreview.tsx';
-import type { Candidate, Chapter, Workspace } from '../shared/types.ts';
+import type { Candidate, Chapter, SectionApplyMode, Workspace } from '../shared/types.ts';
 
 export interface EditorAssistantPanelProps {
   rightTab: string;
@@ -45,6 +46,17 @@ export interface EditorAssistantPanelProps {
   section?: string;
   setSection?: (value: string) => void;
   onSuggestSection?: () => void;
+  /** 当前节的挂载要求与质量警示；只展示少量，避免面板变成说明书。 */
+  sectionDetails?: { tenderPoints: string[]; qualityWarnings: string[]; source?: 'coverage' | 'quality' } | null;
+  selectionAvailable?: boolean;
+  /** 预览写入：写入模式严格取自生成时绑定，不再由按钮任选 */
+  onPreviewApply?: (candidate: Candidate) => void;
+  onUndoApply?: () => void;
+  /** 生成前选择的写入模式（替换当前节正文/替换选中片段/在光标处插入） */
+  applyMode?: SectionApplyMode;
+  setApplyMode?: (mode: SectionApplyMode) => void;
+  undoAvailable?: boolean;
+  applying?: boolean;
 }
 
 const ASK_CHIPS = ['修改具体表述', '调整责任承诺', '补充客户结合段', '这一节依据是什么'];
@@ -80,6 +92,14 @@ export function EditorAssistantPanel({
   section = '',
   setSection,
   onSuggestSection,
+  sectionDetails = null,
+  selectionAvailable = false,
+  onPreviewApply,
+  onUndoApply,
+  applyMode = 'replace_section',
+  setApplyMode,
+  undoAvailable = false,
+  applying = false,
 }: EditorAssistantPanelProps) {
   const [composer, setComposer] = useState<'ask' | 'chapter'>('ask');
   const [askDraft, setAskDraft] = useState('');
@@ -94,18 +114,12 @@ export function EditorAssistantPanel({
   const setDraft = asking ? setAskDraft : setInstruction;
   const assistantLocked = technicalAssistant && (generating || !draftReady);
   const sectionMode = technicalAssistant && sections.length > 0;
-  useEffect(() => {
-    if (!technicalAssistant) return;
-    const prefill = takePrefill(workspace.project.id);
-    if (!prefill) return;
-    setSection?.(prefill.section);
-    setInstruction(prefill.instruction);
-    setComposer('chapter');
-  }, [workspace.project.id, technicalAssistant]);
+  // 整章模式不消费 applyMode：小节页残留的 replace_selection 不得锁死整章发送（守卫在 core 内）。
+  const selectionModeBlocked = selectionModeBlockedCore({ sectionMode: Boolean(sectionMode), asking, applyMode, selectionAvailable });
   const sendDisabled = assistantLocked || (asking
     ? !askDraft.trim()
     : combinedBusy || !canGenerate || !chapter || !instruction.trim() || modified || (technicalAssistant && !held)
-      || (sectionMode ? !section : !planCurrent));
+      || (sectionMode ? !section : !planCurrent) || selectionModeBlocked);
   const tools = React.isValidElement(selectionTools)
     ? React.cloneElement(selectionTools as React.ReactElement<{ askDraft?: string; askNonce?: number; askSection?: string }>, { askDraft: pendingAsk.current, askNonce, askSection: sectionMode ? section : undefined })
     : selectionTools;
@@ -161,6 +175,28 @@ export function EditorAssistantPanel({
                 disabled={assistantLocked}
               />
             )}
+            {sectionMode && (
+              <Select
+                size="small"
+                style={{ width: '100%', marginBottom: 8 }}
+                aria-label="写入模式"
+                data-testid="assistant-apply-mode"
+                value={applyMode}
+                onChange={value => setApplyMode?.(value as SectionApplyMode)}
+                options={(['replace_section', 'replace_selection', 'insert_at_cursor'] as SectionApplyMode[]).map(value => ({ value, label: applyModeLabel(value) }))}
+                disabled={assistantLocked}
+              />
+            )}
+            {sectionMode && selectionModeBlocked && (
+              <p className="chat-note" data-testid="selection-mode-hint">请先在正文中选择要替换的文字，再生成建议。</p>
+            )}
+            {sectionMode && sectionDetails && (sectionDetails.tenderPoints.length > 0 || sectionDetails.qualityWarnings.length > 0) && (
+              <div className="assistant-section-context" data-testid="assistant-section-context">
+                {sectionDetails.tenderPoints.slice(0, 2).map(point => <div key={point} className="assistant-context-line">招标要点：{point}</div>)}
+                {sectionDetails.qualityWarnings.slice(0, 2).map(warning => <div key={warning} className="assistant-context-warning">{warning}</div>)}
+                {(sectionDetails.tenderPoints.length + sectionDetails.qualityWarnings.length) > 4 && <div className="muted">还有 {sectionDetails.tenderPoints.length + sectionDetails.qualityWarnings.length - 4} 条上下文</div>}
+              </div>
+            )}
             {tools}
             {workspace.project.sensitive && <p className="chat-note">敏感项目，只使用本地服务。</p>}
             {candidate && (
@@ -197,11 +233,15 @@ export function EditorAssistantPanel({
                     {candidate.sources.map(src => <li key={`${src.dataset_kind}-${src.name}`}><Tag>{src.dataset_kind === 'history' ? '历史标书' : src.dataset_kind === 'materials' || src.dataset_kind === 'material' ? '资料库' : '本标'}</Tag>{src.name}</li>)}
                   </ul>
                 ) : <p className="muted">无知识库来源</p>)}
-                <Space wrap>
+                <Space wrap size={6}>
                   <Button size="small" type="link" onClick={onViewInput}>查看来源</Button>
-                  <Button size="small" type="primary" disabled={combinedBusy || !held || !chapter || !!candidateIssue || numbersPending} onClick={() => onShowDiff(candidate)}>
-                    {technicalAssistant ? '预览后写入' : '写入'}
-                  </Button>
+                  {technicalAssistant && onPreviewApply ? (
+                    <Button size="small" type="primary" loading={applying} disabled={combinedBusy || !held || !chapter || !!candidateIssue || numbersPending} onClick={() => onPreviewApply(candidate)} data-testid="apply-candidate">
+                      {applyModeLabel(candidate.apply_mode ?? 'replace_section')}
+                    </Button>
+                  ) : (
+                    <Button size="small" type="primary" disabled={combinedBusy || !held || !chapter || !!candidateIssue || numbersPending} onClick={() => onShowDiff(candidate)}>写入</Button>
+                  )}
                 </Space>
               </div>
             )}
@@ -258,6 +298,13 @@ export function EditorAssistantPanel({
           {composer === 'chapter' && technicalAssistant && <span className="chat-note">{sectionMode ? '只改所选小节；候选先做废标检查，预览差异后再写入。' : '标书修改会生成可预览候选，确认后再写入。'}</span>}
           {composer === 'chapter' && modified && <span className="chat-note">先提交本节，再请求修改建议。</span>}
           {composer === 'chapter' && !sectionMode && !planCurrent && <span className="chat-note">先确认目录，再请求修改建议。</span>}
+          {technicalAssistant && undoAvailable && (
+            <Tooltip title={modified ? '编辑区有未提交的修改，先保存或放弃后再撤销写入' : ''}>
+              <Button size="small" type="link" onClick={onUndoApply} disabled={applying || modified} data-testid="undo-section-apply" style={{ paddingInline: 0 }}>
+                撤销上次写入
+              </Button>
+            </Tooltip>
+          )}
         </div>
       )}
     </aside>

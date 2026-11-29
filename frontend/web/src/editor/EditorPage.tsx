@@ -17,7 +17,7 @@ import {
 } from '@ant-design/icons';
 import { ApiError, newIdempotencyKey, request } from '../shared/api.ts';
 import { useProject, volumeName } from '../app/context.tsx';
-import type { Candidate, Chapter, CoverageRow, Volume, Workspace, WritingInputPreview } from '../shared/types.ts';
+import type { Candidate, Chapter, SectionApplyMode, TechnicalSectionApplyResult, Volume, Workspace, WritingInputPreview } from '../shared/types.ts';
 import { candidateProblem } from './writing-input.ts';
 import { acquiredEditingFingerprint, editingContentWrite, loadedEditingFingerprint } from './editing-source.ts';
 import { isInputFingerprintError, recoverFingerprintedWrite, type FingerprintRecoveryState } from './fingerprint-recovery.ts';
@@ -43,7 +43,7 @@ import {
 import { CiteCapsule, RichParagraphWithCites } from './CiteCapsule';
 import { SelectionBubble } from './SelectionBubble';
 import { EditorAssistantPanel } from './EditorAssistantPanel.tsx';
-import { sectionsOf } from './technical-assistant.ts';
+import { sectionApplyPath, sectionsOf, takePrefill, type AssistantPrefill } from './technical-assistant.ts';
 import { SelectionRewritePanel, type RewriteSelection } from './SelectionRewritePanel.tsx';
 import { pasteNotice, type PastedParagraph } from './paste-notice.ts';
 import { paragraphAtOffset, paragraphsMatch } from './paragraph-keys.ts';
@@ -66,13 +66,23 @@ import { useSelectionBubble } from './useSelectionBubble.ts';
 import { EditorAuxiliaryDrawers } from './EditorAuxiliaryDrawers.tsx';
 import { useEditorOperations } from './useEditorOperations.ts';
 import { IDLE_SAVE_MS, editorTimings, lockHolderLabel, savedLabel, shouldAutosave, type EditorTimings } from './autosave-core.ts';
-import { coverageIssueRows, storeCoverageFocus } from '../project/coverage-qc.ts';
-import { deriveBlockerSummary } from '../project/export-checks-core.ts';
+import { qualityHitsForSection } from '../project/coverage-quality-core.ts';
+import {
+  applyErrorNotice,
+  applyModeLabel,
+  bindingChanged,
+  bodyRelativeOffset,
+  buildSectionApplyBody,
+  candidateMatchesBinding,
+  previewSectionApply,
+  sectionRangeByKey,
+  selectionWithinSection,
+  type AssistantBinding,
+} from './technical-section-apply-core.ts';
 
 export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirtyChange: (dirty: boolean) => void; initialChapterId?: string }) {
   const { workspace, user, token, busy: projectBusy, mutate, reload, report, navigate } = useProject();
   const { modal } = AntApp.useApp();
-  const [exportGuide, setExportGuide] = useState<{ coverageIssueCount: number; blockerCount: number } | null>(null);
   const breakpoint = useBreakpoint();
   const [directoryCollapsed, setDirectoryCollapsed] = useState(false);
   const [unassignedModalOpen, setUnassignedModalOpen] = useState(false);
@@ -82,6 +92,18 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
   const [assistantDrawerOpen, setAssistantDrawerOpen] = useState(false);
   const [outlineDrawerOpen, setOutlineDrawerOpen] = useState(false);
   const [techSection, setTechSection] = useState('');
+  const [assistantPrefill, setAssistantPrefill] = useState<AssistantPrefill | null>(null);
+  const [paperSelection, setPaperSelection] = useState<{ start: number; end: number; text: string } | null>(null);
+  const [applyPreview, setApplyPreview] = useState<{
+    candidate: Candidate; mode: SectionApplyMode; section: string; beforeBody: string; afterBody: string;
+    selectedText?: string; cursorOffset?: number;
+  } | null>(null);
+  const [sectionApplying, setSectionApplying] = useState(false);
+  const [lastAssistantApply, setLastAssistantApply] = useState<{
+    chapterId: string; section: string; beforeBody: string; afterBody: string; appliedRevision: number;
+  } | null>(null);
+  const [applyMode, setApplyMode] = useState<SectionApplyMode>('replace_section');
+  const [suggestionBinding, setSuggestionBinding] = useState<AssistantBinding | null>(null);
   const [volume, setVolume] = useState<Volume>('technical');
   const [chapterId, setChapterId] = useState(() => {
     if (initialChapterId && workspace.chapters.some(item => item.id === initialChapterId)) return initialChapterId;
@@ -218,6 +240,11 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
   }
 
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
+  useEffect(() => {
+    setApplyPreview(null);
+    setLastAssistantApply(null);
+    setPaperSelection(null);
+  }, [chapterId]);
 
   useEffect(() => {
     if (!chapterId || !token) {
@@ -638,6 +665,39 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
   const outlineFailure = outlineFailureState(workspace);
   const honesty = parseHonesty(workspace, { includeOutline: !outlineFailure.failed });
   const outlineChapter = technicalOutline ? workspace.chapters.find(item => item.id === technicalOutline.chapter_id) : undefined;
+  const assistantSections = useMemo(() => chapterId === technicalOutline?.chapter_id ? sectionsOf(technicalOutline) : [], [chapterId, technicalOutline]);
+  const currentSectionRange = useMemo(
+    () => technicalOutline && techSection ? sectionRangeByKey(content, technicalOutline.headings, techSection) : null,
+    [content, technicalOutline, techSection],
+  );
+  const assistantSectionDetails = useMemo(() => {
+    if (!techSection) return null;
+    const rows = (workspace.coverage_rows ?? []).filter(row => row.task_id === techSection);
+    const qualityWarnings = qualityHitsForSection(workspace.technical_quality, techSection)
+      .map(item => `${item.rule.name}：${item.hit.reason}`);
+    const rowWarnings = rows.flatMap(row => row.verify_warnings ?? []);
+    return {
+      tenderPoints: rows.map(row => row.text).filter(Boolean).slice(0, 6),
+      qualityWarnings: [...new Set([...rowWarnings, ...qualityWarnings])],
+      source: assistantPrefill?.source,
+    };
+  }, [workspace.coverage_rows, workspace.technical_quality, techSection, assistantPrefill?.source]);
+
+  useEffect(() => {
+    if (!technicalOutline) return;
+    const prefill = takePrefill(workspace.project.id);
+    if (!prefill) return;
+    setAssistantPrefill(prefill);
+    setTechSection(prefill.section);
+    ops.setInstruction(prefill.instruction);
+    setRightTab('assistant');
+    setAssistantCollapsed(false);
+    if (breakpoint.isSubCompact) setAssistantDrawerOpen(true);
+    window.setTimeout(() => {
+      const heading = technicalOutline.headings.find(item => (item.task_id || item.requirement_id || item.number) === prefill.section || item.title === prefill.section);
+      if (heading) paperRef.current?.scrollToHeading(prefill.outlineNumber ?? heading.number, prefill.outlineTitle ?? heading.title);
+    }, 120);
+  }, [workspace.project.id, technicalOutline, breakpoint.isSubCompact]);
 
   async function refreshOutlineChapter() {
     if (!outlineChapter || chapterId !== outlineChapter.id || dirty) return;
@@ -863,17 +923,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
     streamFailed,
   });
 
-  function openExportPath() {
-    const coverageRows = (workspace.coverage_rows ?? []) as CoverageRow[];
-    const coverageIssueCount = coverageIssueRows(coverageRows).length;
-    const latestCheck = workspace.checks.slice().reverse().find(item => item.volume === 'technical') ?? workspace.checks[workspace.checks.length - 1];
-    const blockerCount = deriveBlockerSummary(latestCheck, workspace.chapters).totalBlockers;
-    if (!coverageIssueCount && !blockerCount) {
-      navigate('export');
-      return;
-    }
-    setExportGuide({ coverageIssueCount, blockerCount });
-  }
+
 
   const generatedDirectory: GeneratedDirectory | null = technicalOutline && outlineChapter && technicalOutline.headings.length > 0 ? {
     title: technicalOutline.title,
@@ -890,9 +940,155 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
     onSave: saveDirectory,
     onGenerate: generateDirectory,
     onOpen: () => selectChapter(outlineChapter.id, 'technical'),
-    onExport: openExportPath,
     onCoverage: () => navigate('analyze'),
   } : null;
+
+  function currentRangeFor(sectionKey: string) {
+    return technicalOutline && sectionKey ? sectionRangeByKey(content, technicalOutline.headings, sectionKey) : null;
+  }
+
+  function suggestCurrentSection() {
+    const range = currentSectionRange;
+    const selected = range ? selectionWithinSection(range, paperSelection) : null;
+    if (applyMode === 'replace_selection' && !selected) {
+      setNotice('请先在当前节正文中选择要替换的文字，再生成建议。');
+      return;
+    }
+    // 候选与生成时的模式/节/选区强绑定：之后任一变化都要求重新生成（review 契约）
+    setSuggestionBinding({
+      mode: applyMode,
+      sectionKey: techSection,
+      selectedText: applyMode === 'replace_selection' ? selected?.text : undefined,
+    });
+    void ops.suggestSection(techSection, {
+      mode: applyMode,
+      selectedText: applyMode === 'replace_selection' ? selected?.text : undefined,
+    });
+  }
+
+  // 生成后模式/节/选区任一变化即刻作废旧候选，防止跨模式误写
+  useEffect(() => {
+    if (!candidate || !suggestionBinding) return;
+    const range = currentSectionRange;
+    const selected = range ? selectionWithinSection(range, paperSelection) : null;
+    const changed = bindingChanged(suggestionBinding, {
+      mode: applyMode,
+      sectionKey: techSection,
+      selectedText: applyMode === 'replace_selection' ? selected?.text : undefined,
+    });
+    if (changed) {
+      ops.setSuggestion(null);
+      setApplyPreview(null);
+      setNotice('写入模式、小节或选区已变化，请重新生成修改建议。');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [applyMode, techSection, paperSelection, candidate, suggestionBinding, currentSectionRange]);
+
+  function openApplyPreview(value: Candidate) {
+    if (!candidateMatchesBinding(value, suggestionBinding)) {
+      setNotice('这份候选与当前写入模式、小节或选区不一致，请重新生成。');
+      return;
+    }
+    const mode = suggestionBinding?.mode ?? 'replace_section';
+    const sectionKey = value.section_key || techSection;
+    const range = currentRangeFor(sectionKey);
+    if (!range) {
+      setNotice('请先确认目录并把光标放入要修改的小节。');
+      return;
+    }
+    if (modified) {
+      setNotice('编辑区有未保存的修改，请先保存或撤销，再写入助手候选。');
+      return;
+    }
+    const text = value.section_body ?? value.content;
+    let selectedText: string | undefined;
+    let cursorOffset: number | undefined;
+    if (mode === 'replace_selection') {
+      const selected = selectionWithinSection(range, paperSelection);
+      if (!selected) {
+        setNotice('请先在当前节正文中选择要替换的文字。');
+        return;
+      }
+      selectedText = selected.text;
+      cursorOffset = selected.bodyStart;
+    }
+    if (mode === 'insert_at_cursor') {
+      const caret = paperRef.current?.caretOffset();
+      cursorOffset = bodyRelativeOffset(range, caret ?? range.end);
+    }
+    const beforeBody = range.body;
+    setApplyPreview({
+      candidate: value,
+      mode,
+      section: sectionKey,
+      beforeBody,
+      afterBody: previewSectionApply({ beforeBody, mode, text, selectedText, cursorOffset }),
+      selectedText,
+      cursorOffset,
+    });
+  }
+
+  async function postSectionApply(input: {
+    section: string; mode: SectionApplyMode; text: string; selectedText?: string; cursorOffset?: number; undo?: boolean;
+    appliedRevision?: number; expectedCurrentBody?: string;
+  }) {
+    if (!chapter || !held || !lease) return;
+    setSectionApplying(true);
+    try {
+      const result = await request<TechnicalSectionApplyResult>(
+        sectionApplyPath(workspace.project.id),
+        token,
+        'POST',
+        buildSectionApplyBody({
+          section: input.section,
+          mode: input.mode,
+          text: input.text,
+          baseRevision: chapter.revision,
+          selectedText: input.selectedText,
+          cursorOffset: input.cursorOffset,
+          leaseToken: lease.lease_token,
+          appliedRevision: input.appliedRevision,
+          expectedCurrentBody: input.expectedCurrentBody,
+        }),
+      );
+      const nextChapter = { ...chapter, content: result.content, revision: result.chapter_revision, draft: null };
+      setChapter(nextChapter);
+      setContent(result.content);
+      setEditFingerprint(result.input_fingerprint);
+      epoch.current += 1;
+      setApplyPreview(null);
+      ops.setSuggestion(null);
+      setLastAssistantApply(input.undo ? null : {
+        chapterId,
+        section: result.section_key || input.section,
+        beforeBody: result.before_body,
+        afterBody: result.after_body,
+        appliedRevision: result.chapter_revision,
+      });
+      setNotice(input.undo ? '已撤销上次写入。' : '已写入并落库 · 可撤销');
+      await reload().catch(() => undefined);
+    } catch (error) {
+      const message = applyErrorNotice(error);
+      if (message) {
+        setNotice(message);
+        if ((error as { status?: number }).status === 409) await reload().catch(() => undefined);
+      } else report(error);
+    } finally {
+      setSectionApplying(false);
+    }
+  }
+
+  async function undoAssistantApply() {
+    if (!lastAssistantApply || lastAssistantApply.chapterId !== chapterId) return;
+    await postSectionApply({
+      section: lastAssistantApply.section,
+      mode: 'replace_section',
+      text: lastAssistantApply.beforeBody,
+      undo: true,
+      appliedRevision: lastAssistantApply.appliedRevision,
+      expectedCurrentBody: lastAssistantApply.afterBody,
+    });
+  }
 
   const renderAssistantPanel = (inDrawer = false) => (
     <EditorAssistantPanel
@@ -900,8 +1096,16 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
       combinedBusy={combinedBusy} held={held} canEdit={canEdit} canGenerate={canGenerate} chapter={chapter} planCurrent={planCurrent} modified={modified} workspace={workspace}
       chapterId={chapterId} onViewInput={() => ops.setInputOpen(true)} onShowDiff={ops.showDiff} onSuggest={ops.suggest}
       technicalAssistant
-      sections={chapterId === technicalOutline?.chapter_id ? sectionsOf(technicalOutline) : []} section={techSection} setSection={setTechSection}
-      onSuggestSection={() => void ops.suggestSection(techSection)}
+      sections={assistantSections} section={techSection} setSection={setTechSection}
+      onSuggestSection={suggestCurrentSection}
+      sectionDetails={assistantSectionDetails}
+      selectionAvailable={Boolean(currentSectionRange && selectionWithinSection(currentSectionRange, paperSelection))}
+      onPreviewApply={openApplyPreview}
+      onUndoApply={() => void undoAssistantApply()}
+      undoAvailable={!!lastAssistantApply && lastAssistantApply.chapterId === chapterId}
+      applyMode={applyMode}
+      setApplyMode={setApplyMode}
+      applying={sectionApplying}
       generating={streaming}
       draftReady={(outlineChapter?.content || content || '').trim().length > 20}
       collapseControl={inDrawer ? undefined : (
@@ -1072,8 +1276,9 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
                 onClick={() => void retryFailedSections().catch(() => undefined)}
               >重试失败章节（{failedSectionCount}）</Button>
             )}
-            <Button data-testid="main-path-export" onClick={openExportPath}>导出</Button>
-            <Button type="link" data-testid="main-path-coverage" onClick={() => navigate('analyze')}>覆盖视图</Button>
+            {generatedDirectory.confirmed && !streaming && (
+              <Button type="primary" data-testid="editor-next-coverage" onClick={() => navigate('analyze')}>下一步：进入覆盖视图质检</Button>
+            )}
           </div>
         )}
 
@@ -1203,7 +1408,14 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
                 waitingForFirstText={streaming && !streamHasText}
                 onChange={value => { lock.markActivity(); setContent(value); }}
                 onActivity={() => lock.markActivity()}
-                onSelection={range => { selection.current = range ? { start: range.start, end: range.end } : null; }}
+                sectionHeadings={chapterId === technicalOutline?.chapter_id ? technicalOutline.headings : []}
+                onSectionChange={section => {
+                  if (section && section.key !== techSection) setTechSection(section.key);
+                }}
+                onSelection={range => {
+                  selection.current = range ? { start: range.start, end: range.end } : null;
+                  setPaperSelection(range);
+                }}
               />
             </div>
 
@@ -1297,27 +1509,40 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
       />
     </Drawer>
 
-    {/* 导出前质检引导：内部稿仍可前往导出页，正式递交版继续由导出页与服务端门禁拦截。 */}
     <Modal
-      title="导出前还有质检事项"
-      open={!!exportGuide}
-      onCancel={() => setExportGuide(null)}
-      width="min(560px, 92vw)"
-      data-testid="export-qc-guide-modal"
+      title={applyPreview ? `${applyModeLabel(applyPreview.mode)}预览` : '写入预览'}
+      open={!!applyPreview}
+      onCancel={() => setApplyPreview(null)}
+      width="min(920px, 94vw)"
+      data-testid="section-apply-preview"
       footer={<Space>
-        <Button onClick={() => setExportGuide(null)} data-testid="export-guide-stay-btn">留在编辑台</Button>
-        <Button onClick={() => { setExportGuide(null); navigate('export'); }} data-testid="export-continue-btn">仍前往导出页（可导出内部稿）</Button>
-        <Button type="primary" onClick={() => { setExportGuide(null); storeCoverageFocus(workspace.project.id, 'issues'); navigate('analyze'); }} data-testid="export-go-qc-btn">
-          去覆盖质检台处理（质检提醒 {exportGuide?.coverageIssueCount ?? 0} 条）
-        </Button>
+        <Button onClick={() => setApplyPreview(null)}>取消</Button>
+        <Button
+          type="primary"
+          loading={sectionApplying}
+          data-testid="confirm-section-apply"
+          onClick={() => applyPreview && void postSectionApply({
+            section: applyPreview.section,
+            mode: applyPreview.mode,
+            text: applyPreview.candidate.section_body ?? applyPreview.candidate.content,
+            selectedText: applyPreview.selectedText,
+            cursorOffset: applyPreview.cursorOffset,
+          })}
+        >确认写入</Button>
       </Space>}
     >
-      <Alert
-        type="warning"
-        showIcon
-        message={`当前有 ${exportGuide?.coverageIssueCount ?? 0} 条覆盖质检提醒、${exportGuide?.blockerCount ?? 0} 项检查阻断。`}
-        description="覆盖质检提醒用于导出前处理引导，不会拦截内部稿；正式递交版是否可导出，仍以导出页的导出类型与服务端门禁为准。"
-      />
+      {applyPreview && (
+        <div className="section-apply-diff" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+          <div>
+            <h4>写入前</h4>
+            <pre className="section-apply-preview-text" data-testid="apply-before-body">{applyPreview.beforeBody || '（空）'}</pre>
+          </div>
+          <div>
+            <h4>写入后</h4>
+            <pre className="section-apply-preview-text" data-testid="apply-after-body">{applyPreview.afterBody || '（空）'}</pre>
+          </div>
+        </div>
+      )}
     </Modal>
 
     {/* 8. 正文版本冲突检测与合并弹窗 */}

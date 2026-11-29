@@ -52,11 +52,13 @@ export function outlineFailureState(input: OutlineFailureInput): OutlineFailureS
 export function canRebuildOutlineModel(
   user: { role?: string | null; company_id?: string | null } | null | undefined,
   projectCompanyId?: string | null,
+  permissions?: { prepare_sources?: boolean; manage_project?: boolean },
 ): boolean {
   if (!user) return false;
   const role = normalizeSystemRole(user.role);
   if (role === 'platform_admin') return true;
-  return role === 'company_admin' && !!projectCompanyId && user.company_id === projectCompanyId;
+  if (role === 'company_admin' && !!projectCompanyId && user.company_id === projectCompanyId) return true;
+  return permissions?.prepare_sources === true || permissions?.manage_project === true;
 }
 
 /** rebuild-model 端点响应体（200 也可能 ok=false：模型重跑后仍失败）。 */

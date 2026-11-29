@@ -4,7 +4,7 @@
 
 # 文档更新索引
 
-维护版本：g1.1。更新日期：2026-10-28。当前实现关联：ISSUE-007 / ISSUE-005 / ISSUE-006 / ISSUE-027 / APP-M1 / APP-M2-T003 / APP-M2-T004 / APP-M2-T005 / APP-M2-T006 / APP-M2-T007 / APP-M2-T009 / APP-M2-T014 / APP-M2-T015 / APP-M2-T016 / APP-M2-T017 / APP-M2-T018 / APP-M2-T020 / APP-M2-T195 / APP-M2-T196 / APP-M2-T181 / APP-M2-T182 / BE-CHECKS-EXPORT-ALIGN；离线检查：ISSUE-012 / APP-M2-T008；范围评审：ISSUE-005 / FE-M0-T03；模型决定：ISSUE-010 / AI-01（closed / in-review；业务库为 MySQL 8，嵌入与向量库为 RAGFlow）；兼容适配器：ISSUE-011 / AI-02（done）；检索骨架：ISSUE-016 / AI-03（closed / done，仅内存）；检索实现：ISSUE-037 / AI-04、AI-05、AI-06（in-progress / in-review，假服务、只读客户端与证据候选改走 RAGFlow 接线）。文档入口统一使用本文件，规则见 [WORKFLOW](governance/WORKFLOW.md)。历史交付维持当时版本与事实；整个ICG来源清单以D-050登记。
+维护版本：g1.1。更新日期：2026-11-30。当前实现关联：ISSUE-007 / ISSUE-005 / ISSUE-006 / ISSUE-027 / APP-M1 / APP-M2-T003 / APP-M2-T004 / APP-M2-T005 / APP-M2-T006 / APP-M2-T007 / APP-M2-T009 / APP-M2-T014 / APP-M2-T015 / APP-M2-T016 / APP-M2-T017 / APP-M2-T018 / APP-M2-T020 / APP-M2-T195 / APP-M2-T196 / APP-M2-T181 / APP-M2-T182 / BE-CHECKS-EXPORT-ALIGN；离线检查：ISSUE-012 / APP-M2-T008；范围评审：ISSUE-005 / FE-M0-T03；模型决定：ISSUE-010 / AI-01（closed / in-review；业务库为 MySQL 8，嵌入与向量库为 RAGFlow）；兼容适配器：ISSUE-011 / AI-02（done）；检索骨架：ISSUE-016 / AI-03（closed / done，仅内存）；检索实现：ISSUE-037 / AI-04、AI-05、AI-06（in-progress / in-review，假服务、只读客户端与证据候选改走 RAGFlow 接线）；当前登记：ISSUE-064 / BE-ISS064-T01～QA-ISS064-T08（in-review，PR 待创建）。文档入口统一使用本文件，规则见 [WORKFLOW](governance/WORKFLOW.md)。历史交付维持当时版本与事实；整个ICG来源清单以D-050登记。
 
 编号保持稳定。每次新增、修改、移动、归档文档更新路径、日期、版本、状态、关联 Issue/任务和说明；有替代文件时保留来源。治理版本与业务文档/软件版本独立，参考产品原文以文内版本为准。
 
@@ -18,7 +18,7 @@
 | D-1112 | 2026-11-28 | [TV-M0-T33 交付](delivery/TV-M0-T33.md) | 交付说明 | outline-llm-req-cleaning-r1 | done | ISSUE-060 / TV-M0-T33 | 重庆中烟真实 MySQL 与内网模型实证、回归留档交付记录 |
 | D-1113 | 2026-11-28 | [TV-M0-T33 代码说明](code/TV-M0-T33.md) | 代码说明 | outline-llm-req-cleaning-r1 | 当前 | ISSUE-060 / TV-M0-T33 | 验证卡无独立业务代码的边界说明 |
 | D-1114 | 2026-11-28 | [ISSUE-060 重庆中烟真实环境验证](testing/2026-11-28-iss060-cq-real-validation.md) | 验证记录 | outline-llm-req-cleaning-r1 | 当前 | ISSUE-060 / TV-M0-T33 | 真实 MySQL 3407、内网 qwen3:30b 目录实证、清洗统计与局限 |
-| D-1115 | 2026-11-28 | [ISSUE-061：覆盖视图重构为导出前质检台、编辑台工具栏修复与遗留前端缺陷清零](../issues/ISSUE-061.md) | Issue | frontend-final-ux-qc-r1 | in-review | ISSUE-061 / FE-UX-COVERAGE-QC-DOCK～FE-UX-RELEASE-QUALITY-GATE | 上线前最后一轮前端体验与收官：覆盖质检台、导出闭环、编辑台工具栏、遗留缺陷与测试清零 |
+| D-1115 | 2026-11-30 | [ISSUE-061：覆盖视图重构为导出前质检台、编辑台工具栏修复与遗留前端缺陷清零](../issues/ISSUE-061.md) | Issue | frontend-final-ux-qc-r1 | in-review | ISSUE-061 / FE-UX-COVERAGE-QC-DOCK～FE-UX-RELEASE-QUALITY-GATE | 上线前最后一轮前端体验与收官：覆盖质检台、导出闭环、编辑台工具栏、遗留缺陷与测试清零；密码修改审计分类后续修复随 PR #59 已合入，仍 in-review |
 | D-1116 | 2026-11-28 | [FE-UX-COVERAGE-QC-DOCK 交付](delivery/FE-UX-COVERAGE-QC-DOCK.md) | 交付说明 | frontend-final-ux-qc-r1 | in-review | ISSUE-061 / FE-UX-COVERAGE-QC-DOCK | 覆盖视图三聚焦、按章聚合折叠、警示原地闭环交付 |
 | D-1117 | 2026-11-28 | [FE-UX-COVERAGE-QC-DOCK 代码说明](code/FE-UX-COVERAGE-QC-DOCK.md) | 代码说明 | frontend-final-ux-qc-r1 | 当前 | ISSUE-061 / FE-UX-COVERAGE-QC-DOCK | 覆盖质检纯逻辑与章节聚合实现说明 |
 | D-1118 | 2026-11-28 | [FE-UX-EXPORT-QC-LOOP 交付](delivery/FE-UX-EXPORT-QC-LOOP.md) | 交付说明 | frontend-final-ux-qc-r1 | in-review | ISSUE-061 / FE-UX-EXPORT-QC-LOOP | 导出阻断直达质检台与返回导出闭环交付 |
@@ -30,13 +30,31 @@
 | D-1124 | 2026-11-28 | [FE-UX-RELEASE-QUALITY-GATE 交付](delivery/FE-UX-RELEASE-QUALITY-GATE.md) | 交付说明 | frontend-final-ux-qc-r1 | in-review | ISSUE-061 / FE-UX-RELEASE-QUALITY-GATE | main 基线测试清理与上线前质量门禁交付 |
 | D-1125 | 2026-11-28 | [FE-UX-RELEASE-QUALITY-GATE 代码说明](code/FE-UX-RELEASE-QUALITY-GATE.md) | 代码说明 | frontend-final-ux-qc-r1 | 当前 | ISSUE-061 / FE-UX-RELEASE-QUALITY-GATE | 过时测试清理、公司设置契约补齐与验证命令说明 |
 | D-1126 | 2026-11-28 | [ISSUE-061 上线前前端收官验证](testing/2026-11-28-iss061-final-ux-verification.md) | 验证记录 | frontend-final-ux-qc-r1 | 当前 | ISSUE-061 / FE-UX 五卡 | 类型、构建、单测、后端、OpenAPI、Playwright 与局限登记 |
-| D-1127 | 2026-11-29 | [ISSUE-062：历史 SLA 模板与附件缺字段导致列表接口 500 及测试残留热修](../issues/ISSUE-062.md) | Issue | pre-release-hotfix-r1 | in-review | ISSUE-062 / P0-SLA-TEMPLATE-COMPAT-HOTFIX | 终审热修：历史 SLA 模板与附件兼容、测试残留来源与 8710 实证 |
+| D-1127 | 2026-11-30 | [ISSUE-062：历史 SLA 模板与附件缺字段导致列表接口 500 及测试残留热修](../issues/ISSUE-062.md) | Issue | pre-release-hotfix-r1 | in-review | ISSUE-062 / P0-SLA-TEMPLATE-COMPAT-HOTFIX | 终审热修：历史 SLA 模板与附件兼容、测试残留来源与 8710 实证；PR #59 已合入，仍 in-review |
 | D-1128 | 2026-11-29 | [P0-SLA-TEMPLATE-COMPAT-HOTFIX 交付](delivery/P0-SLA-TEMPLATE-COMPAT-HOTFIX.md) | 交付说明 | pre-release-hotfix-r1 | in-review | ISSUE-062 / P0-SLA-TEMPLATE-COMPAT-HOTFIX | SLA 与附件旧记录读取兼容、授权残留清理与扫描边界交付 |
 | D-1129 | 2026-11-29 | [P0-SLA-TEMPLATE-COMPAT-HOTFIX 代码说明](code/P0-SLA-TEMPLATE-COMPAT-HOTFIX.md) | 代码说明 | pre-release-hotfix-r1 | 当前 | ISSUE-062 / P0-SLA-TEMPLATE-COMPAT-HOTFIX | SLA 与附件归一化入口、写入口边界与测试清理说明 |
 | D-1130 | 2026-11-29 | [ISSUE-062 SLA 模板兼容热修验证](testing/2026-11-29-iss062-sla-template-compat.md) | 验证记录 | pre-release-hotfix-r1 | 当前 | ISSUE-062 / P0-SLA-TEMPLATE-COMPAT-HOTFIX | 单测、8710 实测、3407 扫描、MySQL 用例失败与残留限制 |
-| D-1131 | 2026-11-29 | [ISSUE-063：预发布热修——后台任务会话解耦、逐节落库、目录挂载治理、清单净化与公司默认项目模型](../issues/ISSUE-063.md) | Issue | pre-release-hotfix-r1 | in-review | ISSUE-063 / BE-PRERELEASE-HOTFIX | 终审热修：重庆中烟事故根因与四组缺陷修复登记 |
+| D-1131 | 2026-11-30 | [ISSUE-063：预发布热修——后台任务会话解耦、逐节落库、目录挂载治理、清单净化与公司默认项目模型](../issues/ISSUE-063.md) | Issue | pre-release-hotfix-r1 | in-review | ISSUE-063 / BE-PRERELEASE-HOTFIX、FE-PRERELEASE-HOTFIX | 终审热修：重庆中烟事故根因与四组缺陷修复登记；PR #59 已合入，仍 in-review |
 | D-1132 | 2026-11-29 | [BE-PRERELEASE-HOTFIX 交付](delivery/BE-PRERELEASE-HOTFIX.md) | 交付说明 | pre-release-hotfix-r1 | in-review | ISSUE-063 / BE-PRERELEASE-HOTFIX | 会话解耦、逐节落库、挂载治理、清单净化、默认模型继承交付 |
 | D-1133 | 2026-11-29 | [BE-PRERELEASE-HOTFIX 代码说明](code/BE-PRERELEASE-HOTFIX.md) | 代码说明 | pre-release-hotfix-r1 | 当前 | ISSUE-063 / BE-PRERELEASE-HOTFIX | 模块地图与关键设计说明 |
+| D-1134 | 2026-11-30 | [ISSUE-064：写标主流程重构、覆盖视图动态质检、写作助手逐节落库融合与 RAGFlow 检索调优](../issues/ISSUE-064.md) | Issue | workflow-qc-rag-writing-r1 | in-review | ISSUE-064 / BE-ISS064-T01～QA-ISS064-T08 | 工程治理登记：目录韧性、RAGFlow 检索调优、动态质量 8 条、写作助手落库、主流程引导与 QA 真机验收；PR 待创建，严禁标 done/closed |
+| D-1135 | 2026-11-30 | [ISS064-WORKFLOW-QC-RAG-WRITING 任务卡](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md) | 任务 | workflow-qc-rag-writing-r1 | in-review | ISSUE-064 / BE-ISS064-T01～QA-ISS064-T08 | 八张任务卡：BE T01～T04、FE T05～T07、QA T08；全部 in-review，交付与签署待补 |
+| D-1136 | 2026-11-30 | [ISSUE-064 RAGFlow 检索调优真机前后对比](testing/iss064-ragflow-retrieval-tuning-2026-11-30.md) | 验证记录 | workflow-qc-rag-writing-r1 | 当前 | ISSUE-064 / BE-ISS064-T02、QA-ISS064-T08 | 8 条款三路真机复测、Query 碎片卫生、materials 0.25 自适应触发、外项目专名与限制 |
+| D-1137 | 2026-11-30 | [BE-ISS064-T01 交付](delivery/BE-ISS064-T01.md) | 交付说明 | workflow-qc-rag-writing-r1 | in-review | ISSUE-064 / BE-ISS064-T01 | 目录骨架冷加载韧性、cause 链、熔断识别与重跑目录权限放开交付记录 |
+| D-1138 | 2026-11-30 | [BE-ISS064-T01 代码说明](code/BE-ISS064-T01.md) | 代码说明 | workflow-qc-rag-writing-r1 | 当前 | ISSUE-064 / BE-ISS064-T01 | 两阶段目录编排、调用档案、重试 backoff、cause 链与权限判定路径 |
+| D-1139 | 2026-11-30 | [BE-ISS064-T02 交付](delivery/BE-ISS064-T02.md) | 交付说明 | workflow-qc-rag-writing-r1 | in-review | ISSUE-064 / BE-ISS064-T02 | RAGFlow 检索全链调优与真机实证交付；结论限定为安全性/候选清洁度/自适应重试机制改进 |
+| D-1140 | 2026-11-30 | [BE-ISS064-T02 代码说明](code/BE-ISS064-T02.md) | 代码说明 | workflow-qc-rag-writing-r1 | 当前 | ISSUE-064 / BE-ISS064-T02 | 入库、Query 降噪、三路检索、过滤去重重排、专名降权、脱敏影子与降阈机制 |
+| D-1141 | 2026-11-30 | [BE-ISS064-T03 交付](delivery/BE-ISS064-T03.md) | 交付说明 | workflow-qc-rag-writing-r1 | in-review | ISSUE-064 / BE-ISS064-T03 | 动态质量 8 条与 GenerateRequest.sections 批量节重生成后端交付 |
+| D-1142 | 2026-11-30 | [BE-ISS064-T03 代码说明](code/BE-ISS064-T03.md) | 代码说明 | workflow-qc-rag-writing-r1 | 当前 | ISSUE-064 / BE-ISS064-T03 | evaluate_quality、write_volume(sections)、目录整行边界与生成编排透传链 |
+| D-1143 | 2026-11-30 | [BE-ISS064-T04 交付](delivery/BE-ISS064-T04.md) | 交付说明 | workflow-qc-rag-writing-r1 | in-review | ISSUE-064 / BE-ISS064-T04 | 写作助手单节落库 Apply 事务、409/423、快照审计与撤销契约交付 |
+| D-1144 | 2026-11-30 | [BE-ISS064-T04 代码说明](code/BE-ISS064-T04.md) | 代码说明 | workflow-qc-rag-writing-r1 | 当前 | ISSUE-064 / BE-ISS064-T04 | Apply 事务内权限锁版本选区写入 verifier 审计顺序说明 |
+| D-1145 | 2026-11-30 | [FE-ISS064-T05 交付](delivery/FE-ISS064-T05.md) | 交付说明 | workflow-qc-rag-writing-r1 | in-review | ISSUE-064 / FE-ISS064-T05 | 页签顺序重排、三处下一步引导与公司默认模型体验收口交付 |
+| D-1146 | 2026-11-30 | [FE-ISS064-T05 代码说明](code/FE-ISS064-T05.md) | 代码说明 | workflow-qc-rag-writing-r1 | 当前 | ISSUE-064 / FE-ISS064-T05 | 解析完成不自动跳页、编辑台导出入口移除与硬编码提示删除边界 |
+| D-1147 | 2026-11-30 | [FE-ISS064-T06 交付](delivery/FE-ISS064-T06.md) | 交付说明 | workflow-qc-rag-writing-r1 | in-review | ISSUE-064 / FE-ISS064-T06 | 覆盖视图内置质量 8 条质检台、警示兼容与批量重生成前端交付 |
+| D-1148 | 2026-11-30 | [FE-ISS064-T06 代码说明](code/FE-ISS064-T06.md) | 代码说明 | workflow-qc-rag-writing-r1 | 当前 | ISSUE-064 / FE-ISS064-T06 | 质量计数、verify_warnings 兜底、prefill 与批量进度 reducer 说明 |
+| D-1149 | 2026-11-30 | [FE-ISS064-T07 交付](delivery/FE-ISS064-T07.md) | 交付说明 | workflow-qc-rag-writing-r1 | in-review | ISSUE-064 / FE-ISS064-T07 | 写作助手深度融合、三种应用方式与一键撤销前端交付；含 section key 缺陷记录 |
+| D-1150 | 2026-11-30 | [FE-ISS064-T07 代码说明](code/FE-ISS064-T07.md) | 代码说明 | workflow-qc-rag-writing-r1 | 当前 | ISSUE-064 / FE-ISS064-T07 | 节边界识别、坐标换算、预览确认撤销设计与 409/423 处理 |
+| D-1151 | 2026-11-30 | [QA-ISS064-T08 交付](delivery/QA-ISS064-T08.md) | 交付说明 | workflow-qc-rag-writing-r1 | in-review | ISSUE-064 / QA-ISS064-T08 | 独立复测、Playwright 浏览器证据、8710 真机冒烟、main 既有失败分流与 QA 签署表 |
 | D-1098 | 2026-11-28 | [P0-SEC-MODEL-AUDIT-HOTFIX 交付](delivery/P0-SEC-MODEL-AUDIT-HOTFIX.md) | 交付说明 | p0-security-export-deploy-hotfix-r1 | done | ISSUE-059 / P0-SEC-MODEL-AUDIT-HOTFIX | 平台模型安全红线、密钥轮换、公网备用模型丢弃边界与审计授权/策略保存止血交付记录 |
 | D-1099 | 2026-11-27 | [P0-EXPORT-STATE-HOTFIX 交付](delivery/P0-EXPORT-STATE-HOTFIX.md) | 交付说明 | p0-security-export-deploy-hotfix-r1 | done | ISSUE-059 / P0-EXPORT-STATE-HOTFIX | 检查过期误判、保存提交死锁恢复与进度写入一致性止血交付记录 |
 | D-1100 | 2026-11-28 | [P0-CONFIG-KB-HOTFIX 交付](delivery/P0-CONFIG-KB-HOTFIX.md) | 交付说明 | p0-security-export-deploy-hotfix-r1 | done | ISSUE-059 / P0-CONFIG-KB-HOTFIX | 平台配置生效、RAGFlow 密钥清除/继承/超时边界、项目负责人绑模型、知识库重建与种子账号止血交付记录 |
@@ -47,7 +65,7 @@
 | D-1105 | 2026-11-27 | [P0-DEPLOY-HOTFIX 代码说明](code/P0-DEPLOY-HOTFIX.md) | 代码说明 | p0-security-export-deploy-hotfix-r1 | 当前 | ISSUE-059 / P0-DEPLOY-HOTFIX | 健康检查判据链与端口回环绑定语义（配置变更口径） |
 | D-1106 | 2026-11-28 | [ISSUE-059 P0 止血验证登记](testing/iss-059-p0-hotfix-verification.md) | 验证 | p0-security-export-deploy-hotfix-r1 | 当前 | ISSUE-059 / P0-HOTFIX 四卡 | 开发自测口径与局限：11 月 28 日最终边界清零回归，真实 RAGFlow/模型/浏览器/容器编排未验证 |
 | D-1096 | 2026-11-28 | [ISSUE-059：P0 安全红线、保存导出阻断与配置部署止血](../issues/ISSUE-059.md) | Issue | p0-security-export-deploy-hotfix-r1 | closed | ISSUE-059 | 4 组 12 项 P0 止血及复扫边界清零：平台模型安全红线与审计授权、保存导出阻断、平台配置知识库与部署 |
-| D-1097 | 2026-11-29 | [P0-HOTFIX 任务卡](tasks/P0-HOTFIX.md) | 任务 | pre-release-hotfix-r1 | 当前 | ISSUE-059 / ISSUE-062 | ISSUE-059 四卡 done；新增 ISSUE-062 / P0-SLA-TEMPLATE-COMPAT-HOTFIX in-review（含附件兼容） |
+| D-1097 | 2026-11-30 | [P0-HOTFIX 任务卡](tasks/P0-HOTFIX.md) | 任务 | pre-release-hotfix-r1 | 当前 | ISSUE-059 / ISSUE-062 / ISSUE-063 | ISSUE-059 四卡 done；ISSUE-062 SLA/附件兼容卡与 ISSUE-063 BE/FE 预发布热修卡 in-review；PR #59 已合入事实已同步 |
 | D-1072 | 2026-11-27 | [FE-UX-MAINFLOW-COPY 交付](delivery/FE-UX-MAINFLOW-COPY.md) | 交付 | frontend-ux-visual-responsive-r1 | done | ISSUE-057 / FE-UX-MAINFLOW-COPY | 前端体验视觉响应式交付记录 |
 | D-1082 | 2026-11-27 | [FE-UX-MAINFLOW-COPY 代码说明](code/FE-UX-MAINFLOW-COPY.md) | 代码 | frontend-ux-visual-responsive-r1 | 当前 | ISSUE-057 / FE-UX-MAINFLOW-COPY | 前端体验视觉响应式代码说明 |
 | D-1073 | 2026-11-27 | [FE-UX-VISUAL-TOKENS 交付](delivery/FE-UX-VISUAL-TOKENS.md) | 交付 | frontend-ux-visual-responsive-r1 | done | ISSUE-057 / FE-UX-VISUAL-TOKENS | 前端体验视觉响应式交付记录 |
@@ -891,7 +909,7 @@
 | D-741 | 2026-10-26 | [代码说明：真实 RAGFlow 连通性探针、P0 规则扩写与关演示主链路冒烟（D4/D3/REV-SMOKE-001）](code/2026-10-26-product-gap-kb-rules-smoke.md) | 代码说明 | smoke-ragflow-rules-1 | 当前 | ISSUE-007 / ISSUE-038 / ISSUE-037 / ISSUE-005 / REV-SMOKE-001 / BE-COMPLIANCE-RULES-P0 / AI-RAGFLOW-KB-SYNC | 真实 RAGFlow 连通性探针、P0 规则扩写与关演示主链路冒烟代码说明：MySQL 增量快照脏检查时序图、7大 P0 规则执行与导出门禁时序图、关演示 6 步冒烟流转、关键代码实现与专项测试设计 |
 | D-742 | 2026-10-26 | [D0～D5 技术债治理与核心能力建设批次 QA 独立复测与签署报告](testing/2026-10-26-debt-remediation-batch-qa-signoff.md) | 验收签署 | qa-signoff-d0-d5 | 当前 | ISSUE-005 / ISSUE-006 / ISSUE-007 / ISSUE-027 / ISSUE-037 / ISSUE-038 / BE-TECH-DEBT-01 / BE-TECH-DEBT-02 / FE-REACT-ROUTER / AI-RAGFLOW-KB-SYNC / BE-COMPLIANCE-RULES-P0 / REV-SMOKE-001 | QA 独立背靠背复测与终验签署：后端 6 大测试套件 41 passed 1 skipped、前端 395 项单测全绿、TypeScript 编译 0 error、OpenAPI 契约一致性 100% 保持、工程治理检查通过；深度审计双错误体收敛、后端去平铺门面化、React-Router 现代路由与双守卫、RAGFlow 真实物理探针网络诊断留证、7项P0合规规则闭环与关演示模式下真实两册 Word 导出及 64 位 SHA-256 版式指纹留证，终验签署全部 PASS，建议 PM 标 done |
 | D-743 | 2026-10-26 | [2026-10-26 治理与技术债重构批次产品视角对照验收报告（PD 对照）](reviews/2026-10-26-pd-review-debt-remediation.md) | 评审 / 对照 | pd-review-debt-remediation | 当前 | ISSUE-005 / ISSUE-006 / ISSUE-007 / ISSUE-027 / ISSUE-037 / ISSUE-038 / BE-TECH-DEBT-01 / BE-TECH-DEBT-02 / FE-REACT-ROUTER / AI-RAGFLOW-KB-SYNC / BE-COMPLIANCE-RULES-P0 / REV-SMOKE-001 / INT-VOLUME-FINALIZE-GLUE | PD产品验收对照报告：对照 PRD MVP v1.8 与数据字典 v1.9，全面核查关演示模式主链路、规则阻断门禁、知识库防编造与真实网络探针、Word两卷导出与64位SHA-256防篡改指纹，7项任务卡全部真实达成产品意图与质量底线，书面认可建议PM标done |
-| D-744 | 2026-11-04 | [任务卡目录索引](tasks/README.md) | 任务规范 | g1.1 | 当前 | ISSUE-048 / FLOW-3ROLE | 补上 FLOW 任务卡入口 |
+| D-744 | 2026-11-30 | [任务卡目录索引](tasks/README.md) | 任务规范 | g1.1 | 当前 | ISSUE-048 / FLOW-3ROLE / ISSUE-064 | 补上 FLOW、P0-HOTFIX 与 ISS064-WORKFLOW-QC-RAG-WRITING 任务卡入口 |
 | D-745 | 2026-10-26 | [协作模板目录索引](templates/README.md) | 工程治理 | g1.1 | 当前 | ISSUE-007 / DOC-SYNC-1.1 | 汇总任务卡、交付说明与代码解释模板导航，解决模板目录超链接失效问题 |
 | D-746 | 2026-10-26 | [任务交付：EditorPage 巨石二次瘦身与模块解耦（FE-TECH-DEBT-01）](delivery/FE-TECH-DEBT-01.md) | 任务交付 | fe-tech-debt-01-1 | in-review | ISSUE-038 / ISSUE-007 / FE-TECH-DEBT-01 | EditorPage 巨石二次瘦身与模块解耦交付：从 1090 行二次拆解至 497 行，解耦 useEditorLock、useSelectionBubble、useEditorOperations、EditorDiffDrawer、EditorSlaTools 与 EditorAuxiliaryDrawers，全量前端单测 396 项全绿，TypeScript 0 error，工程治理通过，建议 PM 标 done |
 | D-747 | 2026-10-26 | [代码说明：EditorPage 巨石二次瘦身与模块解耦（FE-TECH-DEBT-01）](code/FE-TECH-DEBT-01.md) | 代码说明 | fe-tech-debt-01-1 | 当前 | ISSUE-038 / ISSUE-007 / FE-TECH-DEBT-01 | EditorPage 巨石二次瘦身与模块解耦代码说明：架构分层（editor/ 八域）、锁状态机流程图、划词气泡定位与 AST 契约保护 |
@@ -1096,7 +1114,7 @@
 | D-943 | 2026-11-03 | [技术标响应教程](reference/writing/02-技术标响应教程.md) | 编写方法 | writing-method-1 | 原文 | 技术分册 MVP | 三级标题八股、偏离和检查 |
 | D-944 | 2026-11-03 | [技术分册 MVP](decisions/2026-11-03-technical-volume-mvp.md) | 决策 | tech-volume-mvp-1 | 生效 | ISSUE-047 | 2026-11-03 确认的技术分册路径；代码未改 |
 | D-945 | 2026-11-03 | [ISSUE-047：技术分册 MVP](../issues/ISSUE-047.md) | Issue | tech-volume-mvp-1 | in-progress | ISSUE-047 | 决定已确认；T01 in-review，T02～T07 planned |
-| D-946 | 2026-11-28 | [TV-M0 任务卡](tasks/TV-M0.md) | 任务 | outline-llm-req-cleaning-r1 | 当前 | ISSUE-047 / ISSUE-053 / ISSUE-054 / ISSUE-060 | T01～T33；TV-M0-T31～T33 已随 PR #57 收口为 done |
+| D-946 | 2026-11-30 | [TV-M0 任务卡](tasks/TV-M0.md) | 任务 | outline-llm-req-cleaning-r1 | 当前 | ISSUE-047 / ISSUE-053 / ISSUE-054 / ISSUE-060 | T01～T33；TV-M0-T31～T33 已随 PR #57 收口为 done；2026-11-30 补齐 T17/T18/T30 显式锚点以消除看板死链 |
 | D-947 | 2026-11-03 | [TV-M0-T01 交付](delivery/TV-M0-T01.md) | 任务交付 | tv-m0-1 | in-review | ISSUE-047 / TV-M0-T01 | 侧栏与新建项目入口 |
 | D-948 | 2026-11-03 | [TV-M0-T01 代码说明](code/TV-M0-T01.md) | 代码说明 | tv-m0-1 | 当前 | ISSUE-047 / TV-M0-T01 | 导航与创建请求 |
 | D-949 | 2026-11-03 | [TV-M0-T02 交付](delivery/TV-M0-T02.md) | 任务交付 | tv-m0-1 | in-review | ISSUE-047 / TV-M0-T02 | 历史标书上传 |

@@ -693,17 +693,9 @@ class TenderOrchestratorMixin:
         """
         from icg.domain.technical_model_extract import usable_local_model
         state = self.repository.read()
-        from icg.domain.project_access import ROLE_COMPANY_ADMIN, is_platform_super, normalize_role
-        account = state.accounts.get(principal.user.id)
-        project = state.projects.get(project_id)
-        is_admin = bool(
-            account and project and (
-                is_platform_super(account)
-                or (normalize_role(account.role) == ROLE_COMPANY_ADMIN and account.company_id == project.company_id)
-            )
-        )
-        if not is_admin:
-            raise DomainError(403, "FORBIDDEN", "只有本平台管理员或本公司管理员可以重跑模型目录。")
+        from icg.domain import project_access
+        if not project_access.lead(state, project_id, principal.user.id):
+            raise DomainError(403, "FORBIDDEN", "只有项目负责人、公司管理员或平台管理员可以重新生成目录。")
         workflow = state.workflows.get(project_id) or {}
         if not workflow.get("technical_outline"):
             raise DomainError(409, "TECHNICAL_OUTLINE_MISSING", "当前项目还没有技术服务方案目录。")

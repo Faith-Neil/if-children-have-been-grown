@@ -416,6 +416,7 @@ export async function runSectionVolumeStream(input: {
   revision?: number;
   jobId?: string;
   section?: string;
+  sections?: string[];
   retryFailed?: boolean;
   headings: TechnicalHeading[];
   baseContent: string;
@@ -458,7 +459,8 @@ export async function runSectionVolumeStream(input: {
     ? { path: technicalVolumeSessionPath(input.jobId), body: undefined, headers: undefined }
     : {
       path: technicalVolumeStreamPath(input.projectId),
-      body: input.section ? { section: input.section } : (input.retryFailed ? { retry_failed: true } : {}),
+      body: input.sections?.length ? { sections: [...new Set(input.sections.map(item => item.trim()).filter(Boolean))] }
+        : input.section ? { section: input.section } : (input.retryFailed ? { retry_failed: true } : {}),
       headers: { 'If-Match': String(input.revision), 'Idempotency-Key': newIdempotencyKey() },
     };
   try {

@@ -1,0 +1,54 @@
+// 为什么有这个文件：验证质量 8 条核对台的计数口径、警示兜底与批量重生成请求契约。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  emptyBatchProgress,
+  qualityCounts,
+  qualityHitsForSection,
+  qualityOverview,
+  reduceBatchProgress,
+  rowsWithDerivedWarnings,
+  sectionStreamRequestBody,
+} from '../../src/project/coverage-quality-core.ts';
+
+const rule = (id, extra = {}) => ({ id, name: `规则${id}`, passed: false, status: 'warning', checked: true, affected_sections: [], ...extra });
+
+test('质量总览 pending 不计入通过或警示，折叠行保留 8 条覆盖口径', () => {
+  const quality = { passed: false, failed_count: 1, review_titles: [], warning: '', rules: [
+    rule(1, { passed: true, status: 'passed' }),
+    rule(2),
+    rule(3, { status: 'pending', checked: false }),
+  ] };
+  assert.deepEqual(qualityCounts(quality), { total: 3, covered: 2, passed: 1, warning: 1, pending: 1 });
+  assert.equal(qualityOverview(quality).text, '已覆盖 2/3 条 · 1 条警示');
+  assert.deepEqual(qualityCounts({ passed: false, failed_count: 0, review_titles: [], warning: '', rules: [] }).total, 8);
+});
+
+test('命中章节按 task_id 绑定并携带规则与修改提示', () => {
+  const hit = { task_id: 'TASK-1', outline_number: '2.1', outline_title: '健康检查', reason: '服务期限冲突', rewrite_hint: '按事实表统一' };
+  const quality = { passed: false, failed_count: 1, review_titles: [], warning: '', rules: [rule(4, { affected_sections: [hit] })] };
+  assert.deepEqual(qualityHitsForSection(quality, 'TASK-1'), [{ rule: quality.rules[0], hit }]);
+  assert.deepEqual(qualityHitsForSection(quality, 'TASK-2'), []);
+});
+
+test('覆盖行优先自身警示，缺失时兼容 response_tasks 数组/对象和 technical_verify.sections', () => {
+  const rows = [
+    { requirement_id: 'r1', task_id: 't1', verify_warnings: ['自有'] },
+    { requirement_id: 'r2', task_id: 't2' },
+    { requirement_id: 'r3', task_id: 't3' },
+  ];
+  const fromArray = rowsWithDerivedWarnings(rows, [{ task_id: 't2', verify_warnings: ['任务警示'] }], null);
+  assert.equal(fromArray[0].verify_warnings[0], '自有');
+  assert.deepEqual(fromArray[1].verify_warnings, ['任务警示']);
+  const fromObjects = rowsWithDerivedWarnings(rows, { t3: { verify_warnings: ['对象警示'] } }, { sections: { t3: { verify_warnings: ['节警示'] } } });
+  assert.deepEqual(fromObjects[2].verify_warnings, ['对象警示', '节警示']);
+});
+
+test('批量重生成单节沿用 section，多节使用 sections 且去重', () => {
+  assert.deepEqual(sectionStreamRequestBody(['t1']), { section: 't1' });
+  assert.deepEqual(sectionStreamRequestBody(['t1', 't2', 't1', ' ']), { sections: ['t1', 't2'] });
+  let progress = emptyBatchProgress(2);
+  progress = reduceBatchProgress(progress, { event: 'section.done' });
+  progress = reduceBatchProgress(progress, { event: 'section.failed' });
+  assert.deepEqual(progress, { total: 2, completed: 1, failed: 1 });
+});

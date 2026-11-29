@@ -139,8 +139,8 @@ export function canAccessProjectSettings(
 export const PROJECT_HEADER_TABS: Array<{ key: string; label: string }> = [
   { key: 'overview', label: '概览' },
   { key: 'tender', label: '招标文件' },
-  { key: 'analyze', label: '分析' },
   { key: 'editor', label: '编辑台' },
+  { key: 'analyze', label: '分析' },
   { key: 'export', label: '检查与导出' },
   { key: 'settings', label: '项目设置' },
 ];

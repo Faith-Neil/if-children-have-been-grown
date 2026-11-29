@@ -43,6 +43,8 @@ class AssistantQuestionRequest(RequestBody):
 class TechnicalSectionRewriteRequest(RequestBody):
     section: str = Field(min_length=1, max_length=200, description="确认目录中的小节标题")
     instruction: str = Field(min_length=1, max_length=2000, description="修改要求")
+    mode: Literal["replace_section", "replace_selection", "insert_at_cursor"] = "replace_section"
+    selected_text: str | None = Field(default=None, max_length=10000)
 
 
 class SectionPrecheck(ResponseBody):
@@ -61,8 +63,10 @@ class SectionNumberCheck(ResponseBody):
 class TechnicalSectionCandidate(ResponseBody):
     content: str = Field(description="整章正文（仅本节换成候选），经差异预览后由编辑台在编辑锁下写入")
     section: str
+    section_key: str = Field(default="", description="小节键（任务编号），前端按节键定位目录边界；同名标题不会串节")
     section_body: str
     original_body: str
+    apply_mode: str = "replace_section"
     base_revision: int
     input_fingerprint: str
     provider: str
@@ -72,6 +76,34 @@ class TechnicalSectionCandidate(ResponseBody):
     sources: list[dict[str, Any]] = Field(default_factory=list)
     precheck: SectionPrecheck
     numbers: SectionNumberCheck
+
+
+class TechnicalSectionApplyRequest(RequestBody):
+    section: str = Field(min_length=1, max_length=200)
+    mode: Literal["replace_section", "replace_selection", "insert_at_cursor"] = "replace_section"
+    text: str = Field(min_length=1, max_length=50000)
+    base_revision: int = Field(ge=1)
+    selected_text: str | None = Field(default=None, max_length=10000)
+    cursor_offset: int | None = Field(default=None, ge=0)
+    # 与普通章节保存一致：编辑租约凭据必填，缺失或失效一律拒绝落库
+    lease_token: str = Field(min_length=1, max_length=500)
+    # 撤销防覆盖：调用方声明期望的当前节正文（助手写入后的正文）；不一致时 409 UNDO_CONFLICT
+    expected_current_body: str | None = Field(default=None, max_length=50000)
+    applied_revision: int | None = Field(default=None, ge=1)
+
+
+class TechnicalSectionApplyResult(ResponseBody):
+    chapter_id: str
+    chapter_revision: int
+    project_revision: int
+    input_fingerprint: str
+    section: str
+    section_key: str
+    mode: str
+    before_body: str
+    after_body: str
+    content: str
+    technical_quality: dict[str, Any] = Field(default_factory=dict)
 
 
 class RewriteSource(ResponseBody):
@@ -342,5 +374,12 @@ def include_selection_rewrite_routes(application, service: DemoService, current_
                                      "未接入真实模型 502 MODEL_UNAVAILABLE。")
     def rewrite_section(project_id: str, body: TechnicalSectionRewriteRequest, user: Principal = Depends(current_user)):
         return section_assistant.rewrite(user, project_id, body.model_dump())
+
+    @project_router.post("/technical-sections/apply", response_model=TechnicalSectionApplyResult,
+                         operation_id="applyTechnicalSection", summary="写作助手：把候选按目录边界写入小节",
+                         responses=v1_error_responses(401, 403, 404, 409, 422, 423),
+                         description="同一事务校验章节编辑权、编辑锁与 base_revision；replace_section/replace_selection/insert_at_cursor 均只替换目录边界内的本节正文，内部编号小标题不会被截断。")
+    def apply_section(project_id: str, body: TechnicalSectionApplyRequest, user: Principal = Depends(current_user)):
+        return section_assistant.apply(user, project_id, body.model_dump())
 
     application.include_router(project_router)

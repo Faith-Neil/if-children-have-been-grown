@@ -3,11 +3,12 @@
 
 import { useState } from 'react';
 import { request } from '../shared/api.ts';
-import type { Candidate, Chapter, Volume, Workspace, WritingInputPreview } from '../shared/types.ts';
+import type { Candidate, Chapter, SectionApplyMode, Volume, Workspace, WritingInputPreview } from '../shared/types.ts';
 import { recoveryWrite } from './editor-recovery.ts';
 import type { RecoveryChoice } from './RecoveryReview.tsx';
 import { candidateProblem, insertFactToken } from './writing-input.ts';
 import { sectionRewritePath } from './technical-assistant.ts';
+import { buildRewriteBody } from './technical-section-apply-core.ts';
 import { insertSlaMeasurement } from '../admin/sla-form.ts';
 import { editingContentWrite, recoveryEditingFingerprint, reviewedEditingFingerprint } from './editing-source.ts';
 import type { Lease } from './useEditorLock.ts';
@@ -91,11 +92,17 @@ export function useEditorOperations({
     });
   };
 
-  const suggestSection = async (section: string) => {
+  const suggestSection = async (section: string, applyContext?: { mode?: SectionApplyMode; selectedText?: string }) => {
     if (!canGenerate || !section || combinedBusy) return;
     await run(async () => {
       const start = epoch.current;
-      const value = await request<Candidate>(sectionRewritePath(workspace.project.id), token, 'POST', { section, instruction });
+      const mode = applyContext?.mode ?? 'replace_section';
+      const value = await request<Candidate>(
+        sectionRewritePath(workspace.project.id),
+        token,
+        'POST',
+        buildRewriteBody({ section, instruction, mode, selectedText: applyContext?.selectedText }),
+      );
       if (start === epoch.current) setSuggestion(value);
     });
   };

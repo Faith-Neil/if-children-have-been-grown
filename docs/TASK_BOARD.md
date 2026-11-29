@@ -4,7 +4,7 @@
 
 # 项目任务看板
 
-任务版本：0.9；治理版本：g1.1；更新日期：2026-11-02；当前实现 Issue：[ISSUE-007](../issues/ISSUE-007.md)；结构收官：[ISSUE-038](../issues/ISSUE-038.md)；离线检查：[ISSUE-012](../issues/ISSUE-012.md)；生产门禁：[ISSUE-005](../issues/ISSUE-005.md)；模型决定：[ISSUE-010](../issues/ISSUE-010.md)（closed）；tip：`main` 为 `7e206e4`（含 [PR #6](https://github.com/Faith-Neil/if-children-have-been-grown/pull/6) 与 ISSUE-046 重挂）。
+任务版本：0.9；治理版本：g1.1；更新日期：2026-11-30；当前实现 Issue：[ISSUE-007](../issues/ISSUE-007.md)；结构收官：[ISSUE-038](../issues/ISSUE-038.md)；离线检查：[ISSUE-012](../issues/ISSUE-012.md)；生产门禁：[ISSUE-005](../issues/ISSUE-005.md)；模型决定：[ISSUE-010](../issues/ISSUE-010.md)（closed）；tip：`main` 为 `4bf1a56`（含 [PR #59](https://github.com/Faith-Neil/if-children-have-been-grown/pull/59) 与 ISSUE-062/063 预发布热修）。
 
 将 [前端 ROADMAP](ROADMAP.md) 的 Phase 0～8 与发布 Milestone 1～5 拆为 **59 张任务卡**，由 FE-M0～FE-M8 管理。前缀 FE 表示前端合作交付；这些编号与参考全系统 M0～M8 的门禁、周期和范围独立。
 
@@ -737,9 +737,17 @@
 | [FE-UX-EDITOR-TOOLBAR-FIX](tasks/FE-UX.md#fe-ux-editor-toolbar-fix) | 编辑台工具栏与窄屏助手修复 | in-review | PR #55/#57 已合入 main | [ISSUE-061](../issues/ISSUE-061.md) | `docs/delivery/FE-UX-EDITOR-TOOLBAR-FIX.md` |
 | [FE-UX-LEGACY-BUG-CLEARANCE](tasks/FE-UX.md#fe-ux-legacy-bug-clearance) | PR #52～#56 遗留前端真实 Bug 清零 | in-review | PR #52～#57 已合入 main | [ISSUE-061](../issues/ISSUE-061.md) | `docs/delivery/FE-UX-LEGACY-BUG-CLEARANCE.md` |
 | [FE-UX-RELEASE-QUALITY-GATE](tasks/FE-UX.md#fe-ux-release-quality-gate) | 上线前测试清零与收官验证登记 | in-review | 前四张任务卡完成初版 | [ISSUE-061](../issues/ISSUE-061.md) | `docs/delivery/FE-UX-RELEASE-QUALITY-GATE.md` |
-| [P0-SLA-TEMPLATE-COMPAT-HOTFIX](tasks/P0-HOTFIX.md#p0-sla-template-compat-hotfix) | 历史 SLA 模板与附件缺字段兼容及测试残留清理 | in-review | PR #58 已合入 main；真实 MySQL 3407 可复现 | [ISSUE-062](../issues/ISSUE-062.md) | [交付](delivery/P0-SLA-TEMPLATE-COMPAT-HOTFIX.md) |
-| [BE-PRERELEASE-HOTFIX](tasks/P0-HOTFIX.md#be-prerelease-hotfix) | 后台任务会话解耦、逐节落库与目录/清单/模型链终审热修 | in-review | PR #58 已合入 main | [ISSUE-063](../issues/ISSUE-063.md) | [交付](delivery/BE-PRERELEASE-HOTFIX.md) |
-| [FE-PRERELEASE-HOTFIX](tasks/P0-HOTFIX.md#fe-prerelease-hotfix) | 招标文件页交互死锁解除与失败章节重试入口 | in-review | BE-PRERELEASE-HOTFIX | [ISSUE-063](../issues/ISSUE-063.md) | [交付](delivery/BE-PRERELEASE-HOTFIX.md) |
+| [P0-SLA-TEMPLATE-COMPAT-HOTFIX](tasks/P0-HOTFIX.md#p0-sla-template-compat-hotfix) | 历史 SLA 模板与附件缺字段兼容及测试残留清理 | in-review | PR #59 已合入 main（4bf1a56）；真实 MySQL 3407 可复现 | [ISSUE-062](../issues/ISSUE-062.md) | [交付](delivery/P0-SLA-TEMPLATE-COMPAT-HOTFIX.md) |
+| [BE-PRERELEASE-HOTFIX](tasks/P0-HOTFIX.md#be-prerelease-hotfix) | 后台任务会话解耦、逐节落库与目录/清单/模型链终审热修 | in-review | PR #59 已合入 main（4bf1a56） | [ISSUE-063](../issues/ISSUE-063.md) | [交付](delivery/BE-PRERELEASE-HOTFIX.md) |
+| [FE-PRERELEASE-HOTFIX](tasks/P0-HOTFIX.md#fe-prerelease-hotfix) | 招标文件页交互死锁解除与失败章节重试入口 | in-review | PR #59 已合入 main（4bf1a56）；[BE-PRERELEASE-HOTFIX](tasks/P0-HOTFIX.md#be-prerelease-hotfix) | [ISSUE-063](../issues/ISSUE-063.md) | [交付](delivery/BE-PRERELEASE-HOTFIX.md) |
+| [BE-ISS064-T01](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#be-iss064-t01) | 目录骨架冷加载韧性与项目负责人/管理员重跑目录权限放开 | in-review | PR #59 已合入 main（4bf1a56） | [ISSUE-064](../issues/ISSUE-064.md) | [docs/delivery/BE-ISS064-T01.md](delivery/BE-ISS064-T01.md) |
+| [BE-ISS064-T02](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#be-iss064-t02) | RAGFlow 检索全链调优与真机实证 | in-review | [BE-ISS064-T01](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#be-iss064-t01) | [ISSUE-064](../issues/ISSUE-064.md) | [docs/delivery/BE-ISS064-T02.md](delivery/BE-ISS064-T02.md) |
+| [BE-ISS064-T03](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#be-iss064-t03) | 质量 8 条动态化与 GenerateRequest.sections 批量节重生成 | in-review | [BE-ISS064-T01](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#be-iss064-t01) | [ISSUE-064](../issues/ISSUE-064.md) | [docs/delivery/BE-ISS064-T03.md](delivery/BE-ISS064-T03.md) |
+| [BE-ISS064-T04](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#be-iss064-t04) | 写作助手单节落库闭环与一键撤销后端契约 | in-review | [BE-ISS064-T03](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#be-iss064-t03) | [ISSUE-064](../issues/ISSUE-064.md) | [docs/delivery/BE-ISS064-T04.md](delivery/BE-ISS064-T04.md) |
+| [FE-ISS064-T05](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#fe-iss064-t05) | 写标主流程页签顺序、三处下一步引导与公司默认模型体验收口 | in-review | [BE-ISS064-T01](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#be-iss064-t01)、[BE-ISS064-T03](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#be-iss064-t03)、[BE-ISS064-T04](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#be-iss064-t04) | [ISSUE-064](../issues/ISSUE-064.md) | [docs/delivery/FE-ISS064-T05.md](delivery/FE-ISS064-T05.md) |
+| [FE-ISS064-T06](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#fe-iss064-t06) | 覆盖视图内置质量 8 条质检台与批量重生成 | in-review | [BE-ISS064-T03](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#be-iss064-t03)、[FE-ISS064-T05](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#fe-iss064-t05) | [ISSUE-064](../issues/ISSUE-064.md) | [docs/delivery/FE-ISS064-T06.md](delivery/FE-ISS064-T06.md) |
+| [FE-ISS064-T07](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#fe-iss064-t07) | 写作助手深度融合、三种应用方式与一键撤销 | in-review | [BE-ISS064-T04](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#be-iss064-t04)、[FE-ISS064-T05](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#fe-iss064-t05)、[FE-ISS064-T06](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#fe-iss064-t06) | [ISSUE-064](../issues/ISSUE-064.md) | [docs/delivery/FE-ISS064-T07.md](delivery/FE-ISS064-T07.md) |
+| [QA-ISS064-T08](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#qa-iss064-t08) | ISSUE-064 端到端验收、8710 真机与 RAGFlow 前后对比 | in-review | [BE-ISS064-T01](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#be-iss064-t01)～[FE-ISS064-T07](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#fe-iss064-t07) | [ISSUE-064](../issues/ISSUE-064.md) | `docs/delivery/QA-ISS064-T08.md`（待补） |
 <!-- task-board:end -->
 
 ## 每次推进的同步顺序

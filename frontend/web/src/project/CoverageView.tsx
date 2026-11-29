@@ -5,7 +5,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Card, Collapse, Empty, Input, Popover, Segmented, Space, Tag, Tooltip } from 'antd';
 import { useProject } from '../app/context.tsx';
 import { newIdempotencyKey, streamEvents } from '../shared/api.ts';
-import type { CoverageRag, CoverageRow } from '../shared/types.ts';
+import type { CoverageRag, CoverageRow, TechnicalQualityHit, TechnicalQualityRule } from '../shared/types.ts';
 import { technicalVolumeSessionPath, technicalVolumeStreamPath } from '../editor/section-stream.ts';
 import { coverageInstruction, storePrefill } from '../editor/technical-assistant.ts';
 import { activeVolumeSession } from '../status/generation-session.ts';
@@ -15,6 +15,15 @@ import {
 } from './coverage-live.ts';
 import { parseHonesty } from './parse-honesty.ts';
 import { filteredClauseLabel, filteredClauseRows } from './filtered-clauses.ts';
+import { CoverageQualityPanel } from './CoverageQualityPanel.tsx';
+import {
+  emptyBatchProgress,
+  qualityInstruction,
+  reduceBatchProgress,
+  rowsWithDerivedWarnings,
+  sectionStreamRequestBody,
+  type BatchStreamProgress,
+} from './coverage-quality-core.ts';
 import {
   consumeCoverageFocus,
   coverageQcCounts,
@@ -128,7 +137,8 @@ function RequirementLine({ row, onOpenEditor }: { row: CoverageRow; onOpenEditor
 
 export function CoverageView() {
   const { workspace, navigate, token, mutate, reload, report, busy } = useProject();
-  const [running, setRunning] = useState('');
+  const [runningKeys, setRunningKeys] = useState<string[]>([]);
+  const [batchProgress, setBatchProgress] = useState<BatchStreamProgress | null>(null);
   const [search, setSearch] = useState('');
   const [focus, setFocus] = useState<CoverageFocus>(() => consumeCoverageFocus(workspace.project.id) ?? 'issues');
   const chapterId = workspace.technical_outline?.chapter_id;
@@ -140,18 +150,41 @@ export function CoverageView() {
     navigate('editor');
   }
 
-  async function retry(row: CoverageRow) {
-    if (!row.outline_title) return;
-    setRunning(row.task_id);
+  async function regenerateSections(sectionKeys: string[]) {
+    const keys = [...new Set(sectionKeys.map(key => key.trim()).filter(Boolean))];
+    if (!keys.length) return;
+    setRunningKeys(keys);
+    setBatchProgress(emptyBatchProgress(keys.length));
     try {
-      await streamEvents(technicalVolumeStreamPath(workspace.project.id), token, { section: row.task_id || row.outline_title }, () => undefined,
-        undefined, { 'If-Match': String(workspace.revision), 'Idempotency-Key': newIdempotencyKey() });
+      await streamEvents(technicalVolumeStreamPath(workspace.project.id), token, sectionStreamRequestBody(keys), raw => {
+        setBatchProgress(current => reduceBatchProgress(current ?? emptyBatchProgress(keys.length), raw));
+      }, undefined, { 'If-Match': String(workspace.revision), 'Idempotency-Key': newIdempotencyKey() });
       await reload();
     } catch (error) {
       report(error);
     } finally {
-      setRunning('');
+      setRunningKeys([]);
+      setBatchProgress(null);
     }
+  }
+
+  async function retry(row: CoverageRow) {
+    if (!row.outline_title) return;
+    await regenerateSections([row.task_id || row.outline_title]);
+  }
+
+  function adjustQualityHit(rule: TechnicalQualityRule, hit: TechnicalQualityHit) {
+    const section = hit.task_id || hit.outline_title;
+    if (!section) return;
+    storePrefill(workspace.project.id, {
+      section,
+      instruction: qualityInstruction(rule, hit),
+      source: 'quality',
+      ruleId: rule.id,
+      outlineNumber: hit.outline_number,
+      outlineTitle: hit.outline_title,
+    });
+    navigate('editor');
   }
 
   async function confirm(row: CoverageRow) {
@@ -175,8 +208,15 @@ export function CoverageView() {
 
   const patches = useSessionPatches();
   const allRows = useMemo(
-    () => patchRows((workspace.coverage_rows ?? []) as CoverageRow[], patches),
-    [workspace.coverage_rows, patches],
+    () => patchRows(
+      rowsWithDerivedWarnings(
+        (workspace.coverage_rows ?? []) as CoverageRow[],
+        workspace.response_tasks,
+        (workspace as unknown as { technical_verify?: unknown }).technical_verify,
+      ),
+      patches,
+    ),
+    [workspace.coverage_rows, workspace.response_tasks, workspace, patches],
   );
   const filteredRows = useMemo(() => filteredClauseRows(workspace.filtered_clause_rows), [workspace.filtered_clause_rows]);
   const counts = useMemo(() => coverageQcCounts(allRows), [allRows]);
@@ -223,7 +263,7 @@ export function CoverageView() {
             </Button>
           )}
           {canWrite && retryRow && (
-            <Button size="small" loading={running === retryRow.task_id} disabled={busy || !!running}
+            <Button size="small" loading={runningKeys.includes(retryRow.task_id)} disabled={busy || runningKeys.length > 0}
               data-testid={`coverage-retry-${group.taskId || group.key}`}
               onClick={() => void retry(retryRow)}>
               重试本节
@@ -265,7 +305,7 @@ export function CoverageView() {
             data-testid="coverage-go-export"
             onClick={() => navigate('export')}
           >
-            {counts.issues > 0 ? '前往导出页（内部稿可导出）' : '确认无误，前往导出'}
+            下一步：前往检查与导出
           </Button>
         </Space>
       </div>
@@ -277,6 +317,23 @@ export function CoverageView() {
         <Card size="small"><span className="muted">失败 </span><strong data-testid="coverage-stat-failed">{stats.failed}</strong></Card>
         <Card size="small"><span className="muted">待人工确认 </span><strong data-testid="coverage-stat-confirm">{stats.confirm}</strong></Card>
       </div>
+
+      <CoverageQualityPanel
+        quality={workspace.technical_quality}
+        disabled={busy || !canWrite}
+        runningKeys={runningKeys}
+        onAdjust={adjustQualityHit}
+        onRegenerate={keys => void regenerateSections(keys)}
+      />
+      {batchProgress && (
+        <Alert
+          type="info"
+          showIcon
+          className="coverage-inline-alert"
+          data-testid="coverage-batch-progress"
+          message={`正在重新生成 ${batchProgress.total} 节 · 已完成 ${batchProgress.completed} · 失败 ${batchProgress.failed}`}
+        />
+      )}
 
       {counts.issues > 0 && (
         <Alert

@@ -12,7 +12,9 @@ COMMERCIAL = re.compile(r"报价|投标保证金|营业执照|资质证书|业�
 
 
 def _leaves(outline: dict) -> list[dict]:
-    return [item for item in outline.get("headings") or [] if item.get("requirement_id")]
+    # 与生成侧 technical_volume._leaves 同口径：task_id 或 requirement_id 任一存在即为叶子，
+    # 防止仅挂 task_id 的叶子被生成却永远不进质检覆盖。
+    return [item for item in outline.get("headings") or [] if item.get("task_id") or item.get("requirement_id")]
 
 
 def _linked_ids(headings: list[dict]) -> set[str]:
@@ -33,14 +35,16 @@ def _body_pending(body: str) -> bool:
     return not text or text == "待补" or len(text) < 40
 
 
-def _section_body(content: str, number: str, title: str) -> str:
-    lines = (content or "").splitlines()
-    marker = f"{number} {title}"
-    start = next((index + 1 for index, line in enumerate(lines) if line.strip() == marker), None)
-    if start is None:
-        return ""
-    end = next((index for index in range(start, len(lines)) if HEADING.match(lines[index].strip())), len(lines))
-    return "\n".join(lines[start:end]).strip()
+def _markers(outline: dict):
+    from icg.domain.technical_volume import outline_heading_markers
+
+    return outline_heading_markers(outline)
+
+
+def _section_body(content: str, number: str, title: str, markers=None) -> str:
+    from icg.domain.technical_volume import section_body
+
+    return section_body(content, number, title, markers)
 
 
 def _clauses(workflow: dict) -> dict[str, dict]:
@@ -51,6 +55,22 @@ def _clauses(workflow: dict) -> dict[str, dict]:
     }
 
 
+def _leaf_key(workflow: dict, leaf: dict) -> str:
+    explicit = str(leaf.get("task_id") or "").strip()
+    if explicit:
+        return explicit
+    title = str(leaf.get("title") or "")
+    for key, task in (workflow.get("response_tasks") or {}).items():
+        if isinstance(task, dict) and str(task.get("title") or "") == title:
+            return str(key)
+    return str(leaf.get("requirement_id") or title)
+
+
+def _hit(workflow: dict, leaf: dict, reason: str, hint: str) -> dict:
+    return {"task_id": _leaf_key(workflow, leaf), "outline_number": str(leaf.get("number") or ""),
+            "outline_title": str(leaf.get("title") or ""), "reason": reason, "rewrite_hint": hint}
+
+
 def evaluate_quality(workflow: dict, content: str) -> dict[str, Any]:
     """返回八条抽检结果；failed 的规则会把相关节标需核对。"""
     outline = workflow.get("technical_outline") or {}
@@ -58,13 +78,14 @@ def evaluate_quality(workflow: dict, content: str) -> dict[str, Any]:
     leaves = _leaves(outline)
     rows = _clauses(workflow)
     linked = _linked_ids(headings)
+    markers = _markers(outline)
     missing = [row for row in rows.values() if row["id"] not in linked]
     scoring = [row for row in rows.values() if row.get("section_kind") == "scoring"]
     levels = [int(item.get("level") or 0) for item in headings]
     depth_ok = all(1 <= level <= 4 for level in levels) if levels else False
     has_l1 = any(level == 1 for level in levels)
     outline_only = bool(leaves) and all(
-        _body_pending(_section_body(content, leaf.get("number") or "", leaf.get("title") or ""))
+        _body_pending(_section_body(content, leaf.get("number") or "", leaf.get("title") or "", markers))
         for leaf in leaves
     )
     scoring_thin = []
@@ -72,30 +93,67 @@ def evaluate_quality(workflow: dict, content: str) -> dict[str, Any]:
     tables = 0
     commercial_noise = []
     project_touch = []
+    hits_by_rule: dict[int, list[dict]] = {i: [] for i in range(1, 9)}
+    verifier_titles: list[str] = []
+    slogan_titles: list[str] = []
+    metric_titles: list[str] = []
     if not outline_only:
         for leaf in leaves:
             row = rows.get(leaf.get("requirement_id") or "")
             if not row or row.get("section_kind") != "scoring":
                 continue
-            body = _section_body(content, leaf.get("number") or "", leaf.get("title") or "")
+            body = _section_body(content, leaf.get("number") or "", leaf.get("title") or "", markers)
             if len(body) < 40 or body.strip() in ("待补", "需要核对"):
                 scoring_thin.append(leaf.get("title") or row.get("text") or "")
+                hits_by_rule[2].append(_hit(workflow, leaf, "评分点正文为空或过短，无法证明得分能力", "补写实施对象、步骤、人员、工具、频次、交付物和验收证据。"))
         for leaf in leaves:
-            body = _section_body(content, leaf.get("number") or "", leaf.get("title") or "")
+            body = _section_body(content, leaf.get("number") or "", leaf.get("title") or "", markers)
             title = leaf.get("title") or ""
             if not body or body.strip() == "待补":
                 thin_open_close.append(title)
+                hits_by_rule[5].append(_hit(workflow, leaf, "正文为空或只有占位符", "补写服务目标、实施步骤、交付物和收束总结。"))
                 continue
             lines = [line.strip() for line in body.splitlines() if line.strip()]
             if len(lines) < 3:
                 thin_open_close.append(title)
+                hits_by_rule[5].append(_hit(workflow, leaf, "缺少开篇—措施—收束结构", "按目标、步骤、表格/交付物、验收总结的次序补足段落。"))
             tables += sum(1 for line in lines if TABLE_LINE.match(line))
             if COMMERCIAL.search(body) and not COMMERCIAL.search(title):
                 commercial_noise.append(title)
+                hits_by_rule[8].append(_hit(workflow, leaf, "技术小节混入报价、保证金或资质等商务材料", "删除商务材料罗列，改写为该条款要求的技术措施和实施证据。"))
             row = rows.get(leaf.get("requirement_id") or "") or {}
             clause = str(row.get("text") or "")
             if clause and clause[:4] not in body and "本项目" not in body and "招标" not in body:
                 project_touch.append(title)
+                hit = _hit(workflow, leaf, "正文没有回扣本项招标条款或项目场景", "在开篇明确本项目对象、现场边界、服务期限和验收口径，并引用对应招标要求。")
+                hits_by_rule[3].append(hit)
+                hits_by_rule[6].append(dict(hit))
+            if re.search(r"完全满足|全力配合|保质保量|一流水平|优质服务", body):
+                slogan_titles.append(title)
+                hits_by_rule[6].append(_hit(workflow, leaf, "存在空泛承诺口号，缺少可核查做法", "把口号替换为责任人、响应时限、操作步骤、频次和交付记录。"))
+            if row.get("section_kind") == "scoring" and body and not re.search(r"\d+(?:\.\d+)?\s*(?:分钟|小时|天|日|周|个月|月|年|次|台|套|人|名|%|％)|每(?:日|周|月|季度|年)", body):
+                metric_titles.append(title)
+                hits_by_rule[6].append(_hit(workflow, leaf, "评分点缺少可量化指标", "补充频次、时限、人数、次数、可用性或交付周期等量化指标，并与事实表一致。"))
+    verify_map: dict[str, list[str]] = {}
+    verify = workflow.get("technical_verify") or {}
+    if isinstance(verify, dict):
+        for key, values in (verify.get("sections") or {}).items():
+            verify_map[str(key)] = [str(item) for item in (values or [])]
+    for key, task in (workflow.get("response_tasks") or {}).items():
+        if isinstance(task, dict) and task.get("verify_warnings"):
+            verify_map.setdefault(str(key), []).extend(str(item) for item in task.get("verify_warnings") or [])
+    if verify_map and not outline_only:
+        for leaf in leaves:
+            key = _leaf_key(workflow, leaf)
+            warnings = verify_map.get(key) or []
+            if not warnings:
+                continue
+            title = leaf.get("title") or ""
+            verifier_titles.append(title)
+            hit = _hit(workflow, leaf, "；".join(warnings[:3]), "逐条核对核验警示：统一事实表期限/SLA/质保口径，删除外项目实体或改成经批准名称。")
+            hits_by_rule[3].append(dict(hit))
+            hits_by_rule[6].append(dict(hit))
+            hits_by_rule[8].append(dict(hit))
     defer = "待生成正文后再检"
     rules = [
         {
@@ -112,9 +170,10 @@ def evaluate_quality(workflow: dict, content: str) -> dict[str, Any]:
         },
         {
             "id": 3, "name": "结合客户实际",
-            "passed": True if outline_only else not project_touch,
+            "passed": True if outline_only else not (project_touch or verifier_titles),
             "detail": defer if outline_only else (
-                ("缺结合：" + "、".join(project_touch[:5])) if project_touch else "已体现项目结合"),
+                ("缺结合：" + "、".join(project_touch[:5])) if project_touch else (
+                    ("核验警示：" + "、".join(verifier_titles[:5])) if verifier_titles else "已体现项目结合")),
         },
         {
             "id": 4, "name": "目录层级 1～4 合理",
@@ -128,9 +187,11 @@ def evaluate_quality(workflow: dict, content: str) -> dict[str, Any]:
         },
         {
             "id": 6, "name": "措施可落到招标场景",
-            "passed": True if outline_only else not project_touch,
+            "passed": True if outline_only else not (project_touch or verifier_titles or slogan_titles or metric_titles),
             "detail": defer if outline_only else (
-                ("偏套话：" + "、".join(project_touch[:5])) if project_touch else "可落地"),
+                ("偏套话：" + "、".join(project_touch[:5])) if project_touch else (
+                    ("口号/指标/核验警示：" + "、".join((slogan_titles + metric_titles + verifier_titles)[:5]))
+                    if (slogan_titles or metric_titles or verifier_titles) else "可落地")),
         },
         {
             "id": 7, "name": "规范书条款体现",
@@ -139,19 +200,65 @@ def evaluate_quality(workflow: dict, content: str) -> dict[str, Any]:
         },
         {
             "id": 8, "name": "扣住项目核心",
-            "passed": True if outline_only else not commercial_noise,
+            "passed": True if outline_only else not (commercial_noise or verifier_titles),
             "detail": defer if outline_only else (
-                ("商务灌水：" + "、".join(commercial_noise[:5])) if commercial_noise else "未跑题"),
+                ("商务灌水：" + "、".join(commercial_noise[:5])) if commercial_noise else (
+                    ("核验警示：" + "、".join(verifier_titles[:5])) if verifier_titles else "未跑题")),
         },
     ]
+    suggestions = {
+        1: "逐条核对技术条款、评分点与规范书条款的目录挂载；未挂载项先补目录位置，再生成响应正文。",
+        2: "为每个评分点补写对象、动作、资源、频次、量化指标、交付物和验收证据。",
+        3: "围绕本项目业主、现场现状、服务边界和验收约束重写；删除外项目实体并统一事实口径。",
+        4: "调整目录层级到 1～4 级，保留至少一个一级章节。",
+        5: "补齐开篇目标、实施步骤、收尾总结；复杂措施用表格呈现职责、频次、时限和交付物。",
+        6: "删除口号化表述，补量化指标和可执行动作；核对跨章节期限、SLA、质保、人数承诺一致。",
+        7: "把规范书逐条映射到技术规格响应目录，参数、配置、兼容性与验收指标逐条明示。",
+        8: "聚焦本标核心技术要求，剔除商务材料和串标残留，优先处理核验器列出的冲突。",
+    }
+    missing_hits = [
+        {"task_id": "", "outline_number": "", "outline_title": str(row.get("text") or row.get("id") or "")[:80],
+         "reason": "技术条款未挂载到目录", "rewrite_hint": "在目录中新增或挂载对应小节，确保每条技术条款有明确响应位置。"}
+        for row in missing
+    ]
+    spec_missing = [row for row in missing if row.get("section_kind") == "spec"]
+    spec_hits = [
+        {"task_id": "", "outline_number": "", "outline_title": str(row.get("text") or row.get("id") or "")[:80],
+         "reason": "规范书条款未进目录", "rewrite_hint": "把规范书条款挂载到技术规格响应小节，并在正文中逐条回应参数。"}
+        for row in spec_missing
+    ]
+    body_pending_rules = {2, 3, 5, 6, 8}
+    for rule in rules:
+        rid = int(rule["id"])
+        pending = outline_only and rid in body_pending_rules
+        rule["status"] = "pending" if pending else ("warning" if not rule["passed"] else "passed")
+        rule["checked"] = not pending
+        rule["suggestion"] = suggestions.get(rid, "")
+        hits = hits_by_rule.get(rid) or []
+        if rid == 1:
+            hits = missing_hits
+        elif rid == 7:
+            hits = spec_hits
+        deduped: list[dict] = []
+        seen_hits: set[tuple[str, str, str]] = set()
+        for item in hits:
+            marker = (str(item.get("task_id") or ""), str(item.get("outline_title") or ""), str(item.get("reason") or ""))
+            if marker not in seen_hits:
+                seen_hits.add(marker)
+                deduped.append(item)
+        rule["affected_sections"] = deduped[:20]
     failed = [rule for rule in rules if not rule["passed"]]
-    review_titles = sorted({*scoring_thin, *thin_open_close, *project_touch, *commercial_noise})
+    review_titles = sorted({*scoring_thin, *thin_open_close, *project_touch, *commercial_noise, *verifier_titles, *slogan_titles, *metric_titles})
     return {
         "rules": rules,
         "passed": not failed,
         "failed_count": len(failed),
         "review_titles": review_titles,
         "warning": ("质量八条未全部通过：" + "；".join(f"{r['id']}.{r['name']}" for r in failed)) if failed else "",
+        "total_count": 8,
+        "covered_count": sum(1 for rule in rules if rule.get("checked")),
+        "passed_count": sum(1 for rule in rules if rule.get("status") == "passed"),
+        "warning_count": sum(1 for rule in rules if rule.get("status") == "warning"),
     }
 
 
@@ -173,7 +280,7 @@ def apply_quality_markers(content: str, review_titles: list[str], outline: dict)
         number, title = matched.group(1), matched.group(2).strip()
         leaf = next((item for item in _leaves(outline) if item.get("title") == title and item.get("number") == number), None)
         body_lines: list[str] = []
-        while index < len(lines) and not HEADING.match(lines[index].strip()):
+        while index < len(lines) and lines[index].strip() not in _markers(outline):
             body_lines.append(lines[index])
             index += 1
         out.extend(body_lines)

@@ -42306,6 +42306,172 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}/technical-sections/apply": {
+      "post": {
+        "summary": "写作助手：把候选按目录边界写入小节",
+        "description": "同一事务校验章节编辑权、编辑锁与 base_revision；replace_section/replace_selection/insert_at_cursor 均只替换目录边界内的本节正文，内部编号小标题不会被截断。",
+        "operationId": "applyTechnicalSection",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TechnicalSectionApplyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TechnicalSectionApplyResult"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              }
+            }
+          },
+          "422": {
+            "description": "字段或请求内容校验失败。响应体为 code、message、details、traceId，traceId 与响应头 X-Request-ID 相同。code 与 HTTP 状态的唯一对应见 components.x-error-status。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              }
+            }
+          },
+          "500": {
+            "description": "后端演示服务异常",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或演示会话失效。响应体为 code、message、details、traceId，traceId 与响应头 X-Request-ID 相同。code 与 HTTP 状态的唯一对应见 components.x-error-status。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              }
+            }
+          },
+          "403": {
+            "description": "无权限或缺少所需角色。响应体为 code、message、details、traceId，traceId 与响应头 X-Request-ID 相同。code 与 HTTP 状态的唯一对应见 components.x-error-status。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              }
+            }
+          },
+          "404": {
+            "description": "资源不存在或当前公司无权访问。响应体为 code、message、details、traceId，traceId 与响应头 X-Request-ID 相同。code 与 HTTP 状态的唯一对应见 components.x-error-status。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              }
+            }
+          },
+          "409": {
+            "description": "版本、状态或来源冲突。响应体为 code、message、details、traceId，traceId 与响应头 X-Request-ID 相同。code 与 HTTP 状态的唯一对应见 components.x-error-status。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              }
+            }
+          },
+          "423": {
+            "description": "编辑权被占用或已失效。响应体为 code、message、details、traceId，traceId 与响应头 X-Request-ID 相同。code 与 HTTP 状态的唯一对应见 components.x-error-status。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/V1Error"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/notifications": {
       "get": {
         "summary": "本人的站内提醒",
@@ -49943,6 +50109,18 @@
             "title": "Confirm Reasons",
             "description": "需要人工确认的原因"
           },
+          "verify_warnings": {
+            "items": {},
+            "type": "array",
+            "title": "Verify Warnings",
+            "description": "本节事实/SLA/跨章冲突核验警示（已排除人工忽略项），覆盖视图与质量 8 条联动数据源"
+          },
+          "dismissed_warnings_count": {
+            "type": "integer",
+            "title": "Dismissed Warnings Count",
+            "description": "已被人工忽略的核验警示条数",
+            "default": 0
+          },
           "failure_reason": {
             "type": "string",
             "title": "Failure Reason",
@@ -51753,6 +51931,22 @@
             "title": "Retry Failed",
             "description": "只重试失败章节：已成功的节保持原样不重跑；与 section 同时传时以 section 为准",
             "default": false
+          },
+          "sections": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sections",
+            "description": "批量重新生成指定的多个小节（节键 task_id 或标题列表）；保留其他章节正文"
           }
         },
         "additionalProperties": false,
@@ -59381,6 +59575,12 @@
             "title": "Failure Reason",
             "default": ""
           },
+          "verify_warnings": {
+            "items": {},
+            "type": "array",
+            "title": "Verify Warnings",
+            "description": "本节核验警示（事实/SLA/跨章冲突），质量 8 条动态质检数据源"
+          },
           "confirmed_by": {
             "anyOf": [
               {
@@ -63677,6 +63877,26 @@
             "title": "Warning",
             "description": "未达标可见警告；不恢复矩阵闸门，允许内部稿导出",
             "default": ""
+          },
+          "total_count": {
+            "type": "integer",
+            "title": "Total Count",
+            "default": 8
+          },
+          "covered_count": {
+            "type": "integer",
+            "title": "Covered Count",
+            "default": 0
+          },
+          "passed_count": {
+            "type": "integer",
+            "title": "Passed Count",
+            "default": 0
+          },
+          "warning_count": {
+            "type": "integer",
+            "title": "Warning Count",
+            "default": 0
           }
         },
         "additionalProperties": true,
@@ -63697,10 +63917,37 @@
             "type": "boolean",
             "title": "Passed"
           },
+          "status": {
+            "type": "string",
+            "enum": [
+              "passed",
+              "warning",
+              "pending"
+            ],
+            "title": "Status",
+            "default": "passed"
+          },
+          "checked": {
+            "type": "boolean",
+            "title": "Checked",
+            "default": true
+          },
           "detail": {
             "type": "string",
             "title": "Detail",
             "default": ""
+          },
+          "suggestion": {
+            "type": "string",
+            "title": "Suggestion",
+            "default": ""
+          },
+          "affected_sections": {
+            "items": {
+              "$ref": "#/components/schemas/TechnicalQualitySectionHit"
+            },
+            "type": "array",
+            "title": "Affected Sections"
           }
         },
         "additionalProperties": true,
@@ -63711,6 +63958,38 @@
           "passed"
         ],
         "title": "TechnicalQualityRule"
+      },
+      "TechnicalQualitySectionHit": {
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "title": "Task Id",
+            "default": ""
+          },
+          "outline_number": {
+            "type": "string",
+            "title": "Outline Number",
+            "default": ""
+          },
+          "outline_title": {
+            "type": "string",
+            "title": "Outline Title",
+            "default": ""
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "default": ""
+          },
+          "rewrite_hint": {
+            "type": "string",
+            "title": "Rewrite Hint",
+            "default": ""
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "TechnicalQualitySectionHit"
       },
       "TechnicalRagAuditRow": {
         "properties": {
@@ -63777,6 +64056,164 @@
         "type": "object",
         "title": "TechnicalRagAuditRow"
       },
+      "TechnicalSectionApplyRequest": {
+        "properties": {
+          "section": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Section"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "replace_section",
+              "replace_selection",
+              "insert_at_cursor"
+            ],
+            "title": "Mode",
+            "default": "replace_section"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 50000,
+            "minLength": 1,
+            "title": "Text"
+          },
+          "base_revision": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Base Revision"
+          },
+          "selected_text": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 10000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected Text"
+          },
+          "cursor_offset": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursor Offset"
+          },
+          "lease_token": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Lease Token"
+          },
+          "expected_current_body": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Current Body"
+          },
+          "applied_revision": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applied Revision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "section",
+          "text",
+          "base_revision",
+          "lease_token"
+        ],
+        "title": "TechnicalSectionApplyRequest"
+      },
+      "TechnicalSectionApplyResult": {
+        "properties": {
+          "chapter_id": {
+            "type": "string",
+            "title": "Chapter Id"
+          },
+          "chapter_revision": {
+            "type": "integer",
+            "title": "Chapter Revision"
+          },
+          "project_revision": {
+            "type": "integer",
+            "title": "Project Revision"
+          },
+          "input_fingerprint": {
+            "type": "string",
+            "title": "Input Fingerprint"
+          },
+          "section": {
+            "type": "string",
+            "title": "Section"
+          },
+          "section_key": {
+            "type": "string",
+            "title": "Section Key"
+          },
+          "mode": {
+            "type": "string",
+            "title": "Mode"
+          },
+          "before_body": {
+            "type": "string",
+            "title": "Before Body"
+          },
+          "after_body": {
+            "type": "string",
+            "title": "After Body"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content"
+          },
+          "technical_quality": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Technical Quality"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "chapter_id",
+          "chapter_revision",
+          "project_revision",
+          "input_fingerprint",
+          "section",
+          "section_key",
+          "mode",
+          "before_body",
+          "after_body",
+          "content"
+        ],
+        "title": "TechnicalSectionApplyResult"
+      },
       "TechnicalSectionCandidate": {
         "properties": {
           "content": {
@@ -63788,6 +64225,12 @@
             "type": "string",
             "title": "Section"
           },
+          "section_key": {
+            "type": "string",
+            "title": "Section Key",
+            "description": "小节键（任务编号），前端按节键定位目录边界；同名标题不会串节",
+            "default": ""
+          },
           "section_body": {
             "type": "string",
             "title": "Section Body"
@@ -63795,6 +64238,11 @@
           "original_body": {
             "type": "string",
             "title": "Original Body"
+          },
+          "apply_mode": {
+            "type": "string",
+            "title": "Apply Mode",
+            "default": "replace_section"
           },
           "base_revision": {
             "type": "integer",
@@ -63869,6 +64317,28 @@
             "minLength": 1,
             "title": "Instruction",
             "description": "修改要求"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "replace_section",
+              "replace_selection",
+              "insert_at_cursor"
+            ],
+            "title": "Mode",
+            "default": "replace_section"
+          },
+          "selected_text": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 10000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected Text"
           }
         },
         "additionalProperties": false,
@@ -65111,6 +65581,7 @@
               "TWO_VOLUMES_REQUIRED",
               "UI_NOT_READY",
               "UNAUTHENTICATED",
+              "UNDO_CONFLICT",
               "USER_TRANSFER_REQUIRED",
               "VALIDATION_ERROR",
               "VERSION_CONFLICT",
@@ -67482,6 +67953,7 @@
           "SLA_VARIABLE_UNKNOWN",
           "SYSTEM_CHAPTER_READONLY",
           "TAKEOVER_REASON_REQUIRED",
+          "UNDO_CONFLICT",
           "USER_TRANSFER_REQUIRED",
           "VERSION_CONFLICT",
           "VOLUME_FINALIZED",

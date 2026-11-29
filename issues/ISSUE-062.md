@@ -11,12 +11,12 @@
 | 优先级 | P0 |
 | 状态 | in-review |
 | 登记日期 | 2026-11-29 |
-| 最后更新日期 | 2026-11-29 |
+| 最后更新日期 | 2026-11-30 |
 | revision | pre-release-hotfix-r1 |
 | 关联 Task | [P0-SLA-TEMPLATE-COMPAT-HOTFIX](../docs/tasks/P0-HOTFIX.md#p0-sla-template-compat-hotfix) |
-| 关联 PR | 未创建；用户要求暂不创建、不合并 |
+| 关联 PR | [PR #59](https://github.com/Faith-Neil/if-children-have-been-grown/pull/59) 已合入 main |
 | 本地验收 | 已执行，见 `docs/testing/2026-11-29-iss062-sla-template-compat.md` |
-| 合入 | 未合入 |
+| 合入 | 已合入 main（merge commit `4bf1a568dc9b32ead7ed0673225a50ab0c527204`，2026-11-29） |
 | 发布 | 未发布 |
 | 交付说明 | `docs/delivery/P0-SLA-TEMPLATE-COMPAT-HOTFIX.md` |
 | 代码 / 流程解释 | `docs/code/P0-SLA-TEMPLATE-COMPAT-HOTFIX.md` |
@@ -67,13 +67,14 @@
 
 | 日期 | revision / 状态 | 完成事实、问题与下一步 | 证据 / 复核人 |
 |---|---|---|---|
-| 2026-11-29 | pre-release-hotfix-r1 / in-review | 已在 `fix/pre-release-hotfix` 完成 SLA 与附件兼容归一化、单测、真实 8710 验证与四条授权残留删除；未创建 PR、未合并；等待用户全功能核对 | `docs/testing/2026-11-29-iss062-sla-template-compat.md` |
+| 2026-11-29 | pre-release-hotfix-r1 / in-review | 已在 `fix/pre-release-hotfix` 完成 SLA 与附件兼容归一化、单测、真实 8710 验证与四条授权残留删除；当时未创建 PR、未合并；等待用户全功能核对 | `docs/testing/2026-11-29-iss062-sla-template-compat.md` |
+| 2026-11-30 | pre-release-hotfix-r1 / in-review | PR #59 已合入 main（merge commit `4bf1a568dc9b32ead7ed0673225a50ab0c527204`）；本行仅同步合入事实，任务与 Issue 仍保持 in-review，等待 QA/PD/PM 复核，不标 done/closed | PR #59 合入事实 |
 
 ## 本地验收与后续合入发布
 
 - 本地验收结论与日期：2026-11-29 本地通过，限制见验证登记。
 - 验证方式、通过及失败项、未覆盖范围：见 `docs/testing/2026-11-29-iss062-sla-template-compat.md`。
 - 六份基线同步与互链复核：已同步。
-- PR 状态：未创建。
-- 合入提交与日期：未合入。
+- PR 状态：[PR #59](https://github.com/Faith-Neil/if-children-have-been-grown/pull/59) 已合入 main。
+- 合入提交与日期：merge commit `4bf1a568dc9b32ead7ed0673225a50ab0c527204`，2026-11-29。
 - 发布版本与日期：未发布。

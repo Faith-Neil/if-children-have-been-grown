@@ -4,8 +4,15 @@
 
 # 项目状态
 
-维护日期：2026-11-29（UTC+8）。
+维护日期：2026-11-30（UTC+8）。
 
+## 写标主流程、动态质检、写作助手与 RAGFlow 调优（2026-11-30，当前焦点）
+
+[ISSUE-064](../issues/ISSUE-064.md) 已登记为 in-review：范围为写标主流程重构、覆盖视图动态质检、写作助手逐节落库融合与 RAGFlow 检索调优，任务卡为 [BE-ISS064-T01](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#be-iss064-t01)～[QA-ISS064-T08](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#qa-iss064-t08)，全部最高仅 in-review。关联 PR 待创建，分支为 `feat/iss-064-workflow-qc-rag-writing`。本轮只完成工程治理文档登记；交付文档、QA 签署、PD 产品验收与人类 PM 核准未完成前，严禁标 done 或 closed。
+
+PR #59 已合入 main（merge commit `4bf1a568dc9b32ead7ed0673225a50ab0c527204`），main 从 `aaad478` 快进到 `4bf1a56`；其覆盖 ISSUE-062 的 SLA/附件兼容热修、ISSUE-063 的预发布热修，以及 ISSUE-061 密码修改审计分类后续修复。合入事实不改变 ISSUE-061/062/063 及相关热修卡的 in-review 状态。
+
+当前分支工作区存在尚未提交的业务代码改动；这些改动不构成本 Issue 验收证据。QA-ISS064-T08 必须补做前后端单测、Playwright 主流程、`export_openapi.py --check`、tsc、build、治理检查、8710 重启真机验证与 RAGFlow 优化前后对比报告，并如实记录失败、跳过和受限项。
 
 [ISSUE-056](../issues/ISSUE-056.md) 已按用户验收收口：PR #53 已合入 main（3280708），四张后台收口任务卡 done，Issue closed；未发布。
 
@@ -19,11 +26,11 @@
 
 ## 终审 SLA 兼容热修（2026-11-29，当前焦点）
 
-[ISSUE-062](../issues/ISSUE-062.md) 处于 in-review：`fix/pre-release-hotfix` 已修复历史 `sla_template` 与附件记录缺字段导致列表接口 500 的问题。8710 已用真实 MySQL 3407 重启，`alpha-manager` 在真实 `sla-hot` 未删除时实测 SLA 列表 200，在真实 `att-hot` 未删除时实测 `zz-order` 附件列表 200；确认四条 ID 均为 MySQL 热路径测试合成残留并补测试清理后，已按用户授权删除 `sla-hot / zz-order / aa-order / att-hot` 并复验资料库干净返回 200。验证见 [ISSUE-062 验证登记](testing/2026-11-29-iss062-sla-template-compat.md)。未创建 PR、未合并、未发布。
+[ISSUE-062](../issues/ISSUE-062.md) 处于 in-review：`fix/pre-release-hotfix` 已修复历史 `sla_template` 与附件记录缺字段导致列表接口 500 的问题，PR #59 已合入 main（merge commit `4bf1a568dc9b32ead7ed0673225a50ab0c527204`）。8710 已用真实 MySQL 3407 重启，`alpha-manager` 在真实 `sla-hot` 未删除时实测 SLA 列表 200，在真实 `att-hot` 未删除时实测 `zz-order` 附件列表 200；确认四条 ID 均为 MySQL 热路径测试合成残留并补测试清理后，已按用户授权删除 `sla-hot / zz-order / aa-order / att-hot` 并复验资料库干净返回 200。验证见 [ISSUE-062 验证登记](testing/2026-11-29-iss062-sla-template-compat.md)。任务与 Issue 仍保持 in-review，未发布，不标 done/closed。
 
 ## 上线前前端体验与收官（2026-11-28，当前焦点）
 
-[ISSUE-061](../issues/ISSUE-061.md) 处于 in-review：PR #58 已合入 main（`aaad478`），覆盖视图已重构为导出前质检台，编辑台工具栏、PR #52～#56 遗留前端缺陷、main 基线测试与 Devin Review 收尾问题已按任务卡修复。FE-UX-COVERAGE-QC-DOCK、FE-UX-EXPORT-QC-LOOP、FE-UX-EDITOR-TOOLBAR-FIX、FE-UX-LEGACY-BUG-CLEARANCE、FE-UX-RELEASE-QUALITY-GATE 五张卡均保持 in-review，不擅自标 done。本地真实 MySQL 端口为 3407；`.audit/` 真实客户导出文件严禁入库，Git 暂存必须逐文件执行。
+[ISSUE-061](../issues/ISSUE-061.md) 处于 in-review：PR #58 已合入 main（`aaad478`），密码修改审计分类后续修复随 PR #59 已合入 main（`4bf1a56`），覆盖视图已重构为导出前质检台，编辑台工具栏、PR #52～#56 遗留前端缺陷、main 基线测试与 Devin Review 收尾问题已按任务卡修复。FE-UX-COVERAGE-QC-DOCK、FE-UX-EXPORT-QC-LOOP、FE-UX-EDITOR-TOOLBAR-FIX、FE-UX-LEGACY-BUG-CLEARANCE、FE-UX-RELEASE-QUALITY-GATE 五张卡均保持 in-review，不擅自标 done。本地真实 MySQL 端口为 3407；`.audit/` 真实客户导出文件严禁入库，Git 暂存必须逐文件执行。
 
 ## P0 安全/导出/配置/部署止血（2026-11-27，当前焦点）
 
@@ -47,7 +54,7 @@ TV-M0-T21 为 in-review：按节修改候选写入前查数字，找不到依据
 
 ## ISSUE-061 上线前前端收官（2026-11-28）
 
-[ISSUE-061](../issues/ISSUE-061.md) 与 FE-UX-COVERAGE-QC-DOCK～FE-UX-RELEASE-QUALITY-GATE 五卡已进入 in-review。覆盖视图改为导出前质检台；编辑台工具栏、窄屏助手、导出阻断引导、项目列表、审计检索、后台设置与 RAGFlow 密钥遗留问题已修复。前端类型检查、生产构建、全量单测、受影响后端测试、OpenAPI 契约与 4 条 Playwright 关键巡检通过，证据见 [验证登记](testing/2026-11-28-iss061-final-ux-verification.md)。PR #58 已合入 main（`aaad478`），Issue 与五卡仍按用户要求保持 in-review，未发布；真实客户项目仍需现场复核，不声称完整两卷导出已上线。
+[ISSUE-061](../issues/ISSUE-061.md) 与 FE-UX-COVERAGE-QC-DOCK～FE-UX-RELEASE-QUALITY-GATE 五卡已进入 in-review。覆盖视图改为导出前质检台；编辑台工具栏、窄屏助手、导出阻断引导、项目列表、审计检索、后台设置与 RAGFlow 密钥遗留问题已修复。前端类型检查、生产构建、全量单测、受影响后端测试、OpenAPI 契约与 4 条 Playwright 关键巡检通过，证据见 [验证登记](testing/2026-11-28-iss061-final-ux-verification.md)。PR #58 已合入 main（`aaad478`），密码修改审计分类后续修复随 PR #59 已合入 main（`4bf1a56`），Issue 与五卡仍按用户要求保持 in-review，未发布；真实客户项目仍需现场复核，不声称完整两卷导出已上线。
 
 ## 公司开通与账号归属（2026-11-09）
 

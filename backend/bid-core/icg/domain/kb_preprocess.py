@@ -168,6 +168,12 @@ def _scrub_docx_zip(data: bytes, user_meta: dict[str, str] | None) -> tuple[byte
         joined = "".join(node.text or "" for node in t_nodes)
         if not joined.strip():
             continue
+        # Word 自动目录行只承载页码导航，不是技术事实；入库前去掉，避免目录行占据 BM25 top-K。
+        if re.search(r"(?:	\d+\s*$|…{3,}\s*\d+\s*$|\.{4,}\s*\d+\s*$)", joined.strip()):
+            t_nodes[0].text = ""
+            for rest in t_nodes[1:]:
+                rest.text = ""
+            continue
         cleaned, counts = desensitize_history_text(joined, extra_meta)
         if cleaned != joined:
             t_nodes[0].text = cleaned

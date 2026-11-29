@@ -239,7 +239,8 @@ export type WritingInputSnapshot = {
 export type WritingInputPreview = { source_scope: 'whole_chapter'; input_snapshot: WritingInputSnapshot; ready: boolean; issues: { code: string; message: string }[] };
 export type SectionPrecheck = { status: string; missing: string[]; conflicts: string[]; notice?: string };
 export type SectionNumberCheck = { status: string; mismatched_requirements: string[]; unsupported: string[] };
-export type Candidate = { id?: string; content: string; base_revision: number; input_fingerprint: string; provider: string; is_real_model: boolean; source_scope?: 'whole_chapter' | 'section' | null; section?: string; section_body?: string; original_body?: string; precheck?: SectionPrecheck; numbers?: SectionNumberCheck; rag?: CoverageRag; sources?: { name: string; dataset_kind: string; score: number }[]; input_snapshot?: WritingInputSnapshot | null; status?: 'valid' | 'stale' };
+export type SectionApplyMode = 'replace_section' | 'replace_selection' | 'insert_at_cursor';
+export type Candidate = { id?: string; content: string; base_revision: number; input_fingerprint: string; provider: string; is_real_model: boolean; source_scope?: 'whole_chapter' | 'section' | null; section?: string; section_key?: string; section_body?: string; original_body?: string; apply_mode?: SectionApplyMode; precheck?: SectionPrecheck; numbers?: SectionNumberCheck; rag?: CoverageRag; sources?: { name: string; dataset_kind: string; score: number }[]; input_snapshot?: WritingInputSnapshot | null; status?: 'valid' | 'stale' };
 export type Chapter = { id: string; title: string; volume: Volume; revision: number; content: string; needs_regeneration?: boolean; lock: { owner_id: string; owner_name?: string | null; expires_at: string } | null; paragraphs?: ParagraphKey[]; draft?: { sequence: number; content: string; base_revision: number; input_fingerprint?: string | null } | null; candidate?: Candidate | null; requirement_ids?: string[]; writing_input?: ChapterWritingInput; assignee_id?: string | null; assignee_name?: string | null; permissions?: ChapterPermissions };
 export type CheckRelease = { reason: string; by: string; by_name?: string; at: string; decision?: 'keep' | 'accept' };
 export type CheckIssue = {
@@ -445,14 +446,21 @@ export type WriterModelStatus = {
   is_real?: boolean;
   is_local?: boolean;
 };
+export type TechnicalQualityHit = { task_id: string; outline_number: string; outline_title: string; reason: string; rewrite_hint?: string | null };
+export type TechnicalQualityRule = { id: number; name: string; passed: boolean; status?: 'passed' | 'warning' | 'pending'; checked?: boolean; detail?: string; suggestion?: string; affected_sections?: TechnicalQualityHit[] };
 export type TechnicalQuality = {
-  rules: Array<{ id: number; name: string; passed: boolean; detail?: string }>;
+  rules: TechnicalQualityRule[];
   passed: boolean;
   failed_count: number;
   review_titles: string[];
   warning: string;
+  total_count?: number;
+  covered_count?: number;
+  passed_count?: number;
+  warning_count?: number;
 };
-export type Workspace = { revision: number; input_fingerprint: string; source_fingerprint?: string; parsed_source_fingerprint?: string; technical_extract_empty?: boolean; extract_degraded?: boolean; extract_timeout_count?: number; extract_pages_read?: number; outline_source?: string; tree_model_failed?: boolean; outline_reason?: string; technical_outline?: TechnicalOutline | null; global_fact_sheet?: GlobalFactSheet | null; technical_deviation_note?: string; technical_needs_review?: string[]; technical_kb?: TechnicalKbStatus | null; technical_quality?: TechnicalQuality | null; response_tasks?: ResponseTask[]; coverage_rows?: CoverageRow[]; filtered_clause_rows?: FilteredClauseRow[]; tender_digest?: TenderDigest | null; plan_validation?: PlanValidation | null; technical_rag_audit?: TechnicalRagAuditRow[]; tender_index?: TenderIndexStatus | null; writer_model?: WriterModelStatus | null; project: Project; stage: string; files: TenderFile[]; requirements: Requirement[]; facts: Fact[]; conflicts: Conflict[]; chapters: Chapter[]; checks: Check[]; exports: Export[]; jobs: Job[]; parse_confirmed: boolean; plan_confirmed: boolean; sla?: ProjectSla | null; writing_plan?: WritingPlan; team?: ProjectTeam; permissions?: ProjectPermissions; volumes?: VolumeStatus[]; human_queue_pending?: number; omissions_pending?: number; project_status?: { status: string; label: string; read_only: boolean; registered: boolean; result?: string | null; result_label?: string | null; history: Array<Record<string, unknown>> } };
+export type TechnicalSectionApplyResult = { chapter_id: string; chapter_revision: number; project_revision: number; input_fingerprint: string; section: string; section_key: string; mode: SectionApplyMode; before_body: string; after_body: string; content: string; technical_quality?: TechnicalQuality | null };
+export type Workspace = { revision: number; input_fingerprint: string; source_fingerprint?: string; parsed_source_fingerprint?: string; technical_extract_empty?: boolean; extract_degraded?: boolean; extract_timeout_count?: number; extract_pages_read?: number; outline_source?: string; tree_model_failed?: boolean; outline_reason?: string; technical_outline?: TechnicalOutline | null; global_fact_sheet?: GlobalFactSheet | null; technical_deviation_note?: string; technical_needs_review?: string[]; technical_kb?: TechnicalKbStatus | null; technical_quality?: TechnicalQuality | null; technical_verify?: unknown; response_tasks?: ResponseTask[]; coverage_rows?: CoverageRow[]; filtered_clause_rows?: FilteredClauseRow[]; tender_digest?: TenderDigest | null; plan_validation?: PlanValidation | null; technical_rag_audit?: TechnicalRagAuditRow[]; tender_index?: TenderIndexStatus | null; writer_model?: WriterModelStatus | null; project: Project; stage: string; files: TenderFile[]; requirements: Requirement[]; facts: Fact[]; conflicts: Conflict[]; chapters: Chapter[]; checks: Check[]; exports: Export[]; jobs: Job[]; parse_confirmed: boolean; plan_confirmed: boolean; sla?: ProjectSla | null; writing_plan?: WritingPlan; team?: ProjectTeam; permissions?: ProjectPermissions; volumes?: VolumeStatus[]; human_queue_pending?: number; omissions_pending?: number; project_status?: { status: string; label: string; read_only: boolean; registered: boolean; result?: string | null; result_label?: string | null; history: Array<Record<string, unknown>> } };
 
 export type SnippetSyncStatus = 'synced' | 'unsynced' | 'failed' | 'sync_failed' | string;
 export type SnippetPublication = {

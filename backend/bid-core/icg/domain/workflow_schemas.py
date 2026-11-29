@@ -232,6 +232,7 @@ class GenerateRequest(RequestBody):
     chapter_ids: list[str] | None = None
     section: str | None = Field(default=None, max_length=500, description="只重新生成这一节：节键（任务编号）或标题，节键优先；不填则按顺序写全部可写的节")
     retry_failed: bool = Field(default=False, description="只重试失败章节：已成功的节保持原样不重跑；与 section 同时传时以 section 为准")
+    sections: list[str] | None = Field(default=None, max_length=100, description="批量重新生成指定的多个小节（节键 task_id 或标题列表）；保留其他章节正文")
 
 
 class ProjectCheckRequest(RequestBody):
@@ -1028,6 +1029,8 @@ class CoverageRow(ResponseBody):
     score: float | None = None
     rag: dict[str, Any] | None = Field(default=None, description="本节检索摘要：status(hit/empty/skipped/failed)、query、history_hits、material_hits、tender_hits、top、error、searched_at")
     confirm_reasons: list[str] = Field(default_factory=list, description="需要人工确认的原因")
+    verify_warnings: list[Any] = Field(default_factory=list, description="本节事实/SLA/跨章冲突核验警示（已排除人工忽略项），覆盖视图与质量 8 条联动数据源")
+    dismissed_warnings_count: int = Field(default=0, description="已被人工忽略的核验警示条数")
     failure_reason: str = ""
     confirmed_at: str | None = None
     retryable: bool = False
@@ -1048,6 +1051,7 @@ class ResponseTask(ResponseBody):
     chapter_id: str | None = None
     rag: dict[str, Any] | None = None
     failure_reason: str = ""
+    verify_warnings: list[Any] = Field(default_factory=list, description="本节核验警示（事实/SLA/跨章冲突），质量 8 条动态质检数据源")
     confirmed_by: str | None = None
     confirmed_at: str | None = None
 
@@ -1098,11 +1102,23 @@ class TechnicalRagAuditRow(ResponseBody):
     top: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class TechnicalQualitySectionHit(ResponseBody):
+    task_id: str = ""
+    outline_number: str = ""
+    outline_title: str = ""
+    reason: str = ""
+    rewrite_hint: str = ""
+
+
 class TechnicalQualityRule(ResponseBody):
     id: int
     name: str
     passed: bool
+    status: Literal["passed", "warning", "pending"] = "passed"
+    checked: bool = True
     detail: str = ""
+    suggestion: str = ""
+    affected_sections: list[TechnicalQualitySectionHit] = Field(default_factory=list)
 
 
 class TechnicalQuality(ResponseBody):
@@ -1111,6 +1127,10 @@ class TechnicalQuality(ResponseBody):
     failed_count: int = 0
     review_titles: list[str] = Field(default_factory=list)
     warning: str = Field(default="", description="未达标可见警告；不恢复矩阵闸门，允许内部稿导出")
+    total_count: int = 8
+    covered_count: int = 0
+    passed_count: int = 0
+    warning_count: int = 0
 
 
 class FilteredClauseRow(ResponseBody):

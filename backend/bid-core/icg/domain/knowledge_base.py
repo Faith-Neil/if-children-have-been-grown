@@ -174,7 +174,7 @@ def default_settings() -> dict[str, Any]:
         "embedding_model": os.environ.get("ICG_KB_EMBEDDING_MODEL", "").strip(),
         "rerank_id": os.environ.get("ICG_KB_RERANK_ID", "").strip(),
         "llm_id": os.environ.get("ICG_KB_LLM_ID", "").strip(),
-        "similarity_threshold": _env_float("ICG_KB_SIMILARITY_THRESHOLD", 0.45),
+        "similarity_threshold": _env_float("ICG_KB_SIMILARITY_THRESHOLD", 0.35),
         "keywords_weight": _env_float("ICG_KB_KEYWORDS_WEIGHT", 0.3),
         "use_pipelines": os.environ.get("ICG_KB_USE_PIPELINES", "1").strip() != "0",
         "language": "Chinese",
@@ -431,7 +431,7 @@ class KnowledgeBaseService:
         self._locks: dict[str, threading.Lock] = {}
         self._locks_guard = threading.Lock()
         self._stale_doc_cache: dict[tuple, tuple[float, int]] = {}
-        self.similarity_threshold = _env_float("ICG_KB_SIMILARITY_THRESHOLD", 0.45)
+        self.similarity_threshold = _env_float("ICG_KB_SIMILARITY_THRESHOLD", 0.35)
         self.history_similarity_threshold = _env_float("ICG_KB_HISTORY_SIMILARITY_THRESHOLD", 0.32)
         self.keywords_weight = _env_float("ICG_KB_KEYWORDS_WEIGHT", 0.3)
         self.rerank_id = os.environ.get("ICG_KB_RERANK_ID", "").strip() or None
@@ -951,16 +951,25 @@ class KnowledgeBaseService:
         default_th = float(settings.get("similarity_threshold", self.similarity_threshold))
         if wanted_kinds == {"history"}:
             default_th = float(settings.get("history_similarity_threshold", self.history_similarity_threshold))
-        result = client.retrieve(
+        retrieve_kwargs = dict(
             question=query.strip()[:2000], dataset_ids=dataset_ids, document_ids=list(entries),
             # 真机实测：page_size 过大（≥72）触发 RAGFlow reranker error 102 检索失败，32 以内稳定。
             # history 超额召回不得突破该上限，应用侧排他余量靠 max_chunks_per_doc 与分页内候选保证。
             page_size=min(max(limit * 4, 12), 32),
-            similarity_threshold=default_th,
             keywords_similarity_weight=float(settings.get("keywords_weight", self.keywords_weight)),
             rerank_id=(settings.get("rerank_id") or self.rerank_id or None),
             metadata_condition=metadata_condition,
         )
+        result = client.retrieve(similarity_threshold=default_th, **retrieve_kwargs)
+        material_search = bool(wanted_kinds & ({"materials"} | set(MATERIAL_SUBKINDS)))
+        # 中文纯文本查询在默认阈值下容易零命中悬崖：检索真实执行过但零命中（skip_reason=="zero hits"，
+        # 区别于「无同步文档」等未执行情形）时，按 0.25 自适应降阈补一次。注意 RAGFlow 客户端把
+        # 零命中也标记为 skipped=True，因此不能用 not result.skipped 作判定（真机实证该条件恒假）。
+        executed_empty = not result.chunks and (not result.skipped or str(result.skip_reason or "") == "zero hits")
+        if material_search and executed_empty and default_th > 0.25:
+            retry_result = client.retrieve(similarity_threshold=0.25, **retrieve_kwargs)
+            if retry_result.chunks or not retry_result.skipped:
+                result = retry_result
         if result.skipped or not result.chunks:
             stale = self._mark_stale_document_ids(company_id, client, entries, dataset_ids)
             if stale:
