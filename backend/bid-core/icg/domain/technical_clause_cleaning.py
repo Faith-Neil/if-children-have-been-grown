@@ -11,6 +11,7 @@ from typing import Any
 
 from icg.domain.technical_constraint_context import row_is_non_tech
 from icg.domain.technical_clause_extract import SERVICE
+from icg.domain.text_normalization import collapse_cjk_spaces
 
 SCOPE_TECHNICAL = "technical"
 SCOPE_NON_TECHNICAL = "non_technical"
@@ -24,7 +25,7 @@ _NON_TECH_RULES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"最高限价|限价不得|低于成本价|投标报价|报价一览|报价不得|合同总金额|年度服务费|服务费为|支付方式"), "pricing"),
     (re.compile(r"基本账户|基本存款账户|账户证明|开户许可证|银行资信"), "qualification"),
     (re.compile(r"(?:投标人|供应商|服务商|承包商).{0,16}(?:清算|破产|重整)|(?:进入|处于|被宣告|申请).{0,4}(?:清算|破产|重整)|失信被执行|信用中国|经营异常|黑名单"), "qualification"),
-    (re.compile(r"资格审查|资格条件|资质要求|营业执照|社保缴纳|纳税证明|审计报告|财务报告"), "qualification"),
+    (re.compile(r"资格审查|资格条件|资质要求|营业执照|社保缴纳|纳税证明|审计报告|财务报告|财务状况要求|按要求提供财务状况证明|财务状况证明"), "qualification"),
     (re.compile(r"保证金|履约担保|履约金"), "deposit"),
     (re.compile(r"付款方式|付款条件|支付比例|预付款|进度款|发票开具|税率"), "payment"),
     (re.compile(r"投标文件.{0,15}(格式|装订|密封|签署|签字|盖章|份数|编制要求|修改|撤回|澄清)"), "format"),
@@ -109,6 +110,7 @@ _TRAILING_INCOMPLETE_WORD = re.compile(r"(?:不|未|和|及|或|且|并|所|按|
 _DANGLING_ENUMERATION = re.compile(r"等[；;。]?\s*$")
 # 表单抬头字段（项目名称：……）与表格脚注（注：……）：表格噪声，不是可响应要求。
 _FORM_LABEL = re.compile(r"^\s*(?:项目名称|招标编号|项目编号|标段名称|采购编号|招标人|投标人)\s*[:：]")
+_FORMAT_TABLE_FRAGMENT = re.compile(r"拟派往本项目的人员配备情况表|序号\s*[|｜⎮]\s*姓名\s*[|｜⎮]\s*年龄\s*[|｜⎮]\s*身份证号码")
 _FOOTNOTE = re.compile(r"^\s*注\s*[:：]")
 _ORDINAL_HEADING = re.compile(r"^第[0-9一二三四五六七八九十百千]+[条章节篇][、\s]*\S{0,14}$")
 _CHINESE_SECTION_HEADING = re.compile(r"^[一二三四五六七八九十]+[、.．]\s*\S{1,14}$")
@@ -176,6 +178,8 @@ def fragment_signals(text: str) -> list[str]:
         signals.append("dangling_enumeration")
     if _FORM_LABEL.match(blob):
         signals.append("form_label")
+    if _FORMAT_TABLE_FRAGMENT.search(blob):
+        signals.append("format_table_fragment")
     if _FOOTNOTE.match(blob):
         signals.append("footnote")
     return signals
@@ -591,7 +595,7 @@ def _heading_has_inline_content(fragment: str, page_text: str) -> bool:
 
 _SCORING_POINT_HARD_SIGNALS = frozenset({
     "empty", "leading_broken_punct", "trailing_dangling_punct", "trailing_incomplete_word",
-    "unbalanced_brackets", "table_noise", "no_cjk_content",
+    "unbalanced_brackets", "table_noise", "no_cjk_content", "format_table_fragment",
 })
 
 
@@ -623,9 +627,11 @@ def clean_requirement_row(row: dict, page_text: str = "") -> dict[str, Any]:
     返回落盘字段补丁：scope 分流、残句补全结果或过滤原因。
     """
     patch: dict[str, Any] = {"clause_cleaned": True}
-    text = str(row.get("text") or "").strip()
+    text = collapse_cjk_spaces(str(row.get("text") or "").strip())
     locked = bool(row.get("manually_edited")) or row.get("status") == "confirmed"
-    category = row_non_tech_category(row)
+    if text != str(row.get("text") or "").strip() and not locked:
+        patch["text"] = text
+    category = row_non_tech_category({**row, "text": text})
     signals = fragment_signals(text)
     source_signals = source_truncation_signals(text, page_text)
     for signal in source_signals:

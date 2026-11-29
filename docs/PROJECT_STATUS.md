@@ -6,13 +6,19 @@
 
 维护日期：2026-11-30（UTC+8）。
 
+## ISSUE-065 写作质量与 DOCX 导出清洗（2026-11-30，当前焦点）
+
+[ISSUE-065](../issues/ISSUE-065.md) 已登记并开工：范围为技术卷正文后处理与 DOCX 导出确定性清洗、上游条款清洗与质检口径修补、Volume Writing Ledger 跨章口径一致、千问 30B 企业级服务方案 Prompt 升级，以及质量 8 条新检出规则与离线实样本回归。任务卡为 [BE-ISS065-T01](tasks/ISS065-WRITING-QUALITY-DOCX-POLISH.md#be-iss065-t01)～[BE-ISS065-T05](tasks/ISS065-WRITING-QUALITY-DOCX-POLISH.md#be-iss065-t05)，当前均为 in-progress；完成后最高仅 in-review，严禁擅自标 done 或 closed。
+
+PR #60 已合入 main（merge commit `9e8d440455e3dc96904372e51b9e6216f155ae11`），ISSUE-065 分支 `feat/iss-065-writing-quality-and-docx-polish` 基于该 main。关联 PR 尚未创建；本轮验证以单元测试、集成测试与已有真实文本样本离线回归为主，不等待 30B 重跑整卷，不触碰或提交 `.audit/`。
+
 ## 写标主流程、动态质检、写作助手与 RAGFlow 调优（2026-11-30，当前焦点）
 
-[ISSUE-064](../issues/ISSUE-064.md) 已登记为 in-review：范围为写标主流程重构、覆盖视图动态质检、写作助手逐节落库融合与 RAGFlow 检索调优，任务卡为 [BE-ISS064-T01](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#be-iss064-t01)～[QA-ISS064-T08](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#qa-iss064-t08)，全部最高仅 in-review。关联 PR 待创建，分支为 `feat/iss-064-workflow-qc-rag-writing`。本轮只完成工程治理文档登记；交付文档、QA 签署、PD 产品验收与人类 PM 核准未完成前，严禁标 done 或 closed。
+[ISSUE-064](../issues/ISSUE-064.md) 已登记为 in-review：范围为写标主流程重构、覆盖视图动态质检、写作助手逐节落库融合与 RAGFlow 检索调优，任务卡为 [BE-ISS064-T01](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#be-iss064-t01)～[QA-ISS064-T08](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#qa-iss064-t08)，全部最高仅 in-review。关联 [PR #60](https://github.com/Faith-Neil/if-children-have-been-grown/pull/60) 已合入 main（`9e8d440`），分支为 `feat/iss-064-workflow-qc-rag-writing`。交付文档、QA 签署、PD 产品验收与人类 PM 核准未完成前，严禁标 done 或 closed。
 
 PR #59 已合入 main（merge commit `4bf1a568dc9b32ead7ed0673225a50ab0c527204`），main 从 `aaad478` 快进到 `4bf1a56`；其覆盖 ISSUE-062 的 SLA/附件兼容热修、ISSUE-063 的预发布热修，以及 ISSUE-061 密码修改审计分类后续修复。合入事实不改变 ISSUE-061/062/063 及相关热修卡的 in-review 状态。
 
-当前分支工作区存在尚未提交的业务代码改动；这些改动不构成本 Issue 验收证据。QA-ISS064-T08 必须补做前后端单测、Playwright 主流程、`export_openapi.py --check`、tsc、build、治理检查、8710 重启真机验证与 RAGFlow 优化前后对比报告，并如实记录失败、跳过和受限项。
+PR #60 合入不改变 ISSUE-064 的 in-review 状态。QA-ISS064-T08 已登记前后端单测、Playwright 主流程、`export_openapi.py --check`、tsc、build、治理检查、8710 重启真机验证与 RAGFlow 优化前后对比报告，并如实记录失败、跳过和受限项。
 
 [ISSUE-056](../issues/ISSUE-056.md) 已按用户验收收口：PR #53 已合入 main（3280708），四张后台收口任务卡 done，Issue closed；未发布。
 

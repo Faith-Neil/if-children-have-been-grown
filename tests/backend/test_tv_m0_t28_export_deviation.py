@@ -36,7 +36,7 @@ def test_orphan_pipe_lines_converted_but_tables_kept():
     out = clean_orphan_pipe_lines(md)
     lines = out.splitlines()
     assert lines[0] == "| a | b |"
-    assert "⎮" in lines[-1] and "|" not in lines[-1]
+    assert "⎮" not in lines[-1] and "|" not in lines[-1]
 
 
 # ---------- 截断闭合 ----------

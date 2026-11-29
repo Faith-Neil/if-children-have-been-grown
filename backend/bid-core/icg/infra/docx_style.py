@@ -306,7 +306,9 @@ def _plain(cell: str) -> str:
 def _table(rows: list[list[str]], style: DocxStyle) -> str:
     borders = "".join(f'<w:{edge} w:val="single" w:sz="4" w:color="777777"/>'
                       for edge in ("top", "left", "bottom", "right", "insideH", "insideV"))
-    body = '<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblBorders>' + borders + '</w:tblBorders></w:tblPr>'
+    column_count = max((len(row) for row in rows), default=1)
+    grid = '<w:tblGrid>' + ''.join('<w:gridCol w:w="1800"/>' for _ in range(column_count)) + '</w:tblGrid>'
+    body = '<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblBorders>' + borders + '</w:tblBorders></w:tblPr>' + grid
     for index, row in enumerate(rows):
         body += "<w:tr>" + ('<w:trPr><w:tblHeader/></w:trPr>' if index == 0 else "")
         for cell in row:

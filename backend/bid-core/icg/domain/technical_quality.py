@@ -48,10 +48,14 @@ def _section_body(content: str, number: str, title: str, markers=None) -> str:
 
 
 def _clauses(workflow: dict) -> dict[str, dict]:
+    """质量统计只覆盖生效技术条款；非技术/碎片过滤与近重复合并条款不进入挂载口径。"""
+    excluded = {"non_technical", "fragment", "fragment_filtered"}
     return {
         row["id"]: row
         for row in (workflow.get("requirements") or {}).values()
         if row.get("technical_clause") and row.get("status") != "rejected"
+        and not row.get("merged_into")
+        and str(row.get("requirement_scope") or "") not in excluded
     }
 
 
@@ -69,6 +73,70 @@ def _leaf_key(workflow: dict, leaf: dict) -> str:
 def _hit(workflow: dict, leaf: dict, reason: str, hint: str) -> dict:
     return {"task_id": _leaf_key(workflow, leaf), "outline_number": str(leaf.get("number") or ""),
             "outline_title": str(leaf.get("title") or ""), "reason": reason, "rewrite_hint": hint}
+
+
+_FAKE_NAMES = ("张伟", "李娜", "王强", "刘洋", "陈晨", "赵莉", "吴涛", "周婷")
+_AI_CERTIFICATION = re.compile(r"无任何虚构与夸大|不引用历史项目[、，].*不编造|不编造人员数量或能力参数")
+
+
+def _broken_table_lines(body: str) -> list[str]:
+    lines = [line.strip() for line in str(body or "").splitlines() if line.strip()]
+    bad: list[str] = []
+    for index, line in enumerate(lines):
+        if "⎮" in line or "｜" in line or (line.startswith("|") and not line.endswith("|")):
+            bad.append(line[:60])
+        elif line.startswith("|") and index + 1 < len(lines) and lines[index + 1].startswith(("1.", "2.", "3.")):
+            bad.append(line[:60])
+    return bad
+
+
+def _subheading_numbering_issues(body: str, chapter_number: str) -> list[str]:
+    parent = str(chapter_number or "").split(".")[0]
+    if not parent.isdigit():
+        return []
+    lines = str(body or "").splitlines()
+    seen: list[tuple[int, str]] = []
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        match = re.match(r"^(?:#{1,6}\s*)?(\d+(?:\.\d+)*)[.、]?\s+(\S.{0,42})$", stripped)
+        if not match:
+            continue
+        bounded = (index == 0 or not lines[index - 1].strip()) and (index + 1 == len(lines) or not lines[index + 1].strip())
+        if bounded:
+            seen.append((int(match.group(1).split(".")[-1]), match.group(1)))
+    issues: list[str] = []
+    last = 0
+    for value, number in seen:
+        if "." not in number and int(parent) > 1:
+            issues.append(f"第{parent}章子标题重启为{number}")
+        elif value <= last:
+            issues.append(f"子标题编号重复或乱序：{number}")
+        last = max(last, value)
+    return issues
+
+
+def _fake_name_hits(body: str) -> list[str]:
+    hits: list[str] = []
+    for line in str(body or "").splitlines():
+        names = [name for name in _FAKE_NAMES if name in line]
+        if len(set(names)) >= 3:
+            hits.append("、".join(dict.fromkeys(names)))
+    return hits
+
+
+def _metric_mentions(body: str) -> dict[str, str]:
+    text = str(body or "")
+    found: dict[str, str] = {}
+    patterns = (
+        ("training_per_year", r"(?:每年|/年)\s*(\d+)\s*次[^\n。；]{0,12}培训|培训[^\n。；]{0,20}(?:每年|/年)\s*(\d+)\s*次"),
+        ("log_retention_years", r"日志[^\n。；]{0,20}(?:留存|保存)[^\n。；]{0,12}(\d+)\s*年"),
+        ("availability_percent", r"可用(?:率|性)[^\n。；]{0,12}(\d+(?:\.\d+)?)\s*%"),
+    )
+    for key, pattern in patterns:
+        match = re.search(pattern, text, re.IGNORECASE)
+        if match:
+            found[key] = next((group for group in match.groups() if group), "")
+    return found
 
 
 def evaluate_quality(workflow: dict, content: str) -> dict[str, Any]:
@@ -97,6 +165,11 @@ def evaluate_quality(workflow: dict, content: str) -> dict[str, Any]:
     verifier_titles: list[str] = []
     slogan_titles: list[str] = []
     metric_titles: list[str] = []
+    format_titles: list[str] = []
+    fake_name_titles: list[str] = []
+    ai_tail_titles: list[str] = []
+    numbering_titles: list[str] = []
+    metric_mentions_by_leaf: list[tuple[dict, dict[str, str]]] = []
     if not outline_only:
         for leaf in leaves:
             row = rows.get(leaf.get("requirement_id") or "")
@@ -114,6 +187,22 @@ def evaluate_quality(workflow: dict, content: str) -> dict[str, Any]:
                 hits_by_rule[5].append(_hit(workflow, leaf, "正文为空或只有占位符", "补写服务目标、实施步骤、交付物和收束总结。"))
                 continue
             lines = [line.strip() for line in body.splitlines() if line.strip()]
+            metric_mentions_by_leaf.append((leaf, _metric_mentions(body)))
+            broken = _broken_table_lines(body)
+            if broken:
+                format_titles.append(title)
+                hits_by_rule[5].append(_hit(workflow, leaf, "表格语法破损：" + broken[0], "修复为标准ASCII竖线单行表格，补充分隔行；单元格多要点用中文分号连接。"))
+            numbering = _subheading_numbering_issues(body, str(leaf.get("number") or ""))
+            if numbering:
+                numbering_titles.append(title)
+                hits_by_rule[5].append(_hit(workflow, leaf, numbering[0], "按章内出现顺序重排为连续 N.1/N.2 子标题，保留目录确认标题与普通步骤列表。"))
+            fake_names = _fake_name_hits(body)
+            if fake_names:
+                fake_name_titles.append(title)
+                hits_by_rule[8].append(_hit(workflow, leaf, "疑似虚拟人名集群：" + fake_names[0], "删除编造姓名；改用岗位角色编号，缺失姓名/证书号标[待人工补充]。"))
+            if _AI_CERTIFICATION.search(body):
+                ai_tail_titles.append(title)
+                hits_by_rule[8].append(_hit(workflow, leaf, "存在AI自证式元声明尾句", "删除自证套话，章末改写为可执行交付物清单或闭环验收口径。"))
             if len(lines) < 3:
                 thin_open_close.append(title)
                 hits_by_rule[5].append(_hit(workflow, leaf, "缺少开篇—措施—收束结构", "按目标、步骤、表格/交付物、验收总结的次序补足段落。"))
@@ -134,6 +223,21 @@ def evaluate_quality(workflow: dict, content: str) -> dict[str, Any]:
             if row.get("section_kind") == "scoring" and body and not re.search(r"\d+(?:\.\d+)?\s*(?:分钟|小时|天|日|周|个月|月|年|次|台|套|人|名|%|％)|每(?:日|周|月|季度|年)", body):
                 metric_titles.append(title)
                 hits_by_rule[6].append(_hit(workflow, leaf, "评分点缺少可量化指标", "补充频次、时限、人数、次数、可用性或交付周期等量化指标，并与事实表一致。"))
+    conflict_titles: list[str] = []
+    if not outline_only:
+        metric_names = {"training_per_year": "培训次数/年", "log_retention_years": "日志留存期", "availability_percent": "可用率"}
+        for metric, label in metric_names.items():
+            by_value: dict[str, list[dict]] = {}
+            for leaf, mentions in metric_mentions_by_leaf:
+                value = mentions.get(metric)
+                if value:
+                    by_value.setdefault(value, []).append(leaf)
+            if len(by_value) > 1:
+                for leaf in [item for items in by_value.values() for item in items][:8]:
+                    conflict_titles.append(leaf.get("title") or "")
+                    hit = _hit(workflow, leaf, f"跨章核心数值冲突：{label}出现" + "/".join(sorted(by_value)), "统一以全书写作账本和全局事实表锁定口径为准，非主责章节只做跨章引用。")
+                    hits_by_rule[6].append(dict(hit))
+                    hits_by_rule[8].append(dict(hit))
     verify_map: dict[str, list[str]] = {}
     verify = workflow.get("technical_verify") or {}
     if isinstance(verify, dict):
@@ -182,8 +286,8 @@ def evaluate_quality(workflow: dict, content: str) -> dict[str, Any]:
         },
         {
             "id": 5, "name": "开收与图文总结",
-            "passed": True if outline_only else (not thin_open_close and tables >= max(1, len(leaves) // 4)),
-            "detail": defer if outline_only else f"薄弱节 {len(thin_open_close)} · 表格行 {tables}",
+            "passed": True if outline_only else (not thin_open_close and not format_titles and not numbering_titles and tables >= max(1, len(leaves) // 4)),
+            "detail": defer if outline_only else f"薄弱节 {len(thin_open_close)} · 表格行 {tables}" + (f" · 格式/编号问题 {len(format_titles) + len(numbering_titles)}" if format_titles or numbering_titles else ""),
         },
         {
             "id": 6, "name": "措施可落到招标场景",
@@ -200,7 +304,7 @@ def evaluate_quality(workflow: dict, content: str) -> dict[str, Any]:
         },
         {
             "id": 8, "name": "扣住项目核心",
-            "passed": True if outline_only else not (commercial_noise or verifier_titles),
+            "passed": True if outline_only else not (commercial_noise or verifier_titles or fake_name_titles or ai_tail_titles or conflict_titles),
             "detail": defer if outline_only else (
                 ("商务灌水：" + "、".join(commercial_noise[:5])) if commercial_noise else (
                     ("核验警示：" + "、".join(verifier_titles[:5])) if verifier_titles else "未跑题")),
@@ -248,7 +352,7 @@ def evaluate_quality(workflow: dict, content: str) -> dict[str, Any]:
                 deduped.append(item)
         rule["affected_sections"] = deduped[:20]
     failed = [rule for rule in rules if not rule["passed"]]
-    review_titles = sorted({*scoring_thin, *thin_open_close, *project_touch, *commercial_noise, *verifier_titles, *slogan_titles, *metric_titles})
+    review_titles = sorted({*scoring_thin, *thin_open_close, *project_touch, *commercial_noise, *verifier_titles, *slogan_titles, *metric_titles, *format_titles, *fake_name_titles, *ai_tail_titles, *numbering_titles, *conflict_titles})
     return {
         "rules": rules,
         "passed": not failed,

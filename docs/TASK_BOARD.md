@@ -4,7 +4,7 @@
 
 # 项目任务看板
 
-任务版本：0.9；治理版本：g1.1；更新日期：2026-11-30；当前实现 Issue：[ISSUE-007](../issues/ISSUE-007.md)；结构收官：[ISSUE-038](../issues/ISSUE-038.md)；离线检查：[ISSUE-012](../issues/ISSUE-012.md)；生产门禁：[ISSUE-005](../issues/ISSUE-005.md)；模型决定：[ISSUE-010](../issues/ISSUE-010.md)（closed）；tip：`main` 为 `4bf1a56`（含 [PR #59](https://github.com/Faith-Neil/if-children-have-been-grown/pull/59) 与 ISSUE-062/063 预发布热修）。
+任务版本：0.9；治理版本：g1.1；更新日期：2026-11-30；当前实现 Issue：[ISSUE-007](../issues/ISSUE-007.md)；结构收官：[ISSUE-038](../issues/ISSUE-038.md)；离线检查：[ISSUE-012](../issues/ISSUE-012.md)；生产门禁：[ISSUE-005](../issues/ISSUE-005.md)；模型决定：[ISSUE-010](../issues/ISSUE-010.md)（closed）；tip：`main` 为 `9e8d440`（含 [PR #60](https://github.com/Faith-Neil/if-children-have-been-grown/pull/60) 与 ISSUE-064 写标主流程/动态质检/写作助手/RAGFlow 调优）。
 
 将 [前端 ROADMAP](ROADMAP.md) 的 Phase 0～8 与发布 Milestone 1～5 拆为 **59 张任务卡**，由 FE-M0～FE-M8 管理。前缀 FE 表示前端合作交付；这些编号与参考全系统 M0～M8 的门禁、周期和范围独立。
 
@@ -747,7 +747,12 @@
 | [FE-ISS064-T05](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#fe-iss064-t05) | 写标主流程页签顺序、三处下一步引导与公司默认模型体验收口 | in-review | [BE-ISS064-T01](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#be-iss064-t01)、[BE-ISS064-T03](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#be-iss064-t03)、[BE-ISS064-T04](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#be-iss064-t04) | [ISSUE-064](../issues/ISSUE-064.md) | [docs/delivery/FE-ISS064-T05.md](delivery/FE-ISS064-T05.md) |
 | [FE-ISS064-T06](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#fe-iss064-t06) | 覆盖视图内置质量 8 条质检台与批量重生成 | in-review | [BE-ISS064-T03](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#be-iss064-t03)、[FE-ISS064-T05](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#fe-iss064-t05) | [ISSUE-064](../issues/ISSUE-064.md) | [docs/delivery/FE-ISS064-T06.md](delivery/FE-ISS064-T06.md) |
 | [FE-ISS064-T07](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#fe-iss064-t07) | 写作助手深度融合、三种应用方式与一键撤销 | in-review | [BE-ISS064-T04](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#be-iss064-t04)、[FE-ISS064-T05](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#fe-iss064-t05)、[FE-ISS064-T06](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#fe-iss064-t06) | [ISSUE-064](../issues/ISSUE-064.md) | [docs/delivery/FE-ISS064-T07.md](delivery/FE-ISS064-T07.md) |
-| [QA-ISS064-T08](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#qa-iss064-t08) | ISSUE-064 端到端验收、8710 真机与 RAGFlow 前后对比 | in-review | [BE-ISS064-T01](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#be-iss064-t01)～[FE-ISS064-T07](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#fe-iss064-t07) | [ISSUE-064](../issues/ISSUE-064.md) | `docs/delivery/QA-ISS064-T08.md`（待补） |
+| [QA-ISS064-T08](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#qa-iss064-t08) | ISSUE-064 端到端验收、8710 真机与 RAGFlow 前后对比 | in-review | [BE-ISS064-T01](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#be-iss064-t01)～[FE-ISS064-T07](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#fe-iss064-t07) | [ISSUE-064](../issues/ISSUE-064.md) | [docs/delivery/QA-ISS064-T08.md](delivery/QA-ISS064-T08.md) |
+| [BE-ISS065-T01](tasks/ISS065-WRITING-QUALITY-DOCX-POLISH.md#be-iss065-t01) | 正文后处理与 DOCX 导出确定性清洗器 | in-review | PR #60 已合入 main（9e8d440） | [ISSUE-065](../issues/ISSUE-065.md) | [docs/delivery/BE-ISS065-T01.md](delivery/BE-ISS065-T01.md) |
+| [BE-ISS065-T02](tasks/ISS065-WRITING-QUALITY-DOCX-POLISH.md#be-iss065-t02) | 上游清洗、财务/格式碎片拦截与质检口径修补 | in-review | PR #60 已合入 main（9e8d440） | [ISSUE-065](../issues/ISSUE-065.md) | [docs/delivery/BE-ISS065-T02.md](delivery/BE-ISS065-T02.md) |
+| [BE-ISS065-T03](tasks/ISS065-WRITING-QUALITY-DOCX-POLISH.md#be-iss065-t03) | Volume Writing Ledger 跨章口径一致与主题独占分工 | in-review | [BE-ISS065-T01](tasks/ISS065-WRITING-QUALITY-DOCX-POLISH.md#be-iss065-t01) | [ISSUE-065](../issues/ISSUE-065.md) | [docs/delivery/BE-ISS065-T03.md](delivery/BE-ISS065-T03.md) |
+| [BE-ISS065-T04](tasks/ISS065-WRITING-QUALITY-DOCX-POLISH.md#be-iss065-t04) | 千问 30B 企业级服务方案写作 Prompt 升级 | in-review | [BE-ISS065-T03](tasks/ISS065-WRITING-QUALITY-DOCX-POLISH.md#be-iss065-t03) | [ISSUE-065](../issues/ISSUE-065.md) | [docs/delivery/BE-ISS065-T04.md](delivery/BE-ISS065-T04.md) |
+| [BE-ISS065-T05](tasks/ISS065-WRITING-QUALITY-DOCX-POLISH.md#be-iss065-t05) | 质量 8 条新检出规则、完整单测与离线实样本回归 | in-review | [BE-ISS065-T01](tasks/ISS065-WRITING-QUALITY-DOCX-POLISH.md#be-iss065-t01)～[BE-ISS065-T04](tasks/ISS065-WRITING-QUALITY-DOCX-POLISH.md#be-iss065-t04) | [ISSUE-065](../issues/ISSUE-065.md) | [docs/delivery/BE-ISS065-T05.md](delivery/BE-ISS065-T05.md) |
 <!-- task-board:end -->
 
 ## 每次推进的同步顺序

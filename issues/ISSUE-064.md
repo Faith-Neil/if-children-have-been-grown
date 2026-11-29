@@ -14,9 +14,9 @@
 | 最后更新日期 | 2026-11-30 |
 | revision | workflow-qc-rag-writing-r1 |
 | 关联 Task | [BE-ISS064-T01](../docs/tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#be-iss064-t01)、[BE-ISS064-T02](../docs/tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#be-iss064-t02)、[BE-ISS064-T03](../docs/tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#be-iss064-t03)、[BE-ISS064-T04](../docs/tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#be-iss064-t04)、[FE-ISS064-T05](../docs/tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#fe-iss064-t05)、[FE-ISS064-T06](../docs/tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#fe-iss064-t06)、[FE-ISS064-T07](../docs/tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#fe-iss064-t07)、[QA-ISS064-T08](../docs/tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#qa-iss064-t08) |
-| 关联 PR | [PR #60](https://github.com/Faith-Neil/if-children-have-been-grown/pull/60)（分支 `feat/iss-064-workflow-qc-rag-writing`，已创建未合并） |
+| 关联 PR | [PR #60](https://github.com/Faith-Neil/if-children-have-been-grown/pull/60)（分支 `feat/iss-064-workflow-qc-rag-writing`，已合入 main） |
 | 本地验收 | 已登记：[QA-ISS064-T08](../docs/delivery/QA-ISS064-T08.md)（全量回归分流、前端单测全绿、Playwright 7/7、8710 真机冒烟、PR #60 两轮 review 清零证据）；RAGFlow 优化前后对比见 [iss064-ragflow-retrieval-tuning-2026-11-30](../docs/testing/iss064-ragflow-retrieval-tuning-2026-11-30.md) |
-| 合入 | 未合入 |
+| 合入 | 已合入 main（merge commit `9e8d440455e3dc96904372e51b9e6216f155ae11`，2026-11-30） |
 | 发布 | 未发布 |
 | 交付说明 | 已补齐：`docs/delivery/BE-ISS064-T01.md`～`docs/delivery/QA-ISS064-T08.md` |
 | 代码 / 流程解释 | 已补齐：`docs/code/BE-ISS064-T01.md`～`docs/code/FE-ISS064-T07.md` |
@@ -94,8 +94,8 @@
 - 本地验收结论与日期：2026-11-30 已执行并登记于 [QA-ISS064-T08](../docs/delivery/QA-ISS064-T08.md)（含两轮 review 清零回归）；本登记不声称业务功能已验收。
 - 验证方式、通过及失败项、未覆盖范围：已如实登记于 [QA-ISS064-T08](../docs/delivery/QA-ISS064-T08.md) 与 [iss064-ragflow-retrieval-tuning-2026-11-30](../docs/testing/iss064-ragflow-retrieval-tuning-2026-11-30.md)。
 - 六份基线同步与互链复核：本登记已同步 TASK_BOARD、PROJECT_STATUS、DOCUMENT_INDEX；PRD 与 ARCHITECTURE 待任务交付复核。
-- PR 状态：[PR #60](https://github.com/Faith-Neil/if-children-have-been-grown/pull/60) 已创建未合并（分支 `feat/iss-064-workflow-qc-rag-writing`）。
-- 合入提交与日期：未合入。
+- PR 状态：[PR #60](https://github.com/Faith-Neil/if-children-have-been-grown/pull/60) 已合入 main（分支 `feat/iss-064-workflow-qc-rag-writing`）。
+- 合入提交与日期：`9e8d440455e3dc96904372e51b9e6216f155ae11`，2026-11-30。
 - 发布版本与日期：未发布。
 
 关闭只表示本地验收和同步已完成。本 Issue 当前仅 in-review；QA 签署、PD 产品验收、主 Agent 确认与人类 PM 核准前，严禁标 done/closed。

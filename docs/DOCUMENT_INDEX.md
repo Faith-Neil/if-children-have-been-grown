@@ -4,12 +4,25 @@
 
 # 文档更新索引
 
-维护版本：g1.1。更新日期：2026-11-30。当前实现关联：ISSUE-007 / ISSUE-005 / ISSUE-006 / ISSUE-027 / APP-M1 / APP-M2-T003 / APP-M2-T004 / APP-M2-T005 / APP-M2-T006 / APP-M2-T007 / APP-M2-T009 / APP-M2-T014 / APP-M2-T015 / APP-M2-T016 / APP-M2-T017 / APP-M2-T018 / APP-M2-T020 / APP-M2-T195 / APP-M2-T196 / APP-M2-T181 / APP-M2-T182 / BE-CHECKS-EXPORT-ALIGN；离线检查：ISSUE-012 / APP-M2-T008；范围评审：ISSUE-005 / FE-M0-T03；模型决定：ISSUE-010 / AI-01（closed / in-review；业务库为 MySQL 8，嵌入与向量库为 RAGFlow）；兼容适配器：ISSUE-011 / AI-02（done）；检索骨架：ISSUE-016 / AI-03（closed / done，仅内存）；检索实现：ISSUE-037 / AI-04、AI-05、AI-06（in-progress / in-review，假服务、只读客户端与证据候选改走 RAGFlow 接线）；当前登记：ISSUE-064 / BE-ISS064-T01～QA-ISS064-T08（in-review，PR 待创建）。文档入口统一使用本文件，规则见 [WORKFLOW](governance/WORKFLOW.md)。历史交付维持当时版本与事实；整个ICG来源清单以D-050登记。
+维护版本：g1.1。更新日期：2026-11-30。当前实现关联：ISSUE-007 / ISSUE-005 / ISSUE-006 / ISSUE-027 / APP-M1 / APP-M2-T003 / APP-M2-T004 / APP-M2-T005 / APP-M2-T006 / APP-M2-T007 / APP-M2-T009 / APP-M2-T014 / APP-M2-T015 / APP-M2-T016 / APP-M2-T017 / APP-M2-T018 / APP-M2-T020 / APP-M2-T195 / APP-M2-T196 / APP-M2-T181 / APP-M2-T182 / BE-CHECKS-EXPORT-ALIGN；离线检查：ISSUE-012 / APP-M2-T008；范围评审：ISSUE-005 / FE-M0-T03；模型决定：ISSUE-010 / AI-01（closed / in-review；业务库为 MySQL 8，嵌入与向量库为 RAGFlow）；兼容适配器：ISSUE-011 / AI-02（done）；检索骨架：ISSUE-016 / AI-03（closed / done，仅内存）；检索实现：ISSUE-037 / AI-04、AI-05、AI-06（in-progress / in-review，假服务、只读客户端与证据候选改走 RAGFlow 接线）；当前登记：ISSUE-065 / BE-ISS065-T01～BE-ISS065-T05（in-review，PR 待创建）；PR #60 已合入 main（9e8d440）。文档入口统一使用本文件，规则见 [WORKFLOW](governance/WORKFLOW.md)。历史交付维持当时版本与事实；整个ICG来源清单以D-050登记。
 
 编号保持稳定。每次新增、修改、移动、归档文档更新路径、日期、版本、状态、关联 Issue/任务和说明；有替代文件时保留来源。治理版本与业务文档/软件版本独立，参考产品原文以文内版本为准。
 
 | 编号 | 更新日期 | 文档 | 层级/模块 | 版本 | 状态 | 关联 Issue/任务 | 说明 |
 |---|---|---|---|---|---|---|---|
+| D-1152 | 2026-11-30 | [ISSUE-065：技术卷写作质量与 DOCX 导出确定性清洗、跨章口径账本及企业级 Prompt 升级](../issues/ISSUE-065.md) | Issue | writing-quality-docx-polish-r1 | in-progress | ISSUE-065 / BE-ISS065-T01～T05 | 表格防炸裂、标题编号纠偏、内部痕迹清理、上游条款分流、质检口径、Volume Writing Ledger 与 30B 写作 Prompt 升级；PR 待创建 |
+| D-1153 | 2026-11-30 | [ISS065-WRITING-QUALITY-DOCX-POLISH 任务卡](tasks/ISS065-WRITING-QUALITY-DOCX-POLISH.md) | 任务 | writing-quality-docx-polish-r1 | in-progress | ISSUE-065 / BE-ISS065-T01～T05 | 五张任务卡：导出清洗、上游分流、口径账本、Prompt 结构、质量检出与验证 |
+| D-1154 | 2026-11-30 | [BE-ISS065-T01 交付](delivery/BE-ISS065-T01.md) | 交付说明 | writing-quality-docx-polish-r1 | in-review | ISSUE-065 / BE-ISS065-T01 | 正文/DOCX 清洗交付 |
+| D-1155 | 2026-11-30 | [BE-ISS065-T02 交付](delivery/BE-ISS065-T02.md) | 交付说明 | writing-quality-docx-polish-r1 | in-review | ISSUE-065 / BE-ISS065-T02 | 上游清洗交付 |
+| D-1156 | 2026-11-30 | [BE-ISS065-T03 交付](delivery/BE-ISS065-T03.md) | 交付说明 | writing-quality-docx-polish-r1 | in-review | ISSUE-065 / BE-ISS065-T03 | Ledger 交付 |
+| D-1157 | 2026-11-30 | [BE-ISS065-T04 交付](delivery/BE-ISS065-T04.md) | 交付说明 | writing-quality-docx-polish-r1 | in-review | ISSUE-065 / BE-ISS065-T04 | Prompt 交付 |
+| D-1158 | 2026-11-30 | [BE-ISS065-T05 交付](delivery/BE-ISS065-T05.md) | 交付说明 | writing-quality-docx-polish-r1 | in-review | ISSUE-065 / BE-ISS065-T05 | 质量检出交付 |
+| D-1159 | 2026-11-30 | [BE-ISS065-T01 代码说明](code/BE-ISS065-T01.md) | 代码说明 | writing-quality-docx-polish-r1 | in-review | ISSUE-065 / BE-ISS065-T01 | 正文/DOCX 清洗代码说明 |
+| D-1160 | 2026-11-30 | [BE-ISS065-T02 代码说明](code/BE-ISS065-T02.md) | 代码说明 | writing-quality-docx-polish-r1 | in-review | ISSUE-065 / BE-ISS065-T02 | 上游清洗代码说明 |
+| D-1161 | 2026-11-30 | [BE-ISS065-T03 代码说明](code/BE-ISS065-T03.md) | 代码说明 | writing-quality-docx-polish-r1 | in-review | ISSUE-065 / BE-ISS065-T03 | Ledger 代码说明 |
+| D-1162 | 2026-11-30 | [BE-ISS065-T04 代码说明](code/BE-ISS065-T04.md) | 代码说明 | writing-quality-docx-polish-r1 | in-review | ISSUE-065 / BE-ISS065-T04 | Prompt 代码说明 |
+| D-1163 | 2026-11-30 | [BE-ISS065-T05 代码说明](code/BE-ISS065-T05.md) | 代码说明 | writing-quality-docx-polish-r1 | in-review | ISSUE-065 / BE-ISS065-T05 | 质量检出代码说明 |
+| D-1164 | 2026-11-30 | [ISSUE-065 写作质量验证记录](testing/iss065-writing-quality-verification-2026-11-30.md) | 测试记录 | writing-quality-docx-polish-r1 | in-review | ISSUE-065 / BE-ISS065-T05 | 离线回归、PR #60 存量失败区分、前端/OpenAPI/治理/health 证据 |
 | D-1107 | 2026-11-28 | [ISSUE-060：招标条款清洗分流与强制模型规划目录](../issues/ISSUE-060.md) | Issue | outline-llm-req-cleaning-r1 | closed | ISSUE-060 / TV-M0-T31～T33 | 重庆中烟真标残句与非技术条款清洗分流、假负偏离加固、强制模型两阶段目录规划与真实 MySQL 验证；PR #57 已合入 |
 | D-1108 | 2026-11-28 | [TV-M0-T31 交付](delivery/TV-M0-T31.md) | 交付说明 | outline-llm-req-cleaning-r1 | done | ISSUE-060 / TV-M0-T31 | 招标条款残句清洗、技术/非技术分流与假负偏离加固交付记录 |
 | D-1109 | 2026-11-28 | [TV-M0-T31 代码说明](code/TV-M0-T31.md) | 代码说明 | outline-llm-req-cleaning-r1 | 当前 | ISSUE-060 / TV-M0-T31 | 条款清洗、分流与系统假判断清理实现说明 |
@@ -37,7 +50,7 @@
 | D-1131 | 2026-11-30 | [ISSUE-063：预发布热修——后台任务会话解耦、逐节落库、目录挂载治理、清单净化与公司默认项目模型](../issues/ISSUE-063.md) | Issue | pre-release-hotfix-r1 | in-review | ISSUE-063 / BE-PRERELEASE-HOTFIX、FE-PRERELEASE-HOTFIX | 终审热修：重庆中烟事故根因与四组缺陷修复登记；PR #59 已合入，仍 in-review |
 | D-1132 | 2026-11-29 | [BE-PRERELEASE-HOTFIX 交付](delivery/BE-PRERELEASE-HOTFIX.md) | 交付说明 | pre-release-hotfix-r1 | in-review | ISSUE-063 / BE-PRERELEASE-HOTFIX | 会话解耦、逐节落库、挂载治理、清单净化、默认模型继承交付 |
 | D-1133 | 2026-11-29 | [BE-PRERELEASE-HOTFIX 代码说明](code/BE-PRERELEASE-HOTFIX.md) | 代码说明 | pre-release-hotfix-r1 | 当前 | ISSUE-063 / BE-PRERELEASE-HOTFIX | 模块地图与关键设计说明 |
-| D-1134 | 2026-11-30 | [ISSUE-064：写标主流程重构、覆盖视图动态质检、写作助手逐节落库融合与 RAGFlow 检索调优](../issues/ISSUE-064.md) | Issue | workflow-qc-rag-writing-r1 | in-review | ISSUE-064 / BE-ISS064-T01～QA-ISS064-T08 | 工程治理登记：目录韧性、RAGFlow 检索调优、动态质量 8 条、写作助手落库、主流程引导与 QA 真机验收；PR 待创建，严禁标 done/closed |
+| D-1134 | 2026-11-30 | [ISSUE-064：写标主流程重构、覆盖视图动态质检、写作助手逐节落库融合与 RAGFlow 检索调优](../issues/ISSUE-064.md) | Issue | workflow-qc-rag-writing-r1 | in-review | ISSUE-064 / BE-ISS064-T01～QA-ISS064-T08 | 工程治理登记：目录韧性、RAGFlow 检索调优、动态质量 8 条、写作助手落库、主流程引导与 QA 真机验收；PR #60 已合入 main（9e8d440），严禁标 done/closed |
 | D-1135 | 2026-11-30 | [ISS064-WORKFLOW-QC-RAG-WRITING 任务卡](tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md) | 任务 | workflow-qc-rag-writing-r1 | in-review | ISSUE-064 / BE-ISS064-T01～QA-ISS064-T08 | 八张任务卡：BE T01～T04、FE T05～T07、QA T08；全部 in-review，交付与签署待补 |
 | D-1136 | 2026-11-30 | [ISSUE-064 RAGFlow 检索调优真机前后对比](testing/iss064-ragflow-retrieval-tuning-2026-11-30.md) | 验证记录 | workflow-qc-rag-writing-r1 | 当前 | ISSUE-064 / BE-ISS064-T02、QA-ISS064-T08 | 8 条款三路真机复测、Query 碎片卫生、materials 0.25 自适应触发、外项目专名与限制 |
 | D-1137 | 2026-11-30 | [BE-ISS064-T01 交付](delivery/BE-ISS064-T01.md) | 交付说明 | workflow-qc-rag-writing-r1 | in-review | ISSUE-064 / BE-ISS064-T01 | 目录骨架冷加载韧性、cause 链、熔断识别与重跑目录权限放开交付记录 |

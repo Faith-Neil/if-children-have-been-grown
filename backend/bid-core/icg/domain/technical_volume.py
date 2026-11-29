@@ -57,6 +57,14 @@ SECTION_SYSTEM = (
     "正文不写保证金、信用中国、否决投标，也不写报价和营业执照。"
     "没有依据的能力、人员、参数写 [待人工补充：具体项]，禁止虚构参数。"
     "废标硬约束必须遵守，不得改写成能力表述，也不得写成已响应废标。"
+    "每节采用总述定位（1段不超过150字）→多元形式分述落地→交付闭环收束。"
+    "章内必须交替使用四种表达：精炼总分正文；- **【机制/要点名】**：具体执行动作+依托工具/平台+责任角色与输出物；"
+    "有序编号SOP流程（触发与研判→执行与干预→验证与恢复→复盘与归档）；高信息密度Markdown表格。"
+    "每章严格控制1～2张核心主表，仅用于SLA矩阵、职责/RACI、周期计划、交付物台账；"
+    "表格严格使用ASCII |，单元格内严禁换行、严禁使用⎮，多要点用；分隔。"
+    "综述/架构类用总-分正文+范围边界表+加粗要点；运维/应急/变更类用有序SOP+时效升级矩阵；"
+    "团队/考核/协同类用职责RACI表+管理制度列表+闭环考核。"
+    "严禁章末写「无任何虚构与夸大」「不引用历史项目、不编造数据」等AI自证套话；章末写1～2句可执行交付物或闭环验收口径。"
 )
 SLA_HINT = re.compile(r"7\s*[×*xX]\s*24|响应时限|到场时限|故障响应")
 SLA_TITLES = ("运维", "巡检", "故障", "保障", "响应", "服务级别")
@@ -478,6 +486,101 @@ def _tender_rows(rows: list[dict]) -> list[dict]:
     return kept
 
 
+_VOLUME_LEDGER_KEYS = (
+    ("service_period", "服务期"), ("response_time", "响应/到达时限"), ("severe_recovery", "严重故障恢复目标"),
+    ("normal_recovery", "一般故障恢复目标"), ("inspection_frequency", "巡检基准频次"), ("training_frequency", "培训基准频次"),
+    ("service_mode", "驻场/服务模式"), ("log_retention", "日志留存基准"), ("availability_target", "可用率目标"),
+)
+_MISSING_BASELINE = "招标未限定，由主责章节定义后全书沿用，严禁跨章冲突"
+_TABLE_TOPICS = (
+    ("故障应急表", ("故障", "应急")), ("巡检计划表", ("巡检",)), ("培训计划表", ("培训",)),
+    ("SLA响应矩阵", ("SLA", "响应")), ("安全加固表", ("安全", "加固")), ("人员配备表", ("人员", "配备")),
+)
+
+
+def build_volume_writing_ledger(workflow: dict | None) -> dict:
+    """初始化跨章写作账本：统一基准口径、已确立承诺与已建专题表。"""
+    from icg.domain.technical_fact_sheet import prompt_fact_sheet_json
+
+    existing = dict((workflow or {}).get("volume_writing_ledger") or {})
+    facts = prompt_fact_sheet_json(workflow or {})
+    sla = dict(facts.get("sla_terms") or {})
+    scoring = dict(facts.get("scoring_decisions") or {})
+
+    def scan(mapping: dict, *words: str) -> str:
+        for key, value in mapping.items():
+            blob = f"{key}{value}"
+            if any(word.lower() in blob.lower() for word in words):
+                return str(value)
+        return ""
+
+    inferred = {
+        "service_period": facts.get("service_period") or "",
+        "response_time": facts.get("sla_response") or scan(sla, "response", "响应", "onsite", "到场"),
+        "severe_recovery": scan(sla, "fix_level1", "严重", "level1", "恢复"),
+        "normal_recovery": scan(sla, "fix_level2", "一般", "level2"),
+        "inspection_frequency": scan(scoring, "巡检", "inspection"),
+        "training_frequency": scan(scoring, "培训", "training"),
+        "service_mode": facts.get("on_site_staff") or "",
+        "log_retention": scan(sla, "日志", "log", "留存"),
+        "availability_target": scan(sla, "可用", "availability"),
+    }
+    baseline = dict(existing.get("baseline") or {})
+    for key, _label in _VOLUME_LEDGER_KEYS:
+        baseline[key] = str(baseline.get(key) or inferred.get(key) or _MISSING_BASELINE)
+    return {
+        "baseline": baseline,
+        "established": dict(existing.get("established") or {}),
+        "table_topics": list(existing.get("table_topics") or []),
+        "sections": dict(existing.get("sections") or {}),
+    }
+
+
+def update_volume_writing_ledger(ledger: dict, title: str, body: str) -> dict:
+    """从完成正文提取关键承诺数值与专题表类型，追加给后续章节。"""
+    text = str(body or "")
+    established = ledger.setdefault("established", {})
+    patterns = (
+        ("training_frequency", r"培训[^\n。；]{0,30}(?:每年|/年)\s*\d+\s*次|(?:每年|/年)\s*\d+\s*次[^\n。；]{0,20}培训"),
+        ("inspection_frequency", r"每(?:日|周|月|季度|年)[^\n。；]{0,18}巡检|巡检[^\n。；]{0,18}每(?:日|周|月|季度|年)"),
+        ("log_retention", r"日志[^\n。；]{0,20}(?:留存|保存)[^\n。；]{0,12}\d+\s*年"),
+        ("availability_target", r"可用(?:率|性)[^\n。；]{0,12}\d+(?:\.\d+)?\s*%"),
+        ("on_site_staff", r"驻场[^\n。；]{0,20}\d+\s*(?:人|名)"),
+    )
+    for key, pattern in patterns:
+        if key not in established:
+            match = re.search(pattern, text, re.IGNORECASE)
+            if match:
+                established[key] = re.sub(r"\s+", "", match.group(0))[:80]
+    if re.search(r"^\|.+\|$", text, re.MULTILINE):
+        topics = ledger.setdefault("table_topics", [])
+        for label, words in _TABLE_TOPICS:
+            if all(word in str(title or "") + text[:1200] for word in words) and label not in topics:
+                topics.append(label)
+    ledger.setdefault("sections", {})[str(title or "")[:80]] = {
+        "commitments": dict(established), "tables": list(ledger.get("table_topics") or []),
+    }
+    return ledger
+
+
+def volume_ledger_prompt(workflow: dict | None) -> str:
+    """生成注入单节 User Prompt 的跨章写作账本块。"""
+    ledger = (workflow or {}).get("volume_writing_ledger")
+    if not isinstance(ledger, dict) or not ledger.get("baseline"):
+        return "（无）"
+    labels = dict(_VOLUME_LEDGER_KEYS)
+    lines = ["全书统一基准口径卡（已锁定，严禁跨章冲突）："]
+    lines.extend(f"- {labels[key]}：{ledger['baseline'].get(key) or _MISSING_BASELINE}" for key, _label in _VOLUME_LEDGER_KEYS)
+    established = ledger.get("established") or {}
+    if established:
+        lines.append("前序章节已确立关键承诺：" + "；".join(f"{key}={value}" for key, value in list(established.items())[:10]))
+    topics = list(ledger.get("table_topics") or [])
+    if topics:
+        lines.append("前序章节已详述并建表专题：" + "、".join(topics))
+        lines.append("本节严禁重复造同类表格；确需提及用1句话跨章引用，把篇幅留给本节独有执行细则。")
+    return "\n".join(lines)
+
+
 def _section_user(title: str, rows: list[dict], task: dict | None, workflow: dict | None,
                   knowledge: str, *, path: str = "", neighbors: str = "",
                   running_summary: str = "") -> str:
@@ -525,6 +628,10 @@ def _section_user(title: str, rows: list[dict], task: dict | None, workflow: dic
         "全局事实中的 current_year 是当前日期基准年份；排期、重保计划和培训计划不得使用早于 current_year 的年份，也不得照搬招标文件历史模板年份。"
         "评分对照表只许使用招标原文评分表和全局事实 scoring_rules 中明确给出的分值、区间与规则；严禁自行发明权重、计算系数、公式或加分条件。"
         "不得把废标写成已响应废标。正文不写偏离标签。"
+        "人员配置表若招标与企业资料库没有真实姓名/年龄/证书号，严禁编造张伟、李娜、王强、陈晨、刘洋等虚拟人名和年龄；"
+        "必须使用岗位角色编号（如项目负责人（拟派1名）），缺失字段写[待人工补充：姓名/证书编号]。"
+        "凡本标文件与企业资料库未出现的商业软硬件品牌、中间件、加密算法或个人认证（Oracle、WebLogic、Kafka、Drools、国密SM4、指纹/人脸识别、CISM/CCSP等），严禁脑补承诺；缺项用通用合规表述或[待人工补充]。"
+        "每章最多1～2张核心主表，严禁重复前章已建专题表；长SOP步骤写有序编号，不硬塞表格单元格。"
     )
     blueprint = ((workflow or {}).get("writing_blueprints") or {}).get(str((task or {}).get("task_id") or ""), {})
     if not blueprint:
@@ -546,6 +653,8 @@ def _section_user(title: str, rows: list[dict], task: dict | None, workflow: dic
         location_body,
         "全局项目事实（全书唯一事实基准，本节口径必须与其一致）",
         fact_block,
+        "全书写作上下文账本（跨章口径一致与主题独占约束）",
+        volume_ledger_prompt(workflow),
         "项目级约束",
         _bullet_block(list(graded.project)),
         "本章任务",
@@ -590,7 +699,8 @@ def produce_section(title: str, row: dict, model: Any, *, knowledge: str = "",
                     task: dict | None = None, requirements: list[dict] | None = None,
                     workflow: dict | None = None, on_delta: Callable[[str], None] | None = None,
                     cancel: Any = None, foreign_names: list[str] | None = None,
-                    path: str = "", neighbors: str = "", running_summary: str = "") -> str:
+                    path: str = "", neighbors: str = "", running_summary: str = "",
+                    chapter_number: str = "") -> str:
     rows = requirements or ([row] if row else [])
     primary = rows[0] if rows else (row or {})
     emitted = False
@@ -640,8 +750,9 @@ def produce_section(title: str, row: dict, model: Any, *, knowledge: str = "",
     if foreign_names:
         text = mask_foreign_names(text, foreign_names)
     text = strip_model_thinking(text)
-    from icg.domain.export_sanitizer import strip_duplicate_title
+    from icg.domain.export_sanitizer import normalize_written_markdown, strip_duplicate_title
     text = strip_duplicate_title(text, title)
+    text = normalize_written_markdown(text, chapter_number=chapter_number)
     if len(str(text or "").strip()) < 40:
         raise RuntimeError("本节不完整")
     return text
@@ -973,6 +1084,7 @@ def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dic
             cancel=cancel if emit is not None else None, foreign_names=foreign_names,
             path=ctx.get("path") or "", neighbors=ctx.get("neighbors") or "",
             running_summary=ctx.get("running_summary") or "",
+            chapter_number=str(heading.get("number") or "").split(".")[0],
         )
     except ModelCancelled:
         if emit is not None:
@@ -1159,6 +1271,8 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
         else:
             groups.append((top, [item]))
 
+    ledger = build_volume_writing_ledger(workflow)
+    workflow["volume_writing_ledger"] = ledger
     summaries = dict(workflow.get("chapter_summaries") or {})
     top_order = [top for top, _ in groups]
     stored_parts = [str(summaries.get(top) or "").strip() for top in sorted(summaries, key=lambda k: top_order.index(k) if k in top_order else 99)]
@@ -1197,6 +1311,10 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
         else:
             group_patches = [draft(item, ctx_for(item)) for item in group]
         patches.extend(group_patches)
+        for patch in group_patches:
+            if patch.get("body") and not patch.get("failed") and not patch.get("cancelled"):
+                update_volume_writing_ledger(ledger, patch.get("title") or "", patch.get("body") or "")
+        workflow["volume_writing_ledger"] = ledger
         if not section and not sections:
             patch_map = {patch["key"]: patch for patch in group_patches}
             summary = _chapter_running_summary(group, patch_map)
