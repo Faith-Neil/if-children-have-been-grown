@@ -4,7 +4,7 @@
 
 # ISS064-WORKFLOW-QC-RAG-WRITING：写标主流程、覆盖质检、写作助手与 RAGFlow 检索调优
 
-日期：2026-11-30。关联 [ISSUE-064](../../issues/ISSUE-064.md)。分支 `feat/iss-064-workflow-qc-rag-writing`；关联 PR 待创建。
+日期：2026-11-30。关联 [ISSUE-064](../../issues/ISSUE-064.md)。分支 `feat/iss-064-workflow-qc-rag-writing`；关联 PR #60（已创建未合并）。
 
 八张卡按用户指令登记为 in-review，仅表示提交复核。交付文档、独立代码说明、QA 签署、PD 产品验收、主 Agent 确认与人类 PM 核准未完成前，严禁标 done；ISSUE-064 严禁 closed。不得把本文件中的候选路径或既有未提交改动冒充已完成验收。
 

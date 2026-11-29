@@ -23,7 +23,7 @@
 ## 关联与状态
 
 - 日期、里程碑、Issue、任务卡：2026-11-30；无里程碑变更；[ISSUE-064](../../issues/ISSUE-064.md)；[QA-ISS064-T08 任务卡](../tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#qa-iss064-t08)。
-- 分支、提交、PR：分支 `feat/iss-064-workflow-qc-rag-writing`；PR #60 创建后回填。
+- 分支、提交、PR：分支 `feat/iss-064-workflow-qc-rag-writing`；PR #60 已创建（未合并）：https://github.com/Faith-Neil/if-children-have-been-grown/pull/60 。
 - 本地验收状态：见下述逐项证据。
 - 合入 / 发布状态：未合入、未发布。
 
