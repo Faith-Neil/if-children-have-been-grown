@@ -23,6 +23,7 @@ export function TaskModelRoutesCard({ token, canEdit }: Props) {
   if (!data) return null;
   const update = (task: string, patch: Partial<TaskRoutes['tasks'][number]>) =>
     setData(current => current && { ...current, tasks: current.tasks.map(row => (row.task === task ? { ...row, ...patch } : row)) });
+  const companyDefault = configs.find(c => c.id === data.default_model_config_id) ?? null;
 
   async function save() {
     if (!data) return;
@@ -37,13 +38,27 @@ export function TaskModelRoutesCard({ token, canEdit }: Props) {
   return (
     <Card size="small" title="任务与模型" data-testid="task-model-routes-card"
       extra={canEdit && <Button size="small" type="primary" loading={saving} onClick={() => void save()} data-testid="task-model-routes-save">保存</Button>}>
+      <div style={{ marginBottom: 12 }}>
+        <div style={{ marginBottom: 4, fontWeight: 500 }}>公司默认模型</div>
+        <Select
+          style={{ width: '100%', maxWidth: 480 }}
+          placeholder="未设置公司默认模型"
+          disabled={!canEdit}
+          allowClear
+          value={data.default_model_config_id ?? undefined}
+          data-testid="company-default-model-select"
+          options={configs.filter(c => c.provider !== 'demo').map(c => ({ value: c.id, label: `${c.name} (${c.model})${c.is_local ? ' · 本地' : ' · 非本地'}` }))}
+          onChange={value => setData(current => current && { ...current, default_model_config_id: value ?? null })}
+        />
+        <div className="secondary-text" style={{ marginTop: 4, fontSize: 12 }}>全公司新项目及未单独覆盖的任务均默认使用此模型</div>
+      </div>
       <Table size="small" rowKey="task" pagination={false} dataSource={data.tasks}
         columns={[
           { title: '任务', dataIndex: 'name', render: (name: string, row) => <>{name}{row.local_only && <Tag color="purple" style={{ marginLeft: 6 }}>只能本地</Tag>}</> },
           { title: '首选模型', key: 'primary', width: 240, render: (_, row) => (
-            <Select allowClear style={{ width: '100%' }} placeholder="沿用项目绑定或本公司默认" disabled={!canEdit}
-              value={row.primary_config_id ?? undefined} options={routePrimaryOptions(configs, row)}
-              onChange={value => update(row.task, { primary_config_id: value ?? null, fallback_config_id: null })} />
+            <Select style={{ width: '100%' }} placeholder="跟随公司默认" disabled={!canEdit}
+              value={row.primary_config_id ?? ''} options={routePrimaryOptions(configs, row, companyDefault)}
+              onChange={value => update(row.task, { primary_config_id: value || null, fallback_config_id: null })} />
           ) },
           { title: '备用模型', key: 'fallback', width: 240, render: (_, row) => (
             <Select allowClear style={{ width: '100%' }} placeholder="不配备用" disabled={!canEdit || !row.primary_config_id}
@@ -58,5 +73,6 @@ export function TaskModelRoutesCard({ token, canEdit }: Props) {
 async function fetchSave(data: TaskRoutes, token: string | null): Promise<TaskRoutes> {
   return request<TaskRoutes>('/api/v1/task-model-routes', token, 'PUT', {
     routes: data.tasks.map(({ task, primary_config_id, fallback_config_id }) => ({ task, primary_config_id, fallback_config_id })),
+    default_model_config_id: data.default_model_config_id ?? null,
   }, data.revision);
 }

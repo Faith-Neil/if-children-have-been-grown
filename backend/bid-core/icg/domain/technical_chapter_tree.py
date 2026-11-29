@@ -1266,7 +1266,10 @@ def tree_issues(headings: list[dict], requirements: list[dict], tasks: list[dict
         row["id"] for row in requirements
         if row.get("section_kind") == "scoring" and row.get("status") != "rejected" and _is_mount(row)
     ]
+    # 口径对齐（ISSUE-063）：评分点被作为要求挂进叶子（requirement_ids）即视为已被该节索引响应，
+    # 与 score_refs 显式索引同等计数；digest 评分表抽取降级（scoring=0）时不再与挂载事实互相矛盾。
     refs = {rid for item in headings for rid in (item.get("score_refs") or [])}
+    refs |= {rid for item in headings for rid in (item.get("requirement_ids") or [])}
     missing_score = [rid for rid in scoring if rid not in refs]
     if missing_score:
         issues.append(f"评分点未索引 {len(missing_score)} 条")

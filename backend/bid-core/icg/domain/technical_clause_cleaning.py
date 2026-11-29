@@ -135,6 +135,13 @@ def fragment_signals(text: str) -> list[str]:
     signals: list[str] = []
     if not blob:
         return ["empty"]
+    # 硬规则（ISSUE-063 终审热修）：以下两类残块一律算残句，不受动作词白名单豁免——
+    # 1. 连接词开头+分号结尾的截断尾（如「或提供咨询服务；」），是枚举行被拦腰截断的残骸；
+    # 2. 孤立章节标题残块（如「第六条、乙方服务承诺」），是合同章标题不是服务要求。
+    if re.match(r"^[或及与和并、，].*[;；]\s*$", blob) and len(blob) <= 40:
+        signals.append("dangling_conjunction_tail")
+    if re.match(r"^第[一二三四五六七八九十百千0-9]+[条章节]、?.{0,18}$", blob) and not re.search(r"[。；;]", blob):
+        signals.append("bare_clause_heading")
     compact = _compact(blob)
     if len(compact) <= 1:
         signals.append("too_short")

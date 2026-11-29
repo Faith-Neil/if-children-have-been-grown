@@ -333,9 +333,16 @@ class TechnicalVolumeSessions:
             tally["done"] += 1
         elif kind == "section.failed":
             tally["failed"] += 1
+        elif kind == "volume.circuit_open":
+            live = self._live_stage.setdefault(job_id, {})
+            live["circuit_open"] = True
+            live["circuit_message"] = str(event.get("message") or "")
         elif kind == "volume.done":
             failed = list(event.get("failed") or [])
             message = "技术卷已写入：" + _tally_message(tally) + "。"
+            live = self._live_stage.get(job_id) or {}
+            if live.get("circuit_open") and failed:
+                message += "模型服务连接中断或不可用导致部分章节未生成，请检查模型服务状态后重试失败章节。"
             self._finish(job_id, "completed", message, tally, chapter_id=event.get("chapter_id"),
                          revision=event.get("revision"), failed_sections=failed)
             return True

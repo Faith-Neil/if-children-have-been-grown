@@ -51747,6 +51747,12 @@
             ],
             "title": "Section",
             "description": "只重新生成这一节：节键（任务编号）或标题，节键优先；不填则按顺序写全部可写的节"
+          },
+          "retry_failed": {
+            "type": "boolean",
+            "title": "Retry Failed",
+            "description": "只重试失败章节：已成功的节保持原样不重跑；与 section 同时传时以 section 为准",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -57413,17 +57419,21 @@
       "ProjectModelConfigBindingRequest": {
         "properties": {
           "model_config_id": {
-            "type": "string",
-            "maxLength": 120,
-            "minLength": 1,
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Model Config Id"
           }
         },
         "additionalProperties": false,
         "type": "object",
-        "required": [
-          "model_config_id"
-        ],
         "title": "ProjectModelConfigBindingRequest"
       },
       "ProjectModelConfigBindingResponse": {
@@ -57433,15 +57443,21 @@
             "title": "Project Id"
           },
           "model_config_id": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Model Config Id"
           }
         },
         "additionalProperties": true,
         "type": "object",
         "required": [
-          "project_id",
-          "model_config_id"
+          "project_id"
         ],
         "title": "ProjectModelConfigBindingResponse"
       },
@@ -64897,6 +64913,7 @@
               "MODEL_UNAVAILABLE",
               "NOT_FOUND",
               "NOT_MERGED",
+              "NO_FAILED_SECTIONS",
               "NO_TEXT",
               "OCR_REQUIRED",
               "OLD_PASSWORD_INCORRECT",
@@ -67297,6 +67314,7 @@
           "MANAGED_DOCUMENT",
           "MATRIX_MAPPING_MISSING",
           "NOT_MERGED",
+          "NO_FAILED_SECTIONS",
           "OMISSIONS_PENDING",
           "PARAGRAPH_ALREADY_LOCKED",
           "PARAGRAPH_LOCKED",

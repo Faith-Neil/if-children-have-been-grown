@@ -125,6 +125,10 @@ def toc_noise_line(line: str) -> bool:
     这类行即使含「无效/废标」字眼也只是目录条目，不是废标条款本体（ISSUE-061 实证噪声）。"""
     if _TOC_DOT_LEADER.search(line):
         return True
+    # 含管道符的多列条款号/表头碎片（如「3.2.3 3.3.1 3.4.1 支付方式 投标有效期 | ……」）：
+    # 条款表按行拆出时的表头残渣，不是废标红线本体（ISSUE-063 实证噪声）。
+    if line.count("|") >= 2 and re.search(r"\d+\.\d+", line):
+        return True
     return len(_TOC_CHAPTERS.findall(line)) >= 2 and len(line) <= 80
 
 
@@ -175,6 +179,15 @@ def normalize_rejection_pair(text: str, quote: str) -> tuple[str, str]:
             joined = clean_quote + tail
             if len(joined) <= 40:
                 return joined, clean_quote
+    # 完整句 quote 场景（实证 text=「接受联合体投标」 quote=「本招标项目不接受联合体投标」）：
+    # quote 是长句、text 是事项名且 quote 中出现「不/未+text」的否定形态时，
+    # 否定词必须并入 text，否则红线被读反（不接受 → 接受）。
+    if len(clean_quote) > 5 and not re.match(r"^(?:不|未|禁|应|须|需)", clean_text):
+        for neg in ("不", "未"):
+            if f"{neg}{clean_text}" in clean_quote:
+                merged = f"{neg}{clean_text}"
+                if len(merged) <= 40:
+                    return merged, clean_quote
     return clean_text, clean_quote
 
 

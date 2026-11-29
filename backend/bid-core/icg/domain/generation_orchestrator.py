@@ -671,6 +671,7 @@ class GenerationOrchestratorMixin:
                     snapshot, project_id, workflow, (payload.get("section") or "").strip() or None, provider,
                     knowledge_base=getattr(self.demo, "knowledge_base", None),
                     on_event=on_event, cancel=cancel,
+                    retry_failed=bool(payload.get("retry_failed")),
                 )
                 if cancel is not None and cancel.is_set():
                     inbox.put({"event": "volume.cancelled", "chapter_id": result.get("chapter_id") or ""})

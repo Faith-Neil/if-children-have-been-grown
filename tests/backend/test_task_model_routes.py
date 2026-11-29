@@ -94,8 +94,9 @@ def test_unbound_projects_follow_the_route_and_fall_back_to_its_backup(routed):
     assert refused.status_code == 403 and refused.json()["code"] == "SENSITIVE_PROJECT_REQUIRES_LOCAL_MODEL"
 
 
-def test_structure_route_beats_the_project_writer(routed):
-    """项目绑了写作模型时，目录抽取与偏离仍走任务表里的小模型。"""
+def test_project_binding_beats_structure_route_and_unbind_restores_route(routed):
+    """统一 3 层继承链（ISSUE-063 终审热修）：项目显式覆盖恒优先于任务路由；
+    解绑恢复跟随公司默认后，目录抽取与偏离回落到任务路由。"""
     client, admin, _calls = routed
     assert _put(client, admin, [{"task": "technical_structure", "primary_config_id": "local-b", "fallback_config_id": None}]).status_code == 200
     cloud = _put(client, admin, [{"task": "technical_structure", "primary_config_id": "cloud-c", "fallback_config_id": None}])
@@ -106,5 +107,10 @@ def test_structure_route_beats_the_project_writer(routed):
     state = client.app.state.service.repository.read()
     structure = client.app.state.service.resolve_model_provider(state, flow.id, "technical_structure")
     writer = client.app.state.service.resolve_model_provider(state, flow.id, "chapter_generation")
-    assert structure.model == "local-b"
+    assert structure.model == "local-a"
     assert writer.model == "local-a"
+    # 恢复跟随公司默认（空绑定解绑）：结构任务回落到任务路由 local-b
+    assert client.post(f"/api/v1/projects/{flow.id}/model-config", headers=flow.headers, json={"model_config_id": None}).status_code == 200
+    state = client.app.state.service.repository.read()
+    structure = client.app.state.service.resolve_model_provider(state, flow.id, "technical_structure")
+    assert structure.model == "local-b"

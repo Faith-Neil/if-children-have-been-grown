@@ -231,6 +231,7 @@ class ChapterAssignment(RequestBody):
 class GenerateRequest(RequestBody):
     chapter_ids: list[str] | None = None
     section: str | None = Field(default=None, max_length=500, description="只重新生成这一节：节键（任务编号）或标题，节键优先；不填则按顺序写全部可写的节")
+    retry_failed: bool = Field(default=False, description="只重试失败章节：已成功的节保持原样不重跑；与 section 同时传时以 section 为准")
 
 
 class ProjectCheckRequest(RequestBody):

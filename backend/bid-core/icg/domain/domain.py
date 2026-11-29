@@ -467,8 +467,8 @@ class DemoService:
                                 task: str | None) -> tuple[Any, Any]:
         """选出实际生效的模型配置（不做合规校验）：（首选配置，任务表备用或 None）。
 
-        优先级：目录抽取与偏离（technical_structure）任务表优先于项目绑定；其余任务项目绑定优先，
-        再看任务表，然后公司默认（含平台 system 兜底）；都没有时由调用方回落进程级提供方。"""
+        统一 3 层继承链（ISSUE-063 终审热修）：项目显式单独覆盖恒优先 → 该任务路由单独覆盖
+        → 公司默认项目模型 → 平台兜底（公司已存/系统池）。都没有时由调用方回落进程级提供方。"""
         bound_id = state.project_model_configs.get(project_id)
         binding = state.model_configs.get(bound_id) if bound_id else None
         routed = None
@@ -476,11 +476,9 @@ class DemoService:
             from .task_model_routes import resolve as resolve_route
             routed = resolve_route(state, project.company_id, task)
         cfg, route_backup = None, None
-        if task == "technical_structure" and routed is not None:
-            cfg, route_backup = routed
-        if cfg is None and binding is not None:
+        if binding is not None:
             cfg = binding
-        elif cfg is None and routed is not None:
+        elif routed is not None:
             cfg, route_backup = routed
         if cfg is None and project is not None:
             # 公司默认项目模型（ISSUE-061）：未显式绑定的项目统一继承，展示与运行同一链路。
@@ -489,13 +487,6 @@ class DemoService:
             default_cfg = state.model_configs.get(default_id) if default_id else None
             if default_cfg is not None and default_cfg.company_id in (project.company_id, "system"):
                 cfg = default_cfg
-        if cfg is None and project is not None and task != "chapter_generation":
-            # 公司「章节长文写作」路由首选作跨任务公司级兜底：/admin/rules 全切后
-            # 未绑定项目不再漂移到任意最新配置或进程兜底。
-            from .task_model_routes import resolve as resolve_route
-            chapter_route = resolve_route(state, project.company_id, "chapter_generation")
-            if chapter_route is not None:
-                cfg, route_backup = chapter_route
         if cfg is None and project is not None:
             from icg.infra.model_config_storage import saved_company_model
             cfg = saved_company_model(state, project.company_id)

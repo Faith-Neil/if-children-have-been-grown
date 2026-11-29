@@ -18,7 +18,7 @@ import { BASIC_FIELD_LABELS, manualEditNote } from './project-settings-core';
 
 export default function ProjectSettingsPage() {
   const { workspace, token, user, busy, mutate, reload, report, navigate } = useProject();
-  const [projectModel, setProjectModel] = useState<{ id: string; name: string; model: string; is_local: boolean; allow_sensitive: boolean } | null>(null);
+  const [projectModel, setProjectModel] = useState<{ id: string; name: string; model: string; is_local: boolean; allow_sensitive: boolean; bound?: boolean; source?: string } | null>(null);
   const [modelModalOpen, setModelModalOpen] = useState(false);
   const [structureRoutes, setStructureRoutes] = useState<StructureRoutes | null>(null);
   const [structureConfigs, setStructureConfigs] = useState<ModelConfigItem[]>([]);
@@ -133,7 +133,7 @@ export default function ProjectSettingsPage() {
           <div data-testid="project-model-config-panel" className="project-model-row">
             <Space>
               <span data-testid="project-current-model-name">{projectModel ? `${projectModel.name} (${projectModel.model})` : '未单独绑定模型'}</span>
-              {projectModel
+              {projectModel?.bound
                 ? <Tag color="blue" data-testid="model-source-badge">项目单独指定</Tag>
                 : <Tag data-testid="model-source-badge">跟随公司默认</Tag>}
               {projectModel?.is_local && <Tag color="cyan">本地模型</Tag>}

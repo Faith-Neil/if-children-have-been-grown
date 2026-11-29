@@ -202,3 +202,60 @@ def test_company_default_model_inheritance_and_override():
         project_id = next(iter(state.projects))
         cfg, _backup = service._effective_model_config(state, state.projects[project_id], project_id, "chapter_generation")
         assert cfg is not None and cfg.id == "local-30b"
+
+
+# ---------------------------------------------------------------- 第二轮：熔断与重试
+def test_fragment_hard_rules_conjunction_tail_and_clause_heading():
+    """连接词开头+分号结尾的截断尾与孤立章节标题残块一律算残句，不受动作词豁免。"""
+    from icg.domain.technical_clause_cleaning import fragment_signals
+    assert "dangling_conjunction_tail" in fragment_signals("或提供咨询服务；")
+    assert "bare_clause_heading" in fragment_signals("第六条、乙方服务承诺")
+    assert "dangling_conjunction_tail" not in fragment_signals("提供7×24小时故障响应服务")
+
+
+def test_rejection_pipe_noise_and_full_sentence_negation():
+    from icg.domain.technical_clause_extract import normalize_rejection_pair, toc_noise_line
+    assert toc_noise_line("3.2.3 3.3.1 3.4.1 支付方式 投标有效期 投标保证金 | 3.2.3 | 投标保证金有效期")
+    text, _ = normalize_rejection_pair("接受联合体投标", "本招标项目不接受联合体投标")
+    assert text == "不接受联合体投标"
+    # 已有的短否定归一不回退
+    text2, _ = normalize_rejection_pair("允许再分包", "不允许")
+    assert text2 == "不允许再分包"
+
+
+def test_rag_negative_score_hits_dropped():
+    from icg.domain.technical_rag import _filter_history_hits
+
+    class Hit:
+        def __init__(self, score):
+            self.score = score
+            self.meta_fields = {}
+    kept, dropped = _filter_history_hits([Hit(0.49), Hit(-0.507), Hit(-0.51), Hit(0.0)])
+    assert len(kept) == 1 and dropped == 3
+
+
+def test_retry_failed_filter_selects_only_failed_leaves():
+    """write_volume 的 retry_failed 只挑 generation_status=failed 的叶子，成功节不重跑。"""
+    from icg.domain.technical_volume import write_volume
+    from icg.domain.domain import DomainError
+    # 没有失败节时直接 409，不发模型调用
+    workflow = {
+        "technical_outline": {"chapter_id": "c1", "headings": [
+            {"level": 1, "number": "1", "title": "章", "task_id": None, "requirement_ids": []},
+            {"level": 2, "number": "1.1", "title": "节", "task_id": "t1", "requirement_ids": ["r1"]},
+        ]},
+        "response_tasks": {"t1": {"task_id": "t1", "generation_status": "generated", "requirement_ids": ["r1"]}},
+        "requirements": {"r1": {"id": "r1", "text": "每月巡检", "technical_clause": True}},
+        "parse_confirmed": True, "plan_confirmed": True,
+    }
+    import types
+    state = types.SimpleNamespace(
+        chapters={"c1": types.SimpleNamespace(id="c1", content="1 章\n\n1.1 节\n旧文", revision=1, project_id="p1")},
+        projects={"p1": types.SimpleNamespace(company_id="alpha")},
+    )
+    try:
+        write_volume(state, "p1", workflow, None, model=None, retry_failed=True)
+        raised = False
+    except DomainError as error:
+        raised = error.code == "NO_FAILED_SECTIONS"
+    assert raised

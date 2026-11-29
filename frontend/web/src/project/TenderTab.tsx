@@ -16,6 +16,7 @@ import { JobProgressWithSse } from '../status/JobProgress.tsx';
 import { jobFromStatus, type BackendJobStatus } from '../status/job-progress-sse.ts';
 import type { JobProgressData } from '../status/job-progress.ts';
 import { parseHonesty } from './parse-honesty.ts';
+import { OutlineRebuildNotice } from './OutlineRebuildNotice.tsx';
 
 /** 页面打开时仍在进行的解析任务（后台任务在任务列表里留有摘要）。 */
 export function activeParseJob(jobs: Job[] | undefined): Job | undefined {
@@ -43,7 +44,10 @@ export function TenderPage() {
   });
   const [parseJobDone, setParseJobDone] = useState(false);
   const technicalOnly = volumeMode(workspace) === 'technical_only';
-  const honesty = parseHonesty(workspace);
+  const parseJobActive = !!parseJob && !['completed', 'failed', 'cancelled'].includes(parseJob.initial.status) && !parseJobDone;
+  // 目录失败专用告警（含「重新生成目录」按钮）承担目录原因时，parse-honesty 不再重复同一句话；
+  // 任务仍在运行时不提前展示失败条（ISSUE-063 终审热修）。
+  const honesty = parseHonesty(workspace, { includeOutline: !parseJobActive });
   const roleOptions = fileRoleOptions(technicalOnly);
   const extracted = sameSourceAlreadyExtracted(workspace.source_fingerprint, workspace.parsed_source_fingerprint, workspace.files);
   const tenderReady = !technicalOnly || hasTenderFile(workspace.files);
@@ -199,7 +203,7 @@ export function TenderPage() {
             type={technicalOnly ? 'default' : 'primary'}
             icon={<ReloadOutlined />}
             loading={busy}
-            disabled={!workspace.files.length || !tenderReady || extracted || !projectCan(workspace, 'prepare_sources') || uploading
+            disabled={!workspace.files.length || !tenderReady || !projectCan(workspace, 'prepare_sources') || uploading
               || (!!parseJob && !['completed', 'failed', 'cancelled'].includes(parseJob.initial.status) && !parseJobDone)}
             onClick={() => void startParse()}
             data-testid="parse-start-button"
@@ -228,10 +232,11 @@ export function TenderPage() {
           message="已拟技术目录草稿。"
           action={<Button size="small" type="link" onClick={() => navigate('editor')}>去确认目录</Button>} />
       )}
-      {technicalOnly && honesty.degraded && (
+      {technicalOnly && honesty.degraded && !parseJobActive && (
         <Alert type="warning" showIcon className="page-notice" data-testid="parse-honesty-warning"
           message="解析结果不完整" description={honesty.text} />
       )}
+      {technicalOnly && !parseJobActive && <OutlineRebuildNotice />}
       {technicalOnly && !extracted && !parseJob && workspace.files.some(file => file.status === 'failed') && (
         <Alert type="error" showIcon className="page-notice" data-testid="technical-parse-failed"
           message="解析失败。错误原因见文件行内说明；修好后可点「重新解析」或更换服务重试。" />

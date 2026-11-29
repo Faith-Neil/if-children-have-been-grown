@@ -238,6 +238,15 @@ def _filter_history_hits(hits: list[Any]) -> tuple[list[Any], int]:
         if reusability == "not_reusable" or content_role == "buyer_requirement":
             dropped += 1
             continue
+        # 最低相关性阈值（ISSUE-063）：相似度为负的命中与本节主题无关（实测 -0.5 档切片
+        # 全是无关项目），注入 prompt 只会稀释依据密度并诱发串写，一律丢弃。
+        try:
+            score = float(getattr(hit, "score", 0) or 0)
+        except (TypeError, ValueError):
+            score = 0.0
+        if score <= 0:
+            dropped += 1
+            continue
         kept.append(hit)
     return kept, dropped
 

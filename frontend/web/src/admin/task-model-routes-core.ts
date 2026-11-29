@@ -4,13 +4,16 @@
 import type { ModelConfigItem } from './model-config-core.ts';
 
 export type TaskRoute = { task: string; name: string; local_only: boolean; primary_config_id: string | null; fallback_config_id: string | null };
-export type TaskRoutes = { tasks: TaskRoute[]; revision: number; updated_by?: string | null; updated_at?: string | null };
+export type TaskRoutes = { tasks: TaskRoute[]; revision: number; updated_by?: string | null; updated_at?: string | null; default_model_config_id?: string | null };
 export type TaskRouteModelOption = Pick<ModelConfigItem, 'id' | 'name' | 'provider' | 'model' | 'is_local'>;
 
 const label = (c: TaskRouteModelOption) => `${c.name} (${c.model})${c.is_local ? ' · 本地' : ' · 非本地'}`;
 
-export function routePrimaryOptions(configs: TaskRouteModelOption[], row: TaskRoute) {
-  return configs.filter(c => c.provider !== 'demo').map(c => ({ value: c.id, label: label(c), disabled: row.local_only && !c.is_local }));
+export function routePrimaryOptions(configs: TaskRouteModelOption[], row: TaskRoute, companyDefault?: TaskRouteModelOption | null) {
+  const followLabel = companyDefault ? `跟随公司默认（当前：${companyDefault.name}）` : '跟随公司默认（未设置）';
+  const follow = { value: '', label: followLabel };
+  const rest = configs.filter(c => c.provider !== 'demo').map(c => ({ value: c.id, label: label(c), disabled: row.local_only && !c.is_local }));
+  return [follow, ...rest];
 }
 
 export function routeFallbackOptions(configs: TaskRouteModelOption[], row: TaskRoute) {

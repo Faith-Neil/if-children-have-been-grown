@@ -28,9 +28,16 @@
 - 清单净化：残句信号收紧、近重复合并、廉洁/甲方义务/承诺分流；废标目录页噪声过滤与 text/quote 反正义归一。
 - 公司默认项目模型：`task-model-routes` 同区配置 `default_model_config_id`；运行时与展示统一继承链（项目绑定 → 任务路由 → 公司默认 → 章节写作路由首选 → 平台兜底）。
 
+## 第二轮修复（2026-11-29 终审反馈，project-e666473 取证后）
+
+1. **公司默认模型入口与继承链**：`/admin/rules` 任务与模型卡片顶部新增「公司默认模型」下拉；4 行任务路由首选增加「跟随公司默认」选项；运行时解析链简化为 3 层——项目显式覆盖恒优先 → 任务路由覆盖 → 公司默认模型 → 平台兜底（删去章节写作路由首选兜底层）；`GET /projects/{id}/model-config` 返回 `bound`/`source` 区分项目绑定与继承来源；绑定接口接受空 `model_config_id` 解绑恢复跟随公司默认，前端配置弹窗提供「恢复跟随公司默认」按钮。
+2. **招标文件页交互死锁**：橙色告警条就地渲染「重新生成目录」按钮（OutlineRebuildNotice）；任务运行中不提前展示编排失败条；「重新解析」解除终态误置灰（去掉已提取误判禁用）。
+3. **模型断连熔断与失败章节重试**：技术卷流式生成连续 3 次传输层错误（ReadError/ConnectError/连接重置）即熔断终止剩余章节，失败原因明示「模型服务连接中断或不可用」；`GenerateRequest.retry_failed` 支持只重试失败章节，编辑台提供「重试失败章节（N）」入口，schema/编排层/会话层全链路透传。
+4. **质量细节**：RAG 历史切片负分（score ≤ 0）过滤；残句硬规则（连接词开头+分号结尾、孤立章节标题不受动作词豁免）；废标 `rejection_lines` 管道符多列碎片过滤；`normalize_rejection_pair` 完整句 quote 否定合并（「接受联合体投标」+「本招标项目不接受联合体投标」→「不接受联合体投标」）；`tree_issues` 评分点口径对齐——评分点作为要求挂载即视为已索引，消除 digest scoring=0 与「评分点未索引 65 条」的矛盾。
+
 ## 验收
 
-见 `docs/delivery/BE-PRERELEASE-HOTFIX.md` 与聚焦回归 `tests/backend/test_prerelease_hotfix.py`（11 项）。
+见 `docs/delivery/BE-PRERELEASE-HOTFIX.md` 与聚焦回归 `tests/backend/test_prerelease_hotfix.py`（15 项）。
 
 ## 不关闭理由
 
