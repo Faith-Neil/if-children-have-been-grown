@@ -85,7 +85,11 @@ class TechnicalSectionApplyRequest(RequestBody):
     base_revision: int = Field(ge=1)
     selected_text: str | None = Field(default=None, max_length=10000)
     cursor_offset: int | None = Field(default=None, ge=0)
-    lease_token: str | None = Field(default=None, max_length=500)
+    # 与普通章节保存一致：编辑租约凭据必填，缺失或失效一律拒绝落库
+    lease_token: str = Field(min_length=1, max_length=500)
+    # 撤销防覆盖：调用方声明期望的当前节正文（助手写入后的正文）；不一致时 409 UNDO_CONFLICT
+    expected_current_body: str | None = Field(default=None, max_length=50000)
+    applied_revision: int | None = Field(default=None, ge=1)
 
 
 class TechnicalSectionApplyResult(ResponseBody):

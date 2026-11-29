@@ -101,6 +101,21 @@ section_key 契约补测：`tests/backend/test_technical_assistant.py` 含 `test
 
 净结论：**本分支引入的回归为 1 项（只读成员 403/404 顺序），已在提交前修复并有测试证据；其余全部为 main 既有失败或刻意契约更新**。
 
+### 7.5 PR #60 Devin Review 六项清零（2026-11-30 第二轮）
+
+PR #60 收到 Devin Review 6 项意见（2 Critical + 3 Bug + 1 Investigate），本轮逐一清零，全部有测试证据：
+
+| 编号 | 问题 | 修复与证据 |
+|---|---|---|
+| Critical 1 | `technical-sections/apply` 未校验段落锁（CWE-863） | apply 事务内接入与普通编辑一致的 `refuse_locked_change`：锁定段落必须原样保留，否则 409 `PARAGRAPH_LOCKED`；回归 `test_apply_rejects_overwriting_locked_paragraph`（有写权成员覆盖他人锁定段落被拒）通过 |
+| Critical 2 | 编辑租约仅在收到令牌时校验（CWE-862） | 改为与 `commit_version` 一致的无条件强校验：schema 层 `lease_token` 必填，事务内 `_lease` 核验会话一致性；回归 `test_apply_rejects_missing_or_foreign_session_lease` 覆盖未传令牌 422、同账号另一会话持锁 423、持锁本人可写三种场景 |
+| Bug 3 | 撤销助手写入可覆盖后续人工修改 | 前端撤销记录保存 `applied_revision` 与写入后节正文、编辑器有未提交修改时禁用撤销；撤销请求携带 `applied_revision`+`expected_current_body`，后端事务内校验（A→助手B→人工C 时 409 `UNDO_CONFLICT` 拒绝覆盖）；回归 `test_undo_rejected_after_human_modification_but_allowed_when_untouched` 通过 |
+| Bug 4 | 候选与写入模式脱绑（选区改写可误替换整节） | 面板在生成前显式选择写入模式（替换当前节正文/替换选中片段/在光标处插入）；候选与生成时 mode/section_key/选区强绑定，任一变化即作废需重新生成；预览与应用只有与生成模式一致的单一入口；前端单测 `bindingChanged`/`candidateMatchesBinding` 9 项断言通过 |
+| Bug 5 | 选区/光标偏移用截断序列化量长度，加粗/表格/列表处错位 | 废除截断算法，改为完整文档序列化同趟产出 ProseMirror 位置→Markdown 偏移映射表（`serializeDocWithMapping`/`pmPositionToMarkdownOffset`），文档不可变缓存复用；`tests/unit/paper-offset-mapping.test.mjs` 用真实 ProseMirror schema 交叉校验位置算术，覆盖「**巡检记录** 中选『检』替换不伤『录』」、表格单元格、列表项选区与光标插入共 5 项全绿 |
+| Investigate | `issues/ISSUE-064.md` 证据链接过期 | 已替换「关联 PR 待创建」「验证记录待补」文案，链接 PR #60、`docs/delivery/QA-ISS064-T08.md`、`docs/testing/iss064-ragflow-retrieval-tuning-2026-11-30.md`，保持 in-review 并单列待 QA/PD/PM 签署项 |
+
+本轮回归证据：`test_iss064_workflow_qc_rag_writing.py` 13/13、`test_technical_assistant.py`+`test_readonly_member_writes.py`+`test_paragraph_locks.py`+`test_lock_autocommit.py` 23/23、前端 `pnpm test` 755/755、`tsc -b --noEmit` 零错误、OpenAPI 导出一致。`UNDO_CONFLICT` 已按冻结表流程登记入 409 错误码组。
+
 ### 8. QA 签署表
 
 | 卡ID | 结论 | 证据 | 是否建议 PM done |

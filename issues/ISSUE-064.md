@@ -14,13 +14,13 @@
 | 最后更新日期 | 2026-11-30 |
 | revision | workflow-qc-rag-writing-r1 |
 | 关联 Task | [BE-ISS064-T01](../docs/tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#be-iss064-t01)、[BE-ISS064-T02](../docs/tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#be-iss064-t02)、[BE-ISS064-T03](../docs/tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#be-iss064-t03)、[BE-ISS064-T04](../docs/tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#be-iss064-t04)、[FE-ISS064-T05](../docs/tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#fe-iss064-t05)、[FE-ISS064-T06](../docs/tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#fe-iss064-t06)、[FE-ISS064-T07](../docs/tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#fe-iss064-t07)、[QA-ISS064-T08](../docs/tasks/ISS064-WORKFLOW-QC-RAG-WRITING.md#qa-iss064-t08) |
-| 关联 PR | 待创建（分支 `feat/iss-064-workflow-qc-rag-writing`） |
-| 本地验收 | 待 QA-ISS064-T08 执行；本轮仅完成工程治理登记，不伪造验证结论 |
+| 关联 PR | [PR #60](https://github.com/Faith-Neil/if-children-have-been-grown/pull/60)（分支 `feat/iss-064-workflow-qc-rag-writing`，已创建未合并） |
+| 本地验收 | 已登记：`docs/delivery/QA-ISS064-T08.md`（全量回归分流、前端 746 绿、Playwright 7/7、8710 真机冒烟）；RAGFlow 优化前后对比见 `docs/testing/iss064-ragflow-retrieval-tuning-2026-11-30.md` |
 | 合入 | 未合入 |
 | 发布 | 未发布 |
-| 交付说明 | 待补：`docs/delivery/BE-ISS064-T01.md`～`docs/delivery/QA-ISS064-T08.md`；各任务复核前必须按任务卡补齐 |
-| 代码 / 流程解释 | 待补：有代码变化时必须登记 `docs/code/<TASK_ID>.md`；本登记自身无代码改动 |
-| 验证记录 | 待补：QA-ISS064-T08 须登记前后端测试、Playwright、OpenAPI、8710 真机与 RAGFlow 优化前后对比证据 |
+| 交付说明 | 已补齐：`docs/delivery/BE-ISS064-T01.md`～`docs/delivery/QA-ISS064-T08.md` |
+| 代码 / 流程解释 | 已补齐：`docs/code/BE-ISS064-T01.md`～`docs/code/FE-ISS064-T07.md` |
+| 验证记录 | 已登记：`docs/delivery/QA-ISS064-T08.md` 与 `docs/testing/iss064-ragflow-retrieval-tuning-2026-11-30.md`；结论如实标注限制（raw 噪声未根治、真机完整写标链路未录） |
 
 ## 现象与证据
 
@@ -93,8 +93,15 @@
 - 本地验收结论与日期：待 QA-ISS064-T08 执行；本登记不声称业务功能已验收。
 - 验证方式、通过及失败项、未覆盖范围：待 QA-ISS064-T08 在 `docs/testing/` 如实登记。
 - 六份基线同步与互链复核：本登记已同步 TASK_BOARD、PROJECT_STATUS、DOCUMENT_INDEX；PRD 与 ARCHITECTURE 待任务交付复核。
-- PR 状态：待创建（分支 `feat/iss-064-workflow-qc-rag-writing`）。
+- PR 状态：[PR #60](https://github.com/Faith-Neil/if-children-have-been-grown/pull/60) 已创建未合并（分支 `feat/iss-064-workflow-qc-rag-writing`）。
 - 合入提交与日期：未合入。
 - 发布版本与日期：未发布。
 
 关闭只表示本地验收和同步已完成。本 Issue 当前仅 in-review；QA 签署、PD 产品验收、主 Agent 确认与人类 PM 核准前，严禁标 done/closed。
+
+### 待签署项（in-review 阻塞项，逐项完成后方可推荐 done）
+
+1. **QA 签署**：对 `docs/delivery/QA-ISS064-T08.md` 的测试证据独立复测并出具签署表（含 PR #60 review 修复后的回归证据）；
+2. **PD 产品验收**：对照 PRD v1.8 主流程逐卡出具验收判定，尤其覆盖视图质检台与写作助手闭环的可用性；
+3. **主 Agent 确认**：五条金标准复核（主路径推进、安全隔离底线、关演示可用、阻断门禁诚实、无空壳冒充）；
+4. **人类 PM 核准**：最终标 done / closed 的唯一决策者。

@@ -4,6 +4,7 @@
 import React, { useEffect, useState } from 'react';
 import { Alert, Button, Checkbox, Input, Select, Space, Tabs, Tag, Tooltip } from 'antd';
 import { numberIssues, TECH_CHIPS, type SectionOption } from './technical-assistant.ts';
+import { applyModeLabel } from './technical-section-apply-core.ts';
 import { ArrowUpOutlined } from '@ant-design/icons';
 import { AiTag } from '../library/BusinessTags.tsx';
 import { WritingSources } from './WritingInputPreview.tsx';
@@ -48,8 +49,12 @@ export interface EditorAssistantPanelProps {
   /** 当前节的挂载要求与质量警示；只展示少量，避免面板变成说明书。 */
   sectionDetails?: { tenderPoints: string[]; qualityWarnings: string[]; source?: 'coverage' | 'quality' } | null;
   selectionAvailable?: boolean;
-  onPreviewApply?: (candidate: Candidate, mode: SectionApplyMode) => void;
+  /** 预览写入：写入模式严格取自生成时绑定，不再由按钮任选 */
+  onPreviewApply?: (candidate: Candidate) => void;
   onUndoApply?: () => void;
+  /** 生成前选择的写入模式（替换当前节正文/替换选中片段/在光标处插入） */
+  applyMode?: SectionApplyMode;
+  setApplyMode?: (mode: SectionApplyMode) => void;
   undoAvailable?: boolean;
   applying?: boolean;
 }
@@ -91,6 +96,8 @@ export function EditorAssistantPanel({
   selectionAvailable = false,
   onPreviewApply,
   onUndoApply,
+  applyMode = 'replace_section',
+  setApplyMode,
   undoAvailable = false,
   applying = false,
 }: EditorAssistantPanelProps) {
@@ -107,10 +114,11 @@ export function EditorAssistantPanel({
   const setDraft = asking ? setAskDraft : setInstruction;
   const assistantLocked = technicalAssistant && (generating || !draftReady);
   const sectionMode = technicalAssistant && sections.length > 0;
+  const selectionModeBlocked = technicalAssistant && !asking && applyMode === 'replace_selection' && !selectionAvailable;
   const sendDisabled = assistantLocked || (asking
     ? !askDraft.trim()
     : combinedBusy || !canGenerate || !chapter || !instruction.trim() || modified || (technicalAssistant && !held)
-      || (sectionMode ? !section : !planCurrent));
+      || (sectionMode ? !section : !planCurrent) || selectionModeBlocked);
   const tools = React.isValidElement(selectionTools)
     ? React.cloneElement(selectionTools as React.ReactElement<{ askDraft?: string; askNonce?: number; askSection?: string }>, { askDraft: pendingAsk.current, askNonce, askSection: sectionMode ? section : undefined })
     : selectionTools;
@@ -166,6 +174,21 @@ export function EditorAssistantPanel({
                 disabled={assistantLocked}
               />
             )}
+            {sectionMode && (
+              <Select
+                size="small"
+                style={{ width: '100%', marginBottom: 8 }}
+                aria-label="写入模式"
+                data-testid="assistant-apply-mode"
+                value={applyMode}
+                onChange={value => setApplyMode?.(value as SectionApplyMode)}
+                options={(['replace_section', 'replace_selection', 'insert_at_cursor'] as SectionApplyMode[]).map(value => ({ value, label: applyModeLabel(value) }))}
+                disabled={assistantLocked}
+              />
+            )}
+            {sectionMode && selectionModeBlocked && (
+              <p className="chat-note" data-testid="selection-mode-hint">请先在正文中选择要替换的文字，再生成建议。</p>
+            )}
             {sectionMode && sectionDetails && (sectionDetails.tenderPoints.length > 0 || sectionDetails.qualityWarnings.length > 0) && (
               <div className="assistant-section-context" data-testid="assistant-section-context">
                 {sectionDetails.tenderPoints.slice(0, 2).map(point => <div key={point} className="assistant-context-line">招标要点：{point}</div>)}
@@ -212,19 +235,9 @@ export function EditorAssistantPanel({
                 <Space wrap size={6}>
                   <Button size="small" type="link" onClick={onViewInput}>查看来源</Button>
                   {technicalAssistant && onPreviewApply ? (
-                    <>
-                      <Button size="small" type="primary" loading={applying} disabled={combinedBusy || !held || !chapter || !!candidateIssue || numbersPending} onClick={() => onPreviewApply(candidate, 'replace_section')} data-testid="apply-replace-section">
-                        替换当前节正文
-                      </Button>
-                      <Tooltip title={selectionAvailable ? '' : '先在正文中选择要替换的文字'}>
-                        <Button size="small" disabled={!selectionAvailable || combinedBusy || !held || !chapter || !!candidateIssue || numbersPending} onClick={() => onPreviewApply(candidate, 'replace_selection')} data-testid="apply-replace-selection">
-                          替换选中片段
-                        </Button>
-                      </Tooltip>
-                      <Button size="small" disabled={combinedBusy || !held || !chapter || !!candidateIssue || numbersPending} onClick={() => onPreviewApply(candidate, 'insert_at_cursor')} data-testid="apply-insert-cursor">
-                        在光标处插入
-                      </Button>
-                    </>
+                    <Button size="small" type="primary" loading={applying} disabled={combinedBusy || !held || !chapter || !!candidateIssue || numbersPending} onClick={() => onPreviewApply(candidate)} data-testid="apply-candidate">
+                      {applyModeLabel(candidate.apply_mode ?? 'replace_section')}
+                    </Button>
                   ) : (
                     <Button size="small" type="primary" disabled={combinedBusy || !held || !chapter || !!candidateIssue || numbersPending} onClick={() => onShowDiff(candidate)}>写入</Button>
                   )}
@@ -285,9 +298,11 @@ export function EditorAssistantPanel({
           {composer === 'chapter' && modified && <span className="chat-note">先提交本节，再请求修改建议。</span>}
           {composer === 'chapter' && !sectionMode && !planCurrent && <span className="chat-note">先确认目录，再请求修改建议。</span>}
           {technicalAssistant && undoAvailable && (
-            <Button size="small" type="link" onClick={onUndoApply} disabled={applying} data-testid="undo-section-apply" style={{ paddingInline: 0 }}>
-              撤销上次写入
-            </Button>
+            <Tooltip title={modified ? '编辑区有未提交的修改，先保存或放弃后再撤销写入' : ''}>
+              <Button size="small" type="link" onClick={onUndoApply} disabled={applying || modified} data-testid="undo-section-apply" style={{ paddingInline: 0 }}>
+                撤销上次写入
+              </Button>
+            </Tooltip>
           )}
         </div>
       )}

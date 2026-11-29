@@ -40,6 +40,12 @@ def client():
         yield value
 
 
+def _acquire_lock(client, headers, chapter_id):
+    response = client.post(f"/api/v1/chapters/{chapter_id}/lock", headers=headers, json={"takeover_reason": None})
+    assert response.status_code == 200, response.text
+    return response.json()["lease_token"]
+
+
 def test_model_profiles_and_retry_error_cause():
     assert JSON_CALL.timeout_seconds == 60
     assert EXTRACT_CALL.timeout_seconds == 120
@@ -186,11 +192,12 @@ def test_technical_section_apply_modes_undo_conflicts_and_quality_refresh(client
     chapter = state.chapters[chapter_id]
     base_revision = chapter.revision
     path = f"/api/v1/projects/{project_id}/technical-sections/apply"
+    lease_token = _acquire_lock(client, headers, chapter_id)
 
     replacement = "本项目按招标要求写入替换后的完整小节，包含责任人、频次、时限、交付物与验收记录。"
     response = client.post(path, json={
         "section": row["task_id"], "mode": "replace_section", "text": replacement,
-        "base_revision": base_revision,
+        "base_revision": base_revision, "lease_token": lease_token,
     }, headers=headers)
     assert response.status_code == 200, response.text
     applied = response.json()
@@ -201,7 +208,7 @@ def test_technical_section_apply_modes_undo_conflicts_and_quality_refresh(client
     selected = "责任人、频次"
     selection = client.post(path, json={
         "section": row["task_id"], "mode": "replace_selection", "selected_text": selected,
-        "text": "明确责任工程师、每月频次", "base_revision": applied["chapter_revision"],
+        "text": "明确责任工程师、每月频次", "base_revision": applied["chapter_revision"], "lease_token": lease_token,
     }, headers=headers)
     assert selection.status_code == 200, selection.text
     assert "明确责任工程师、每月频次" in selection.json()["after_body"]
@@ -209,21 +216,24 @@ def test_technical_section_apply_modes_undo_conflicts_and_quality_refresh(client
     inserted = client.post(path, json={
         "section": row["task_id"], "mode": "insert_at_cursor", "cursor_offset": 0,
         "text": "| 事项 | 频次 |\n| --- | --- |\n| 巡检 | 每月 |",
-        "base_revision": selection.json()["chapter_revision"],
+        "base_revision": selection.json()["chapter_revision"], "lease_token": lease_token,
     }, headers=headers)
     assert inserted.status_code == 200, inserted.text
     assert inserted.json()["after_body"].startswith("| 事项 | 频次 |")
 
+    # 撤销契约：携带写入后期望正文与 applied_revision；节内无后续人工修改时允许回滚
     undo = client.post(path, json={
         "section": row["task_id"], "mode": "replace_section", "text": applied["before_body"],
-        "base_revision": inserted.json()["chapter_revision"],
+        "base_revision": inserted.json()["chapter_revision"], "lease_token": lease_token,
+        "expected_current_body": inserted.json()["after_body"],
+        "applied_revision": inserted.json()["chapter_revision"],
     }, headers=headers)
     assert undo.status_code == 200, undo.text
     assert undo.json()["after_body"] == applied["before_body"]
 
     conflict = client.post(path, json={
         "section": row["task_id"], "mode": "replace_section", "text": "again",
-        "base_revision": base_revision,
+        "base_revision": base_revision, "lease_token": lease_token,
     }, headers=headers)
     assert conflict.status_code == 409 and conflict.json()["code"] == "VERSION_CONFLICT", conflict.text
 
@@ -354,3 +364,117 @@ def test_materials_zero_hit_adaptive_threshold_retry_matches_real_client_semanti
     calls.clear()
     svc.search("alpha", "数据库巡检", kinds={"history"})
     assert len(calls) <= 1, f"history 不应触发 materials 自适应降阈: {calls}"
+
+
+def _first_task_and_chapter(client, headers, project_id):
+    workspace = client.get(f"/api/v1/projects/{project_id}/workspace", headers=headers).json()
+    row = workspace["coverage_rows"][0]
+    chapter_id = workspace["technical_outline"]["chapter_id"]
+    return workspace, row, chapter_id
+
+
+def test_apply_rejects_missing_or_foreign_session_lease(client):
+    """CWE-862：编辑租约无条件强校验。未传令牌、同一账号另一会话持锁，均不得落库。"""
+    headers, project_id, _events = _generate(client)
+    _workspace, row, chapter_id = _first_task_and_chapter(client, headers, project_id)
+    state = client.app.state.service.repository.read()
+    base_revision = state.chapters[chapter_id].revision
+    path = f"/api/v1/projects/{project_id}/technical-sections/apply"
+    body = {"section": row["task_id"], "mode": "replace_section",
+            "text": "本项目按招标要求写入的替换正文，包含责任人与时限。", "base_revision": base_revision}
+
+    # 1) 未传租约令牌：schema 层即拒绝（lease_token 必填），绝不落库
+    missing = client.post(path, json=body, headers=headers)
+    assert missing.status_code == 422, missing.text
+
+    # 2) 同一账号另一会话持锁：会话 A 取锁后，会话 B 即便拿到令牌也因 session_token 不符被拒
+    session_b = login(client, "alpha-manager")
+    lease_token = _acquire_lock(client, headers, chapter_id)
+    foreign = client.post(path, json={**body, "lease_token": lease_token}, headers=session_b)
+    assert foreign.status_code == 423, foreign.text
+
+    # 3) 持锁会话本人持正确令牌可写（对照）
+    ok = client.post(path, json={**body, "lease_token": lease_token}, headers=headers)
+    assert ok.status_code == 200, ok.text
+
+
+def test_apply_rejects_overwriting_locked_paragraph(client):
+    """CWE-863：有章节编辑权的成员通过助手覆盖他人锁定段落 → 409 PARAGRAPH_LOCKED。"""
+    headers, project_id, _events = _generate(client)
+    workspace, row, chapter_id = _first_task_and_chapter(client, headers, project_id)
+    team = client.put(f"/api/v1/projects/{project_id}/team", headers={
+        **headers, "If-Match": str(workspace["revision"]), "Idempotency-Key": str(uuid4())}, json={
+        "members": [{"user_id": "alpha-manager", "project_role": "lead", "volumes": ["technical"]},
+                    {"user_id": "alpha-editor", "project_role": "writer", "volumes": ["technical"]}],
+        "volumes": [{"volume": "technical", "owner_id": "alpha-editor"}], "assembly_owner_id": "alpha-manager"})
+    assert team.status_code == 200, team.text
+
+    # 项目负责人锁定目标节内一个段落
+    manager_lease = _acquire_lock(client, headers, chapter_id)
+    detail = client.get(f"/api/chapters/{chapter_id}", headers=headers).json()
+    lines = detail["content"].splitlines()
+    # 锁定目标节（第一节）正文段落：replace_section 整节替换会覆盖它
+    paragraph_key = next(item["key"] for item in detail["paragraphs"]
+                         if lines[item["line_start"]].startswith("针对「"))
+    locked = client.post(f"/api/v1/projects/{project_id}/chapters/{chapter_id}/paragraph-locks",
+                         json={"paragraph_key": paragraph_key, "reason": "业主确认过的承诺口径",
+                               "base_revision": detail["revision"]}, headers=headers)
+    assert locked.status_code == 200, locked.text
+    client.post(f"/api/v1/chapters/{chapter_id}/lock/release", json={"lease_token": manager_lease}, headers=headers)
+
+    # 另一有写权成员持锁后尝试整节替换（会覆盖锁定段落）→ 拒绝
+    editor = login(client, "alpha-editor")
+    editor_lease = _acquire_lock(client, editor, chapter_id)
+    state = client.app.state.service.repository.read()
+    denied = client.post(f"/api/v1/projects/{project_id}/technical-sections/apply", json={
+        "section": row["task_id"], "mode": "replace_section",
+        "text": "本项目按招标要求整节替换的全新正文，完全不保留原段落。", 
+        "base_revision": state.chapters[chapter_id].revision, "lease_token": editor_lease,
+    }, headers=editor)
+    assert denied.status_code == 409 and denied.json()["code"] == "PARAGRAPH_LOCKED", denied.text
+
+
+def test_undo_rejected_after_human_modification_but_allowed_when_untouched(client):
+    """A→助手改为B→人工改为C并提交→撤销不得覆盖 C；未动过的节仍可撤销。"""
+    headers, project_id, _events = _generate(client)
+    _workspace, row, chapter_id = _first_task_and_chapter(client, headers, project_id)
+    lease_token = _acquire_lock(client, headers, chapter_id)
+    path = f"/api/v1/projects/{project_id}/technical-sections/apply"
+    state = client.app.state.service.repository.read()
+
+    assistant_text = "本项目按招标要求由助手写入的正文，包含责任人、频次与时限。"
+    base = state.chapters[chapter_id].revision
+    applied = client.post(path, json={
+        "section": row["task_id"], "mode": "replace_section", "text": assistant_text,
+        "base_revision": base, "lease_token": lease_token,
+    }, headers=headers)
+    assert applied.status_code == 200, applied.text
+    result = applied.json()
+
+    # 人工继续修改本节并提交（走普通编辑提交链路）
+    human_content = result["content"].replace(assistant_text, assistant_text + "人工补充的验收口径。")
+    committed = client.post(f"/api/chapters/{chapter_id}/versions", headers=headers, json={
+        "lease_token": lease_token, "base_revision": result["chapter_revision"],
+        "content": human_content, "idempotency_key": str(uuid4()),
+        "input_fingerprint": result["input_fingerprint"],
+    })
+    assert committed.status_code == 200, committed.text
+
+    # 撤销携带写入后期望正文：后端发现节正文已推进，拒绝覆盖人工修改
+    stale_undo = client.post(path, json={
+        "section": row["task_id"], "mode": "replace_section", "text": result["before_body"],
+        "base_revision": committed.json()["revision"], "lease_token": lease_token,
+        "expected_current_body": result["after_body"], "applied_revision": result["chapter_revision"],
+    }, headers=headers)
+    assert stale_undo.status_code == 409 and stale_undo.json()["code"] == "UNDO_CONFLICT", stale_undo.text
+    state = client.app.state.service.repository.read()
+    assert "人工补充的验收口径" in state.chapters[chapter_id].content
+
+    # 对照：人工修改发生在别节、本节正文未动时，撤销仍可执行
+    untouched = client.post(path, json={
+        "section": row["task_id"], "mode": "replace_section", "text": assistant_text + "人工补充的验收口径。",
+        "base_revision": committed.json()["revision"], "lease_token": lease_token,
+        "expected_current_body": assistant_text + "人工补充的验收口径。",
+        "applied_revision": committed.json()["revision"],
+    }, headers=headers)
+    assert untouched.status_code == 200, untouched.text

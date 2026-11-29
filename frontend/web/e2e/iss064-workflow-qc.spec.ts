@@ -317,12 +317,13 @@ test('写作助手光标跟随当前节，生成候选后展示替换当前节�
   await page.getByTestId('assistant-modes').getByRole('button', { name: '标书修改' }).click();
   await page.getByLabel('标书修改要求').fill('把空泛口号改成具体的巡检频次与责任安排');
   await page.getByTestId('assistant-edit-btn').click();
-  await expect(page.getByTestId('apply-replace-section')).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByTestId('apply-candidate')).toBeVisible({ timeout: 60_000 });
   expect(modelCalls).toContain('rewrite');
-  // 候选正文与三种写回入口齐备
-  await expect(page.getByTestId('apply-replace-section')).toHaveText('替换当前节正文');
-  await expect(page.getByTestId('apply-replace-selection')).toHaveText('替换选中片段');
-  await expect(page.getByTestId('apply-insert-cursor')).toHaveText('在光标处插入');
+  // review 后契约：写入模式在生成前选定，候选只提供与生成模式一致的单一写入入口
+  await expect(page.getByTestId('assistant-apply-mode')).toBeVisible();
+  await expect(page.getByTestId('apply-candidate')).toHaveText('替换当前节正文');
+  await expect(page.getByTestId('apply-replace-selection')).toHaveCount(0);
+  await expect(page.getByTestId('apply-insert-cursor')).toHaveCount(0);
 });
 
 // 写入预览闭环：节键/标题不匹配缺陷已在本分支修复——rewrite 候选回传 section_key
@@ -339,11 +340,11 @@ test('写作助手候选替换当前节正文经预览写入，撤销后正文�
   await page.getByTestId('assistant-modes').getByRole('button', { name: '标书修改' }).click();
   await page.getByLabel('标书修改要求').fill('把空泛口号改成具体的巡检频次与责任安排');
   await page.getByTestId('assistant-edit-btn').click();
-  await expect(page.getByTestId('apply-replace-section')).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByTestId('apply-candidate')).toBeVisible({ timeout: 60_000 });
   if (await page.getByTestId('candidate-numbers').isVisible().catch(() => false)) {
     await page.getByTestId('candidate-numbers').getByRole('checkbox').check();
   }
-  await page.getByTestId('apply-replace-section').click();
+  await page.getByTestId('apply-candidate').click();
   // antd Modal 根节点是零尺寸 portal 容器，可见性断言落在实质预览内容上。
   await expect(page.getByTestId('apply-before-body')).toBeVisible();
   await expect(page.getByTestId('apply-before-body')).toContainText('完全满足招标全部要求');

@@ -10,7 +10,7 @@ import TableRow from '@tiptap/extension-table-row';
 import TableHeader from '@tiptap/extension-table-header';
 import TableCell from '@tiptap/extension-table-cell';
 import Placeholder from '@tiptap/extension-placeholder';
-import { docToMarkdown, markdownToDoc, sameMarkdown, type PaperNode } from './paper-markdown';
+import { docToMarkdown, markdownToDoc, pmPositionToMarkdownOffset, sameMarkdown, serializeDocWithMapping, type DocSerialization, type PaperNode } from './paper-markdown';
 import { estimatePaperPageCount, paperStackMinHeight } from './paper-pagination';
 import { StreamingPaperView, type StreamingStage } from './StreamingPaperView';
 import type { TechnicalHeading } from '../shared/types.ts';
@@ -45,11 +45,6 @@ interface Props {
   onSelection?: (range: { start: number; end: number; text: string } | null) => void;
   sectionHeadings?: TechnicalHeading[];
   onSectionChange?: (section: { key: string; number: string; title: string } | null) => void;
-}
-
-function markdownOffset(doc: { cut: (from: number, to: number) => { toJSON: () => PaperNode } }, pos: number) {
-  if (pos <= 0) return 0;
-  return docToMarkdown(doc.cut(0, pos).toJSON()).length;
 }
 
 export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEditor({ markdown, editable, generating, streamStage = '', streamFinishing = false, waitingForFirstText = false, onChange, onActivity, onSelection, sectionHeadings = [], onSectionChange }, ref) {
@@ -103,6 +98,19 @@ export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEd
       changeRef.current(next);
     },
   });
+
+  // 完整序列化一次文档即得到 ProseMirror 位置 → Markdown 偏移映射表；
+  // 文档对象不可变，选区/光标事件在同一版本内复用缓存，编辑后自动失效重建。
+  const serializationCache = useRef<{ doc: unknown; serial: DocSerialization } | null>(null);
+  const serializationOf = (editorInstance: NonNullable<typeof editor>) => {
+    const doc = editorInstance.state.doc;
+    if (serializationCache.current?.doc !== doc) {
+      serializationCache.current = { doc, serial: serializeDocWithMapping(doc.toJSON() as PaperNode) };
+    }
+    return serializationCache.current!.serial;
+  };
+  const markdownOffsetAt = (editorInstance: NonNullable<typeof editor>, pos: number) =>
+    pmPositionToMarkdownOffset(serializationOf(editorInstance), pos);
 
   useEffect(() => {
     editor?.setEditable(editable && !generating);
@@ -243,16 +251,17 @@ export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEd
     run();
     const reportSelection = () => {
       const { from, to } = editor.state.selection;
-      const caret = markdownOffset(editor.state.doc, from);
-      const currentSection = sectionAtOffset(incoming.current, headingsRef.current, caret);
+      const markdown = serializationOf(editor).markdown;
+      const caret = markdownOffsetAt(editor, from);
+      const currentSection = sectionAtOffset(markdown, headingsRef.current, caret);
       sectionChangeRef.current?.(currentSection ? { key: currentSection.key, number: currentSection.number, title: currentSection.title } : null);
       if (from === to) {
         selectionRef.current?.(null);
         return;
       }
-      const start = markdownOffset(editor.state.doc, from);
-      const end = markdownOffset(editor.state.doc, to);
-      const text = incoming.current.slice(start, end) || editor.state.doc.textBetween(from, to, '\n');
+      const start = markdownOffsetAt(editor, from);
+      const end = markdownOffsetAt(editor, to);
+      const text = markdown.slice(start, end) || editor.state.doc.textBetween(from, to, '\n');
       selectionRef.current?.(text
         ? { start, end, text }
         : null);
@@ -286,14 +295,14 @@ export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEd
     ordered: () => { editor?.chain().focus().toggleOrderedList().run(); },
     table: () => { editor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(); },
     insertParagraph: text => { editor?.chain().focus().insertContent({ type: 'paragraph', content: [{ type: 'text', text }] }).run(); },
-    caretOffset: () => (editor ? markdownOffset(editor.state.doc, editor.state.selection.from) : null),
+    caretOffset: () => (editor ? markdownOffsetAt(editor, editor.state.selection.from) : null),
     selectedText: () => {
       if (!editor) return null;
       const { from, to } = editor.state.selection;
       if (from === to) return null;
-      const start = markdownOffset(editor.state.doc, from);
-      const end = markdownOffset(editor.state.doc, to);
-      const text = incoming.current.slice(start, end) || editor.state.doc.textBetween(from, to, '\n');
+      const start = markdownOffsetAt(editor, from);
+      const end = markdownOffsetAt(editor, to);
+      const text = serializationOf(editor).markdown.slice(start, end) || editor.state.doc.textBetween(from, to, '\n');
       return text ? { start, end, text } : null;
     },
     scrollToHeading: (number, title) => {

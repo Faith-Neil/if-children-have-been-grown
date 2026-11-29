@@ -171,3 +171,193 @@ export function sameMarkdown(left: string, right: string) {
   const normalize = (value: string) => value.replace(/\r\n/g, '\n').replace(/\s+$/, '');
   return normalize(left) === normalize(right);
 }
+// ---- ProseMirror 位置 → Markdown 偏移的精确映射（ISSUE-064 review）----
+// 旧算法把“文首到选区”的截断片段重新序列化再量长度，遇到加粗标记、表格归一化、
+// 列表前缀时长度与真实正文系统性错位。这里改为在完整文档序列化的同一趟遍历里
+// 记录每个文本节点的双侧位置，选区替换与光标插入共用同一张表，不再靠截断猜。
+
+export interface OffsetSegment {
+  /** ProseMirror 位置：文本节点第一个字符的位置 */
+  pmStart: number;
+  /** Markdown 字符串中对应第一个字符的偏移 */
+  mdStart: number;
+  /** 文本长度（PM 位置与 Markdown 偏移在段内 1:1 线性对应） */
+  length: number;
+}
+
+export interface DocSerialization {
+  markdown: string;
+  segments: OffsetSegment[];
+}
+
+// 叶子判定按 schema 语义而不是内容是否为空：空段落仍是非叶子块（开/合两个位置令牌），
+// 只有 hardBreak、horizontalRule 这类原子叶子占 1 个位置。
+const LEAF_TYPES = new Set(['hardBreak', 'horizontalRule']);
+
+function nodeSize(node: PaperNode): number {
+  if (node.type === 'text') return (node.text ?? '').length;
+  if (LEAF_TYPES.has(node.type)) return 1;
+  return 2 + (node.content ?? []).reduce((sum, child) => sum + nodeSize(child), 0);
+}
+
+interface Emitter {
+  parts: string[];
+  length: number;
+  segments: OffsetSegment[];
+}
+
+function emitTextRun(em: Emitter, text: string) {
+  em.parts.push(text);
+  em.length += text.length;
+}
+
+/** 行内文本节点：加粗/下划线标记是结构符号，段内文本与 Markdown 字符一一对应。 */
+function emitInline(em: Emitter, nodes: PaperNode[] | undefined, pmStart: number) {
+  let pos = pmStart;
+  for (const node of nodes ?? []) {
+    if (node.type !== 'text') {
+      pos += nodeSize(node);
+      continue;
+    }
+    const text = node.text ?? '';
+    const marks = new Set((node.marks ?? []).map(mark => mark.type));
+    // 与 inlineText 同序：bold 在内、underline 在外
+    const prefix = (marks.has('underline') ? '<u>' : '') + (marks.has('bold') ? '**' : '');
+    const suffix = (marks.has('bold') ? '**' : '') + (marks.has('underline') ? '</u>' : '');
+    emitTextRun(em, prefix);
+    const mdStart = em.length;
+    emitTextRun(em, text);
+    if (text.length) em.segments.push({ pmStart: pos, mdStart, length: text.length });
+    emitTextRun(em, suffix);
+    pos += text.length;
+  }
+}
+
+/** 块级节点在 Markdown 里以换行连接；只有块内文本节点产生映射段。 */
+function emitBlock(em: Emitter, node: PaperNode, pmStart: number) {
+  const contentStart = pmStart + 1;
+  if (node.type === 'heading') {
+    const blockStart = em.length;
+    emitTextRun(em, `${'#'.repeat(node.attrs?.level || 1)} `);
+    emitInline(em, node.content, contentStart);
+    // blockText 对标题行 trimEnd：只裁本块范围内的尾空白，并截断越界映射段
+    const joined = em.parts.join('');
+    const head = joined.slice(0, blockStart);
+    const body = joined.slice(blockStart).replace(/\s+$/, '');
+    const trimmedLen = head.length + body.length;
+    if (trimmedLen !== joined.length) {
+      em.parts = [head + body];
+      for (const seg of em.segments) {
+        if (seg.mdStart >= trimmedLen) seg.length = 0;
+        else if (seg.mdStart + seg.length > trimmedLen) seg.length = trimmedLen - seg.mdStart;
+      }
+      em.segments = em.segments.filter(seg => seg.length > 0);
+      em.length = trimmedLen;
+    }
+    return;
+  }
+  if (node.type === 'paragraph') {
+    emitInline(em, node.content, contentStart);
+    return;
+  }
+  if (node.type === 'bulletList' || node.type === 'orderedList') {
+    let pos = contentStart;
+    let index = 0;
+    for (const item of node.content ?? []) {
+      if (index > 0) emitTextRun(em, '\n');
+      emitTextRun(em, node.type === 'bulletList' ? '- ' : `${index + 1}. `);
+      // 与 blockText 一致：只取列表项第一段；额外线段只占位置不出字
+      const first = item.content?.[0];
+      if (first) emitInline(em, first.content, pos + 1 + 1);
+      pos += nodeSize(item);
+      index += 1;
+    }
+    return;
+  }
+  if (node.type === 'table') {
+    const rows = node.content ?? [];
+    if (!rows.length) return;
+    const width = Math.max(...rows.map(row => (row.content ?? []).length), 1);
+    // 先按 blockText 口径收集每格文本，再统一排版；映射段在各格文本内
+    let pos = contentStart;
+    const grid: Array<Array<{ cell: PaperNode | null; pmStart: number }>> = [];
+    for (const row of rows) {
+      let rowPos = pos + 1;
+      const cellsOut: Array<{ cell: PaperNode | null; pmStart: number }> = [];
+      for (const cell of row.content ?? []) {
+        cellsOut.push({ cell, pmStart: rowPos });
+        rowPos += nodeSize(cell);
+      }
+      while (cellsOut.length < width) cellsOut.push({ cell: null, pmStart: -1 });
+      grid.push(cellsOut);
+      pos += nodeSize(row);
+    }
+    const rule = `| ${Array.from({ length: width }, () => '---').join(' | ')} |`;
+    grid.forEach((cellsOut, rowIndex) => {
+      if (rowIndex > 0) emitTextRun(em, '\n');
+      emitTextRun(em, '| ');
+      cellsOut.forEach((entry, cellIndex) => {
+        if (cellIndex > 0) emitTextRun(em, ' | ');
+        if (entry.cell) {
+          const paragraphNode = entry.cell.content?.[0];
+          // 表格单元格序列化时 | 转全角（1:1 等长替换），不影响偏移
+          const before = em.length;
+          emitInline(em, paragraphNode?.content, entry.pmStart + 1 + 1);
+          const emitted = em.parts.join('').slice(before);
+          if (emitted.includes('|')) {
+            const fixed = em.parts.join('');
+            em.parts = [fixed.slice(0, before) + fixed.slice(before).replace(/\|/g, '｜')];
+          }
+        }
+      });
+      emitTextRun(em, ' |');
+      if (rowIndex === 0) {
+        emitTextRun(em, '\n');
+        emitTextRun(em, rule);
+      }
+    });
+    return;
+  }
+  // 未知块类型与空块：与 blockText 一样不出字，但位置已由调用方累计
+}
+
+/** 完整序列化一遍文档，同时产出 ProseMirror 位置到 Markdown 偏移的映射表。 */
+export function serializeDocWithMapping(doc: PaperNode): DocSerialization {
+  const em: Emitter = { parts: [], length: 0, segments: [] };
+  let pos = 0;
+  let index = 0;
+  for (const child of doc.content ?? []) {
+    if (index > 0) emitTextRun(em, '\n');
+    emitBlock(em, child, pos);
+    pos += nodeSize(child);
+    index += 1;
+  }
+  return { markdown: em.parts.join(''), segments: em.segments };
+}
+
+/** 把 ProseMirror 选择位置换算成 Markdown 字符串偏移；边界落在结构符号区时钳到最近文本边缘。 */
+export function pmPositionToMarkdownOffset(serial: DocSerialization, pos: number): number {
+  if (pos <= 0) return 0;
+  const segments = serial.segments;
+  if (!segments.length) return serial.markdown.length;
+  for (let i = 0; i < segments.length; i += 1) {
+    const seg = segments[i];
+    const end = seg.pmStart + seg.length;
+    if (pos < seg.pmStart) {
+      // 落在前一段与本段之间的结构区：钳到更近的一侧，平手取后段起点（结构符号之后）
+      if (i === 0) return seg.mdStart;
+      const prev = segments[i - 1];
+      const prevEndPm = prev.pmStart + prev.length;
+      const prevEndMd = prev.mdStart + prev.length;
+      return pos - prevEndPm <= seg.pmStart - pos ? prevEndMd : seg.mdStart;
+    }
+    if (pos <= end) {
+      // 段尾同时是下一段起点时，优先下一段起点（插入到结构符号之外）
+      if (pos === end && i + 1 < segments.length && segments[i + 1].pmStart === pos) {
+        return segments[i + 1].mdStart;
+      }
+      return seg.mdStart + (pos - seg.pmStart);
+    }
+  }
+  return serial.markdown.length;
+}

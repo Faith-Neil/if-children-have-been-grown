@@ -64110,16 +64110,34 @@
             "title": "Cursor Offset"
           },
           "lease_token": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Lease Token"
+          },
+          "expected_current_body": {
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 500
+                "maxLength": 50000
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Lease Token"
+            "title": "Expected Current Body"
+          },
+          "applied_revision": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applied Revision"
           }
         },
         "additionalProperties": false,
@@ -64127,7 +64145,8 @@
         "required": [
           "section",
           "text",
-          "base_revision"
+          "base_revision",
+          "lease_token"
         ],
         "title": "TechnicalSectionApplyRequest"
       },
@@ -65562,6 +65581,7 @@
               "TWO_VOLUMES_REQUIRED",
               "UI_NOT_READY",
               "UNAUTHENTICATED",
+              "UNDO_CONFLICT",
               "USER_TRANSFER_REQUIRED",
               "VALIDATION_ERROR",
               "VERSION_CONFLICT",
@@ -67933,6 +67953,7 @@
           "SLA_VARIABLE_UNKNOWN",
           "SYSTEM_CHAPTER_READONLY",
           "TAKEOVER_REASON_REQUIRED",
+          "UNDO_CONFLICT",
           "USER_TRANSFER_REQUIRED",
           "VERSION_CONFLICT",
           "VOLUME_FINALIZED",

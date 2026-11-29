@@ -70,11 +70,14 @@ import { qualityHitsForSection } from '../project/coverage-quality-core.ts';
 import {
   applyErrorNotice,
   applyModeLabel,
+  bindingChanged,
   bodyRelativeOffset,
   buildSectionApplyBody,
+  candidateMatchesBinding,
   previewSectionApply,
   sectionRangeByKey,
   selectionWithinSection,
+  type AssistantBinding,
 } from './technical-section-apply-core.ts';
 
 export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirtyChange: (dirty: boolean) => void; initialChapterId?: string }) {
@@ -96,7 +99,11 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
     selectedText?: string; cursorOffset?: number;
   } | null>(null);
   const [sectionApplying, setSectionApplying] = useState(false);
-  const [lastAssistantApply, setLastAssistantApply] = useState<{ section: string; beforeBody: string } | null>(null);
+  const [lastAssistantApply, setLastAssistantApply] = useState<{
+    chapterId: string; section: string; beforeBody: string; afterBody: string; appliedRevision: number;
+  } | null>(null);
+  const [applyMode, setApplyMode] = useState<SectionApplyMode>('replace_section');
+  const [suggestionBinding, setSuggestionBinding] = useState<AssistantBinding | null>(null);
   const [volume, setVolume] = useState<Volume>('technical');
   const [chapterId, setChapterId] = useState(() => {
     if (initialChapterId && workspace.chapters.some(item => item.id === initialChapterId)) return initialChapterId;
@@ -943,13 +950,46 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
   function suggestCurrentSection() {
     const range = currentSectionRange;
     const selected = range ? selectionWithinSection(range, paperSelection) : null;
+    if (applyMode === 'replace_selection' && !selected) {
+      setNotice('请先在当前节正文中选择要替换的文字，再生成建议。');
+      return;
+    }
+    // 候选与生成时的模式/节/选区强绑定：之后任一变化都要求重新生成（review 契约）
+    setSuggestionBinding({
+      mode: applyMode,
+      sectionKey: techSection,
+      selectedText: applyMode === 'replace_selection' ? selected?.text : undefined,
+    });
     void ops.suggestSection(techSection, {
-      mode: selected ? 'replace_selection' : 'replace_section',
-      selectedText: selected?.text,
+      mode: applyMode,
+      selectedText: applyMode === 'replace_selection' ? selected?.text : undefined,
     });
   }
 
-  function openApplyPreview(value: Candidate, mode: SectionApplyMode) {
+  // 生成后模式/节/选区任一变化即刻作废旧候选，防止跨模式误写
+  useEffect(() => {
+    if (!candidate || !suggestionBinding) return;
+    const range = currentSectionRange;
+    const selected = range ? selectionWithinSection(range, paperSelection) : null;
+    const changed = bindingChanged(suggestionBinding, {
+      mode: applyMode,
+      sectionKey: techSection,
+      selectedText: applyMode === 'replace_selection' ? selected?.text : undefined,
+    });
+    if (changed) {
+      ops.setSuggestion(null);
+      setApplyPreview(null);
+      setNotice('写入模式、小节或选区已变化，请重新生成修改建议。');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [applyMode, techSection, paperSelection, candidate, suggestionBinding, currentSectionRange]);
+
+  function openApplyPreview(value: Candidate) {
+    if (!candidateMatchesBinding(value, suggestionBinding)) {
+      setNotice('这份候选与当前写入模式、小节或选区不一致，请重新生成。');
+      return;
+    }
+    const mode = suggestionBinding?.mode ?? 'replace_section';
     const sectionKey = value.section_key || techSection;
     const range = currentRangeFor(sectionKey);
     if (!range) {
@@ -990,6 +1030,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
 
   async function postSectionApply(input: {
     section: string; mode: SectionApplyMode; text: string; selectedText?: string; cursorOffset?: number; undo?: boolean;
+    appliedRevision?: number; expectedCurrentBody?: string;
   }) {
     if (!chapter || !held || !lease) return;
     setSectionApplying(true);
@@ -1006,6 +1047,8 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
           selectedText: input.selectedText,
           cursorOffset: input.cursorOffset,
           leaseToken: lease.lease_token,
+          appliedRevision: input.appliedRevision,
+          expectedCurrentBody: input.expectedCurrentBody,
         }),
       );
       const nextChapter = { ...chapter, content: result.content, revision: result.chapter_revision, draft: null };
@@ -1015,7 +1058,13 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
       epoch.current += 1;
       setApplyPreview(null);
       ops.setSuggestion(null);
-      setLastAssistantApply(input.undo ? null : { section: result.section_key || input.section, beforeBody: result.before_body });
+      setLastAssistantApply(input.undo ? null : {
+        chapterId,
+        section: result.section_key || input.section,
+        beforeBody: result.before_body,
+        afterBody: result.after_body,
+        appliedRevision: result.chapter_revision,
+      });
       setNotice(input.undo ? '已撤销上次写入。' : '已写入并落库 · 可撤销');
       await reload().catch(() => undefined);
     } catch (error) {
@@ -1030,12 +1079,14 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
   }
 
   async function undoAssistantApply() {
-    if (!lastAssistantApply) return;
+    if (!lastAssistantApply || lastAssistantApply.chapterId !== chapterId) return;
     await postSectionApply({
       section: lastAssistantApply.section,
       mode: 'replace_section',
       text: lastAssistantApply.beforeBody,
       undo: true,
+      appliedRevision: lastAssistantApply.appliedRevision,
+      expectedCurrentBody: lastAssistantApply.afterBody,
     });
   }
 
@@ -1051,7 +1102,9 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
       selectionAvailable={Boolean(currentSectionRange && selectionWithinSection(currentSectionRange, paperSelection))}
       onPreviewApply={openApplyPreview}
       onUndoApply={() => void undoAssistantApply()}
-      undoAvailable={!!lastAssistantApply}
+      undoAvailable={!!lastAssistantApply && lastAssistantApply.chapterId === chapterId}
+      applyMode={applyMode}
+      setApplyMode={setApplyMode}
       applying={sectionApplying}
       generating={streaming}
       draftReady={(outlineChapter?.content || content || '').trim().length > 20}

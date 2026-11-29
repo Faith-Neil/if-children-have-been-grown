@@ -61,3 +61,47 @@ test('409 与 423 写回冲突有明确下一步提示', () => {
   assert.match(applyErrorNotice({ status: 423 }), /其他成员编辑/);
   assert.equal(applyErrorNotice({ status: 500 }), '');
 });
+
+// ---- ISSUE-064 review 回归：候选绑定与撤销防覆盖 ----
+import { bindingChanged, candidateMatchesBinding } from '../../src/editor/technical-section-apply-core.ts';
+
+test('撤销请求携带 applied_revision 与 expected_current_body', () => {
+  const body = buildSectionApplyBody({
+    section: 'TASK-1', mode: 'replace_section', text: '原文', baseRevision: 5,
+    leaseToken: 'lease', appliedRevision: 4, expectedCurrentBody: '助手写入后的正文',
+  });
+  assert.equal(body.applied_revision, 4);
+  assert.equal(body.expected_current_body, '助手写入后的正文');
+  const plain = buildSectionApplyBody({ section: 'TASK-1', mode: 'replace_section', text: 'x', baseRevision: 5 });
+  assert.equal('applied_revision' in plain, false);
+  assert.equal('expected_current_body' in plain, false);
+});
+
+test('生成模式/节/选区任一变化都使绑定失效，未变时保持有效', () => {
+  const binding = { mode: 'replace_selection', sectionKey: 'TASK-1', selectedText: '每月巡检' };
+  assert.equal(bindingChanged(binding, { mode: 'replace_selection', sectionKey: 'TASK-1', selectedText: '每月巡检' }), false);
+  assert.equal(bindingChanged(binding, { mode: 'replace_section', sectionKey: 'TASK-1', selectedText: '每月巡检' }), true);
+  assert.equal(bindingChanged(binding, { mode: 'replace_selection', sectionKey: 'TASK-2', selectedText: '每月巡检' }), true);
+  assert.equal(bindingChanged(binding, { mode: 'replace_selection', sectionKey: 'TASK-1', selectedText: '每季度巡检' }), true);
+  assert.equal(bindingChanged(binding, { mode: 'replace_selection', sectionKey: 'TASK-1', selectedText: undefined }), true);
+  // 非选区模式下光标移动/选区变化不影响绑定
+  const insert = { mode: 'insert_at_cursor', sectionKey: 'TASK-1' };
+  assert.equal(bindingChanged(insert, { mode: 'insert_at_cursor', sectionKey: 'TASK-1', selectedText: '别的' }), false);
+  assert.equal(bindingChanged(null, { mode: 'replace_section', sectionKey: 'TASK-1' }), true);
+});
+
+test('候选与绑定互验：跨模式或跨节候选不得写入', () => {
+  const binding = { mode: 'replace_selection', sectionKey: 'TASK-1', selectedText: 'x' };
+  assert.equal(candidateMatchesBinding({ apply_mode: 'replace_selection', section_key: 'TASK-1' }, binding), true);
+  assert.equal(candidateMatchesBinding({ apply_mode: 'replace_section', section_key: 'TASK-1' }, binding), false);
+  assert.equal(candidateMatchesBinding({ apply_mode: 'replace_selection', section_key: 'TASK-2' }, binding), false);
+  assert.equal(candidateMatchesBinding(null, binding), false);
+  assert.equal(candidateMatchesBinding({ apply_mode: 'replace_selection', section_key: 'TASK-1' }, null), false);
+});
+
+test('UNDO_CONFLICT 与 PARAGRAPH_LOCKED 有明确用户提示', () => {
+  assert.match(applyErrorNotice({ status: 409, code: 'UNDO_CONFLICT' }), /撤销已取消/);
+  assert.match(applyErrorNotice({ status: 409, code: 'PARAGRAPH_LOCKED' }), /锁定的段落/);
+  assert.match(applyErrorNotice({ status: 423, code: 'LOCK_LOST' }), /编辑权已失效/);
+  assert.match(applyErrorNotice({ status: 409, code: 'VERSION_CONFLICT' }), /正文或选区已变化/);
+});

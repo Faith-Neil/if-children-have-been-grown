@@ -110,6 +110,8 @@ export function buildSectionApplyBody(input: {
   selectedText?: string;
   cursorOffset?: number;
   leaseToken?: string | null;
+  appliedRevision?: number;
+  expectedCurrentBody?: string;
 }): Record<string, unknown> {
   const body: Record<string, unknown> = {
     section: input.section,
@@ -120,7 +122,33 @@ export function buildSectionApplyBody(input: {
   if (input.selectedText) body.selected_text = input.selectedText;
   if (typeof input.cursorOffset === 'number') body.cursor_offset = input.cursorOffset;
   if (input.leaseToken) body.lease_token = input.leaseToken;
+  // 撤销防覆盖：声明写入后版本与期望当前正文，后端事务内核对，人工改动过时拒绝覆盖
+  if (typeof input.appliedRevision === 'number') body.applied_revision = input.appliedRevision;
+  if (typeof input.expectedCurrentBody === 'string') body.expected_current_body = input.expectedCurrentBody;
   return body;
+}
+
+/** 改写候选的生成时绑定：模式、节键与选区原文。候选只在绑定输入未变时有效。 */
+export type AssistantBinding = {
+  mode: SectionApplyMode;
+  sectionKey: string;
+  selectedText?: string;
+};
+
+/** 当前输入是否与生成时绑定一致；任何模式/节/选区变化都要求重新生成。 */
+export function bindingChanged(binding: AssistantBinding | null, current: AssistantBinding): boolean {
+  if (!binding) return true;
+  if (binding.mode !== current.mode || binding.sectionKey !== current.sectionKey) return true;
+  if (binding.mode === 'replace_selection') return (binding.selectedText ?? '') !== (current.selectedText ?? '');
+  return false;
+}
+
+/** 候选与绑定互验：后端回传的 apply_mode/section_key 必须与生成请求一致，杜绝跨模式写入。 */
+export function candidateMatchesBinding(candidate: { apply_mode?: SectionApplyMode; section_key?: string } | null, binding: AssistantBinding | null): boolean {
+  if (!candidate || !binding) return false;
+  if (candidate.apply_mode && candidate.apply_mode !== binding.mode) return false;
+  if (candidate.section_key && candidate.section_key !== binding.sectionKey) return false;
+  return true;
 }
 
 /** 本地预览与后端 technical_assistant.apply_section_text 同口径；最终写回仍完全由后端执行。 */
@@ -169,6 +197,10 @@ export function applyModeLabel(mode: SectionApplyMode): string {
 
 export function applyErrorNotice(error: unknown): string {
   const status = typeof error === 'object' && error !== null && 'status' in error ? Number((error as { status?: unknown }).status) : 0;
+  const code = typeof error === 'object' && error !== null && 'code' in error ? String((error as { code?: unknown }).code) : '';
+  if (code === 'UNDO_CONFLICT') return '这一节在写入后已被继续修改，为避免覆盖人工修改，本次撤销已取消。';
+  if (code === 'PARAGRAPH_LOCKED') return '本节包含他人锁定的段落，不能覆盖；请先由锁定人或项目负责人解除锁定。';
+  if (code === 'LOCK_LOST') return '编辑权已失效，请重新取得编辑权后再操作。';
   if (status === 409) return '正文或选区已变化，请刷新并重新生成候选。';
   if (status === 423) return '本章正由其他成员编辑，请稍后再试。';
   return '';

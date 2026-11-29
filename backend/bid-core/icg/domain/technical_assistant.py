@@ -286,8 +286,9 @@ class TechnicalSectionAssistant:
             if lease is not None and lease.expires_at > now and lease.owner_id != principal.user.id:
                 raise DomainError(423, "EDIT_LOCKED", "本章正由其他成员编辑，请稍后重试。")
             lease_token = str(payload.get("lease_token") or "").strip()
-            if lease_token:
-                self.demo._lease(chapter, principal, lease_token)
+            # 与普通章节保存（commit_version）一致：编辑租约无条件强校验。
+            # 未传令牌、令牌过期、同一账号另一会话持锁，都会在这里以 423 LOCK_LOST 拒绝。
+            self.demo._lease(chapter, principal, lease_token)
             if chapter.revision != base_revision:
                 raise DomainError(409, "VERSION_CONFLICT", "章节已更新，请刷新并核对最新版本。")
             heading = section_heading(workflow, section)
@@ -296,6 +297,12 @@ class TechnicalSectionAssistant:
             number, title = str(heading.get("number") or ""), str(heading.get("title") or "")
             markers = outline_heading_markers(outline)
             before_body = section_body(chapter.content or "", number, title, markers)
+            # 撤销防覆盖：调用方声明期望的当前节正文（通常为助手写入后的正文）。
+            # 该节被继续修改并提交后正文不再一致，拒绝覆盖人工成果（A→助手B→人工C 时撤销不得抹掉 C）。
+            expected_current = payload.get("expected_current_body")
+            if expected_current is not None and before_body != str(expected_current):
+                raise DomainError(409, "UNDO_CONFLICT",
+                                  "这一节在写入后已被继续修改，为避免覆盖人工修改，本次操作已取消；请核对最新正文后手动调整。")
             selected = str(payload.get("selected_text") or "")
             cursor_raw = payload.get("cursor_offset")
             try:
@@ -325,6 +332,9 @@ class TechnicalSectionAssistant:
                 suffix = "" if not right or right.startswith(("\n", " ", "\t")) else "\n\n"
                 after_body = (left + prefix + text + suffix + right).strip()
             new_content = replace_section_body(chapter.content or "", number, title, after_body, markers)
+            # 与普通编辑提交一致：锁定段落必须原样保留（可挪位置），否则拒绝写入（CWE-863）。
+            from icg.domain.paragraph_locks import refuse_locked_change
+            refuse_locked_change(state, chapter, new_content)
             now_iso = iso_time(now)
             chapter.content = new_content
             chapter.revision += 1
@@ -372,7 +382,8 @@ class TechnicalSectionAssistant:
             state.audit.append({
                 "id": new_id("event"), "action": "technical_section.applied", "actor_id": principal.user.id,
                 "chapter_id": chapter.id, "revision": chapter.revision, "created_at": now_iso,
-                "details": {"project_id": project_id, "section": title, "section_key": key, "mode": mode},
+                "details": {"project_id": project_id, "section": title, "section_key": key, "mode": mode,
+                       **({"applied_revision": payload.get("applied_revision")} if payload.get("applied_revision") is not None else {})},
             })
             return {
                 "chapter_id": chapter.id, "chapter_revision": chapter.revision, "project_revision": project.revision,
