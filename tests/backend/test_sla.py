@@ -119,6 +119,27 @@ class SlaFlow:
         return self.write("/sla/commitment", {})["commitment"]
 
 
+
+def test_legacy_sla_template_missing_current_fields_is_normalized_on_read(client):
+    """早期条目只有基础字段时，列表接口补齐安全默认值，不再因响应契约校验变 500。"""
+    repository = client.app.state.service.repository
+
+    def seed_legacy(state):
+        state.sla_templates["legacy-sla"] = {"id": "legacy-sla", "company_id": "alpha", "name": "历史合成SLA",
+                                             "status": "confirmed", "revision": 1, "variables": []}
+
+    repository.transaction(seed_legacy)
+    response = client.get("/api/v1/sla/templates", headers=login(client, "alpha-manager"))
+    assert response.status_code == 200, response.text
+    item = next(row for row in response.json()["items"] if row["id"] == "legacy-sla")
+    assert item["version_no"] == "1"
+    assert item["edition"] == "standard"
+    assert item["service_hours"] == "h7x24"
+    assert item["body_text"] == ""
+    assert item["reason"] == ""
+    assert item["variables"] == []
+
+
 def word_text(content):
     with ZipFile(BytesIO(content)) as package:
         document = ElementTree.fromstring(package.read("word/document.xml"))

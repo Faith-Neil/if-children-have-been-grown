@@ -14,9 +14,9 @@
 | 最后更新日期 | 2026-11-28 |
 | revision | frontend-final-ux-qc-r1 |
 | 关联 Task | [FE-UX-COVERAGE-QC-DOCK](../docs/tasks/FE-UX.md#fe-ux-coverage-qc-dock)、[FE-UX-EXPORT-QC-LOOP](../docs/tasks/FE-UX.md#fe-ux-export-qc-loop)、[FE-UX-EDITOR-TOOLBAR-FIX](../docs/tasks/FE-UX.md#fe-ux-editor-toolbar-fix)、[FE-UX-LEGACY-BUG-CLEARANCE](../docs/tasks/FE-UX.md#fe-ux-legacy-bug-clearance)、[FE-UX-RELEASE-QUALITY-GATE](../docs/tasks/FE-UX.md#fe-ux-release-quality-gate) |
-| 关联 PR | [PR #58](https://github.com/Faith-Neil/if-children-have-been-grown/pull/58)，待复核未合入 |
+| 关联 PR | [PR #58](https://github.com/Faith-Neil/if-children-have-been-grown/pull/58)，已合入 main；Issue 与任务卡仍按用户要求保持 in-review |
 | 本地验收 | 已执行，见 `docs/testing/2026-11-28-iss061-final-ux-verification.md` |
-| 合入 | 未合入 |
+| 合入 | 已合入 main（`aaad478`，2026-11-29） |
 | 发布 | 未发布 |
 | 交付说明 | `docs/delivery/FE-UX-COVERAGE-QC-DOCK.md` 等五卡交付已登记 |
 | 代码 / 流程解释 | `docs/code/FE-UX-COVERAGE-QC-DOCK.md` 等五卡说明已登记 |
@@ -98,6 +98,6 @@
 - 本地验收结论与日期：2026-11-28 本地通过，见验证登记。
 - 验证方式、通过及失败项、未覆盖范围：见 `docs/testing/2026-11-28-iss061-final-ux-verification.md`。
 - 六份基线同步与互链复核：已同步；PRD/ROADMAP 无影响理由保留，ARCHITECTURE 影响记录于五张代码说明。
-- PR 状态：PR #58 待复核，未合入。
-- 合入提交与日期：未合入。
+- PR 状态：PR #58 已合入 main（`aaad478`）。
+- 合入提交与日期：`aaad478`，2026-11-29。
 - 发布版本与日期：未发布。

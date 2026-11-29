@@ -1,10 +1,10 @@
-为什么有这个文件：把 ISSUE-059 的 P0 安全红线、保存导出阻断、平台配置知识库与部署止血修复拆成可验收任务卡。
+为什么有这个文件：把 ISSUE-059 的 P0 安全红线、保存导出阻断、平台配置知识库与部署止血修复，以及 ISSUE-062 的终审 SLA 兼容热修拆成可验收任务卡。
 
 它解决什么问题：避免止血修复只改代码不登记看板，或未经 QA/PD/PM 验收就标 done。
 
 # P0-HOTFIX：P0 安全/导出/配置/部署止血
 
-日期：2026-11-27。关联 [ISSUE-059](../../issues/ISSUE-059.md)。分支 `feat/iss-059-p0-security-export-deploy-hotfix`。
+日期：2026-11-27。关联 [ISSUE-059](../../issues/ISSUE-059.md)。分支 `feat/iss-059-p0-security-export-deploy-hotfix`。2026-11-29 追加 [ISSUE-062](../../issues/ISSUE-062.md) 终审热修卡，分支 `fix/pre-release-hotfix`。
 
 四张卡均为 done（2026-11-28 用户/人类 PM 按 PR #56 合入结果指示收口）。本轮为 PM 明确指示的例外收口：QA/PD 独立签署未执行，真实服务与真实容器编排未验证局限仍以验证登记为准。涉密零外泄、多租户强隔离与 `RULES_INCOMPLETE` / `CHECK_BLOCKER_EXISTS` 导出门禁底线不得因止血修复削弱。四卡交付与代码说明见 `docs/delivery/` 与 `docs/code/` 同名文档，验证口径登记于 [iss-059-p0-hotfix-verification](../testing/iss-059-p0-hotfix-verification.md)。
 
@@ -99,6 +99,30 @@
 - [ ] 健康检查判据与实际启动入口一致：正常容器 healthy、非持久化或异常容器 unhealthy。（探针目标 `/health` 与 `persistent=true` 判据一致性、python 单行语法与 compose YAML 已静态验证；真实容器内 healthy/unhealthy 状态翻转未在目标机执行，留待 QA/部署复核）
 - [x] compose 端口默认 `127.0.0.1` 绑定；`deploy/README.md` 写明反代 HTTPS 暴露步骤、密钥不入库与显式放开方式。
 - [x] 不引入 Redis、不增加 worker，与既有三机部署底座一致。
+
+
+<a id="p0-sla-template-compat-hotfix"></a>
+
+## P0-SLA-TEMPLATE-COMPAT-HOTFIX · 历史 SLA 模板缺字段兼容与测试残留清理
+
+| 字段 | 内容 |
+|---|---|
+| 状态 | in-review |
+| 估算 | 3小时 |
+| 关联 Issue | [ISSUE-062](../../issues/ISSUE-062.md) |
+| 依赖 | PR #58 已合入 main；本地真实 MySQL 3407 可复现 |
+| 来源 | 用户 2026-11-29 终审热修指令，追踪号 `82a46231c10f4be7b0ff260b97d13ee7` |
+| 完成时交付 | `docs/delivery/P0-SLA-TEMPLATE-COMPAT-HOTFIX.md` |
+| 代码解释 | `docs/code/P0-SLA-TEMPLATE-COMPAT-HOTFIX.md` |
+
+范围：① `backend/bid-core/icg/domain/sla.py` 对缺少 `version_no / edition / service_hours / body_text / reason` 的历史 `sla_template` 在列表、写入、项目选择和承诺函读取链路统一归一化，`version_no` 优先复用 `revision`；② `tests/backend/test_sla.py` 补旧模板 200 回归；③ 查明 `sla-hot` 是 MySQL 热路径测试合成残留，`tests/backend/test_iss059_backend_hotfix.py` 补 `finally` 清理；④ 真实 8710 用 `alpha-manager` 验证后，按用户授权删除本地 `icg` 库中的 `sla-hot` 并复验；⑤ 扫描同类 `demo_state_entry` 列表接口并诚实登记其他测试残留。
+
+可验证验收：
+
+- [x] 仅含 `id, company_id, name, revision, status, variables` 的旧模板 GET 200 且符合 `SlaTemplateList`。
+- [x] `version_no` 优先复用 `revision`，正文和依据只补空字符串，不虚构承诺。
+- [x] 8710 在真实 `sla-hot` 未删除时用 `alpha-manager` 实测 GET 200，授权删除后复验仍 200。
+- [x] 同类扫描结果与 `zz-order / aa-order / att-hot` 未授权保留边界写入验证登记。
 
 ## PM 收口记录
 

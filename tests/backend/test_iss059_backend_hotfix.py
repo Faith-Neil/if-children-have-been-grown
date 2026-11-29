@@ -224,23 +224,37 @@ def test_mysql_hot_project_state_matches_full_fingerprint_with_legacy_json_and_e
             state.service_stores.setdefault("attachments", {}).setdefault("items", {})["att-hot"] = {
                 "id": "att-hot", "company_id": "alpha", "library_id": "zz-order", "sha256": "a",
                 "page_from": 1, "page_to": 1, "is_sensitive": False, "shows_identity": False, "feature_tags": []}
+
+        def cleanup(state):
+            for item_id in ("zz-order", "aa-order"):
+                state.library.pop(item_id, None)
+            state.sla_templates.pop("sla-hot", None)
+            attachments = state.service_stores.get("attachments")
+            if attachments and isinstance(attachments.get("items"), dict):
+                attachments["items"].pop("att-hot", None)
+                if not attachments["items"]:
+                    state.service_stores.pop("attachments", None)
+
         repository.transaction(extra)
-        # 历史行可能是带空格的非紧凑 JSON；热路径不得靠 LIKE 字符串形状判断 company_id。
-        with repository.engine.begin() as connection:
-            row = connection.execute(text("SELECT entry_id, body FROM demo_state_entry WHERE scope='library' LIMIT 1")).first()
-            connection.execute(text("UPDATE demo_state_entry SET body=:body WHERE scope='library' AND entry_id=:entry_id"),
-                               {"body": json.dumps(json.loads(row.body), ensure_ascii=False), "entry_id": row.entry_id})
-        # 清掉条目缓存，模拟进程重启后首次按历史 JSON 行重建全量态。
-        repository._entries.cache.clear()
-        # 检查与导出是在同一批输入之后生成；工作台/下载门禁读取热路径时必须仍显示有效。
-        flow.checked_export()
-        workspace = flow.state()
-        assert workspace["checks"][-1]["status"] == "passed"
-        assert workspace["exports"][-1]["status"] == "valid"
-        full = repository.read()
-        token = flow.headers["Authorization"].split(" ", 1)[1]
-        principal = type("P", (), {"session_token": token, "user": full.accounts["alpha-manager"]})()
-        hot = repository.read_project_state(flow.id, principal)
-        assert len(hot.library) == len(full.library)
-        assert len(hot.sla_templates) == len(full.sla_templates)
-        assert project_input_fingerprint(hot, flow.id) == project_input_fingerprint(full, flow.id)
+        try:
+            # 历史行可能是带空格的非紧凑 JSON；热路径不得靠 LIKE 字符串形状判断 company_id。
+            with repository.engine.begin() as connection:
+                row = connection.execute(text("SELECT entry_id, body FROM demo_state_entry WHERE scope='library' LIMIT 1")).first()
+                connection.execute(text("UPDATE demo_state_entry SET body=:body WHERE scope='library' AND entry_id=:entry_id"),
+                                   {"body": json.dumps(json.loads(row.body), ensure_ascii=False), "entry_id": row.entry_id})
+            # 清掉条目缓存，模拟进程重启后首次按历史 JSON 行重建全量态。
+            repository._entries.cache.clear()
+            # 检查与导出是在同一批输入之后生成；工作台/下载门禁读取热路径时必须仍显示有效。
+            flow.checked_export()
+            workspace = flow.state()
+            assert workspace["checks"][-1]["status"] == "passed"
+            assert workspace["exports"][-1]["status"] == "valid"
+            full = repository.read()
+            token = flow.headers["Authorization"].split(" ", 1)[1]
+            principal = type("P", (), {"session_token": token, "user": full.accounts["alpha-manager"]})()
+            hot = repository.read_project_state(flow.id, principal)
+            assert len(hot.library) == len(full.library)
+            assert len(hot.sla_templates) == len(full.sla_templates)
+            assert project_input_fingerprint(hot, flow.id) == project_input_fingerprint(full, flow.id)
+        finally:
+            repository.transaction(cleanup)
