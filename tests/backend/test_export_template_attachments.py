@@ -111,6 +111,37 @@ def _business_item(client, flow):
     return ids[0]
 
 
+def test_legacy_attachment_missing_current_fields_is_normalized_on_read(client):
+    headers = login(client, "alpha-manager")
+    listing = client.get("/api/v1/library", headers=headers).json()
+    payload = {"name": "历史附件合成资料", "type": "qualification", "content": "仅供测试",
+               "valid_until": "2099-01-01", "status": "confirmed"}
+    created = client.post("/api/v1/library", json=payload,
+                          headers={**headers, "If-Match": str(listing["revision"]), "Idempotency-Key": str(uuid4())})
+    assert created.status_code == 200, created.text
+    item_id = created.json()["item"]["id"]
+    repository = client.app.state.service.repository
+
+    def seed_legacy(state):
+        state.service_stores.setdefault("attachments", {}).setdefault("items", {})["legacy-attachment"] = {
+            "id": "legacy-attachment", "company_id": "alpha", "library_id": item_id, "sha256": "a",
+            "page_from": 1, "page_to": 1, "is_sensitive": False, "shows_identity": False, "feature_tags": []}
+
+    repository.transaction(seed_legacy)
+    response = client.get(f"/api/v1/library/{item_id}/attachments", headers=headers)
+    assert response.status_code == 200, response.text
+    row = next(item for item in response.json()["items"] if item["id"] == "legacy-attachment")
+    assert row["filename"] == ""
+    assert row["kind"] == "unknown"
+    assert row["size_bytes"] == 0
+    assert row["page_count"] == 1
+    assert row["uploaded_by"] == ""
+    assert row["uploaded_at"] == ""
+    assert row["revision"] == 1
+    assert row["is_sensitive"] is False
+    assert row["shows_identity"] is False
+
+
 def test_template_styles_fonts_alignment_spacing_and_margins_are_read():
     from icg.infra.docx_template import parse_template
     style, applied, defaults = parse_template(template_docx())

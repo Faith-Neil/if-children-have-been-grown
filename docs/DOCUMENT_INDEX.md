@@ -30,9 +30,9 @@
 | D-1124 | 2026-11-28 | [FE-UX-RELEASE-QUALITY-GATE 交付](delivery/FE-UX-RELEASE-QUALITY-GATE.md) | 交付说明 | frontend-final-ux-qc-r1 | in-review | ISSUE-061 / FE-UX-RELEASE-QUALITY-GATE | main 基线测试清理与上线前质量门禁交付 |
 | D-1125 | 2026-11-28 | [FE-UX-RELEASE-QUALITY-GATE 代码说明](code/FE-UX-RELEASE-QUALITY-GATE.md) | 代码说明 | frontend-final-ux-qc-r1 | 当前 | ISSUE-061 / FE-UX-RELEASE-QUALITY-GATE | 过时测试清理、公司设置契约补齐与验证命令说明 |
 | D-1126 | 2026-11-28 | [ISSUE-061 上线前前端收官验证](testing/2026-11-28-iss061-final-ux-verification.md) | 验证记录 | frontend-final-ux-qc-r1 | 当前 | ISSUE-061 / FE-UX 五卡 | 类型、构建、单测、后端、OpenAPI、Playwright 与局限登记 |
-| D-1127 | 2026-11-29 | [ISSUE-062：历史 SLA 模板缺字段导致列表接口 500 与测试残留热修](../issues/ISSUE-062.md) | Issue | pre-release-hotfix-r1 | in-review | ISSUE-062 / P0-SLA-TEMPLATE-COMPAT-HOTFIX | 终审热修：历史 SLA 模板兼容、测试残留来源与 8710 实证 |
-| D-1128 | 2026-11-29 | [P0-SLA-TEMPLATE-COMPAT-HOTFIX 交付](delivery/P0-SLA-TEMPLATE-COMPAT-HOTFIX.md) | 交付说明 | pre-release-hotfix-r1 | in-review | ISSUE-062 / P0-SLA-TEMPLATE-COMPAT-HOTFIX | SLA 旧模板读取兼容、授权残留清理与扫描边界交付 |
-| D-1129 | 2026-11-29 | [P0-SLA-TEMPLATE-COMPAT-HOTFIX 代码说明](code/P0-SLA-TEMPLATE-COMPAT-HOTFIX.md) | 代码说明 | pre-release-hotfix-r1 | 当前 | ISSUE-062 / P0-SLA-TEMPLATE-COMPAT-HOTFIX | 归一化入口、写入口边界与测试清理说明 |
+| D-1127 | 2026-11-29 | [ISSUE-062：历史 SLA 模板与附件缺字段导致列表接口 500 及测试残留热修](../issues/ISSUE-062.md) | Issue | pre-release-hotfix-r1 | in-review | ISSUE-062 / P0-SLA-TEMPLATE-COMPAT-HOTFIX | 终审热修：历史 SLA 模板与附件兼容、测试残留来源与 8710 实证 |
+| D-1128 | 2026-11-29 | [P0-SLA-TEMPLATE-COMPAT-HOTFIX 交付](delivery/P0-SLA-TEMPLATE-COMPAT-HOTFIX.md) | 交付说明 | pre-release-hotfix-r1 | in-review | ISSUE-062 / P0-SLA-TEMPLATE-COMPAT-HOTFIX | SLA 与附件旧记录读取兼容、授权残留清理与扫描边界交付 |
+| D-1129 | 2026-11-29 | [P0-SLA-TEMPLATE-COMPAT-HOTFIX 代码说明](code/P0-SLA-TEMPLATE-COMPAT-HOTFIX.md) | 代码说明 | pre-release-hotfix-r1 | 当前 | ISSUE-062 / P0-SLA-TEMPLATE-COMPAT-HOTFIX | SLA 与附件归一化入口、写入口边界与测试清理说明 |
 | D-1130 | 2026-11-29 | [ISSUE-062 SLA 模板兼容热修验证](testing/2026-11-29-iss062-sla-template-compat.md) | 验证记录 | pre-release-hotfix-r1 | 当前 | ISSUE-062 / P0-SLA-TEMPLATE-COMPAT-HOTFIX | 单测、8710 实测、3407 扫描、MySQL 用例失败与残留限制 |
 | D-1098 | 2026-11-28 | [P0-SEC-MODEL-AUDIT-HOTFIX 交付](delivery/P0-SEC-MODEL-AUDIT-HOTFIX.md) | 交付说明 | p0-security-export-deploy-hotfix-r1 | done | ISSUE-059 / P0-SEC-MODEL-AUDIT-HOTFIX | 平台模型安全红线、密钥轮换、公网备用模型丢弃边界与审计授权/策略保存止血交付记录 |
 | D-1099 | 2026-11-27 | [P0-EXPORT-STATE-HOTFIX 交付](delivery/P0-EXPORT-STATE-HOTFIX.md) | 交付说明 | p0-security-export-deploy-hotfix-r1 | done | ISSUE-059 / P0-EXPORT-STATE-HOTFIX | 检查过期误判、保存提交死锁恢复与进度写入一致性止血交付记录 |
@@ -44,7 +44,7 @@
 | D-1105 | 2026-11-27 | [P0-DEPLOY-HOTFIX 代码说明](code/P0-DEPLOY-HOTFIX.md) | 代码说明 | p0-security-export-deploy-hotfix-r1 | 当前 | ISSUE-059 / P0-DEPLOY-HOTFIX | 健康检查判据链与端口回环绑定语义（配置变更口径） |
 | D-1106 | 2026-11-28 | [ISSUE-059 P0 止血验证登记](testing/iss-059-p0-hotfix-verification.md) | 验证 | p0-security-export-deploy-hotfix-r1 | 当前 | ISSUE-059 / P0-HOTFIX 四卡 | 开发自测口径与局限：11 月 28 日最终边界清零回归，真实 RAGFlow/模型/浏览器/容器编排未验证 |
 | D-1096 | 2026-11-28 | [ISSUE-059：P0 安全红线、保存导出阻断与配置部署止血](../issues/ISSUE-059.md) | Issue | p0-security-export-deploy-hotfix-r1 | closed | ISSUE-059 | 4 组 12 项 P0 止血及复扫边界清零：平台模型安全红线与审计授权、保存导出阻断、平台配置知识库与部署 |
-| D-1097 | 2026-11-29 | [P0-HOTFIX 任务卡](tasks/P0-HOTFIX.md) | 任务 | pre-release-hotfix-r1 | 当前 | ISSUE-059 / ISSUE-062 | ISSUE-059 四卡 done；新增 ISSUE-062 / P0-SLA-TEMPLATE-COMPAT-HOTFIX in-review |
+| D-1097 | 2026-11-29 | [P0-HOTFIX 任务卡](tasks/P0-HOTFIX.md) | 任务 | pre-release-hotfix-r1 | 当前 | ISSUE-059 / ISSUE-062 | ISSUE-059 四卡 done；新增 ISSUE-062 / P0-SLA-TEMPLATE-COMPAT-HOTFIX in-review（含附件兼容） |
 | D-1072 | 2026-11-27 | [FE-UX-MAINFLOW-COPY 交付](delivery/FE-UX-MAINFLOW-COPY.md) | 交付 | frontend-ux-visual-responsive-r1 | done | ISSUE-057 / FE-UX-MAINFLOW-COPY | 前端体验视觉响应式交付记录 |
 | D-1082 | 2026-11-27 | [FE-UX-MAINFLOW-COPY 代码说明](code/FE-UX-MAINFLOW-COPY.md) | 代码 | frontend-ux-visual-responsive-r1 | 当前 | ISSUE-057 / FE-UX-MAINFLOW-COPY | 前端体验视觉响应式代码说明 |
 | D-1073 | 2026-11-27 | [FE-UX-VISUAL-TOKENS 交付](delivery/FE-UX-VISUAL-TOKENS.md) | 交付 | frontend-ux-visual-responsive-r1 | done | ISSUE-057 / FE-UX-VISUAL-TOKENS | 前端体验视觉响应式交付记录 |

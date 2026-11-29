@@ -103,7 +103,7 @@
 
 <a id="p0-sla-template-compat-hotfix"></a>
 
-## P0-SLA-TEMPLATE-COMPAT-HOTFIX · 历史 SLA 模板缺字段兼容与测试残留清理
+## P0-SLA-TEMPLATE-COMPAT-HOTFIX · 历史 SLA 模板与附件缺字段兼容及测试残留清理
 
 | 字段 | 内容 |
 |---|---|
@@ -115,14 +115,16 @@
 | 完成时交付 | `docs/delivery/P0-SLA-TEMPLATE-COMPAT-HOTFIX.md` |
 | 代码解释 | `docs/code/P0-SLA-TEMPLATE-COMPAT-HOTFIX.md` |
 
-范围：① `backend/bid-core/icg/domain/sla.py` 对缺少 `version_no / edition / service_hours / body_text / reason` 的历史 `sla_template` 在列表、写入、项目选择和承诺函读取链路统一归一化，`version_no` 优先复用 `revision`；② `tests/backend/test_sla.py` 补旧模板 200 回归；③ 查明 `sla-hot` 是 MySQL 热路径测试合成残留，`tests/backend/test_iss059_backend_hotfix.py` 补 `finally` 清理；④ 真实 8710 用 `alpha-manager` 验证后，按用户授权删除本地 `icg` 库中的 `sla-hot` 并复验；⑤ 扫描同类 `demo_state_entry` 列表接口并诚实登记其他测试残留。
+范围：① `backend/bid-core/icg/domain/sla.py` 对缺少 `version_no / edition / service_hours / body_text / reason` 的历史 `sla_template` 在列表、写入、项目选择和承诺函读取链路统一归一化，`version_no` 优先复用 `revision`；② `backend/bid-core/icg/domain/attachments.py` 对缺少附件契约字段的历史记录补安全默认值，避免附件列表 500；③ `tests/backend/test_sla.py` 与 `tests/backend/test_export_template_attachments.py` 补旧记录 200 回归；④ 查明 `sla-hot / zz-order / aa-order / att-hot` 是 MySQL 热路径测试合成残留，`tests/backend/test_iss059_backend_hotfix.py` 补 `finally` 清理；⑤ 真实 8710 用 `alpha-manager` 验证后，按用户授权删除本地 `icg` 库中的四条合成残留并复验；⑥ `MATRIX_RESPONSE_MISSING` 主流程失败点按用户要求本轮不处理。
 
 可验证验收：
 
 - [x] 仅含 `id, company_id, name, revision, status, variables` 的旧模板 GET 200 且符合 `SlaTemplateList`。
 - [x] `version_no` 优先复用 `revision`，正文和依据只补空字符串，不虚构承诺。
 - [x] 8710 在真实 `sla-hot` 未删除时用 `alpha-manager` 实测 GET 200，授权删除后复验仍 200。
-- [x] 同类扫描结果与 `zz-order / aa-order / att-hot` 未授权保留边界写入验证登记。
+- [x] 缺契约字段的历史附件 GET 200 且满足附件响应契约。
+- [x] 8710 在真实 `att-hot` 未删除时实测 `zz-order` 附件列表 200，授权删除四条合成残留后 `/api/v1/library` 干净返回 200。
+- [x] 同类扫描、测试清理与 `MATRIX_RESPONSE_MISSING` 放行边界写入验证登记。
 
 ## PM 收口记录
 

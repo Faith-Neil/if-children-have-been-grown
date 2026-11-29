@@ -19,7 +19,7 @@
 
 ## 终审 SLA 兼容热修（2026-11-29，当前焦点）
 
-[ISSUE-062](../issues/ISSUE-062.md) 处于 in-review：`fix/pre-release-hotfix` 已修复历史 `sla_template` 缺 `version_no / edition / service_hours / body_text / reason` 导致 `/api/v1/sla/templates` 响应校验 500 的问题。8710 已用真实 MySQL 3407 重启，`alpha-manager` 在真实 `sla-hot` 未删除时实测 GET 200；确认 `sla-hot` 是 MySQL 热路径测试合成残留并补测试清理后，已按用户授权删除该条本地脏数据并复验 200。扫描另发现同一测试夹具 `zz-order / aa-order / att-hot`，其中 `zz-order` 附件列表仍会 500；用户尚未授权删除这三条，不能声称脏数据全部清零。验证见 [ISSUE-062 验证登记](testing/2026-11-29-iss062-sla-template-compat.md)。未创建 PR、未合并、未发布。
+[ISSUE-062](../issues/ISSUE-062.md) 处于 in-review：`fix/pre-release-hotfix` 已修复历史 `sla_template` 与附件记录缺字段导致列表接口 500 的问题。8710 已用真实 MySQL 3407 重启，`alpha-manager` 在真实 `sla-hot` 未删除时实测 SLA 列表 200，在真实 `att-hot` 未删除时实测 `zz-order` 附件列表 200；确认四条 ID 均为 MySQL 热路径测试合成残留并补测试清理后，已按用户授权删除 `sla-hot / zz-order / aa-order / att-hot` 并复验资料库干净返回 200。验证见 [ISSUE-062 验证登记](testing/2026-11-29-iss062-sla-template-compat.md)。未创建 PR、未合并、未发布。
 
 ## 上线前前端体验与收官（2026-11-28，当前焦点）
 

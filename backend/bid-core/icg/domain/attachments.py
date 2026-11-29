@@ -36,14 +36,55 @@ def plain_bytes(record: dict) -> bytes:
     return _fernet().decrypt(get_blob(record["blob"]))
 
 
+def normalize_attachment_record(record: dict) -> dict:
+    if not isinstance(record, dict):
+        return record
+    normalized = dict(record)
+    try:
+        page_from = int(normalized.get("page_from") or 1)
+    except (TypeError, ValueError):
+        page_from = 1
+    try:
+        page_to = int(normalized.get("page_to") or page_from)
+    except (TypeError, ValueError):
+        page_to = page_from
+    normalized["page_from"] = max(1, page_from)
+    normalized["page_to"] = max(normalized["page_from"], page_to)
+    for key, default in (("filename", ""), ("kind", "unknown"), ("sha256", ""),
+                         ("uploaded_by", ""), ("uploaded_at", "")):
+        if normalized.get(key) is None:
+            normalized[key] = default
+    try:
+        normalized["size_bytes"] = int(normalized.get("size_bytes") or 0)
+    except (TypeError, ValueError):
+        normalized["size_bytes"] = 0
+    try:
+        normalized["page_count"] = int(normalized.get("page_count") or normalized["page_to"])
+    except (TypeError, ValueError):
+        normalized["page_count"] = normalized["page_to"]
+    if normalized.get("is_sensitive") is None:
+        normalized["is_sensitive"] = True
+    if normalized.get("shows_identity") is None:
+        normalized["shows_identity"] = True
+    if not isinstance(normalized.get("feature_tags"), list):
+        normalized["feature_tags"] = []
+    try:
+        normalized["revision"] = int(normalized.get("revision") or 1)
+    except (TypeError, ValueError):
+        normalized["revision"] = 1
+    return normalized
+
+
 def public(record: dict) -> dict:
     keys = ("id", "library_id", "filename", "kind", "size_bytes", "sha256", "page_count", "page_from", "page_to",
             "is_sensitive", "shows_identity", "feature_tags", "uploaded_by", "uploaded_at", "revision")
-    return {k: record[k] for k in keys}
+    normalized = normalize_attachment_record(record)
+    return {k: normalized[k] for k in keys}
 
 
 def for_library(state: DemoState, company_id: str, library_id: str) -> list[dict]:
-    rows = [r for r in _items(state).values() if r["company_id"] == company_id and r["library_id"] == library_id]
+    rows = [normalize_attachment_record(r) for r in _items(state).values()
+            if r.get("company_id") == company_id and r.get("library_id") == library_id]
     return sorted(rows, key=lambda r: r["uploaded_at"])
 
 
@@ -116,6 +157,7 @@ class AttachmentService:
 
         def write(state: DemoState):
             record = self._record(state, principal, attachment_id)
+            record.update(normalize_attachment_record(record))
             if expected is not None and expected != record["revision"]:
                 raise DomainError(409, "VERSION_CONFLICT", "附件设置已被其他人修改，请刷新后再改。")
             first = payload.get("page_from", record["page_from"])
