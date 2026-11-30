@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildRegenerationFeedback,
   emptyBatchProgress,
   qualityCounts,
   qualityHitsForSection,
@@ -51,4 +52,24 @@ test('批量重生成单节沿用 section，多节使用 sections 且去重', ()
   progress = reduceBatchProgress(progress, { event: 'section.done' });
   progress = reduceBatchProgress(progress, { event: 'section.failed' });
   assert.deepEqual(progress, { total: 2, completed: 1, failed: 1 });
+});
+
+
+test('重新生成完成后按前后质量结果生成复检结论，失败时展示明确原因', () => {
+  const hit = { task_id: 'TASK-1', outline_number: '2.1', outline_title: '健康检查', reason: '服务期限冲突' };
+  const before = { passed: false, failed_count: 1, review_titles: [], warning: '', rules: [rule(4, { affected_sections: [hit] })] };
+  const after = { passed: true, failed_count: 0, review_titles: [], warning: '', rules: [rule(4, { passed: true, status: 'passed', affected_sections: [] })] };
+  const [cleared] = buildRegenerationFeedback(['TASK-1'], before, after);
+  assert.equal(cleared.beforeWarnings, 1);
+  assert.equal(cleared.afterWarnings, 0);
+  assert.equal(cleared.failed, false);
+  assert.equal(cleared.message, '本节已重新生成并完成复检：警示已消除');
+
+  const stillWarning = { ...after, rules: [rule(4, { affected_sections: [hit] })] };
+  const [remaining] = buildRegenerationFeedback(['TASK-1'], before, stillWarning);
+  assert.equal(remaining.message, '本节已重新生成并完成复检：仍余 1 项警示');
+
+  const [failed] = buildRegenerationFeedback(['TASK-1'], before, after, { 'TASK-1': '模型服务连接中断' });
+  assert.equal(failed.failed, true);
+  assert.equal(failed.message, '本节重新生成失败：模型服务连接中断');
 });

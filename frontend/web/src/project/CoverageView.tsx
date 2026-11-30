@@ -17,12 +17,14 @@ import { parseHonesty } from './parse-honesty.ts';
 import { filteredClauseLabel, filteredClauseRows } from './filtered-clauses.ts';
 import { CoverageQualityPanel } from './CoverageQualityPanel.tsx';
 import {
+  buildRegenerationFeedback,
   emptyBatchProgress,
   qualityInstruction,
   reduceBatchProgress,
   rowsWithDerivedWarnings,
   sectionStreamRequestBody,
   type BatchStreamProgress,
+  type RegenerationFeedback,
 } from './coverage-quality-core.ts';
 import {
   consumeCoverageFocus,
@@ -139,6 +141,7 @@ export function CoverageView() {
   const { workspace, navigate, token, mutate, reload, report, busy } = useProject();
   const [runningKeys, setRunningKeys] = useState<string[]>([]);
   const [batchProgress, setBatchProgress] = useState<BatchStreamProgress | null>(null);
+  const [regenFeedback, setRegenFeedback] = useState<RegenerationFeedback[]>([]);
   const [search, setSearch] = useState('');
   const [focus, setFocus] = useState<CoverageFocus>(() => consumeCoverageFocus(workspace.project.id) ?? 'issues');
   const chapterId = workspace.technical_outline?.chapter_id;
@@ -153,15 +156,29 @@ export function CoverageView() {
   async function regenerateSections(sectionKeys: string[]) {
     const keys = [...new Set(sectionKeys.map(key => key.trim()).filter(Boolean))];
     if (!keys.length) return;
+    const beforeQuality = workspace.technical_quality;
+    const failures: Record<string, string> = {};
+    setRegenFeedback([]);
     setRunningKeys(keys);
     setBatchProgress(emptyBatchProgress(keys.length));
     try {
       await streamEvents(technicalVolumeStreamPath(workspace.project.id), token, sectionStreamRequestBody(keys), raw => {
         setBatchProgress(current => reduceBatchProgress(current ?? emptyBatchProgress(keys.length), raw));
+        if (raw.event === 'section.failed') {
+          const sectionId = typeof raw.section_id === 'string' ? raw.section_id : '';
+          if (sectionId) failures[sectionId] = typeof raw.message === 'string' && raw.message.trim() ? raw.message : '本节生成失败';
+        }
+        if (raw.event === 'volume.failed') {
+          const message = typeof raw.message === 'string' && raw.message.trim() ? raw.message : '正文提交失败';
+          for (const key of keys) failures[key] = failures[key] || message;
+        }
       }, undefined, { 'If-Match': String(workspace.revision), 'Idempotency-Key': newIdempotencyKey() });
-      await reload();
+      const fresh = await reload();
+      setRegenFeedback(buildRegenerationFeedback(keys, beforeQuality, fresh?.technical_quality ?? workspace.technical_quality, failures));
     } catch (error) {
       report(error);
+      const message = error instanceof Error && error.message ? error.message : '生成请求失败';
+      setRegenFeedback(buildRegenerationFeedback(keys, beforeQuality, workspace.technical_quality, Object.fromEntries(keys.map(key => [key, message]))));
     } finally {
       setRunningKeys([]);
       setBatchProgress(null);
@@ -183,6 +200,15 @@ export function CoverageView() {
       ruleId: rule.id,
       outlineNumber: hit.outline_number,
       outlineTitle: hit.outline_title,
+    });
+    navigate('editor');
+  }
+
+  function viewRegeneratedSection(feedback: RegenerationFeedback) {
+    storePrefill(workspace.project.id, {
+      section: feedback.key,
+      instruction: '查看本次重新生成并完成复检的本节正文。',
+      source: 'quality',
     });
     navigate('editor');
   }
@@ -334,6 +360,30 @@ export function CoverageView() {
           message={`正在重新生成 ${batchProgress.total} 节 · 已完成 ${batchProgress.completed} · 失败 ${batchProgress.failed}`}
         />
       )}
+      {regenFeedback.length > 0 && (
+        <Alert
+          type={regenFeedback.some(item => item.failed) ? 'error' : regenFeedback.some(item => item.afterWarnings > 0) ? 'warning' : 'success'}
+          showIcon
+          className="coverage-inline-alert"
+          data-testid="coverage-regen-feedback"
+          message="重新生成与复检结果"
+          description={(
+            <Space direction="vertical" size={6}>
+              {regenFeedback.map(item => (
+                <Space key={item.key} wrap size={8} data-testid={`coverage-regen-result-${item.key}`}>
+                  <Tag color={item.failed ? 'red' : item.afterWarnings ? 'gold' : 'green'}>{item.key}</Tag>
+                  <span>{item.message}</span>
+                  {!item.failed && (
+                    <Button size="small" type="link" data-testid={`coverage-view-new-${item.key}`} onClick={() => viewRegeneratedSection(item)}>
+                      查看新正文
+                    </Button>
+                  )}
+                </Space>
+              ))}
+            </Space>
+          )}
+        />
+      )}
 
       {counts.issues > 0 && (
         <Alert
@@ -425,6 +475,7 @@ export function CoverageView() {
                     <span className="coverage-chapter-title">{[group.outlineNumber, group.outlineTitle].filter(Boolean).join(' ')}</span>
                     <span className="muted">{group.rows.length} 条</span>
                     <Tag color={state.color}>{state.label}</Tag>
+                    {runningKeys.some(key => key === group.key || key === group.taskId || key === group.outlineTitle) && <Tag color="processing">生成中</Tag>}
                     {group.issueRows.length > 0 && <Tag color="red">待处理 {group.issueRows.length}</Tag>}
                     {group.warnings.length > 0 && <Tag color="gold">警示 {group.warnings.length}</Tag>}
                     {group.maxScore != null && <Tag color="blue">{group.maxScore} 分</Tag>}

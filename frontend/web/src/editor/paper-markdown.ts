@@ -74,6 +74,35 @@ function tableNode(rows: string[][]): PaperNode {
   };
 }
 
+function quotedBlocks(lines: string[]): PaperNode[] {
+  const nodes: PaperNode[] = [];
+  let index = 0;
+  while (index < lines.length) {
+    const line = lines[index];
+    if (BULLET.test(line)) {
+      const items: PaperNode[] = [];
+      while (index < lines.length && BULLET.test(lines[index])) {
+        items.push(listItem(lines[index].match(BULLET)?.[1] ?? ''));
+        index += 1;
+      }
+      nodes.push({ type: 'bulletList', content: items });
+      continue;
+    }
+    if (ORDERED.test(line)) {
+      const items: PaperNode[] = [];
+      while (index < lines.length && ORDERED.test(lines[index])) {
+        items.push(listItem(lines[index].match(ORDERED)?.[2] ?? ''));
+        index += 1;
+      }
+      nodes.push({ type: 'orderedList', content: items });
+      continue;
+    }
+    nodes.push(paragraph(line));
+    index += 1;
+  }
+  return nodes.length ? nodes : [{ type: 'paragraph' }];
+}
+
 export function markdownToDoc(markdown: string): PaperNode {
   const lines = markdown ? markdown.split(/\r?\n/) : [];
   const content: PaperNode[] = [];
@@ -97,12 +126,12 @@ export function markdownToDoc(markdown: string): PaperNode {
       continue;
     }
     if (QUOTE.test(line)) {
-      const quoted: PaperNode[] = [];
+      const quotedLines: string[] = [];
       while (index < lines.length && QUOTE.test(lines[index])) {
-        quoted.push(paragraph(lines[index].match(QUOTE)?.[1] ?? ''));
+        quotedLines.push(lines[index].match(QUOTE)?.[1] ?? '');
         index += 1;
       }
-      content.push({ type: 'blockquote', content: quoted });
+      content.push({ type: 'blockquote', content: quotedBlocks(quotedLines) });
       continue;
     }
     if (TABLE_ROW.test(line) && index + 1 < lines.length && TABLE_RULE.test(lines[index + 1])) {
@@ -157,12 +186,25 @@ function inlineText(nodes: PaperNode[] | undefined) {
   }).join('');
 }
 
+function quoteChildLines(node: PaperNode): string[] {
+  if (node.type === 'paragraph') return [inlineText(node.content)];
+  if (node.type === 'bulletList') {
+    return (node.content ?? []).map(item => `- ${inlineText(item.content?.[0]?.content)}`);
+  }
+  if (node.type === 'orderedList') {
+    return (node.content ?? []).map((item, index) => `${index + 1}. ${inlineText(item.content?.[0]?.content)}`);
+  }
+  return [];
+}
+
 function blockText(node: PaperNode) {
   if (node.type === 'heading') return `${'#'.repeat(node.attrs?.level || 1)} ${inlineText(node.content)}`.trimEnd();
   if (node.type === 'paragraph') return inlineText(node.content);
   if (node.type === 'horizontalRule') return '---';
   if (node.type === 'blockquote') {
-    return (node.content ?? []).map(child => `> ${inlineText(child.content)}`).join('\n');
+    return (node.content ?? [])
+      .flatMap(child => quoteChildLines(child).map(line => `> ${line}`))
+      .join('\n');
   }
   if (node.type === 'bulletList') {
     return (node.content ?? []).map(item => `- ${inlineText(item.content?.[0]?.content)}`).join('\n');
@@ -253,6 +295,24 @@ function emitInline(em: Emitter, nodes: PaperNode[] | undefined, pmStart: number
   }
 }
 
+function emitQuoteChild(em: Emitter, node: PaperNode, pmStart: number) {
+  if (node.type === 'paragraph') {
+    emitTextRun(em, '> ');
+    emitInline(em, node.content, pmStart + 1);
+    return;
+  }
+  if (node.type === 'bulletList' || node.type === 'orderedList') {
+    let itemPos = pmStart + 1;
+    (node.content ?? []).forEach((item, index) => {
+      if (index > 0) emitTextRun(em, '\n');
+      emitTextRun(em, node.type === 'bulletList' ? '> - ' : `> ${index + 1}. `);
+      const first = item.content?.[0];
+      if (first) emitInline(em, first.content, itemPos + 2);
+      itemPos += nodeSize(item);
+    });
+  }
+}
+
 /** 块级节点在 Markdown 里以换行连接；只有块内文本节点产生映射段。 */
 function emitBlock(em: Emitter, node: PaperNode, pmStart: number) {
   const contentStart = pmStart + 1;
@@ -289,8 +349,7 @@ function emitBlock(em: Emitter, node: PaperNode, pmStart: number) {
     let index = 0;
     for (const child of node.content ?? []) {
       if (index > 0) emitTextRun(em, '\n');
-      emitTextRun(em, '> ');
-      emitInline(em, child.content, pos + 1);
+      emitQuoteChild(em, child, pos);
       pos += nodeSize(child);
       index += 1;
     }

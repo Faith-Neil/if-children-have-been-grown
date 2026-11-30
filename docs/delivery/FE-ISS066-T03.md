@@ -16,7 +16,7 @@
 |---|---|
 | 任务ID | FE-ISS066-T03 |
 | 代码解释 | [FE-ISS066-T03 代码说明](../code/FE-ISS066-T03.md) |
-| 验收 | 2026-11-30：paper-markdown+paper-offset-mapping 15/15 passed；全量前端 tests 764 passed / 0 failed；pnpm exec tsc -b --noEmit 通过；pnpm build 通过。PR #60 偏移映射、选区边界与替换/撤销相关既有测试保持通过。 |
+| 验收 | 2026-11-30：paper-markdown+paper-offset-mapping 15/15 passed；全量前端 tests 764 passed / 0 failed；pnpm exec tsc -b --noEmit 通过；pnpm build 通过。PR #60 偏移映射、选区边界与替换/撤销相关既有测试保持通过。2026-11-30 封板追加：后端直接受影响聚焦回归 234 passed / 0 failed；前端全量 tests 768 passed / 0 failed；引用块列表与映射聚焦 17/17 passed；OpenAPI、tsc、build、治理检查与 git diff --check 通过。 |
 | 项目进度 | ISSUE-066 实现完成并建议进入 review；建议 PM 标 done 之前仍必须完成 QA/PD/主 Agent/人类 PM 签署。 |
 <!-- task-delivery:end -->
 
@@ -28,10 +28,17 @@
 
 ## 验证与限制
 
-paper-markdown+paper-offset-mapping 15/15 passed；全量前端 tests 764 passed / 0 failed；pnpm exec tsc -b --noEmit 通过；pnpm build 通过。PR #60 偏移映射、选区边界与替换/撤销相关既有测试保持通过。
+paper-markdown+paper-offset-mapping 15/15 passed；全量前端 tests 764 passed / 0 failed；pnpm exec tsc -b --noEmit 通过；pnpm build 通过。PR #60 偏移映射、选区边界与替换/撤销相关既有测试保持通过。2026-11-30 封板追加：后端直接受影响聚焦回归 234 passed / 0 failed；前端全量 tests 768 passed / 0 failed；引用块列表与映射聚焦 17/17 passed；OpenAPI、tsc、build、治理检查与 git diff --check 通过。
 
 限制：本轮是确定性清洗、Prompt/RAG/质检规则与编辑器呈现修复；未重新生成真实项目全卷，真实 30B 模型表现仍需用户在真机样本上复核。
 
 ## 三件套与索引同步
 
 已同步 TASK_BOARD、PROJECT_STATUS、DOCUMENT_INDEX、issues/index 与任务卡。PRD/ROADMAP/ARCHITECTURE 无结构性变化：本轮在既有分节生成、质检、导出与编辑台链路内修复缺陷，不改产品流程、里程碑或架构边界。
+
+
+## Devin Review 封板收尾（2026-11-30）
+
+- 追加修复：断表末格普通文本与无空格有序续行合并、已闭合表格不再吞入表后独立步骤；重复段落去重在小节边界重置；续写重复表头仅剥表头并保留前序数据行；引用块递归支持段落、有序列表与无序列表并保持偏移映射；覆盖视图单节/批量重生成增加生成中状态、SSE 终态跟踪、完成后重拉工作区与质量 8 条、复检结论、失败原因和「查看新正文」入口。
+- 追加验证：`tests/backend/test_iss066_sanitizer_and_fact_guard.py` 10/10 passed；后端直接受影响聚焦回归 234 passed / 0 failed；前端全量 768 passed / 0 failed；`pnpm exec tsc -b --noEmit` 与 `pnpm build` 通过。后端另补充断言：`write_volume` 落库提交后同步重算并写回 `technical_quality`、`constraint_check` 与 `technical_verify`。
+- 边界：任务与 Issue 继续保持 in-review；未标 done/closed；未触碰 `.audit/`；未提交 `nul` / `probe_state.json`；未做真实 30B 全卷重跑，真实模型表现仍需用户真机复核。

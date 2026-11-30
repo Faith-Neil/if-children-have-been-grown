@@ -203,7 +203,7 @@ def _split_table_cells(line: str) -> list[str]:
 
 
 def _ordered_piece(line: str) -> tuple[bool, str]:
-    match = re.match(r"^\s*(\d{1,2})[.)、]\s+(.+?)\s*$", line or "")
+    match = re.match(r"^\s*(\d{1,2})[.)、]\s*(.+?)\s*$", line or "")
     return (bool(match), match.group(2).strip() if match else str(line or "").strip())
 
 
@@ -248,8 +248,9 @@ def _repair_table_block(header: str, rule: str, data_lines: list[str]) -> tuple[
             and len(cells) >= width
         )
         trailing_continuation = (
-            current is not None and open_list and stripped.endswith("|")
+            current is not None and stripped.endswith("|")
             and stripped.count("|") == 1 and not stripped.startswith("|")
+            and len(cells) < width
         )
         new_row = False
         if has_pipe and not trailing_continuation:
@@ -263,8 +264,8 @@ def _repair_table_block(header: str, rule: str, data_lines: list[str]) -> tuple[
         if new_row:
             finish()
             current = cells[:]
-            open_list = bool(current and re.match(r"^\d{1,2}[.)、]\s+", current[-1]))
-            if stripped.endswith("|") and not open_list:
+            open_list = bool(current and re.match(r"^\d{1,2}[.)、]\s*", current[-1]))
+            if stripped.endswith("|"):
                 finish()
             consumed += 1
             continue
@@ -506,6 +507,12 @@ def dedupe_exact_duplicate_paragraphs(text: str) -> str:
     out: list[str] = []
     for line in str(text or "").splitlines():
         stripped = line.strip()
+        heading_boundary = bool(re.match(r"^#{1,6}\s+\S", stripped))
+        if not heading_boundary:
+            numbered = re.match(r"^(\d+(?:\.\d+)*)\s+(\S.{0,60})$", stripped)
+            heading_boundary = bool(numbered and not re.search(r"[。；;，,：:！？]$", numbered.group(2)))
+        if heading_boundary:
+            seen.clear()
         key = re.sub(r"\s+", "", stripped)
         if (len(key) >= 40 and not stripped.startswith(("|", "#", "- ", "* "))
                 and not re.match(r"^\d+[.)、]\s+", stripped)):

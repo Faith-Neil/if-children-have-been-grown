@@ -121,3 +121,32 @@ export function reduceBatchProgress(progress: BatchStreamProgress, event: Record
   if (event.event === 'section.failed' || event.event === 'section.cancelled') return { ...progress, failed: progress.failed + 1 };
   return progress;
 }
+
+export type RegenerationFeedback = {
+  key: string;
+  beforeWarnings: number;
+  afterWarnings: number;
+  failed: boolean;
+  message: string;
+};
+
+/** 对比重生成前后的质量命中数，生成覆盖视图需要展示的复检结论。 */
+export function buildRegenerationFeedback(
+  sectionKeys: string[],
+  beforeQuality: TechnicalQuality | null | undefined,
+  afterQuality: TechnicalQuality | null | undefined,
+  failures: Record<string, string> | string = {},
+): RegenerationFeedback[] {
+  return [...new Set(sectionKeys.map(key => key.trim()).filter(Boolean))].map(key => {
+    const beforeWarnings = qualityHitsForSection(beforeQuality, key).length;
+    const afterWarnings = qualityHitsForSection(afterQuality, key).length;
+    const failureMessage = typeof failures === 'string' ? failures : (failures[key] || '');
+    const failed = !!failureMessage;
+    const message = failed
+      ? `本节重新生成失败：${failureMessage}`
+      : afterWarnings === 0
+        ? '本节已重新生成并完成复检：警示已消除'
+        : `本节已重新生成并完成复检：仍余 ${afterWarnings} 项警示`;
+    return { key, beforeWarnings, afterWarnings, failed, message };
+  });
+}

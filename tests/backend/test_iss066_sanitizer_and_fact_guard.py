@@ -230,9 +230,91 @@ def test_write_volume_regenerating_same_leaf_replaces_old_body_without_duplicate
     chapter = SimpleNamespace(id="c1", content="1 巡检\n\n2 验收\n", revision=1)
     state = SimpleNamespace(chapters={"c1": chapter}, projects={"p": SimpleNamespace(id="p", company_id="alpha")})
     model = _RewriteModel()
-    assert write_volume(state, "p", workflow, None, model, sections=["t1"])["failed"] == []
+    first_result = write_volume(state, "p", workflow, None, model, sections=["t1"])
+    assert first_result["failed"] == []
+    assert first_result["quality"] is workflow["technical_quality"]
+    assert first_result["quality"]["rules"]
+    assert first_result["constraint_check"] is workflow["constraint_check"]
+    assert workflow["technical_verify"]["checked"] >= 1
     assert "第1版巡检报告" in chapter.content
     assert write_volume(state, "p", workflow, None, model, sections=["t1"])["failed"] == []
     assert "第1版巡检报告" not in chapter.content
     assert chapter.content.count("第2版巡检报告") == 1
     assert chapter.content.count("交付闭环收束") == 1
+
+
+def test_table_last_cell_plain_and_unspaced_ordered_continuations_close_precisely():
+    plain = """| 故障 | 措施 |
+| --- | --- |
+| 宕机 | 定位故障
+并切换备库 |
+| 网络中断 | 切换链路 |
+"""
+    out = sanitize_markdown(plain)
+    assert "| 宕机 | 定位故障；并切换备库 |" in out
+    assert "| 网络中断 | 切换链路 |" in out
+
+    ordered = """| 故障 | 措施 |
+| --- | --- |
+| 宕机 | 1.定位故障
+2.切换备库 |
+"""
+    out = sanitize_markdown(ordered)
+    assert "| 宕机 | 1.定位故障；切换备库 |" in out
+
+    closed = """| 故障 | 措施 |
+| --- | --- |
+| 宕机 | 1. 定位故障 |
+1. 归档确认
+"""
+    out = sanitize_markdown(closed)
+    assert "| 宕机 | 1. 定位故障 |" in out
+    assert "\n1. 归档确认" in out
+    assert "归档确认 |" not in out
+
+
+def test_duplicate_delivery_paragraph_dedupe_resets_at_section_boundaries():
+    promise = "我司承诺在服务期内按照招标文件要求完成巡检、记录、复核、报告输出与归档闭环，确保交付物可追溯。"
+    markdown = f"""# 1 服务方案
+
+## 1.1 巡检服务
+
+{promise}
+
+## 1.2 应急服务
+
+{promise}
+
+{promise}
+"""
+    out = sanitize_markdown(markdown)
+    assert out.count(promise) == 2
+    first = out.index("## 1.1 巡检服务")
+    second = out.index("## 1.2 应急服务")
+    assert promise in out[first:second]
+    assert out[second:].count(promise) == 1
+
+
+def test_merge_continuation_repeated_table_header_appends_new_rows_without_losing_prior_rows():
+    body = """## 1.1 应急处置
+
+| 故障 | 措施 |
+| --- | --- |
+| 数据库宕机 | 切换备库 |
+| 网络中断 | 切换链路 |
+| 存储异常 | 隔离卷 |
+| 应用假死 | 重启应用 |
+| 备份失败 | 重跑备份 |"""
+    extra = """| 故障 | 措施 |
+| --- | --- |
+| 中间件异常 | 重启服务 |
+| 主机异常 | 迁移实例 |"""
+    merged = _merge_continuation(body, extra)
+    rows = [line for line in merged.splitlines() if line.startswith("|") and "---" not in line]
+    assert len(rows) == 8  # 表头 + 既有 5 行 + 续写 2 行
+    for token in ("数据库宕机", "备份失败", "中间件异常", "主机异常"):
+        assert token in merged
+
+    first = "本项目按招标要求建立巡检机制。\n\n巡检步骤如下。\n交付闭环收束：输出报告并归档。"
+    rewritten = "本项目按招标要求建立巡检机制。\n\n重新编写的巡检步骤。\n交付闭环收束：输出报告并归档。"
+    assert _merge_continuation(first, rewritten) == rewritten

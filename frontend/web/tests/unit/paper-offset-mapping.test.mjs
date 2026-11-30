@@ -4,6 +4,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { getSchema } from '@tiptap/core';
+import { EditorState, TextSelection } from '@tiptap/pm/state';
+import { wrapInList } from '@tiptap/pm/schema-list';
 import StarterKit from '@tiptap/starter-kit';
 import Underline from '@tiptap/extension-underline';
 import Table from '@tiptap/extension-table';
@@ -34,6 +36,16 @@ function realTextPositions(json) {
     if (node.isText) positions.push({ pos, text: node.text });
   });
   return positions;
+}
+
+
+function wrapQuoteInList(markdown, listType) {
+  const json = markdownToDoc(markdown);
+  const doc = schema.nodeFromJSON(json);
+  let state = EditorState.create({ schema, doc });
+  state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, 2, 2 + '甲方要求每月巡检'.length)));
+  wrapInList(schema.nodes[listType])(state, tr => { state = state.apply(tr); });
+  return state.doc.toJSON();
 }
 
 /** 用映射表换算选区并从 Markdown 原文取出选中文字。 */
@@ -189,4 +201,37 @@ test('跨越加粗边界的选区：起点在普通文本、终点在加粗文�
   assert.equal(selected, '原文 **巡检', `跨边界选区应含起始标记，实际: ${JSON.stringify(selected)}`);
   const replaced = serial.markdown.slice(0, from) + '新文 **抽查' + serial.markdown.slice(to);
   assert.equal(replaced, '新文 **抽查记录** 结束');
+});
+
+test('真实编辑器列表命令在引用块内生成有序/无序列表，文字、格式与映射完整保留', () => {
+  for (const [listType, marker] of [['orderedList', '> 1. 甲方要求每月巡检'], ['bulletList', '> - 甲方要求每月巡检']]) {
+    const json = wrapQuoteInList('> 甲方要求每月巡检', listType);
+    assert.equal(docToMarkdown(json), marker);
+    const roundTrip = docToMarkdown(markdownToDoc(marker));
+    assert.equal(roundTrip, marker);
+    const serial = serializeDocWithMapping(json);
+    assert.equal(serial.markdown, marker);
+    const real = realTextPositions(json);
+    assert.equal(serial.segments.length, real.length);
+    serial.segments.forEach((seg, index) => {
+      assert.equal(seg.pmStart, real[index].pos);
+      assert.equal(serial.markdown.slice(seg.mdStart, seg.mdStart + seg.length), real[index].text);
+    });
+  }
+});
+
+test('引用块内混合段落、有序列表和无序列表的加粗下划线格式往返保留', () => {
+  const md = '> 甲方要求每月巡检\n> 1. **第一轮**\n> 2. 第二轮\n> - <u>补充</u>';
+  const json = markdownToDoc(md);
+  assert.equal(json.content?.[0]?.content?.[1]?.type, 'orderedList');
+  assert.equal(json.content?.[0]?.content?.[2]?.type, 'bulletList');
+  assert.equal(docToMarkdown(json), md);
+  const serial = serializeDocWithMapping(json);
+  assert.equal(serial.markdown, md);
+  const real = realTextPositions(json);
+  assert.equal(serial.segments.length, real.length);
+  serial.segments.forEach((seg, index) => {
+    assert.equal(seg.pmStart, real[index].pos);
+    assert.equal(serial.markdown.slice(seg.mdStart, seg.mdStart + seg.length), real[index].text);
+  });
 });

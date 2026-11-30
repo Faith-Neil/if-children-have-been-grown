@@ -443,7 +443,7 @@ def _trim_unfinished_sentence(text: str) -> str:
 
 
 def _merge_continuation(body: str, extra: str) -> str:
-    """拼接截断续写；识别模型重新输出整节的情况，严禁两份正文首尾相接。"""
+    """拼接截断续写；优先续接尾部，严格限制整节重写，严禁两份正文首尾相接。"""
     extra = str(extra or "").lstrip()
     if not extra:
         return body
@@ -458,30 +458,79 @@ def _merge_continuation(body: str, extra: str) -> str:
                 return compact(stripped)
         return ""
 
-    body_first = first_line(body)
-    extra_first = first_line(extra)
+    def substantive_blocks(value: str) -> list[str]:
+        blocks = []
+        for part in re.split(r"\n\s*\n", str(value or "")):
+            piece = compact(part)
+            if len(piece) >= 10:
+                blocks.append(piece)
+        return blocks
+
+    def table_cells_key(line: str) -> str:
+        stripped = line.strip().strip("|")
+        return "|".join(re.sub(r"\s+", "", cell) for cell in stripped.split("|"))
+
+    def is_rule_line(line: str) -> bool:
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        return bool(cells) and all(cell and set(cell) <= set("-: ") and "-" in cell for cell in cells)
+
+    def strip_repeated_open_table_header() -> str | None:
+        """原文尾部已经在表格内，续写又重复同一表头+分隔行时，只保留新增数据行。"""
+        body_lines = str(body or "").splitlines()
+        extra_lines = extra.splitlines()
+        tail_indexes = [index for index, line in enumerate(body_lines) if line.strip()]
+        if not tail_indexes or "|" not in body_lines[tail_indexes[-1]]:
+            return None
+        pipe_indexes = [index for index in tail_indexes if "|" in body_lines[index]]
+        if len(pipe_indexes) < 3:
+            return None
+        end = pipe_indexes[-1]
+        start = end
+        while start - 1 >= 0 and "|" in body_lines[start - 1] and body_lines[start - 1].strip():
+            start -= 1
+        if end - start < 2 or start + 1 >= len(body_lines) or not is_rule_line(body_lines[start + 1]):
+            return None
+        first_extra = next((index for index, line in enumerate(extra_lines) if line.strip()), None)
+        if first_extra is None or first_extra + 1 >= len(extra_lines):
+            return None
+        if table_cells_key(body_lines[start]) != table_cells_key(extra_lines[first_extra]):
+            return None
+        if not is_rule_line(extra_lines[first_extra + 1]):
+            return None
+        return "\n".join(extra_lines[first_extra + 2:]).strip()
+
     body_compact = compact(body)
     extra_compact = compact(extra)
-    # 续写模型常见偏离：没有从末尾接着写，而是从头重输完整一节。
-    # 此时保留重输文本（通常才是完整闭环），绝不做 body + extra 双份拼接。
-    if body_first and extra_first and (
-        body_first == extra_first
-        or (len(extra_first) >= 12 and extra_first in body_first)
-        or (len(body_first) >= 12 and body_first in extra_first)
-        or (len(extra_compact) >= 30 and body_compact.startswith(extra_compact[:24]))
-    ):
-        return extra.strip()
+    body_first = first_line(body)
+    extra_first = first_line(extra)
 
-    tail = body[-80:]
+    tail = body[-120:]
     cut = 0
-    for size in range(min(60, len(tail), len(extra)), 2, -1):
+    for size in range(min(80, len(tail), len(extra)), 2, -1):
         if extra.startswith(tail[-size:]):
             cut = size
             break
     if cut:
         return body.rstrip() + "\n" + extra[cut:].lstrip()
-    return body.rstrip() + "\n" + extra
 
+    table_tail = strip_repeated_open_table_header()
+    if table_tail is not None:
+        return body.rstrip() + ("\n" + table_tail if table_tail else "")
+
+    body_blocks = substantive_blocks(body)
+    shared_open_blocks = sum(1 for block in body_blocks[:4] if block and block in extra_compact)
+    closing_match = re.search(r"(交付闭环[^。；\n]*[。；]?)", str(body or ""))
+    closing = compact(closing_match.group(1)) if closing_match else ""
+    complete_frame = bool(
+        body_first and body_first == extra_first
+        and not str(body or "").lstrip().startswith("|")
+        and len(body_first) >= 12 and closing and closing in extra_compact
+        and len(extra_compact) >= min(30, max(1, len(body_compact) // 2))
+    )
+    if shared_open_blocks >= 2 or complete_frame:
+        return extra.strip()
+
+    return body.rstrip() + "\n" + extra
 
 def _model_streams(model: Any) -> bool:
     """节流只要模型提供 stream_suggest 就逐段输出。stream_enabled 只约束普通 suggest 的请求体，from_env 默认为假，不能挡住这一路。"""
