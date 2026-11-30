@@ -279,7 +279,12 @@ def format_section_sse(event: dict) -> str:
     return f"event: {kind}\ndata: {json.dumps(event, ensure_ascii=False)}\n\n"
 
 
-def build_section_blueprint(heading: dict, rows: list[dict], task: dict | None, weight: str) -> dict:
+PRIMARY_TABLE_INSTRUCTION = "主责叶子节输出1张核心主表（列名贴业务，禁用千篇一律的事项/周期/交付物三列），且不得重复写作账本中前章已建专题表"
+NONPRIMARY_TABLE_INSTRUCTION = "非主责叶子节不输出核心主表；优先总—分—总正文+加粗要点列表或有序SOP步骤，确需提及前章表格时用1句话跨章引用，不得重复写作账本中前章已建专题表"
+_TABLE_SUITABLE = re.compile(r"SLA|响应|职责|岗位|人员|团队|考核|巡检|培训|应急|故障|变更|交付|计划|矩阵|台账|清单|周期|服务级别", re.IGNORECASE)
+
+
+def build_section_blueprint(heading: dict, rows: list[dict], task: dict | None, weight: str, *, primary_table: bool = False) -> dict:
     """叶子节写作规划卡：目标字数、必覆要点、禁重边界、表格与故障案例配额。
     目录确认后为每个叶子节确定性生成，模型写作与检索配额都按卡执行。"""
     title = str(heading.get("title") or "")
@@ -300,9 +305,64 @@ def build_section_blueprint(heading: dict, rows: list[dict], task: dict | None, 
         "scoring_hooks": sorted(set(scores))[:4],
         "must_cover": [str(p)[:80] for p in points[:6]],
         "forbidden_overlap": "相邻节已写的机制与承诺不得复述，只写本节职责内做法",
-        "assigned_tables": "按本节业务生成专属结构化表格（列名贴业务，禁用千篇一律的事项/周期/交付物三列）",
+        "primary_table": bool(primary_table),
+        "assigned_tables": PRIMARY_TABLE_INSTRUCTION if bool(primary_table) else NONPRIMARY_TABLE_INSTRUCTION,
         "assigned_cases": ["fault_cases"] if case_ok else [],
     }
+
+
+def _blueprint_requirement_rows(heading: dict, rows: dict[str, dict], tasks: dict) -> tuple[dict | None, list[dict]]:
+    item_task = tasks.get(heading.get("task_id") or "") if heading.get("task_id") else None
+    item_rids = list(heading.get("requirement_ids") or [])
+    if not item_rids and heading.get("requirement_id"):
+        item_rids = [heading["requirement_id"]]
+    if isinstance(item_task, dict):
+        item_rids = list(item_task.get("requirement_ids") or item_rids)
+    return item_task, [rows[rid] for rid in item_rids if rid in rows]
+
+
+def select_primary_table_sections(leaves: list[dict], rows: dict[str, dict], tasks: dict) -> set[str]:
+    """按一级章确定性选出 1～2 个核心主表主责叶子节。"""
+    grouped: dict[str, list[dict]] = {}
+    for item in leaves:
+        grouped.setdefault(_top_key(item), []).append(item)
+    selected: set[str] = set()
+    for _top, group in grouped.items():
+        ranked: list[tuple[tuple[int, int, float, int, int], str]] = []
+        for order, item in enumerate(group):
+            item_task, item_rows = _blueprint_requirement_rows(item, rows, tasks)
+            weight = _section_weight(item_rows, item_task)
+            weight_rank = {"core": 3, "normal": 2, "brief": 1}.get(weight, 0)
+            blob = " ".join([
+                str(item.get("title") or ""),
+                " ".join(str(point) for point in ((item_task or {}).get("response_points") or [])),
+                " ".join(str(row.get("score_item") or "") for row in item_rows),
+            ])
+            suitable = 1 if _TABLE_SUITABLE.search(blob) else 0
+            max_score = max((float(row.get("score") or 0) for row in item_rows if isinstance(row.get("score"), (int, float))), default=0.0)
+            ranked.append(((weight_rank, suitable, max_score, len(item_rows), -order), _leaf_key(item)))
+        ranked.sort(key=lambda entry: entry[0], reverse=True)
+        if not ranked:
+            continue
+        selected.add(ranked[0][1])
+        # 每章最多两张核心主表。第二张只给确实适合矩阵/职责/周期/台账表达，
+        # 或本身就是高分核心节的叶子，避免每个兄弟节都被要求建表。
+        if len(ranked) > 1 and (ranked[1][0][1] or ranked[1][0][0] >= 3):
+            selected.add(ranked[1][1])
+    return selected
+
+
+def build_volume_blueprints(leaves: list[dict], rows: dict[str, dict], tasks: dict) -> dict[str, dict]:
+    """按确认目录全量重建写作规划卡，确保同章主责表格分配一致且不超 1～2 张。"""
+    primary_keys = select_primary_table_sections(leaves, rows, tasks)
+    blueprints: dict[str, dict] = {}
+    for item in leaves:
+        key = _leaf_key(item)
+        item_task, item_rows = _blueprint_requirement_rows(item, rows, tasks)
+        blueprints[key] = build_section_blueprint(
+            item, item_rows, item_task, _section_weight(item_rows, item_task), primary_table=key in primary_keys,
+        )
+    return blueprints
 
 
 def _section_weight(rows: list[dict], task: dict | None) -> str:
@@ -527,7 +587,7 @@ def build_volume_writing_ledger(workflow: dict | None) -> dict:
     }
     baseline = dict(existing.get("baseline") or {})
     for key, _label in _VOLUME_LEDGER_KEYS:
-        baseline[key] = str(baseline.get(key) or inferred.get(key) or _MISSING_BASELINE)
+        baseline[key] = str(inferred.get(key) or _MISSING_BASELINE)
     return {
         "baseline": baseline,
         "established": dict(existing.get("established") or {}),
@@ -621,7 +681,7 @@ def _section_user(title: str, rows: list[dict], task: dict | None, workflow: dic
     ])
     rules = (
         "不虚构能力、参数或资质。资料库查不到的具体工具名/参数/人数标 [待人工补充：说明]，禁止编造型号或指标。"
-        "针对每个评分细则给出实质性落地举措（优先结构化表格），评分加分项在本节开篇亮出显性量化承诺。"
+        "针对每个评分细则给出实质性落地举措；表格只按本节写作规划卡的主责分配使用，非主责节用总—分—总正文、加粗要点列表或有序SOP呈现，评分加分项在本节开篇亮出显性量化承诺。"
         "故障案例提炼为「典型故障场景→根因定位→标准化处置→预防措施」的应急预案，不得原样贴成流水账；"
         "非应急故障类章节不得引用故障案例。"
         "历史标书仅借结构与话术，严禁照抄旧客户名、旧工期、旧金额或旧型号。"
@@ -1174,20 +1234,11 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
         ]
         if not headings:
             raise DomainError(409, "NO_FAILED_SECTIONS", "没有失败章节需要重试。")
-    # 写作规划卡：全书叶子节一次生成，检索配额与写作指令都按卡执行
+    # 写作规划卡：按确认目录全量确定性重算。主责表格分配依赖同章兄弟节，
+    # 因此不能沿用早期按单节独立推断的旧卡，否则会把“每节必写表”的矛盾指令继续传给模型。
+    all_outline_leaves = _leaves(outline)
     blueprints = dict(workflow.get("writing_blueprints") or {})
-    for item in headings:
-        key = _leaf_key(item)
-        if key in blueprints:
-            continue
-        item_task = tasks.get(item.get("task_id") or "") if item.get("task_id") else None
-        item_rids = list(item.get("requirement_ids") or [])
-        if not item_rids and item.get("requirement_id"):
-            item_rids = [item["requirement_id"]]
-        if isinstance(item_task, dict):
-            item_rids = list(item_task.get("requirement_ids") or item_rids)
-        item_rows = [rows[rid] for rid in item_rids if rid in rows]
-        blueprints[key] = build_section_blueprint(item, item_rows, item_task, _section_weight(item_rows, item_task))
+    blueprints.update(build_volume_blueprints(all_outline_leaves, rows, tasks))
     workflow["writing_blueprints"] = blueprints
     current = chapter.content or ""
     markers = outline_heading_markers(outline)

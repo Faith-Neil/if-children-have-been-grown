@@ -124,7 +124,8 @@ def _is_personnel_format_fragment(blob: str) -> bool:
         return False
     if _PERSONNEL_TABLE_TITLE.match(text):
         return True
-    if _PERSONNEL_TABLE_HEADER.search(text) and ("|" in text or "人员配备情况表" in text):
+    normalized = text.translate(str.maketrans({"｜": "|", "⎮": "|"}))
+    if _PERSONNEL_TABLE_HEADER.search(normalized) and ("|" in normalized or "人员配备情况表" in text):
         return True
     return False
 _FOOTNOTE = re.compile(r"^\s*注\s*[:：]")
@@ -611,7 +612,7 @@ def _heading_has_inline_content(fragment: str, page_text: str) -> bool:
 
 _SCORING_POINT_HARD_SIGNALS = frozenset({
     "empty", "leading_broken_punct", "trailing_dangling_punct", "trailing_incomplete_word",
-    "unbalanced_brackets", "table_noise", "no_cjk_content",
+    "unbalanced_brackets", "table_noise", "no_cjk_content", "format_table_fragment",
 })
 
 

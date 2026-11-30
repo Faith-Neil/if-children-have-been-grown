@@ -3,10 +3,14 @@
 
 from __future__ import annotations
 
+import json
 from io import BytesIO
 from types import SimpleNamespace
+from uuid import uuid4
 
+import pytest
 from docx import Document
+from fastapi.testclient import TestClient
 
 from icg.domain.domain import Export
 from icg.domain.export_sanitizer import normalize_section_subheadings, normalize_written_markdown, sanitize_markdown
@@ -15,6 +19,15 @@ from icg.domain.technical_quality import evaluate_quality
 from icg.domain.technical_volume import SECTION_SYSTEM, _section_user, build_volume_writing_ledger, update_volume_writing_ledger, write_volume
 from icg.domain.text_normalization import collapse_cjk_spaces
 from icg.infra.docx_style import DocxMeta, build_docx
+from icg_demo.main import create_app
+from test_reference_flow import login
+from test_technical_sources import _confirm_plan, _parse_clause
+
+
+@pytest.fixture()
+def client():
+    with TestClient(create_app()) as actual:
+        yield actual
 
 
 def _docx(markdown: str) -> Document:
@@ -264,11 +277,20 @@ def test_personnel_table_fragment_filter_does_not_drop_full_scoring_obligation()
     assert obligation["requirement_scope"] == "technical"
 
     scoring = clean_requirement_row({
-        "id": "score", "text": "拟派往本项目的人员配备情况表", "technical_clause": True,
+        "id": "score", "text": "投标人须在拟派往本项目的人员配备情况表中列明至少2名驻场工程师。",
+        "technical_clause": True,
         "section_kind": "scoring", "score_item": "人员配置", "score": 4,
         "source": {"quote": "评分表原文", "page": 8},
     })
     assert scoring["requirement_scope"] == "technical"
+
+    for variant in ("序号｜姓名｜年龄｜身份证号码", "序号⎮姓名⎮年龄⎮身份证号码", "序号 | 姓名 | 年龄 | 身份证号码"):
+        pure_header = clean_requirement_row({
+            "id": "header", "text": variant, "technical_clause": True,
+            "section_kind": "scoring", "score_item": "人员配置", "score": 4,
+            "source": {"quote": "评分表原文", "page": 8},
+        })
+        assert pure_header["requirement_scope"] == "fragment_filtered"
 
 
 def test_section_system_has_no_contradictory_every_section_table_instruction():
@@ -340,3 +362,155 @@ def test_manual_rewrite_of_prior_section_invalidates_stale_ledger_commitments():
     prompt = model.users[-1]
     assert "培训，每年2次" not in prompt
     assert "培训，每年4次" in prompt
+
+
+def test_short_complete_table_rows_stay_independent_in_markdown_and_docx():
+    broken = """# 3 应急服务
+
+| 故障 | 动作 | 恢复目标 |
+| --- | --- | --- |
+| 数据库宕机 | 定位根因 |
+| 网络中断 | 切换链路 |
+"""
+    cleaned = sanitize_markdown(broken)
+    assert "| 数据库宕机 | 定位根因 |" in cleaned
+    assert "| 网络中断 | 切换链路 |" in cleaned
+    assert "切换链路；" not in cleaned
+    doc = _docx(cleaned)
+    table = doc.tables[0]
+    assert len(table.rows) == 3
+    assert table.rows[1].cells[0].text == "数据库宕机"
+    assert table.rows[1].cells[1].text == "定位根因"
+    assert len(table.rows[1].cells) == 3 and table.rows[1].cells[2].text == ""
+    assert table.rows[2].cells[0].text == "网络中断"
+    assert table.rows[2].cells[1].text == "切换链路"
+    assert len(table.rows[2].cells) == 3 and table.rows[2].cells[2].text == ""
+
+
+def test_blueprint_does_not_assign_mandatory_table_to_non_primary_leaf():
+    from icg.domain.technical_volume import build_section_blueprint, build_volume_blueprints
+    normal = build_section_blueprint(
+        {"title": "验收", "task_id": "t"}, [{"text": "验收"}], {"response_points": ["验收"]}, "normal", primary_table=False,
+    )
+    assert "不输出核心主表" in normal["assigned_tables"]
+    assert "有序SOP" in normal["assigned_tables"]
+    assert "输出1张核心主表" not in normal["assigned_tables"]
+    assert "必写表格" not in normal["assigned_tables"]
+
+    leaves = [
+        {"number": "1.1", "title": "SLA响应矩阵", "task_id": "sla", "requirement_id": "r1", "requirement_ids": ["r1"]},
+        {"number": "1.2", "title": "故障应急处置", "task_id": "emergency", "requirement_id": "r2", "requirement_ids": ["r2"]},
+        {"number": "1.3", "title": "验收闭环", "task_id": "accept", "requirement_id": "r3", "requirement_ids": ["r3"]},
+        {"number": "1.4", "title": "培训计划", "task_id": "training", "requirement_id": "r4", "requirement_ids": ["r4"]},
+    ]
+    rows = {
+        "r1": {"id": "r1", "text": "SLA响应", "section_kind": "scoring", "score": 8, "score_item": "SLA"},
+        "r2": {"id": "r2", "text": "故障应急", "section_kind": "scoring", "score": 7, "score_item": "应急"},
+        "r3": {"id": "r3", "text": "验收"},
+        "r4": {"id": "r4", "text": "培训"},
+    }
+    tasks = {
+        "sla": {"task_id": "sla", "requirement_ids": ["r1"], "response_points": ["SLA响应矩阵"]},
+        "emergency": {"task_id": "emergency", "requirement_ids": ["r2"], "response_points": ["故障应急"]},
+        "accept": {"task_id": "accept", "requirement_ids": ["r3"], "response_points": ["验收"]},
+        "training": {"task_id": "training", "requirement_ids": ["r4"], "response_points": ["培训"]},
+    }
+    blueprints = build_volume_blueprints(leaves, rows, tasks)
+    primary = [key for key, blueprint in blueprints.items() if blueprint.get("primary_table")]
+    assert 1 <= len(primary) <= 2
+    assert "sla" in primary
+    nonprimary = [key for key in blueprints if key not in primary][0]
+    workflow = {"writing_blueprints": blueprints}
+    prompt = _section_user(
+        "验收闭环", [rows["r3"]], tasks["accept"], workflow, "",
+    )
+    assert "非主责叶子节不输出核心主表" in prompt
+    assert "有序SOP" in prompt or "加粗要点列表" in prompt
+    assert "输出1张核心主表" not in prompt
+    assert "必写表格" not in prompt
+    assert "优先结构化表格" not in prompt
+    assert "不得重复写作账本中前章已建专题表" in prompt
+    assert nonprimary in blueprints
+
+
+def test_fact_sheet_update_replaces_stale_service_period_baseline_before_next_section():
+    from icg.domain.technical_fact_sheet import update_global_fact_sheet
+    workflow, state, chapter = _ledger_volume_fixture()
+    update_global_fact_sheet(state, "p", workflow, {"service_period": "12个月"})
+    model = _LedgerModel()
+    assert write_volume(state, "p", workflow, None, model, sections=["t1"])["failed"] == []
+    assert "12个月" in model.users[-1]
+    update_global_fact_sheet(state, "p", workflow, {"service_period": "24个月"})
+    workflow["volume_writing_ledger"]["baseline"]["service_period"] = "12个月"
+    assert write_volume(state, "p", workflow, None, model, sections=["t2"])["failed"] == []
+    assert "服务期：24个月" in model.users[-1]
+    assert "服务期：12个月" not in model.users[-1]
+    assert workflow["volume_writing_ledger"]["baseline"]["service_period"] == "24个月"
+
+
+class _CommitPathModel:
+    is_real_model = True
+    is_local = True
+    stream_enabled = True
+    base_url = "http://127.0.0.1:9"
+
+    def __init__(self):
+        self.prompts: list[str] = []
+
+    def stream_suggest(self, _instruction, content, *, on_delta, cancel=None):
+        del cancel
+        self.prompts.append(content)
+        text = "本项目按招标要求开展服务，明确责任角色、执行步骤、交付记录和闭环验收口径，过程可追溯。"
+        on_delta(text)
+        return text
+
+
+def test_fact_sheet_update_uses_fresh_baseline_through_real_stream_commit_and_repository_reread(client):
+    headers = login(client)
+    project_id, _initial = _parse_clause(client, headers, "服务方案中应包含数据库的健康检查、故障处理、标准服务等。")
+    workspace = _confirm_plan(client, headers, project_id)
+    model = _CommitPathModel()
+    client.app.state.workflow.demo.resolve_model_provider = lambda *_args, **_kwargs: model
+
+    def save_period(period: str) -> dict:
+        current = client.get(f"/api/v1/projects/{project_id}/workspace", headers=headers).json()
+        response = client.put(
+            f"/api/v1/projects/{project_id}/global-fact-sheet",
+            headers={**headers, "If-Match": str(current["revision"]), "Idempotency-Key": str(uuid4())},
+            json={"service_period": period},
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    def stream_task(task_id: str) -> None:
+        current = client.get(f"/api/v1/projects/{project_id}/workspace", headers=headers).json()
+        response = client.post(
+            f"/api/v1/projects/{project_id}/technical-volume/stream",
+            headers={**headers, "If-Match": str(current["revision"]), "Idempotency-Key": str(uuid4())},
+            json={"sections": [task_id]},
+        )
+        assert response.status_code == 200, response.text
+        events = [json.loads(block.split("data: ", 1)[1]) for block in response.text.split("\n\n") if "data: " in block]
+        assert events and events[-1]["event"] == "volume.done", events[-3:]
+
+    task_ids = list(dict.fromkeys(row["task_id"] for row in workspace["coverage_rows"] if row.get("task_id")))
+    assert len(task_ids) >= 2
+
+    save_period("12个月")
+    stream_task(task_ids[0])
+    state = client.app.state.service.repository.read()
+    stored = state.workflows[project_id]
+    first_ledger = stored.get("volume_writing_ledger") or {}
+    assert first_ledger.get("baseline", {}).get("service_period") == "12个月"
+    assert "服务期：12个月" in model.prompts[0]
+
+    save_period("24个月")
+    stream_task(task_ids[1])
+    state = client.app.state.service.repository.read()
+    stored = state.workflows[project_id]
+    ledger = stored.get("volume_writing_ledger") or {}
+    assert ledger.get("baseline", {}).get("service_period") == "24个月"
+    second_prompt = model.prompts[-1]
+    assert "服务期：24个月" in second_prompt
+    assert "服务期：12个月" not in second_prompt
+    assert "12个月" not in second_prompt

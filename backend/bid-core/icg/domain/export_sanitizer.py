@@ -192,32 +192,26 @@ def repair_broken_markdown_tables(text: str) -> str:
     lines = normalize_table_pipe_chars(text).splitlines()
     rows: list[str] = []
     index = 0
-    active_width: int | None = None
     while index < len(lines):
         line = lines[index]
         stripped = line.strip()
         if not stripped.startswith("|"):
             rows.append(line)
-            active_width = None
             index += 1
             continue
         if _is_table_rule(stripped):
-            active_width = max(1, _cell_count(stripped))
             rows.append(line)
             index += 1
             continue
-        if active_width is None:
-            active_width = max(1, _cell_count(stripped))
-        width = active_width
         current = stripped
         index += 1
         while index < len(lines):
-            if current.endswith("|") and _cell_count(current) >= width:
+            if current.endswith("|"):
                 break
             probe = lines[index].strip()
             if not probe or probe.startswith("#"):
                 break
-            if probe.startswith("|") and probe.endswith("|") and _cell_count(probe) >= width:
+            if probe.startswith("|") and probe.endswith("|"):
                 break
             if not _continuation_closes(lines, index):
                 break
