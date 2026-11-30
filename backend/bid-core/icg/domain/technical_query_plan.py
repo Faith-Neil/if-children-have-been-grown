@@ -10,6 +10,8 @@ import json
 import re
 from typing import Any
 
+from icg.domain.text_normalization import collapse_cjk_spaces
+
 SECTION_TYPE_HINTS: tuple[tuple[tuple[str, ...], str], ...] = (
     (("架构", "总体", "设计"), "technical_architecture"),
     (("安全", "保密", "加密", "等保"), "data_security"),
@@ -63,6 +65,8 @@ def _scan_domain_anchors(*texts: str) -> list[str]:
 
 
 def infer_section_type(title: str, points: list[str] | None = None) -> str:
+    title = collapse_cjk_spaces(title)
+    points = [collapse_cjk_spaces(point) for point in (points or [])]
     blob = f"{title or ''} {' '.join(points or [])}"
     for keywords, sec_type in SECTION_TYPE_HINTS:
         if any(kw in blob for kw in keywords):
@@ -97,7 +101,8 @@ def _anchor_terms(target_models: list[str] | None, workflow_project_words: list[
 
 
 def _clean_phrase(text: str, limit: int = 24) -> str:
-    cleaned = re.sub(r"^[★\d.\s、．（）()]+", "", str(text or "").strip())
+    cleaned = collapse_cjk_spaces(str(text or "").strip())
+    cleaned = re.sub(r"^[★\d.\s、．（）()]+", "", cleaned)
     cleaned = re.sub(r"[，,。；;：:！!？?|｜]+", " ", cleaned)
     return re.sub(r"\s+", " ", cleaned).strip()[:limit]
 

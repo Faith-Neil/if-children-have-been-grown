@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 import inspect
 import re
 from typing import Any
+from icg.domain.text_normalization import collapse_cjk_spaces
 
 from icg.domain.knowledge_base import MATERIAL_SUBKINDS, dataset_full_name, read_index
 from icg.domain.technical_tender_index import retrieve_tender
@@ -53,6 +54,7 @@ def _trim_keyword_piece(piece: str) -> str:
 
 def extract_search_keywords(text: str, *, max_terms: int = 8) -> list[str]:
     """抽取检索关键词：保留英文/SLA/型号与完整中文技术短语，去除程序性套话，绝不按字数截断词条。"""
+    text = collapse_cjk_spaces(text)
     terms: list[str] = []
     stops = {w.lower() for w in _SEARCH_STOPWORDS}
     for part in _SPLIT_RE.split(str(text or "")):

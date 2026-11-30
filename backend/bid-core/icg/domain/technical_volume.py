@@ -40,9 +40,9 @@ SECTION_SYSTEM = (
     "按服务方案写本节，每节按自己的事情写，不要套同一张卡片。"
     "禁止把「服务内容」「服务频率」「服务模式」「实施步骤」「交付物」当作必写的五段标题。"
     "一级章写本项目要解决什么、下面几节各管什么，并点出业主和系统名。"
-    "叶子节写具体做法，并按本节业务给出专属结构化 markdown 表格，列名必须贴合本节业务"
-    "（如巡检节用「巡检项/深度/频次/输出物」，应急节用「故障场景/定级/响应动作/恢复目标」），"
-    "严禁全书千篇一律套用「事项/周期/交付物」三列。"
+    "叶子节写具体做法；表格不是每节必写。整章只由承接SLA矩阵、职责/RACI、周期计划或交付物台账的主责叶子节输出1～2张核心主表，"
+    "表列必须贴合本节业务（如巡检节用「巡检项/深度/频次/输出物」，应急节用「故障场景/定级/响应动作/恢复目标」），"
+    "其余兄弟叶子节优先使用总—分—总正文、加粗导语无序列表或有序SOP步骤，严禁全书千篇一律套用「事项/周期/交付物」三列，并严格服从写作账本禁止重复前章已建专题表的约束。"
     "除全书第一节外，严禁以「本项目旨在」「本项目面向」「本项目聚焦于」「本节阐述」开篇；"
     "直接写本节承诺的第一句事实。"
     "正文写出「本项目」，并写明业主与系统。没有依据时不要编造业主、系统或参数。"
@@ -57,6 +57,14 @@ SECTION_SYSTEM = (
     "正文不写保证金、信用中国、否决投标，也不写报价和营业执照。"
     "没有依据的能力、人员、参数写 [待人工补充：具体项]，禁止虚构参数。"
     "废标硬约束必须遵守，不得改写成能力表述，也不得写成已响应废标。"
+    "每节采用总述定位（1段不超过150字）→多元形式分述落地→交付闭环收束。"
+    "章内必须交替使用四种表达：精炼总分正文；- **【机制/要点名】**：具体执行动作+依托工具/平台+责任角色与输出物；"
+    "有序编号SOP流程（触发与研判→执行与干预→验证与恢复→复盘与归档）；高信息密度Markdown表格。"
+    "每章严格控制1～2张核心主表，仅用于SLA矩阵、职责/RACI、周期计划、交付物台账；"
+    "表格严格使用ASCII |，单元格内严禁换行、严禁使用⎮，多要点用；分隔。"
+    "综述/架构类用总-分正文+范围边界表+加粗要点；运维/应急/变更类用有序SOP+时效升级矩阵；"
+    "团队/考核/协同类用职责RACI表+管理制度列表+闭环考核。"
+    "严禁章末写「无任何虚构与夸大」「不引用历史项目、不编造数据」等AI自证套话；章末写1～2句可执行交付物或闭环验收口径。"
 )
 SLA_HINT = re.compile(r"7\s*[×*xX]\s*24|响应时限|到场时限|故障响应")
 SLA_TITLES = ("运维", "巡检", "故障", "保障", "响应", "服务级别")
@@ -271,7 +279,12 @@ def format_section_sse(event: dict) -> str:
     return f"event: {kind}\ndata: {json.dumps(event, ensure_ascii=False)}\n\n"
 
 
-def build_section_blueprint(heading: dict, rows: list[dict], task: dict | None, weight: str) -> dict:
+PRIMARY_TABLE_INSTRUCTION = "主责叶子节输出1张核心主表（列名贴业务，禁用千篇一律的事项/周期/交付物三列），且不得重复写作账本中前章已建专题表"
+NONPRIMARY_TABLE_INSTRUCTION = "非主责叶子节不输出核心主表；优先总—分—总正文+加粗要点列表或有序SOP步骤，确需提及前章表格时用1句话跨章引用，不得重复写作账本中前章已建专题表"
+_TABLE_SUITABLE = re.compile(r"SLA|响应|职责|岗位|人员|团队|考核|巡检|培训|应急|故障|变更|交付|计划|矩阵|台账|清单|周期|服务级别", re.IGNORECASE)
+
+
+def build_section_blueprint(heading: dict, rows: list[dict], task: dict | None, weight: str, *, primary_table: bool = False) -> dict:
     """叶子节写作规划卡：目标字数、必覆要点、禁重边界、表格与故障案例配额。
     目录确认后为每个叶子节确定性生成，模型写作与检索配额都按卡执行。"""
     title = str(heading.get("title") or "")
@@ -292,9 +305,64 @@ def build_section_blueprint(heading: dict, rows: list[dict], task: dict | None, 
         "scoring_hooks": sorted(set(scores))[:4],
         "must_cover": [str(p)[:80] for p in points[:6]],
         "forbidden_overlap": "相邻节已写的机制与承诺不得复述，只写本节职责内做法",
-        "assigned_tables": "按本节业务生成专属结构化表格（列名贴业务，禁用千篇一律的事项/周期/交付物三列）",
+        "primary_table": bool(primary_table),
+        "assigned_tables": PRIMARY_TABLE_INSTRUCTION if bool(primary_table) else NONPRIMARY_TABLE_INSTRUCTION,
         "assigned_cases": ["fault_cases"] if case_ok else [],
     }
+
+
+def _blueprint_requirement_rows(heading: dict, rows: dict[str, dict], tasks: dict) -> tuple[dict | None, list[dict]]:
+    item_task = tasks.get(heading.get("task_id") or "") if heading.get("task_id") else None
+    item_rids = list(heading.get("requirement_ids") or [])
+    if not item_rids and heading.get("requirement_id"):
+        item_rids = [heading["requirement_id"]]
+    if isinstance(item_task, dict):
+        item_rids = list(item_task.get("requirement_ids") or item_rids)
+    return item_task, [rows[rid] for rid in item_rids if rid in rows]
+
+
+def select_primary_table_sections(leaves: list[dict], rows: dict[str, dict], tasks: dict) -> set[str]:
+    """按一级章确定性选出 1～2 个核心主表主责叶子节。"""
+    grouped: dict[str, list[dict]] = {}
+    for item in leaves:
+        grouped.setdefault(_top_key(item), []).append(item)
+    selected: set[str] = set()
+    for _top, group in grouped.items():
+        ranked: list[tuple[tuple[int, int, float, int, int], str]] = []
+        for order, item in enumerate(group):
+            item_task, item_rows = _blueprint_requirement_rows(item, rows, tasks)
+            weight = _section_weight(item_rows, item_task)
+            weight_rank = {"core": 3, "normal": 2, "brief": 1}.get(weight, 0)
+            blob = " ".join([
+                str(item.get("title") or ""),
+                " ".join(str(point) for point in ((item_task or {}).get("response_points") or [])),
+                " ".join(str(row.get("score_item") or "") for row in item_rows),
+            ])
+            suitable = 1 if _TABLE_SUITABLE.search(blob) else 0
+            max_score = max((float(row.get("score") or 0) for row in item_rows if isinstance(row.get("score"), (int, float))), default=0.0)
+            ranked.append(((weight_rank, suitable, max_score, len(item_rows), -order), _leaf_key(item)))
+        ranked.sort(key=lambda entry: entry[0], reverse=True)
+        if not ranked:
+            continue
+        selected.add(ranked[0][1])
+        # 每章最多两张核心主表。第二张只给确实适合矩阵/职责/周期/台账表达，
+        # 或本身就是高分核心节的叶子，避免每个兄弟节都被要求建表。
+        if len(ranked) > 1 and (ranked[1][0][1] or ranked[1][0][0] >= 3):
+            selected.add(ranked[1][1])
+    return selected
+
+
+def build_volume_blueprints(leaves: list[dict], rows: dict[str, dict], tasks: dict) -> dict[str, dict]:
+    """按确认目录全量重建写作规划卡，确保同章主责表格分配一致且不超 1～2 张。"""
+    primary_keys = select_primary_table_sections(leaves, rows, tasks)
+    blueprints: dict[str, dict] = {}
+    for item in leaves:
+        key = _leaf_key(item)
+        item_task, item_rows = _blueprint_requirement_rows(item, rows, tasks)
+        blueprints[key] = build_section_blueprint(
+            item, item_rows, item_task, _section_weight(item_rows, item_task), primary_table=key in primary_keys,
+        )
+    return blueprints
 
 
 def _section_weight(rows: list[dict], task: dict | None) -> str:
@@ -478,6 +546,101 @@ def _tender_rows(rows: list[dict]) -> list[dict]:
     return kept
 
 
+_VOLUME_LEDGER_KEYS = (
+    ("service_period", "服务期"), ("response_time", "响应/到达时限"), ("severe_recovery", "严重故障恢复目标"),
+    ("normal_recovery", "一般故障恢复目标"), ("inspection_frequency", "巡检基准频次"), ("training_frequency", "培训基准频次"),
+    ("service_mode", "驻场/服务模式"), ("log_retention", "日志留存基准"), ("availability_target", "可用率目标"),
+)
+_MISSING_BASELINE = "招标未限定，由主责章节定义后全书沿用，严禁跨章冲突"
+_TABLE_TOPICS = (
+    ("故障应急表", ("故障", "应急")), ("巡检计划表", ("巡检",)), ("培训计划表", ("培训",)),
+    ("SLA响应矩阵", ("SLA", "响应")), ("安全加固表", ("安全", "加固")), ("人员配备表", ("人员", "配备")),
+)
+
+
+def build_volume_writing_ledger(workflow: dict | None) -> dict:
+    """初始化跨章写作账本：统一基准口径、已确立承诺与已建专题表。"""
+    from icg.domain.technical_fact_sheet import prompt_fact_sheet_json
+
+    existing = dict((workflow or {}).get("volume_writing_ledger") or {})
+    facts = prompt_fact_sheet_json(workflow or {})
+    sla = dict(facts.get("sla_terms") or {})
+    scoring = dict(facts.get("scoring_decisions") or {})
+
+    def scan(mapping: dict, *words: str) -> str:
+        for key, value in mapping.items():
+            blob = f"{key}{value}"
+            if any(word.lower() in blob.lower() for word in words):
+                return str(value)
+        return ""
+
+    inferred = {
+        "service_period": facts.get("service_period") or "",
+        "response_time": facts.get("sla_response") or scan(sla, "response", "响应", "onsite", "到场"),
+        "severe_recovery": scan(sla, "fix_level1", "严重", "level1", "恢复"),
+        "normal_recovery": scan(sla, "fix_level2", "一般", "level2"),
+        "inspection_frequency": scan(scoring, "巡检", "inspection"),
+        "training_frequency": scan(scoring, "培训", "training"),
+        "service_mode": facts.get("on_site_staff") or "",
+        "log_retention": scan(sla, "日志", "log", "留存"),
+        "availability_target": scan(sla, "可用", "availability"),
+    }
+    baseline = dict(existing.get("baseline") or {})
+    for key, _label in _VOLUME_LEDGER_KEYS:
+        baseline[key] = str(inferred.get(key) or _MISSING_BASELINE)
+    return {
+        "baseline": baseline,
+        "established": dict(existing.get("established") or {}),
+        "table_topics": list(existing.get("table_topics") or []),
+        "sections": dict(existing.get("sections") or {}),
+    }
+
+
+def update_volume_writing_ledger(ledger: dict, title: str, body: str) -> dict:
+    """从完成正文提取关键承诺数值与专题表类型，追加给后续章节。"""
+    text = str(body or "")
+    established = ledger.setdefault("established", {})
+    patterns = (
+        ("training_frequency", r"培训[^\n。；]{0,30}(?:每年|/年)\s*\d+\s*次|(?:每年|/年)\s*\d+\s*次[^\n。；]{0,20}培训"),
+        ("inspection_frequency", r"每(?:日|周|月|季度|年)[^\n。；]{0,18}巡检|巡检[^\n。；]{0,18}每(?:日|周|月|季度|年)"),
+        ("log_retention", r"日志[^\n。；]{0,20}(?:留存|保存)[^\n。；]{0,12}\d+\s*年"),
+        ("availability_target", r"可用(?:率|性)[^\n。；]{0,12}\d+(?:\.\d+)?\s*%"),
+        ("on_site_staff", r"驻场[^\n。；]{0,20}\d+\s*(?:人|名)"),
+    )
+    for key, pattern in patterns:
+        if key not in established:
+            match = re.search(pattern, text, re.IGNORECASE)
+            if match:
+                established[key] = re.sub(r"\s+", "", match.group(0))[:80]
+    if re.search(r"^\|.+\|$", text, re.MULTILINE):
+        topics = ledger.setdefault("table_topics", [])
+        for label, words in _TABLE_TOPICS:
+            if all(word in str(title or "") + text[:1200] for word in words) and label not in topics:
+                topics.append(label)
+    ledger.setdefault("sections", {})[str(title or "")[:80]] = {
+        "commitments": dict(established), "tables": list(ledger.get("table_topics") or []),
+    }
+    return ledger
+
+
+def volume_ledger_prompt(workflow: dict | None) -> str:
+    """生成注入单节 User Prompt 的跨章写作账本块。"""
+    ledger = (workflow or {}).get("volume_writing_ledger")
+    if not isinstance(ledger, dict) or not ledger.get("baseline"):
+        return "（无）"
+    labels = dict(_VOLUME_LEDGER_KEYS)
+    lines = ["全书统一基准口径卡（已锁定，严禁跨章冲突）："]
+    lines.extend(f"- {labels[key]}：{ledger['baseline'].get(key) or _MISSING_BASELINE}" for key, _label in _VOLUME_LEDGER_KEYS)
+    established = ledger.get("established") or {}
+    if established:
+        lines.append("前序章节已确立关键承诺：" + "；".join(f"{key}={value}" for key, value in list(established.items())[:10]))
+    topics = list(ledger.get("table_topics") or [])
+    if topics:
+        lines.append("前序章节已详述并建表专题：" + "、".join(topics))
+        lines.append("本节严禁重复造同类表格；确需提及用1句话跨章引用，把篇幅留给本节独有执行细则。")
+    return "\n".join(lines)
+
+
 def _section_user(title: str, rows: list[dict], task: dict | None, workflow: dict | None,
                   knowledge: str, *, path: str = "", neighbors: str = "",
                   running_summary: str = "") -> str:
@@ -518,13 +681,17 @@ def _section_user(title: str, rows: list[dict], task: dict | None, workflow: dic
     ])
     rules = (
         "不虚构能力、参数或资质。资料库查不到的具体工具名/参数/人数标 [待人工补充：说明]，禁止编造型号或指标。"
-        "针对每个评分细则给出实质性落地举措（优先结构化表格），评分加分项在本节开篇亮出显性量化承诺。"
+        "针对每个评分细则给出实质性落地举措；表格只按本节写作规划卡的主责分配使用，非主责节用总—分—总正文、加粗要点列表或有序SOP呈现，评分加分项在本节开篇亮出显性量化承诺。"
         "故障案例提炼为「典型故障场景→根因定位→标准化处置→预防措施」的应急预案，不得原样贴成流水账；"
         "非应急故障类章节不得引用故障案例。"
         "历史标书仅借结构与话术，严禁照抄旧客户名、旧工期、旧金额或旧型号。"
         "全局事实中的 current_year 是当前日期基准年份；排期、重保计划和培训计划不得使用早于 current_year 的年份，也不得照搬招标文件历史模板年份。"
         "评分对照表只许使用招标原文评分表和全局事实 scoring_rules 中明确给出的分值、区间与规则；严禁自行发明权重、计算系数、公式或加分条件。"
         "不得把废标写成已响应废标。正文不写偏离标签。"
+        "人员配置表若招标与企业资料库没有真实姓名/年龄/证书号，严禁编造张伟、李娜、王强、陈晨、刘洋等虚拟人名和年龄；"
+        "必须使用岗位角色编号（如项目负责人（拟派1名）），缺失字段写[待人工补充：姓名/证书编号]。"
+        "凡本标文件与企业资料库未出现的商业软硬件品牌、中间件、加密算法或个人认证（Oracle、WebLogic、Kafka、Drools、国密SM4、指纹/人脸识别、CISM/CCSP等），严禁脑补承诺；缺项用通用合规表述或[待人工补充]。"
+        "每章最多1～2张核心主表，严禁重复前章已建专题表；长SOP步骤写有序编号，不硬塞表格单元格。"
     )
     blueprint = ((workflow or {}).get("writing_blueprints") or {}).get(str((task or {}).get("task_id") or ""), {})
     if not blueprint:
@@ -546,6 +713,8 @@ def _section_user(title: str, rows: list[dict], task: dict | None, workflow: dic
         location_body,
         "全局项目事实（全书唯一事实基准，本节口径必须与其一致）",
         fact_block,
+        "全书写作上下文账本（跨章口径一致与主题独占约束）",
+        volume_ledger_prompt(workflow),
         "项目级约束",
         _bullet_block(list(graded.project)),
         "本章任务",
@@ -590,7 +759,8 @@ def produce_section(title: str, row: dict, model: Any, *, knowledge: str = "",
                     task: dict | None = None, requirements: list[dict] | None = None,
                     workflow: dict | None = None, on_delta: Callable[[str], None] | None = None,
                     cancel: Any = None, foreign_names: list[str] | None = None,
-                    path: str = "", neighbors: str = "", running_summary: str = "") -> str:
+                    path: str = "", neighbors: str = "", running_summary: str = "",
+                    chapter_number: str = "") -> str:
     rows = requirements or ([row] if row else [])
     primary = rows[0] if rows else (row or {})
     emitted = False
@@ -640,8 +810,9 @@ def produce_section(title: str, row: dict, model: Any, *, knowledge: str = "",
     if foreign_names:
         text = mask_foreign_names(text, foreign_names)
     text = strip_model_thinking(text)
-    from icg.domain.export_sanitizer import strip_duplicate_title
+    from icg.domain.export_sanitizer import normalize_written_markdown, strip_duplicate_title
     text = strip_duplicate_title(text, title)
+    text = normalize_written_markdown(text, chapter_number=chapter_number)
     if len(str(text or "").strip()) < 40:
         raise RuntimeError("本节不完整")
     return text
@@ -973,6 +1144,7 @@ def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dic
             cancel=cancel if emit is not None else None, foreign_names=foreign_names,
             path=ctx.get("path") or "", neighbors=ctx.get("neighbors") or "",
             running_summary=ctx.get("running_summary") or "",
+            chapter_number=str(heading.get("number") or "").split(".")[0],
         )
     except ModelCancelled:
         if emit is not None:
@@ -1011,6 +1183,22 @@ def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dic
     return {"key": key, "title": title, "body": body, "audit": rag_audit, "task": task, "task_patch": task_patch}
 
 
+def rebuild_volume_writing_ledger(workflow: dict, content: str, outline: dict, *, before_index: int | None = None) -> dict:
+    """按当前已提交章节正文实时重建写作账本，避免沿用已被人工删改的旧承诺/旧表记录。"""
+    ledger = build_volume_writing_ledger(workflow)
+    ledger["established"] = {}
+    ledger["table_topics"] = []
+    ledger["sections"] = {}
+    markers = outline_heading_markers(outline)
+    for index, item in enumerate(_leaves(outline)):
+        if before_index is not None and index >= before_index:
+            break
+        body = section_body(content, item.get("number") or "", item.get("title") or "", markers)
+        if len(str(body or "").strip()) >= 20:
+            update_volume_writing_ledger(ledger, item.get("title") or "", body)
+    return ledger
+
+
 def write_volume(state: Any, project_id: str, workflow: dict, section: str | None, model: Any,
                  *, knowledge_base: Any = None, on_event: Callable[[dict], None] | None = None,
                  cancel: Any = None, retry_failed: bool = False, sections: list[str] | None = None) -> dict:
@@ -1046,20 +1234,11 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
         ]
         if not headings:
             raise DomainError(409, "NO_FAILED_SECTIONS", "没有失败章节需要重试。")
-    # 写作规划卡：全书叶子节一次生成，检索配额与写作指令都按卡执行
+    # 写作规划卡：按确认目录全量确定性重算。主责表格分配依赖同章兄弟节，
+    # 因此不能沿用早期按单节独立推断的旧卡，否则会把“每节必写表”的矛盾指令继续传给模型。
+    all_outline_leaves = _leaves(outline)
     blueprints = dict(workflow.get("writing_blueprints") or {})
-    for item in headings:
-        key = _leaf_key(item)
-        if key in blueprints:
-            continue
-        item_task = tasks.get(item.get("task_id") or "") if item.get("task_id") else None
-        item_rids = list(item.get("requirement_ids") or [])
-        if not item_rids and item.get("requirement_id"):
-            item_rids = [item["requirement_id"]]
-        if isinstance(item_task, dict):
-            item_rids = list(item_task.get("requirement_ids") or item_rids)
-        item_rows = [rows[rid] for rid in item_rids if rid in rows]
-        blueprints[key] = build_section_blueprint(item, item_rows, item_task, _section_weight(item_rows, item_task))
+    blueprints.update(build_volume_blueprints(all_outline_leaves, rows, tasks))
     workflow["writing_blueprints"] = blueprints
     current = chapter.content or ""
     markers = outline_heading_markers(outline)
@@ -1159,6 +1338,12 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
         else:
             groups.append((top, [item]))
 
+    ordered_leaves = _leaves(outline)
+    position_by_key = {_leaf_key(item): pos for pos, item in enumerate(ordered_leaves)}
+    target_positions = [position_by_key[_leaf_key(item)] for item in headings if _leaf_key(item) in position_by_key]
+    first_target = min(target_positions) if target_positions else 0
+    ledger = rebuild_volume_writing_ledger(workflow, current, outline, before_index=first_target)
+    workflow["volume_writing_ledger"] = ledger
     summaries = dict(workflow.get("chapter_summaries") or {})
     top_order = [top for top, _ in groups]
     stored_parts = [str(summaries.get(top) or "").strip() for top in sorted(summaries, key=lambda k: top_order.index(k) if k in top_order else 99)]
@@ -1197,6 +1382,10 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
         else:
             group_patches = [draft(item, ctx_for(item)) for item in group]
         patches.extend(group_patches)
+        for patch in group_patches:
+            if patch.get("body") and not patch.get("failed") and not patch.get("cancelled"):
+                update_volume_writing_ledger(ledger, patch.get("title") or "", patch.get("body") or "")
+        workflow["volume_writing_ledger"] = ledger
         if not section and not sections:
             patch_map = {patch["key"]: patch for patch in group_patches}
             summary = _chapter_running_summary(group, patch_map)

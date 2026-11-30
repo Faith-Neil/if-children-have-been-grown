@@ -135,7 +135,9 @@ def strip_duplicate_title(body: str, title: str) -> str:
 def sanitize_body(text: str, *, title: str = "") -> str:
     """节级净化：剥重复标题 → 清内部标记 → 收敛 markdown 噪声 → 清核验标记行。"""
     out = strip_duplicate_title(str(text or ""), title)
+    out = normalize_written_markdown(out)
     out = strip_internal_markers(out)
+    out = clean_internal_scars_and_ai_noise(out)
     out = normalize_markdown_noise(out)
     lines = []
     for line in out.splitlines():
@@ -147,6 +149,217 @@ def sanitize_body(text: str, *, title: str = "") -> str:
         lines.append(line.rstrip())
     out = "\n".join(lines)
     out = re.sub(r"\n{3,}", "\n\n", out)
+    return out.strip()
+
+
+# ---------------------------------------------------------------- ISSUE-065 确定性写作清洗
+_PIPE_VARIANTS = str.maketrans({"⎮": "|", "｜": "|"})
+_AI_META = re.compile(r"无任何虚构与夸大|不引用历史项目[、，].*不编造人员数量或能力参数|不编造人员数量或能力参数")
+_INTERNAL_ANNOTATION = re.compile(r"[（(]\s*按标[:：][^）)]*[）)]")
+_DUPLICATE_WORD = re.compile(r"([\u4e00-\u9fff]{2,6})([、，,；;])\1\2")
+
+
+def normalize_table_pipe_chars(text: str) -> str:
+    """统一模型误输出的 Unicode/全角表格竖线为 ASCII `|`。"""
+    return str(text or "").translate(_PIPE_VARIANTS)
+
+
+def _cells(line: str) -> list[str]:
+    value = line.strip()
+    if value.startswith("|"):
+        value = value[1:]
+    if value.endswith("|"):
+        value = value[:-1]
+    return [part.strip() for part in value.split("|")]
+
+
+def _cell_count(line: str) -> int:
+    return len(_cells(line)) if "|" in line else 0
+
+
+def _continuation_closes(lines: list[str], start: int) -> bool:
+    for pos in range(start, min(len(lines), start + 8)):
+        probe = lines[pos].strip()
+        if not probe or probe.startswith("#"):
+            return False
+        if probe.endswith("|") or probe.count("|") >= 2:
+            return True
+    return False
+
+
+def repair_broken_markdown_tables(text: str) -> str:
+    """修复表格单元格硬换行造成的断表，并补标准分隔行与表格上下空行。"""
+    lines = normalize_table_pipe_chars(text).splitlines()
+    rows: list[str] = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        stripped = line.strip()
+        if not stripped.startswith("|"):
+            rows.append(line)
+            index += 1
+            continue
+        if _is_table_rule(stripped):
+            rows.append(line)
+            index += 1
+            continue
+        current = stripped
+        index += 1
+        while index < len(lines):
+            if current.endswith("|"):
+                break
+            probe = lines[index].strip()
+            if not probe or probe.startswith("#"):
+                break
+            if probe.startswith("|") and probe.endswith("|"):
+                break
+            if not _continuation_closes(lines, index):
+                break
+            piece = re.sub(r"^\d{1,2}[.)、]\s*", "", probe.strip())
+            if piece:
+                # 列边界：续行第一段只属于当前未闭合单元格；第一段之后出现的 `|`
+                # 是后续列分隔符，必须原样保留，不能再折叠成单元格文本。
+                if "|" in piece:
+                    first, rest = piece.split("|", 1)
+                    first = first.strip()
+                    if first:
+                        current = current.rstrip() + ("；" if not current.endswith("；") else "") + first
+                    current = current.rstrip() + " | " + rest.strip()
+                else:
+                    current = current.rstrip() + ("；" if not current.endswith("；") else "") + piece.strip()
+            index += 1
+        if "|" in current:
+            cells = [re.sub(r"\s+", " ", cell).strip() for cell in current.strip().strip("|").split("|")]
+            current = "| " + " | ".join(cells) + " |"
+        rows.append(current)
+    fixed: list[str] = []
+    in_table = False
+    for pos, line in enumerate(rows):
+        stripped = line.strip()
+        pipe = stripped.startswith("|") and stripped.endswith("|")
+        rule = _is_table_rule(stripped)
+        if pipe and not in_table:
+            if fixed and fixed[-1].strip():
+                fixed.append("")
+            in_table = True
+        if pipe and not rule:
+            nxt = rows[pos + 1].strip() if pos + 1 < len(rows) else ""
+            prev_pipe = pos > 0 and rows[pos - 1].strip().startswith("|")
+            fixed.append(line)
+            if not prev_pipe and nxt.startswith("|") and not _is_table_rule(nxt):
+                fixed.append("| " + " | ".join("---" for _ in range(max(1, _cell_count(stripped)))) + " |")
+            continue
+        if not pipe and in_table:
+            if stripped:
+                fixed.append("")
+            in_table = False
+        fixed.append(line)
+    return "\n".join(fixed)
+
+
+def dedupe_tender_quote_blocks(text: str) -> str:
+    """同一章节/输入片段中，归一化后完全相同的招标引用行只保留首次出现。"""
+    seen: set[str] = set()
+    out: list[str] = []
+    for line in str(text or "").splitlines():
+        stripped = line.strip()
+        if re.match(r"^(?:#{1,6}\s*)?\d+(?:\.\d+)*\s+\S", stripped):
+            seen.clear()
+        if "[标:" not in stripped and "[标：" not in stripped:
+            out.append(line)
+            continue
+        sources = "；".join(re.findall(r"\[(?:标|证)[:：]([^\]\n]+)\]", stripped))
+        core = re.sub(r"\[(?:标|证)[:：][^\]\n]+\]", "", stripped)
+        # 去重键只归一化行首 Markdown 引用/列表符号与空白；数值符号、百分号、
+        # 小数点和技术符号都属于正文语义，绝不能被归并掉。溯源标识不同也不去重。
+        core = re.sub(r"^\s*(?:>\s*)?(?:[-*+]\s+)?", "", core)
+        key = sources + "|" + re.sub(r"\s+", "", core)
+        if key and key in seen:
+            continue
+        if key:
+            seen.add(key)
+        out.append(line)
+    return "\n".join(out)
+
+
+def clean_internal_scars_and_ai_noise(text: str) -> str:
+    """清理按标内部标注、无主语残句、AI 自证尾句和相邻叠字。"""
+    out = _INTERNAL_ANNOTATION.sub("", str(text or ""))
+    out = re.sub(r"(?m)^\s*明确规定[:：]", "招标文件明确规定：", out)
+    out = re.sub(r"(?m)^\s*要求[:：]", "招标文件要求：", out)
+    def strip_ai_clause(line: str) -> str:
+        if line.strip().startswith("|"):
+            return line
+        pieces = re.split(r"([。！？；])", line)
+        kept: list[str] = []
+        for pos in range(0, len(pieces), 2):
+            clause = pieces[pos]
+            terminator = pieces[pos + 1] if pos + 1 < len(pieces) else ""
+            probe = clause + terminator
+            if _AI_META.search(probe) and re.search(r"虚构|夸大|自证|不引用历史项目", probe):
+                continue
+            kept.append(probe)
+        return "".join(kept).strip()
+
+    lines = []
+    for line in out.splitlines():
+        cleaned = strip_ai_clause(line)
+        if not cleaned and _AI_META.search(line):
+            continue
+        lines.append(_DUPLICATE_WORD.sub(r"\1\2", cleaned))
+    return "\n".join(lines)
+
+
+def normalize_section_subheadings(text: str, chapter_number: str | int, *, protected_headings: set[str] | frozenset[str] | None = None) -> str:
+    """章内独立二级标题重排为连续 `N.1/N.2`；目录真实标题与连续 SOP 步骤列表不受影响。"""
+    parent = str(chapter_number or "").split(".")[0]
+    if not parent.isdigit():
+        return str(text or "")
+    protected = set(protected_headings or set())
+    lines = str(text or "").splitlines()
+    out = list(lines)
+    expected = 1
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if not stripped or stripped in protected or stripped.startswith(("|", "- ", "* ", ">")):
+            continue
+        match = re.match(r"^(#{1,6})\s*(\d+(?:\.\d+)*|\d+)[.、]?\s+(\S.{0,48})$", stripped)
+        prefix = ""
+        title = ""
+        if match:
+            prefix, title = match.group(1), match.group(3).strip()
+        else:
+            match = re.match(r"^(\d+(?:\.\d+)*)[.、]?\s+(\S.{0,42})$", stripped)
+            bounded = (index == 0 or not lines[index - 1].strip()) and (index + 1 == len(lines) or not lines[index + 1].strip())
+            if match and bounded and not re.search(r"[。；;！？]$", match.group(2)):
+                title = match.group(2).strip()
+            elif not match:
+                # 未编号短标题：空行后出现、无句读、下一行是正文或表格。
+                prev_blank = index > 0 and not lines[index - 1].strip()
+                following = ""
+                for probe in lines[index + 1:index + 4]:
+                    if probe.strip():
+                        following = probe.strip()
+                        break
+                if (prev_blank and following and 2 <= len(stripped) <= 36
+                        and not re.search(r"[。；;，,：:！？、]$", stripped)
+                        and not re.match(r"^(本项目|我司|我们|按照|根据|针对|通过|建立|实施|提供|完成)", stripped)):
+                    title = stripped
+        if not title:
+            continue
+        replacement = f"{parent}.{expected} {title}"
+        out[index] = (prefix + " " if prefix else "") + replacement
+        expected += 1
+    return "\n".join(out)
+
+
+def normalize_written_markdown(text: str, *, chapter_number: str | int = "", protected_headings: set[str] | frozenset[str] | None = None) -> str:
+    """ISSUE-065 逐节落库与导出共用的确定性正文规范化入口。"""
+    out = dedupe_tender_quote_blocks(str(text or ""))
+    out = repair_broken_markdown_tables(out)
+    out = clean_internal_scars_and_ai_noise(out)
+    if chapter_number:
+        out = normalize_section_subheadings(out, chapter_number, protected_headings=protected_headings)
     return out.strip()
 
 
@@ -183,7 +396,8 @@ def clean_orphan_pipe_lines(text: str) -> str:
     out_lines = []
     for i, line in enumerate(lines):
         if line.strip() and _is_pipe_line(line) and not in_table[i] and not _is_table_rule(line):
-            cleaned = line.replace("|", "⎮")
+            parts = [part.strip() for part in line.strip().strip("|").split("|") if part.strip()]
+            cleaned = "；".join(parts) if parts else line.replace("|", "")
             out_lines.append(cleaned)
         else:
             out_lines.append(line)
@@ -296,8 +510,10 @@ def deformalize_section_openings(markdown: str) -> str:
 
 def sanitize_markdown(markdown: str) -> str:
     """整册 markdown 出口净化（标题行/表格行结构保留，只处理正文行内的内部标记与噪声）。"""
+    markdown = normalize_written_markdown(markdown)
     markdown = preserve_table_citation_labels(markdown)
     out = strip_internal_markers(markdown)
+    out = clean_internal_scars_and_ai_noise(out)
     out = normalize_markdown_noise(out)
     out = enforce_export_consistency(out)
     lines = []
