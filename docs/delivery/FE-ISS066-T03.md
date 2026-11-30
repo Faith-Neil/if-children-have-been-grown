@@ -24,7 +24,7 @@
 
 - 修改范围：frontend/web/src/editor/paper-markdown.ts、frontend/web/src/shared/styles.css、frontend/web/tests/unit/paper-markdown.test.mjs。
 - 实际内容：paper-markdown 增加 horizontalRule 与 blockquote 解析/序列化，###/####、加粗、无序/有序列表和标准表格继续作为 ProseMirror 富文本节点渲染；相邻有序列表序列化自然递增；编辑区改为浅灰工作区与居中 A4 卡片，按指定宽度、边距、正文行高、标题层级、表格边框/表头底色和招标引用蓝条升级。
-- 未做事项：未合并 PR；未触碰或提交 `.audit/`；未提交工作区未跟踪文件 `nul` / `probe_state.json`；未把离线单测或 Mock 结果写成真实 30B 全卷重跑。
+- 未做事项：已创建 [PR #62](https://github.com/Faith-Neil/if-children-have-been-grown/pull/62)，未合并；未触碰或提交 `.audit/`；未提交工作区未跟踪文件 `nul` / `probe_state.json`；未把离线单测或 Mock 结果写成真实 30B 全卷重跑。
 
 ## 验证与限制
 

@@ -24,7 +24,7 @@
 
 - 修改范围：export_sanitizer.py、technical_volume.py、tests/backend/test_iss066_sanitizer_and_fact_guard.py、tests/backend/test_iss065_writing_quality_and_sanitizer.py。
 - 实际内容：取消叶子节内自动强加 N.k 的激进编号路径；清除独立水平分隔线、模板占位符和元话术；正文内裸 ###/#### 转加粗小标题；重写断表状态机，按表头列数切分真实数据行并兼容缺行首/行尾竖线；识别截断续写模型整节重输，防止两份正文首尾拼接；write_volume 同一叶子重复生成回归证明旧正文原位覆盖。
-- 未做事项：未合并 PR；未触碰或提交 `.audit/`；未提交工作区未跟踪文件 `nul` / `probe_state.json`；未把离线单测或 Mock 结果写成真实 30B 全卷重跑。
+- 未做事项：已创建 [PR #62](https://github.com/Faith-Neil/if-children-have-been-grown/pull/62)，未合并；未触碰或提交 `.audit/`；未提交工作区未跟踪文件 `nul` / `probe_state.json`；未把离线单测或 Mock 结果写成真实 30B 全卷重跑。
 
 ## 验证与限制
 

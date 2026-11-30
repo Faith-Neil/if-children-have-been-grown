@@ -14,7 +14,7 @@
 | 最后更新日期 | 2026-11-30 |
 | revision | sanitizer-word-editor-fact-guard-r1 |
 | 关联 Task | [BE-ISS066-T01](../docs/tasks/ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD.md#be-iss066-t01)、[BE-ISS066-T02](../docs/tasks/ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD.md#be-iss066-t02)、[FE-ISS066-T03](../docs/tasks/ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD.md#fe-iss066-t03) |
-| 关联 PR | 未创建 |
+| 关联 PR | [PR #62](https://github.com/Faith-Neil/if-children-have-been-grown/pull/62)（已创建未合并） |
 | 本地验收 | 聚焦后端 190 passed；前端 764 passed；类型检查、生产构建、OpenAPI、治理、git diff 与本地 health 检查通过 |
 | 合入 | 未合入 |
 | 发布 | 未发布 |
@@ -75,14 +75,14 @@
 
 | 日期 | revision / 状态 | 完成事实、问题与下一步 | 证据 / 复核人 |
 |---|---|---|---|
-| 2026-11-30 | sanitizer-word-editor-fact-guard-r1 / in-review | 三张任务实现完成并交付；聚焦后端 190 passed、前端 764 passed、tsc/build/OpenAPI/git diff 通过；治理与本地 health 已核验；收尾创建 PR，不合并 | 本轮自动化验证记录 |
+| 2026-11-30 | sanitizer-word-editor-fact-guard-r1 / in-review | 三张任务实现完成并交付；聚焦后端 190 passed、前端 764 passed、tsc/build/OpenAPI/git diff 通过；治理与本地 health 已核验；PR #62 已创建，不合并 | 本轮自动化验证记录 |
 
 ## 本地验收与后续合入发布
 
 - 本地验收结论与日期：2026-11-30 进入 in-review；后端聚焦 190 passed / 0 failed，前端 764 passed / 0 failed，类型检查、生产构建、OpenAPI 与 git diff 检查通过。
 - 验证方式、通过及失败项、未覆盖范围：见 [ISSUE-066 验证记录](../docs/testing/iss066-sanitizer-word-editor-fact-guard-2026-11-30.md)；未用真实 30B 重跑整卷。
 - 六份基线同步与互链复核：PRD/ROADMAP/ARCHITECTURE 无结构性影响，TASK_BOARD/PROJECT_STATUS/DOCUMENT_INDEX/issues/index 已同步。
-- PR 状态：未创建。
+- PR 状态：[PR #62](https://github.com/Faith-Neil/if-children-have-been-grown/pull/62) 已创建未合并。
 - 合入提交与日期：未合入。
 - 发布版本与日期：未发布。
 

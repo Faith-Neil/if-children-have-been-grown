@@ -4,7 +4,7 @@
 
 # ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD：导出清洗、事实红线与 Word 纸面编辑
 
-日期：2026-11-30。关联 [ISSUE-066](../../issues/ISSUE-066.md)。分支 `feat/iss-066-sanitizer-word-editor-and-fact-guard`；关联 PR 未创建（本任务卡收尾时将创建 PR #62，不合并）。
+日期：2026-11-30。关联 [ISSUE-066](../../issues/ISSUE-066.md)。分支 `feat/iss-066-sanitizer-word-editor-and-fact-guard`；关联 [PR #62](https://github.com/Faith-Neil/if-children-have-been-grown/pull/62)（已创建未合并）。
 
 三张卡开工时登记为 in-progress；实现、交付、验证完成后最高只能转 in-review。QA 签署、PD 产品验收、主 Agent 确认与人类 PM 核准未完成前，严禁标 done；ISSUE-066 严禁 closed。本轮只做确定性工程修复与离线/本地验证，不合并 PR，不触碰或提交 `.audit/`。
 

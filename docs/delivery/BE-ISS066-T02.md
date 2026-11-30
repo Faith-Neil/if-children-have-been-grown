@@ -24,7 +24,7 @@
 
 - 修改范围：technical_volume.py、writing_knowledge_prompt.py、technical_rag.py、technical_quality.py、tests/backend/test_iss066_sanitizer_and_fact_guard.py。
 - 实际内容：删除 Prompt 字面机制占位示例，补禁止水平分隔线、裸井号标题和元话术；把全局项目事实表写成最高事实基准并补人名、合同编号、案例日期、CVE、未登记技术栈禁编红线；materials 导语限定工具型产品简介仅作我司后台运维支撑工具点题；知识产权/履约信用/类似业绩/人员职责/服务周期与退场章节抑制通用产品简介注入；质检新增日志留存天/月/年归一化跨章冲突、高频未登记人名和疑似伪造合同编号/历史案例日期提示。
-- 未做事项：未合并 PR；未触碰或提交 `.audit/`；未提交工作区未跟踪文件 `nul` / `probe_state.json`；未把离线单测或 Mock 结果写成真实 30B 全卷重跑。
+- 未做事项：已创建 [PR #62](https://github.com/Faith-Neil/if-children-have-been-grown/pull/62)，未合并；未触碰或提交 `.audit/`；未提交工作区未跟踪文件 `nul` / `probe_state.json`；未把离线单测或 Mock 结果写成真实 30B 全卷重跑。
 
 ## 验证与限制
 

@@ -10,7 +10,7 @@
 
 [ISSUE-066](../issues/ISSUE-066.md) 已登记为 in-review，范围为 PR #61 真机导出样本暴露的编号污染、断表合并、单节双份拼接根治，全局事实表防伪造红线，materials 工具简介引用边界收紧，日志留存/假人名/疑似伪造合同编号质检增强，以及 PaperEditor Word A4 纸张样式升级。任务为 [BE-ISS066-T01](tasks/ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD.md#be-iss066-t01)、[BE-ISS066-T02](tasks/ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD.md#be-iss066-t02) 与 [FE-ISS066-T03](tasks/ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD.md#fe-iss066-t03)，当前均为 in-review；完成后最高 only in-review，严禁自行标 done 或 closed。
 
-PR #61 已合入 main（merge commit `7895b89c5d8eda0bc7a6c5bd7f1751f6b6533c2f`），本 Issue 分支 `feat/iss-066-sanitizer-word-editor-and-fact-guard` 基于该 main 创建。严禁触碰或提交 `.audit/`，严禁裸 `git add -A`，不得提交工作区未跟踪文件 `nul` / `probe_state.json`。
+PR #61 已合入 main（merge commit `7895b89c5d8eda0bc7a6c5bd7f1751f6b6533c2f`），本 Issue 分支 `feat/iss-066-sanitizer-word-editor-and-fact-guard` 基于该 main 创建，关联 [PR #62](https://github.com/Faith-Neil/if-children-have-been-grown/pull/62)（已创建未合并）。严禁触碰或提交 `.audit/`，严禁裸 `git add -A`，不得提交工作区未跟踪文件 `nul` / `probe_state.json`。
 
 ## ISSUE-065 写作质量与 DOCX 导出清洗（2026-11-30，当前焦点）
 
