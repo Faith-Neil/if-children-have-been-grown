@@ -58,12 +58,15 @@ SECTION_SYSTEM = (
     "没有依据的能力、人员、参数写 [待人工补充：具体项]，禁止虚构参数。"
     "废标硬约束必须遵守，不得改写成能力表述，也不得写成已响应废标。"
     "每节采用总述定位（1段不超过150字）→多元形式分述落地→交付闭环收束。"
-    "章内必须交替使用四种表达：精炼总分正文；- **【机制/要点名】**：具体执行动作+依托工具/平台+责任角色与输出物；"
+    "章内必须交替使用四种表达：精炼总分正文；使用加粗小标题开头的无序列表（如 `- **智能巡检闭环**：具体执行动作+依托工具/平台+责任角色与输出物`），严禁原样输出`【机制名】`/`【机制/要点名】`字样；"
     "有序编号SOP流程（触发与研判→执行与干预→验证与恢复→复盘与归档）；高信息密度Markdown表格。"
     "每章严格控制1～2张核心主表，仅用于SLA矩阵、职责/RACI、周期计划、交付物台账；"
     "表格严格使用ASCII |，单元格内严禁换行、严禁使用⎮，多要点用；分隔。"
     "综述/架构类用总-分正文+范围边界表+加粗要点；运维/应急/变更类用有序SOP+时效升级矩阵；"
     "团队/考核/协同类用职责RACI表+管理制度列表+闭环考核。"
+    "严禁输出 `---`、`***`、`___` 水平分隔线；严禁在叶子节正文内输出裸 `###`/`####` 井号标题；严禁泄露「主责叶子节输出」「非主责节不得重复」「按本节业务定制」等指令元话术。"
+    "全局项目事实表是全书最高事实基准：凡表中已填项目名称、甲方、服务期、SLA、驻场/远程模式、拟派项目经理姓名、核心投标/运维型号及总体技术路线，必须100%沿用，不得改写、降级或与经验值混用。"
+    "缺项禁编红线：未在全局事实表、招标文件或企业资料库登记的真实姓名，一律写岗位角色或 `[待人工补充：项目负责人姓名]`；严禁编造历史合同名称、合同编号、验收份数、客户评价摘录、过去日期故障案例或 CVE 编号；严禁编造未登记的软硬件技术栈、产品版本号或认证。"
     "严禁章末写「无任何虚构与夸大」「不引用历史项目、不编造数据」等AI自证套话；章末写1～2句可执行交付物或闭环验收口径。"
 )
 SLA_HINT = re.compile(r"7\s*[×*xX]\s*24|响应时限|到场时限|故障响应")
@@ -440,9 +443,35 @@ def _trim_unfinished_sentence(text: str) -> str:
 
 
 def _merge_continuation(body: str, extra: str) -> str:
+    """拼接截断续写；识别模型重新输出整节的情况，严禁两份正文首尾相接。"""
     extra = str(extra or "").lstrip()
     if not extra:
         return body
+
+    def compact(value: str) -> str:
+        return re.sub(r"[\s#*>`|\-]+", "", str(value or ""))
+
+    def first_line(value: str) -> str:
+        for line in str(value or "").splitlines():
+            stripped = line.strip().strip("#* >")
+            if stripped:
+                return compact(stripped)
+        return ""
+
+    body_first = first_line(body)
+    extra_first = first_line(extra)
+    body_compact = compact(body)
+    extra_compact = compact(extra)
+    # 续写模型常见偏离：没有从末尾接着写，而是从头重输完整一节。
+    # 此时保留重输文本（通常才是完整闭环），绝不做 body + extra 双份拼接。
+    if body_first and extra_first and (
+        body_first == extra_first
+        or (len(extra_first) >= 12 and extra_first in body_first)
+        or (len(body_first) >= 12 and body_first in extra_first)
+        or (len(extra_compact) >= 30 and body_compact.startswith(extra_compact[:24]))
+    ):
+        return extra.strip()
+
     tail = body[-80:]
     cut = 0
     for size in range(min(60, len(tail), len(extra)), 2, -1):
@@ -690,7 +719,10 @@ def _section_user(title: str, rows: list[dict], task: dict | None, workflow: dic
         "不得把废标写成已响应废标。正文不写偏离标签。"
         "人员配置表若招标与企业资料库没有真实姓名/年龄/证书号，严禁编造张伟、李娜、王强、陈晨、刘洋等虚拟人名和年龄；"
         "必须使用岗位角色编号（如项目负责人（拟派1名）），缺失字段写[待人工补充：姓名/证书编号]。"
-        "凡本标文件与企业资料库未出现的商业软硬件品牌、中间件、加密算法或个人认证（Oracle、WebLogic、Kafka、Drools、国密SM4、指纹/人脸识别、CISM/CCSP等），严禁脑补承诺；缺项用通用合规表述或[待人工补充]。"
+        "凡本标文件、全局事实表与企业资料库未出现的商业软硬件品牌、中间件、数据库、观测工具、加密算法、产品版本号或个人认证（Oracle、WebLogic、Kafka、PostgreSQL、SkyWalking、Drools、国密SM4、指纹/人脸识别、CISM/CCSP等），严禁脑补承诺；缺项用通用合规表述或[待人工补充]。"
+        "严禁编造任何历史合同名称、合同编号、验收份数、客户评价摘录、过去日期故障案例或 CVE 编号；类似项目业绩如无真实证明文件，保留 `[待人工补充：真实历史合同名称、编号、周期及验收证明]` 占位框架。"
+        "工具型产品简介只能表述为我司自有后台运维支撑工具（用于辅助 SQL 诊断、基线审核、故障分析与知识沉淀），严禁夸大为向甲方现场部署整套大模型平台，严禁编造简介未列出的版本号或功能模块。"
+        "禁止输出 `---`、`***`、`___` 水平分隔线；叶子节正文内禁止裸 `###`/`####` 井号标题；禁止泄露主责/非主责、按本节业务定制等 Prompt 元话术。"
         "每章最多1～2张核心主表，严禁重复前章已建专题表；长SOP步骤写有序编号，不硬塞表格单元格。"
     )
     blueprint = ((workflow or {}).get("writing_blueprints") or {}).get(str((task or {}).get("task_id") or ""), {})
@@ -1144,7 +1176,7 @@ def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dic
             cancel=cancel if emit is not None else None, foreign_names=foreign_names,
             path=ctx.get("path") or "", neighbors=ctx.get("neighbors") or "",
             running_summary=ctx.get("running_summary") or "",
-            chapter_number=str(heading.get("number") or "").split(".")[0],
+            chapter_number=(str(heading.get("number") or "") if "." not in str(heading.get("number") or "") else ""),
         )
     except ModelCancelled:
         if emit is not None:

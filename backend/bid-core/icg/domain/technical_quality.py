@@ -129,14 +129,70 @@ def _metric_mentions(body: str) -> dict[str, str]:
     found: dict[str, str] = {}
     patterns = (
         ("training_per_year", r"(?:每年|/年)\s*(\d+)\s*次[^\n。；]{0,12}培训|培训[^\n。；]{0,20}(?:每年|/年)\s*(\d+)\s*次"),
-        ("log_retention_years", r"日志[^\n。；]{0,20}(?:留存|保存)[^\n。；]{0,12}(\d+)\s*年"),
         ("availability_percent", r"可用(?:率|性)[^\n。；]{0,12}(\d+(?:\.\d+)?)\s*%"),
     )
     for key, pattern in patterns:
         match = re.search(pattern, text, re.IGNORECASE)
         if match:
             found[key] = next((group for group in match.groups() if group), "")
+    retention = re.search(r"日志[^\n。；]{0,24}(?:留存|保存)[^\n。；\d]{0,14}(\d+)\s*(天|日|个月|月|年)", text)
+    if retention:
+        value = int(retention.group(1))
+        unit = retention.group(2)
+        days = value * 365 if unit == "年" else value * 30 if unit in ("个月", "月") else value
+        found["log_retention_years"] = f"{days}天"
     return found
+
+
+def _workflow_source_corpus(workflow: dict) -> str:
+    """全局事实表、招标文件/技术规范书与已登记人员信息的可查文本底座。"""
+    parts: list[str] = []
+    for key in ("global_fact_sheet_snapshot", "global_fact_sheet"):
+        sheet = workflow.get(key)
+        if isinstance(sheet, dict):
+            parts.extend(str(value) for value in sheet.values() if isinstance(value, (str, int, float)))
+    for fact in (workflow.get("facts") or {}).values() if isinstance(workflow.get("facts") or {}, dict) else []:
+        if isinstance(fact, dict):
+            parts.append(str(fact.get("value") or ""))
+    for entry in workflow.get("proposed_staff") or []:
+        if isinstance(entry, dict):
+            parts.extend(str(entry.get(key) or "") for key in ("name", "role", "person_id"))
+    for record in (workflow.get("files") or {}).values():
+        if not isinstance(record, dict):
+            continue
+        for page in record.get("pages") or []:
+            parts.append(page if isinstance(page, str) else str((page or {}).get("text") or ""))
+    for extra_key in ("materials_corpus", "knowledge_corpus", "company_materials_text"):
+        value = workflow.get(extra_key)
+        if isinstance(value, str):
+            parts.append(value)
+    return "\n".join(parts)
+
+
+def _person_role_name_mentions(body: str) -> list[str]:
+    names: list[str] = []
+    for match in re.finditer(r"(?:项目负责人|项目经理)(?:为|是|由|：|:)?\s*([\u4e00-\u9fff]{2,3})(?=负责|主持|统筹|，|。|\s|$)", str(body or "")):
+        name = match.group(1)
+        if name in ("待人工", "人工补", "拟派", "一名", "暂无", "待定"):
+            continue
+        if name not in names:
+            names.append(name)
+    return names
+
+
+def _unverified_contract_or_case_tokens(body: str) -> list[str]:
+    text = str(body or "")
+    tokens: list[str] = []
+    for match in re.finditer(r"\b(?!CVE-)[A-Z]{2,8}(?:-[A-Z0-9]{2,10}){2,}\b", text):
+        token = match.group(0)
+        if token not in tokens:
+            tokens.append(token)
+    for match in re.finditer(r"(?:19|20)\d{2}\s*年[^\n。；]{0,24}(?:故障案例|历史案例|项目业绩|合同|验收)|(?:故障案例|历史案例|项目业绩|合同|验收)[^\n。；]{0,24}(?:19|20)\d{2}\s*年", text):
+        year = re.search(r"(?:19|20)\d{2}", match.group(0))
+        token = (year.group(0) + "年") if year else match.group(0)[:20]
+        if token not in tokens:
+            tokens.append(token)
+    return tokens
 
 
 def evaluate_quality(workflow: dict, content: str) -> dict[str, Any]:
@@ -170,6 +226,8 @@ def evaluate_quality(workflow: dict, content: str) -> dict[str, Any]:
     ai_tail_titles: list[str] = []
     numbering_titles: list[str] = []
     metric_mentions_by_leaf: list[tuple[dict, dict[str, str]]] = []
+    person_name_sections: dict[str, list[dict]] = {}
+    source_corpus = _workflow_source_corpus(workflow)
     if not outline_only:
         for leaf in leaves:
             row = rows.get(leaf.get("requirement_id") or "")
@@ -200,6 +258,12 @@ def evaluate_quality(workflow: dict, content: str) -> dict[str, Any]:
             if fake_names:
                 fake_name_titles.append(title)
                 hits_by_rule[8].append(_hit(workflow, leaf, "疑似虚拟人名集群：" + fake_names[0], "删除编造姓名；改用岗位角色编号，缺失姓名/证书号标[待人工补充]。"))
+            for person_name in _person_role_name_mentions(body):
+                person_name_sections.setdefault(person_name, []).append(leaf)
+            unverified = [token for token in _unverified_contract_or_case_tokens(body) if token not in source_corpus]
+            if unverified:
+                fake_name_titles.append(title)
+                hits_by_rule[8].append(_hit(workflow, leaf, "疑似伪造历史合同编号/未证实历史案例日期：" + unverified[0], "请人工核验资料库中的真实合同、验收证明与案例日期；无法核验时保留[待人工补充]占位，不得写成既成事实。"))
             if _AI_CERTIFICATION.search(body):
                 ai_tail_titles.append(title)
                 hits_by_rule[8].append(_hit(workflow, leaf, "存在AI自证式元声明尾句", "删除自证套话，章末改写为可执行交付物清单或闭环验收口径。"))
@@ -223,6 +287,19 @@ def evaluate_quality(workflow: dict, content: str) -> dict[str, Any]:
             if row.get("section_kind") == "scoring" and body and not re.search(r"\d+(?:\.\d+)?\s*(?:分钟|小时|天|日|周|个月|月|年|次|台|套|人|名|%|％)|每(?:日|周|月|季度|年)", body):
                 metric_titles.append(title)
                 hits_by_rule[6].append(_hit(workflow, leaf, "评分点缺少可量化指标", "补充频次、时限、人数、次数、可用性或交付周期等量化指标，并与事实表一致。"))
+    if not outline_only:
+        for person_name, sections in person_name_sections.items():
+            unique: list[dict] = []
+            for leaf in sections:
+                if leaf not in unique:
+                    unique.append(leaf)
+            # 已登记在全局事实表、招标文件/规范书或已登记人员信息中的姓名一律放行。
+            if len(unique) >= 3 and person_name not in source_corpus:
+                for leaf in unique[:8]:
+                    title = leaf.get("title") or ""
+                    if title not in fake_name_titles:
+                        fake_name_titles.append(title)
+                    hits_by_rule[8].append(_hit(workflow, leaf, "高频未登记人名：" + person_name, "同一项目负责人/项目经理姓名跨多节出现但未在全局事实表、招标文件或企业资料库登记；请改用岗位角色或标[待人工补充：项目负责人姓名]。"))
     conflict_titles: list[str] = []
     if not outline_only:
         metric_names = {"training_per_year": "培训次数/年", "log_retention_years": "日志留存期", "availability_percent": "可用率"}
@@ -235,7 +312,7 @@ def evaluate_quality(workflow: dict, content: str) -> dict[str, Any]:
             if len(by_value) > 1:
                 for leaf in [item for items in by_value.values() for item in items][:8]:
                     conflict_titles.append(leaf.get("title") or "")
-                    hit = _hit(workflow, leaf, f"跨章核心数值冲突：{label}出现" + "/".join(sorted(by_value)), "统一以全书写作账本和全局事实表锁定口径为准，非主责章节只做跨章引用。")
+                    hit = _hit(workflow, leaf, f"跨章核心数值冲突：{label}出现" + "/".join(sorted(by_value, key=lambda item: float(re.sub(r"[^0-9.]", "", item) or 0))), "统一以全书写作账本和全局事实表锁定口径为准，非主责章节只做跨章引用。")
                     hits_by_rule[6].append(dict(hit))
                     hits_by_rule[8].append(dict(hit))
     verify_map: dict[str, list[str]] = {}

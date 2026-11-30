@@ -753,11 +753,12 @@ html,body,#root{font-family:"Noto Sans SC","PingFang SC","Source Han Sans SC","M
 .editor-chapter-shell .document-heading h2 { font-size: 16px; }
 .editor-chapter-shell .document-subline { margin: 0 0 10px; }
 .editor-chapter-shell .document-footer { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.paper-workspace { width: 100%; box-sizing: border-box; display: flex; justify-content: center; padding: 28px 24px 48px; background: #f3f4f6; }
 .editor-chapter-shell .paper-workspace { width: 100%; }
-.paper-sheet { position: relative; width: 100%; box-sizing: border-box; background: #fff; min-height: 560px; padding: 28px 36px 36px; border: 1px solid #e6e8ee; box-shadow: 0 8px 28px rgba(22, 32, 54, 0.06); }
-.paper-surface { outline: none; min-height: 480px; font-family: "Songti SC", "SimSun", "Noto Serif SC", serif; font-size: 15px; line-height: 1.65; color: #1d2129; }
+.paper-sheet { position: relative; width: 100%; max-width: 820px; box-sizing: border-box; background: #ffffff; min-height: 560px; padding: 48px 56px; border: 1px solid #e5e7eb; box-shadow: 0 14px 38px rgba(15, 23, 42, 0.10), 0 2px 8px rgba(15, 23, 42, 0.06); }
+.paper-surface { outline: none; min-height: 480px; font-family: "Songti SC", "SimSun", "Noto Serif SC", serif; font-size: 15px; line-height: 1.75; color: #1f2937; }
 .paper-surface:focus { outline: none; }
-.paper-surface h1 { font-family: "SimHei", "Microsoft YaHei", sans-serif; font-size: 20px; font-weight: 600; text-align: center; margin: 0 0 12px; }
+.paper-surface h1 { font-family: "SimHei", "Microsoft YaHei", sans-serif; font-size: 22px; font-weight: 700; text-align: center; margin: 0 0 16px; color: #111827; }
 .paper-surface h2, .paper-surface h3, .paper-surface h4, .paper-surface h5, .paper-surface h6 { font-family: "SimHei", "Microsoft YaHei", sans-serif; font-weight: 600; margin: 10px 0 2px; }
 .chapter-directory-panel.is-wps { background: #f3f2f7; }
 .wps-outline { color: #3c3c43; font-size: 13px; line-height: 1.35; }
@@ -782,14 +783,19 @@ html,body,#root{font-family:"Noto Sans SC","PingFang SC","Source Han Sans SC","M
 .directory-number { width: 46px; flex: none; color: #86909c; }
 .directory-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .directory-row .ant-input { font-size: 12px; }
-.paper-surface h2 { font-size: 16px; }
-.paper-surface h3 { font-size: 15px; }
+.paper-surface h2 { font-size: 19px; font-weight: 700; color: #172033; }
+.paper-surface h3 { font-size: 17px; font-weight: 650; color: #1f2937; }
+.paper-surface h4 { font-size: 16px; font-weight: 650; color: #243146; }
+.paper-surface h5, .paper-surface h6 { font-size: 15px; font-weight: 600; color: #334155; }
 .paper-surface p { margin: 0; text-indent: 2em; }
 .paper-surface li p, .paper-surface td p, .paper-surface th p, .paper-surface h1, .paper-surface h2, .paper-surface h3 { text-indent: 0; }
 .paper-surface ul, .paper-surface ol { margin: 0.2em 0 0.6em 1.5em; }
 .paper-surface table { width: 100%; border-collapse: collapse; margin: 6px 0 8px; }
-.paper-surface th, .paper-surface td { border: 1px solid #c5cad3; padding: 3px 6px; vertical-align: top; }
-.paper-surface th { background: #f4f6f9; font-weight: 600; }
+.paper-surface th, .paper-surface td { border: 1px solid #cbd5e1; padding: 8px 10px; vertical-align: top; word-break: break-word; overflow-wrap: anywhere; }
+.paper-surface th { background: #f1f5f9; font-weight: 650; color: #172033; }
+.paper-surface blockquote { margin: 10px 0 12px; padding: 8px 12px; border-left: 3px solid #3b82f6; background: #f8fbff; color: #334155; }
+.paper-surface blockquote p { text-indent: 0; }
+.paper-surface hr { border: 0; border-top: 1px solid #d8dee8; margin: 18px 0; }
 .paper-surface p.is-editor-empty:first-child::before { content: attr(data-placeholder); float: left; height: 0; color: #86909c; pointer-events: none; text-indent: 0; }
 .paper-editor-hidden { display: none; }
 .paper-streaming-view { animation: stream-paper-in 160ms ease-out; }

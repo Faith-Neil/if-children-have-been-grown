@@ -18,6 +18,8 @@ const TABLE_ROW = /^\s*\|.*\|\s*$/;
 const TABLE_RULE = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/;
 const BULLET = /^\s*[-*+]\s+(.+)$/;
 const ORDERED = /^\s*(\d{1,3})[.)、]\s+(.+)$/;
+const HORIZONTAL_RULE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
+const QUOTE = /^\s*>\s?(.*)$/;
 const INLINE = /<u>([\s\S]*?)<\/u>|\*\*([\s\S]*?)\*\*/g;
 
 function cells(line: string) {
@@ -89,6 +91,20 @@ export function markdownToDoc(markdown: string): PaperNode {
       index += 1;
       continue;
     }
+    if (HORIZONTAL_RULE.test(line)) {
+      content.push({ type: 'horizontalRule' });
+      index += 1;
+      continue;
+    }
+    if (QUOTE.test(line)) {
+      const quoted: PaperNode[] = [];
+      while (index < lines.length && QUOTE.test(lines[index])) {
+        quoted.push(paragraph(lines[index].match(QUOTE)?.[1] ?? ''));
+        index += 1;
+      }
+      content.push({ type: 'blockquote', content: quoted });
+      continue;
+    }
     if (TABLE_ROW.test(line) && index + 1 < lines.length && TABLE_RULE.test(lines[index + 1])) {
       const rows = [cells(line)];
       index += 2;
@@ -144,6 +160,10 @@ function inlineText(nodes: PaperNode[] | undefined) {
 function blockText(node: PaperNode) {
   if (node.type === 'heading') return `${'#'.repeat(node.attrs?.level || 1)} ${inlineText(node.content)}`.trimEnd();
   if (node.type === 'paragraph') return inlineText(node.content);
+  if (node.type === 'horizontalRule') return '---';
+  if (node.type === 'blockquote') {
+    return (node.content ?? []).map(child => `> ${inlineText(child.content)}`).join('\n');
+  }
   if (node.type === 'bulletList') {
     return (node.content ?? []).map(item => `- ${inlineText(item.content?.[0]?.content)}`).join('\n');
   }
@@ -258,6 +278,22 @@ function emitBlock(em: Emitter, node: PaperNode, pmStart: number) {
   }
   if (node.type === 'paragraph') {
     emitInline(em, node.content, contentStart);
+    return;
+  }
+  if (node.type === 'horizontalRule') {
+    emitTextRun(em, '---');
+    return;
+  }
+  if (node.type === 'blockquote') {
+    let pos = contentStart;
+    let index = 0;
+    for (const child of node.content ?? []) {
+      if (index > 0) emitTextRun(em, '\n');
+      emitTextRun(em, '> ');
+      emitInline(em, child.content, pos + 1);
+      pos += nodeSize(child);
+      index += 1;
+    }
     return;
   }
   if (node.type === 'bulletList' || node.type === 'orderedList') {
