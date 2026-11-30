@@ -192,14 +192,23 @@ def repair_broken_markdown_tables(text: str) -> str:
     lines = normalize_table_pipe_chars(text).splitlines()
     rows: list[str] = []
     index = 0
+    active_width: int | None = None
     while index < len(lines):
         line = lines[index]
         stripped = line.strip()
         if not stripped.startswith("|"):
             rows.append(line)
+            active_width = None
             index += 1
             continue
-        width = max(1, _cell_count(stripped))
+        if _is_table_rule(stripped):
+            active_width = max(1, _cell_count(stripped))
+            rows.append(line)
+            index += 1
+            continue
+        if active_width is None:
+            active_width = max(1, _cell_count(stripped))
+        width = active_width
         current = stripped
         index += 1
         while index < len(lines):
@@ -208,13 +217,22 @@ def repair_broken_markdown_tables(text: str) -> str:
             probe = lines[index].strip()
             if not probe or probe.startswith("#"):
                 break
-            if probe.startswith("|") and probe.endswith("|"):
+            if probe.startswith("|") and probe.endswith("|") and _cell_count(probe) >= width:
                 break
             if not _continuation_closes(lines, index):
                 break
-            piece = re.sub(r"^\d{1,2}[.)、]\s*", "", probe.replace("|", " ").strip())
+            piece = re.sub(r"^\d{1,2}[.)、]\s*", "", probe.strip())
             if piece:
-                current = current.rstrip() + ("；" if not current.endswith("；") else "") + piece
+                # 列边界：续行第一段只属于当前未闭合单元格；第一段之后出现的 `|`
+                # 是后续列分隔符，必须原样保留，不能再折叠成单元格文本。
+                if "|" in piece:
+                    first, rest = piece.split("|", 1)
+                    first = first.strip()
+                    if first:
+                        current = current.rstrip() + ("；" if not current.endswith("；") else "") + first
+                    current = current.rstrip() + " | " + rest.strip()
+                else:
+                    current = current.rstrip() + ("；" if not current.endswith("；") else "") + piece.strip()
             index += 1
         if "|" in current:
             cells = [re.sub(r"\s+", " ", cell).strip() for cell in current.strip().strip("|").split("|")]
@@ -256,8 +274,12 @@ def dedupe_tender_quote_blocks(text: str) -> str:
         if "[标:" not in stripped and "[标：" not in stripped:
             out.append(line)
             continue
-        key = re.sub(r"\[(?:标|证)[:：][^\]\n]+\]", "", stripped)
-        key = re.sub(r"[\s>＊*—\-：:；;，,。]+", "", key)
+        sources = "；".join(re.findall(r"\[(?:标|证)[:：]([^\]\n]+)\]", stripped))
+        core = re.sub(r"\[(?:标|证)[:：][^\]\n]+\]", "", stripped)
+        # 去重键只归一化行首 Markdown 引用/列表符号与空白；数值符号、百分号、
+        # 小数点和技术符号都属于正文语义，绝不能被归并掉。溯源标识不同也不去重。
+        core = re.sub(r"^\s*(?:>\s*)?(?:[-*+]\s+)?", "", core)
+        key = sources + "|" + re.sub(r"\s+", "", core)
         if key and key in seen:
             continue
         if key:
@@ -271,12 +293,26 @@ def clean_internal_scars_and_ai_noise(text: str) -> str:
     out = _INTERNAL_ANNOTATION.sub("", str(text or ""))
     out = re.sub(r"(?m)^\s*明确规定[:：]", "招标文件明确规定：", out)
     out = re.sub(r"(?m)^\s*要求[:：]", "招标文件要求：", out)
+    def strip_ai_clause(line: str) -> str:
+        if line.strip().startswith("|"):
+            return line
+        pieces = re.split(r"([。！？；])", line)
+        kept: list[str] = []
+        for pos in range(0, len(pieces), 2):
+            clause = pieces[pos]
+            terminator = pieces[pos + 1] if pos + 1 < len(pieces) else ""
+            probe = clause + terminator
+            if _AI_META.search(probe) and re.search(r"虚构|夸大|自证|不引用历史项目", probe):
+                continue
+            kept.append(probe)
+        return "".join(kept).strip()
+
     lines = []
     for line in out.splitlines():
-        stripped = line.strip()
-        if _AI_META.search(stripped) and re.search(r"虚构|夸大|自证|不引用历史项目", stripped):
+        cleaned = strip_ai_clause(line)
+        if not cleaned and _AI_META.search(line):
             continue
-        lines.append(_DUPLICATE_WORD.sub(r"\1\2", line))
+        lines.append(_DUPLICATE_WORD.sub(r"\1\2", cleaned))
     return "\n".join(lines)
 
 

@@ -707,6 +707,7 @@ class GenerationOrchestratorMixin:
                     "needs_regeneration": workflow.get("needs_regeneration"),
                     "constraint_check": workflow.get("constraint_check"),
                     "chapter_summaries": workflow.get("chapter_summaries"),
+                    "volume_writing_ledger": workflow.get("volume_writing_ledger"),
                     "technical_verify": workflow.get("technical_verify"),
                 }
                 def live_revision() -> str:
@@ -779,6 +780,7 @@ class GenerationOrchestratorMixin:
             "needs_regeneration": workflow.get("needs_regeneration"),
             "constraint_check": workflow.get("constraint_check"),
             "chapter_summaries": workflow.get("chapter_summaries"),
+            "volume_writing_ledger": workflow.get("volume_writing_ledger"),
             "technical_verify": workflow.get("technical_verify"),
         }
 
@@ -793,7 +795,7 @@ class GenerationOrchestratorMixin:
         # 编辑台乐观锁与导出留痕全部失真。必须以数据库当前实时版本单调递增。
         chapter.revision = int(getattr(chapter, "revision", 0) or 0) + 1
         live_tasks = dict(actual.get("response_tasks") or {})
-        for key in ("response_tasks", "technical_rag_audit", "technical_quality", "writer_model", "needs_regeneration", "constraint_check", "chapter_summaries", "technical_verify"):
+        for key in ("response_tasks", "technical_rag_audit", "technical_quality", "writer_model", "needs_regeneration", "constraint_check", "chapter_summaries", "volume_writing_ledger", "technical_verify"):
             if drafted.get(key) is not None:
                 actual[key] = drafted[key]
         touched = result.get("task_ids")

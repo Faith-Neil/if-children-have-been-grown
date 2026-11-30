@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from io import BytesIO
+from types import SimpleNamespace
 
 from docx import Document
 
@@ -11,7 +12,7 @@ from icg.domain.domain import Export
 from icg.domain.export_sanitizer import normalize_section_subheadings, normalize_written_markdown, sanitize_markdown
 from icg.domain.technical_clause_cleaning import clean_requirement_row
 from icg.domain.technical_quality import evaluate_quality
-from icg.domain.technical_volume import SECTION_SYSTEM, _section_user, build_volume_writing_ledger, update_volume_writing_ledger
+from icg.domain.technical_volume import SECTION_SYSTEM, _section_user, build_volume_writing_ledger, update_volume_writing_ledger, write_volume
 from icg.domain.text_normalization import collapse_cjk_spaces
 from icg.infra.docx_style import DocxMeta, build_docx
 
@@ -212,3 +213,130 @@ def test_quality_detects_duplicate_and_restarted_subheading_numbers_without_flag
     assert "重复或乱序：3.6" in reasons
     assert "第7章子标题重启为1" in reasons
     assert reasons.count("第7章子标题重启") == 1
+
+
+def test_broken_table_preserves_later_column_boundaries_in_docx():
+    broken = """# 3 应急服务
+
+| 故障 | 动作 | 恢复目标 |
+| --- | --- | --- |
+| 数据库宕机 | 定位根因
+并恢复服务 | 2小时 |
+"""
+    cleaned = sanitize_markdown(broken)
+    assert "| 数据库宕机 | 定位根因；并恢复服务 | 2小时 |" in cleaned
+    doc = _docx(cleaned)
+    assert len(doc.tables) == 1
+    row = doc.tables[0].rows[1]
+    assert len(row.cells) == 3
+    assert row.cells[1].text == "定位根因；并恢复服务"
+    assert row.cells[2].text == "2小时"
+
+
+def test_ai_self_certification_is_removed_clause_by_clause_without_losing_commitment():
+    out = normalize_written_markdown("每月交付巡检报告。本方案无任何虚构与夸大。")
+    assert out == "每月交付巡检报告。"
+
+
+def test_quote_dedupe_preserves_numeric_signs_and_distinct_sources():
+    text = """设备工作温度：-5℃ [标:a]
+设备工作温度：5℃ [标:b]
+设备工作温度：-5℃ [标:a]
+"""
+    out = normalize_written_markdown(text)
+    assert "设备工作温度：-5℃ [标:a]" in out
+    assert "设备工作温度：5℃ [标:b]" in out
+    assert out.count("设备工作温度：-5℃") == 1
+    assert out.count("设备工作温度：5℃") == 1
+
+
+def test_personnel_table_fragment_filter_does_not_drop_full_scoring_obligation():
+    fragment = clean_requirement_row({
+        "id": "frag", "text": "拟派往本项目的人员配备情况表 序号|姓名|年龄|身份证号码",
+        "technical_clause": True,
+    })
+    assert fragment["requirement_scope"] == "fragment_filtered"
+
+    obligation = clean_requirement_row({
+        "id": "duty", "text": "投标人须在拟派往本项目的人员配备情况表中列明至少2名驻场工程师。",
+        "technical_clause": True,
+    })
+    assert obligation["requirement_scope"] == "technical"
+
+    scoring = clean_requirement_row({
+        "id": "score", "text": "拟派往本项目的人员配备情况表", "technical_clause": True,
+        "section_kind": "scoring", "score_item": "人员配置", "score": 4,
+        "source": {"quote": "评分表原文", "page": 8},
+    })
+    assert scoring["requirement_scope"] == "technical"
+
+
+def test_section_system_has_no_contradictory_every_section_table_instruction():
+    assert "表格不是每节必写" in SECTION_SYSTEM
+    assert "整章只由承接SLA矩阵" in SECTION_SYSTEM
+    assert "并按本节业务给出专属结构化 markdown 表格，列名必须贴合本节业务" not in SECTION_SYSTEM
+    assert "每章严格控制1～2张核心主表" in SECTION_SYSTEM
+
+
+def _ledger_volume_fixture():
+    workflow = {
+        "plan_confirmed": True,
+        "technical_outline": {"chapter_id": "c1", "headings": [
+            {"level": 1, "number": "1", "title": "培训", "task_id": "t1", "requirement_id": "r1", "requirement_ids": ["r1"]},
+            {"level": 1, "number": "2", "title": "验收", "task_id": "t2", "requirement_id": "r2", "requirement_ids": ["r2"]},
+        ]},
+        "requirements": {
+            "r1": {"id": "r1", "technical_clause": True, "status": "confirmed", "section_kind": "scoring", "text": "开展培训"},
+            "r2": {"id": "r2", "technical_clause": True, "status": "confirmed", "section_kind": "scoring", "text": "验收服务"},
+        },
+        "response_tasks": {
+            "t1": {"task_id": "t1", "requirement_ids": ["r1"], "response_points": ["培训"]},
+            "t2": {"task_id": "t2", "requirement_ids": ["r2"], "response_points": ["验收"]},
+        },
+        "files": {"f1": {"pages": ["培训 验收"]}},
+    }
+    chapter = SimpleNamespace(id="c1", content="1 培训\n\n2 验收\n", revision=1)
+    state = SimpleNamespace(chapters={"c1": chapter}, projects={"p": SimpleNamespace(id="p", company_id="alpha")})
+    return workflow, state, chapter
+
+
+class _LedgerModel:
+    is_real_model = True
+    is_local = True
+    base_url = "http://127.0.0.1:9"
+
+    def __init__(self):
+        self.users = []
+
+    def suggest(self, _system, user):
+        self.users.append(user)
+        return (
+            "本项目按招标要求开展培训，每年2次培训并保存签到记录。\n\n"
+            "| 培训对象 | 频次 | 交付物 |\n| --- | --- | --- |\n| 运维人员 | 每年2次 | 培训记录 |\n\n"
+            "闭环验收：培训记录归档。"
+        )
+
+
+def test_independent_section_generations_rebuild_and_carry_volume_writing_ledger():
+    workflow, state, chapter = _ledger_volume_fixture()
+    model = _LedgerModel()
+    assert write_volume(state, "p", workflow, None, model, sections=["t1"])["failed"] == []
+    assert "volume_writing_ledger" in workflow
+    assert write_volume(state, "p", workflow, None, model, sections=["t2"])["failed"] == []
+    second_prompt = model.users[-1]
+    assert "前序章节已确立关键承诺" in second_prompt
+    assert "training_frequency=培训，每年2次" in second_prompt
+    assert "培训计划表" in second_prompt
+    assert "严禁重复造同类表格" in second_prompt
+
+
+def test_manual_rewrite_of_prior_section_invalidates_stale_ledger_commitments():
+    workflow, state, chapter = _ledger_volume_fixture()
+    model = _LedgerModel()
+    assert write_volume(state, "p", workflow, None, model, sections=["t1"])["failed"] == []
+    chapter.content = chapter.content.replace("每年2次培训", "每年4次培训").replace("每年2次 | 培训记录", "每年4次 | 培训记录")
+    workflow["volume_writing_ledger"]["established"]["training_frequency"] = "培训，每年2次"
+    assert write_volume(state, "p", workflow, None, model, sections=["t2"])["failed"] == []
+    prompt = model.users[-1]
+    assert "培训，每年2次" not in prompt
+    assert "培训，每年4次" in prompt

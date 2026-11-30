@@ -34,4 +34,4 @@ iss065 Ledger/Prompt 测试通过；test_iss064_workflow_qc_rag_writing.py 15 pa
 
 ## 三件套与索引同步
 
-已同步 TASK_BOARD、PROJECT_STATUS、DOCUMENT_INDEX、issues/index 与任务卡。PRD/ROADMAP/ARCHITECTURE 无结构性变化：本轮是在既有分节生成、质检与导出链路内做确定性增强，不改产品流程、里程碑或架构边界。
+已同步 TASK_BOARD、PROJECT_STATUS、DOCUMENT_INDEX、issues/index 与任务卡。PRD/ROADMAP 无结构性变化；ARCHITECTURE 有影响并已在 `docs/ARCHITECTURE.md` §7.1 补充 export_sanitizer 共享清洗与 Volume Writing Ledger 跨节数据流。该架构补充只描述既有主路径内部的数据流强化，不改变产品流程、里程碑、部署边界或外发模型边界。

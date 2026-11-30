@@ -110,7 +110,23 @@ _TRAILING_INCOMPLETE_WORD = re.compile(r"(?:不|未|和|及|或|且|并|所|按|
 _DANGLING_ENUMERATION = re.compile(r"等[；;。]?\s*$")
 # 表单抬头字段（项目名称：……）与表格脚注（注：……）：表格噪声，不是可响应要求。
 _FORM_LABEL = re.compile(r"^\s*(?:项目名称|招标编号|项目编号|标段名称|采购编号|招标人|投标人)\s*[:：]")
-_FORMAT_TABLE_FRAGMENT = re.compile(r"拟派往本项目的人员配备情况表|序号\s*[|｜⎮]\s*姓名\s*[|｜⎮]\s*年龄\s*[|｜⎮]\s*身份证号码")
+_PERSONNEL_TABLE_TITLE = re.compile(r"^\s*拟派往本项目的人员配备情况表\s*[:：]?\s*$")
+_PERSONNEL_TABLE_HEADER = re.compile(r"序号(?:\s*[|｜⎮]|\s+).*姓名|姓名\s*[|｜⎮]\s*年龄\s*[|｜⎮]\s*身份证")
+_BIDDER_FULL_OBLIGATION = re.compile(r"(?:投标人|供应商|服务商|中标人|乙方).{0,12}(?:须|应|应当|必须|不得|承诺).{6,}")
+
+
+def _is_personnel_format_fragment(blob: str) -> bool:
+    """只拦截独立人员表标题/典型表头碎片，不误滤完整投标义务或评分要求。"""
+    text = str(blob or "").strip()
+    if not text:
+        return False
+    if _BIDDER_FULL_OBLIGATION.search(text):
+        return False
+    if _PERSONNEL_TABLE_TITLE.match(text):
+        return True
+    if _PERSONNEL_TABLE_HEADER.search(text) and ("|" in text or "人员配备情况表" in text):
+        return True
+    return False
 _FOOTNOTE = re.compile(r"^\s*注\s*[:：]")
 _ORDINAL_HEADING = re.compile(r"^第[0-9一二三四五六七八九十百千]+[条章节篇][、\s]*\S{0,14}$")
 _CHINESE_SECTION_HEADING = re.compile(r"^[一二三四五六七八九十]+[、.．]\s*\S{1,14}$")
@@ -178,7 +194,7 @@ def fragment_signals(text: str) -> list[str]:
         signals.append("dangling_enumeration")
     if _FORM_LABEL.match(blob):
         signals.append("form_label")
-    if _FORMAT_TABLE_FRAGMENT.search(blob):
+    if _is_personnel_format_fragment(blob):
         signals.append("format_table_fragment")
     if _FOOTNOTE.match(blob):
         signals.append("footnote")
@@ -595,7 +611,7 @@ def _heading_has_inline_content(fragment: str, page_text: str) -> bool:
 
 _SCORING_POINT_HARD_SIGNALS = frozenset({
     "empty", "leading_broken_punct", "trailing_dangling_punct", "trailing_incomplete_word",
-    "unbalanced_brackets", "table_noise", "no_cjk_content", "format_table_fragment",
+    "unbalanced_brackets", "table_noise", "no_cjk_content",
 })
 
 

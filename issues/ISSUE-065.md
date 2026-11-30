@@ -14,13 +14,13 @@
 | 最后更新日期 | 2026-11-30 |
 | revision | writing-quality-docx-polish-r1 |
 | 关联 Task | [BE-ISS065-T01](../docs/tasks/ISS065-WRITING-QUALITY-DOCX-POLISH.md#be-iss065-t01)、[BE-ISS065-T02](../docs/tasks/ISS065-WRITING-QUALITY-DOCX-POLISH.md#be-iss065-t02)、[BE-ISS065-T03](../docs/tasks/ISS065-WRITING-QUALITY-DOCX-POLISH.md#be-iss065-t03)、[BE-ISS065-T04](../docs/tasks/ISS065-WRITING-QUALITY-DOCX-POLISH.md#be-iss065-t04)、[BE-ISS065-T05](../docs/tasks/ISS065-WRITING-QUALITY-DOCX-POLISH.md#be-iss065-t05) |
-| 关联 PR | 未创建 |
+| 关联 PR | [PR #61](https://github.com/Faith-Neil/if-children-have-been-grown/pull/61)（已创建未合并） |
 | 本地验收 | 已执行：[iss065-writing-quality-verification-2026-11-30](../docs/testing/iss065-writing-quality-verification-2026-11-30.md)；本轮为离线回归，未重跑 30B 整卷 |
 | 合入 | 未合入 |
 | 发布 | 未发布 |
-| 交付说明 | 待补：`docs/delivery/BE-ISS065-T01.md`～`docs/delivery/BE-ISS065-T05.md` |
-| 代码 / 流程解释 | 待补：`docs/code/BE-ISS065-T01.md`～`docs/code/BE-ISS065-T05.md` |
-| 验证记录 | 待补：新增 `tests/backend/test_iss065_writing_quality_and_sanitizer.py` 及聚焦回归结果 |
+| 交付说明 | 已补齐：[BE-ISS065-T01](../docs/delivery/BE-ISS065-T01.md)～[BE-ISS065-T05](../docs/delivery/BE-ISS065-T05.md) |
+| 代码 / 流程解释 | 已补齐：[BE-ISS065-T01](../docs/code/BE-ISS065-T01.md)～[BE-ISS065-T05](../docs/code/BE-ISS065-T05.md) |
+| 验证记录 | 已登记：[iss065-writing-quality-verification-2026-11-30](../docs/testing/iss065-writing-quality-verification-2026-11-30.md)；本轮为离线回归，未做 30B 全卷重跑 |
 
 ## 现象与证据
 
@@ -63,9 +63,9 @@
 
 | 基线 | impact：有影响 / 无影响 / 待评估及原因 | 更新路径 / 章节 | revision / Issue ID / 日期 | 同步状态 |
 |---|---|---|---|---|
-| PRD | 待评估：本轮不改业务需求范围，但写作质量与导出门禁影响主路径验收口径，交付时复核是否需补充实施视图 | `docs/PRD.md` | writing-quality-docx-polish-r1 / ISSUE-065 / 2026-11-30 | 待交付复核 |
+| PRD | 无影响：本轮不改业务需求范围、角色权限、废标门禁或两卷导出流程，仅在既有主路径内提高确定性写作与导出质量 | `docs/PRD.md` 无需本轮变更 | writing-quality-docx-polish-r1 / ISSUE-065 / 2026-11-30 | 已核对 |
 | ROADMAP | 无影响：不改变里程碑顺序、范围或发布门禁 | `docs/ROADMAP.md` 无需本轮变更 | 同上 | 已核对 |
-| ARCHITECTURE | 有影响：正文后处理、导出净化、条款清洗、质量检测与写作上下文账本属于架构数据流变化，交付时同步说明 | `docs/ARCHITECTURE.md` | 同上 | 待交付复核 |
+| ARCHITECTURE | 有影响：正文后处理/导出共享清洗与 Volume Writing Ledger 跨节数据流已在 `docs/ARCHITECTURE.md` §7.1 补充；不改变产品主路径和部署边界 | `docs/ARCHITECTURE.md` | 同上 | 已同步 |
 | TASK_BOARD | 有影响：新增五张 ISS065 任务卡 | `docs/TASK_BOARD.md` 总看板 | 同上 | 已同步 |
 | PROJECT_STATUS | 有影响：登记 ISSUE-065 当前焦点与 PR #60 合入事实 | `docs/PROJECT_STATUS.md` 当前焦点 | 同上 | 已同步 |
 | DOCUMENT_INDEX | 有影响：登记 ISSUE-065 与任务卡文件 | `docs/DOCUMENT_INDEX.md` D-1152～D-1153 | 同上 | 已登记 |
@@ -74,14 +74,14 @@
 
 | 日期 | revision / 状态 | 完成事实、问题与下一步 | 证据 / 复核人 |
 |---|---|---|---|
-| 2026-11-30 | writing-quality-docx-polish-r1 / in-review | 按用户指令登记 Issue 与五张任务卡；PR #60 已确认合入 main，分支 `feat/iss-065-writing-quality-and-docx-polish` 已基于最新 main 创建；实现与验证尚未执行 | 用户本轮指令 |
+| 2026-11-30 | writing-quality-docx-polish-r1 / in-review | 按用户指令登记 Issue 与五张任务卡；PR #60 已确认合入 main，分支已创建；随后完成五模块实现、离线回归与 PR #61 创建。本轮收尾继续清零 Devin Review 9 项问题；仍为离线验证，未做 30B 全卷重跑 | 用户本轮指令 / 本地验证记录 |
 
 ## 本地验收与后续合入发布
 
-- 本地验收结论与日期：待执行。
-- 验证方式、通过及失败项、未覆盖范围：待填写；本轮以单元测试、集成测试与已有真实文本样本离线回归为主，不等待 30B 重跑整卷。
-- 六份基线同步与互链复核：已做开工登记，交付前需复核 PRD / ARCHITECTURE 影响。
-- PR 状态：未创建。
+- 本地验收结论与日期：2026-11-30 已执行离线回归；见验证记录。
+- 验证方式、通过及失败项、未覆盖范围：见验证记录；本轮以单元测试、集成测试与真实破损形态离线回归为主，未等待/未声称 30B 重跑整卷。
+- 六份基线同步与互链复核：已同步；ARCHITECTURE §7.1 已补充共享清洗与 Ledger 数据流。
+- PR 状态：[PR #61](https://github.com/Faith-Neil/if-children-have-been-grown/pull/61) 已创建未合并。
 - 合入提交与日期：未合入。
 - 发布版本与日期：未发布。
 

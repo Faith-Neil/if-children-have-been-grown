@@ -40,9 +40,9 @@ SECTION_SYSTEM = (
     "按服务方案写本节，每节按自己的事情写，不要套同一张卡片。"
     "禁止把「服务内容」「服务频率」「服务模式」「实施步骤」「交付物」当作必写的五段标题。"
     "一级章写本项目要解决什么、下面几节各管什么，并点出业主和系统名。"
-    "叶子节写具体做法，并按本节业务给出专属结构化 markdown 表格，列名必须贴合本节业务"
-    "（如巡检节用「巡检项/深度/频次/输出物」，应急节用「故障场景/定级/响应动作/恢复目标」），"
-    "严禁全书千篇一律套用「事项/周期/交付物」三列。"
+    "叶子节写具体做法；表格不是每节必写。整章只由承接SLA矩阵、职责/RACI、周期计划或交付物台账的主责叶子节输出1～2张核心主表，"
+    "表列必须贴合本节业务（如巡检节用「巡检项/深度/频次/输出物」，应急节用「故障场景/定级/响应动作/恢复目标」），"
+    "其余兄弟叶子节优先使用总—分—总正文、加粗导语无序列表或有序SOP步骤，严禁全书千篇一律套用「事项/周期/交付物」三列，并严格服从写作账本禁止重复前章已建专题表的约束。"
     "除全书第一节外，严禁以「本项目旨在」「本项目面向」「本项目聚焦于」「本节阐述」开篇；"
     "直接写本节承诺的第一句事实。"
     "正文写出「本项目」，并写明业主与系统。没有依据时不要编造业主、系统或参数。"
@@ -1123,6 +1123,22 @@ def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dic
     return {"key": key, "title": title, "body": body, "audit": rag_audit, "task": task, "task_patch": task_patch}
 
 
+def rebuild_volume_writing_ledger(workflow: dict, content: str, outline: dict, *, before_index: int | None = None) -> dict:
+    """按当前已提交章节正文实时重建写作账本，避免沿用已被人工删改的旧承诺/旧表记录。"""
+    ledger = build_volume_writing_ledger(workflow)
+    ledger["established"] = {}
+    ledger["table_topics"] = []
+    ledger["sections"] = {}
+    markers = outline_heading_markers(outline)
+    for index, item in enumerate(_leaves(outline)):
+        if before_index is not None and index >= before_index:
+            break
+        body = section_body(content, item.get("number") or "", item.get("title") or "", markers)
+        if len(str(body or "").strip()) >= 20:
+            update_volume_writing_ledger(ledger, item.get("title") or "", body)
+    return ledger
+
+
 def write_volume(state: Any, project_id: str, workflow: dict, section: str | None, model: Any,
                  *, knowledge_base: Any = None, on_event: Callable[[dict], None] | None = None,
                  cancel: Any = None, retry_failed: bool = False, sections: list[str] | None = None) -> dict:
@@ -1271,7 +1287,11 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
         else:
             groups.append((top, [item]))
 
-    ledger = build_volume_writing_ledger(workflow)
+    ordered_leaves = _leaves(outline)
+    position_by_key = {_leaf_key(item): pos for pos, item in enumerate(ordered_leaves)}
+    target_positions = [position_by_key[_leaf_key(item)] for item in headings if _leaf_key(item) in position_by_key]
+    first_target = min(target_positions) if target_positions else 0
+    ledger = rebuild_volume_writing_ledger(workflow, current, outline, before_index=first_target)
     workflow["volume_writing_ledger"] = ledger
     summaries = dict(workflow.get("chapter_summaries") or {})
     top_order = [top for top, _ in groups]
