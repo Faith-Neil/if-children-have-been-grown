@@ -82,3 +82,11 @@ Devin Review 扫出 10 项（2 Critical + 3 Bug + 5 Investigate），本轮一�
 ## 封板轮（2026-12-01 第三轮）
 
 第二轮 Review 5 项清零：MySQL 续期改 SELECT FOR UPDATE 行级原子合并（不再整行覆盖、时间戳单调不回退，真实 MySQL 双实例回放验证）；DOCX 资源预算校准为 2000 条目/256MB/64MB 且压缩比熔断仅针对 ≥1MB 成员，over_budget 与 corrupt 明确分流；普通编写人同账号另一会话带理由可接管（跨账号限制不变）；fallback_reason 先于索引持久化赋值落盘；tender_remote 测试替身兼容 diag。状态保持 in-review。
+
+### 第三轮收口（2026-12-01 Review 清零）
+
+- 前端失锁冻结：心跳确认锁被接管后进入 lockLost 冻结态，自动取锁门禁严禁静默回抢，显式「重新接管并加载最新草稿」按钮 + `planResumeRecovery` 保证服务端更新草稿绝不
+被旧窗口覆盖；新增 8 项前端回归。
+- 并发写零 409：`session_times` 乐观更新冲突改为行级合并重试，登录/注销与并发续期交错时不再 409、双方会话时间戳均不丢失（真实 MySQL 验证）。
+- 重建链路与上传链路同一 over_budget/corrupt 分流；压缩比熔断测试断言收紧为严格 over_budget。
+- 验证记录：`docs/testing/iss067-session-lock-rag-docx-degrade-2026-12-01.md` 第三轮收口章节。

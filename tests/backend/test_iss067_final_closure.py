@@ -77,23 +77,49 @@ def test_many_entry_docx_degrades_in_upload_and_rebuild(monkeypatch):
 
 
 def test_over_budget_ratio_bomb_reports_budget_not_corrupt():
-    """高压缩比大成员熔断时 verdict 为 over_budget（预算），与 corrupt（损坏）明确区分。"""
+    """解压体积 ≥1MB 且压缩比 >100 的高膨胀 ZIP 必须严格判定 over_budget，绝不放行、绝不误报 corrupt。"""
     from icg.domain.office_pdf import inspect_docx_package
     buffer = io.BytesIO()
-    filler = "a" * (2 * 1024 * 1024)  # 2MB 高压缩率内容（>= 1MB 熔断门槛）
+    filler = "a" * (2 * 1024 * 1024)  # 2MB 高压缩率内容（>= 1MB 熔断门槛，deflate 压缩比远超 100）
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("[Content_Types].xml", "<?xml version='1.0'?><Types xmlns='x'></Types>")
         archive.writestr("word/media/big.txt", filler, compress_type=zipfile.ZIP_DEFLATED)
         archive.writestr("word/document.xml", f"<?xml version='1.0'?><w:document xmlns:w='{WNS}'><w:body/></w:document>")
     data = buffer.getvalue()
-    ratio_member_ok = inspect_docx_package(data)
-    # 2MB 重复字符压缩比远超 100 → over_budget；若预算内也该绝不是 corrupt
-    assert ratio_member_ok in ("over_budget", "ok")
-    if ratio_member_ok == "over_budget":
-        assert ratio_member_ok != "corrupt"
+    # 前置确认样本本身确实满足熔断条件：成员解压 2MB ≥ 1MB 且压缩比 > 100
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        info = archive.getinfo("word/media/big.txt")
+        assert info.file_size >= 1024 * 1024
+        assert info.file_size / max(1, info.compress_size) > 100
+    assert inspect_docx_package(data) == "over_budget"
 
 
 # ---------- fallback_reason 落盘 ----------
+
+def test_rebuild_over_budget_reports_budget_not_corrupt(monkeypatch):
+    """重建迁移链路与上传同一分流：超预算 DOCX 提示另存 PDF 或安装 LibreOffice，绝不误报文件损坏。"""
+    import icg.domain.office_pdf as office_pdf
+    monkeypatch.setattr(office_pdf, "prepare_for_deepdoc", lambda filename, data, diag=None: "转换不可用")
+    # 构造超预算样本：解压体积 ≥1MB 且压缩比 >100 的成员
+    buffer = io.BytesIO()
+    filler = "a" * (2 * 1024 * 1024)
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("[Content_Types].xml", "<?xml version='1.0'?><Types xmlns='x'></Types>")
+        archive.writestr("word/media/big.txt", filler, compress_type=zipfile.ZIP_DEFLATED)
+        archive.writestr("word/document.xml", f"<?xml version='1.0'?><w:document xmlns:w='{WNS}'><w:body/></w:document>")
+    data = buffer.getvalue()
+
+    from icg.domain.domain import DomainError
+    from icg.domain.kb_admin import _migration_upload
+    entry = {"name": "超预算标书.docx", "user_meta": {"original_filename": "超预算标书.docx"}}
+    try:
+        _migration_upload(entry, data)
+        raise AssertionError("超预算 DOCX 不应放行")
+    except DomainError as error:
+        assert error.status == 422
+        assert "另存为 PDF" in error.message or "LibreOffice" in error.message
+        assert "损坏" not in error.message
+
 
 def test_fallback_reason_persisted_in_index_entry(monkeypatch):
     """降级上传后从持久化索引重新读回：条目顶层必须带正确 fallback_reason。"""

@@ -154,6 +154,48 @@ def _apply(state: DemoState, scope: str, entry_id: str, value: Any | None) -> No
         target[entry_id] = rebuild(value)
 
 
+
+def _merge_session_times_retry(connection: Any, previous: str | None, current: str) -> tuple[int, str] | None:
+    """session_times 专用的冲突合并重试：并发 touch_session 刚递增过 rev 时，
+    基于库内最新行把本事务的令牌增删 delta 合并进去——新增/推进的令牌取单调最大值，
+    本事务删除的令牌（注销/改密）照样删除，绝不回退时间戳、绝不丢其他在线会话。
+    返回 (新 rev, 合并后 body)；重试仍冲突返回 None。"""
+    row = connection.execute(text(
+        f"SELECT rev, body FROM {TABLE} WHERE scope = 'service_store' AND entry_id = 'session_times' FOR UPDATE"
+    )).one_or_none()
+    if row is None:
+        try:
+            connection.execute(text(
+                f"INSERT INTO {TABLE} (scope, entry_id, rev, body, updated_at) "
+                "VALUES ('service_store', 'session_times', 1, :body, UTC_TIMESTAMP(6))"
+            ), {"body": current})
+            return (1, current)
+        except IntegrityError:
+            return None
+    live_rev, live_body = int(row[0]), row[1]
+    if isinstance(live_body, (bytes, bytearray)):
+        live_body = live_body.decode("utf-8")
+    live_tokens = dict((loads(live_body) or {}).get("tokens") or {})
+    before_tokens = (loads(previous) or {}).get("tokens") or {} if previous else {}
+    after_tokens = (loads(current) or {}).get("tokens") or {}
+    merged = dict(live_tokens)
+    for key, value in after_tokens.items():
+        if before_tokens.get(key) != value:  # 本事务新增或推进的令牌
+            existing = merged.get(key)
+            merged[key] = max(float(existing), float(value)) if isinstance(existing, (int, float)) else float(value)
+    for key in before_tokens:
+        if key not in after_tokens:  # 本事务删除的令牌（注销/改密）：删除意图优先
+            merged.pop(key, None)
+    body = dumps({"tokens": merged})
+    written = connection.execute(text(
+        f"UPDATE {TABLE} SET body = :body, rev = rev + 1, updated_at = UTC_TIMESTAMP(6) "
+        "WHERE scope = 'service_store' AND entry_id = 'session_times' AND rev = :rev"
+    ), {"rev": live_rev, "body": body})
+    if written.rowcount != 1:
+        return None
+    return (live_rev + 1, body)
+
+
 class StateEntryStore:
     """按 rev 缓存的条目读写器，由 MysqlConnectionRepository 在每个事务前后调用。"""
 
@@ -232,6 +274,11 @@ class StateEntryStore:
                         "VALUES (:scope, :id, 1, :body, UTC_TIMESTAMP(6))"
                     ), {"scope": scope, "id": entry_id, "body": current})
                 except IntegrityError as error:
+                    if (scope, entry_id) == ("service_store", "session_times"):
+                        merged = _merge_session_times_retry(connection, previous, current)
+                        if merged is not None:
+                            updates[key] = merged
+                            continue
                     raise DomainError(409, "VERSION_CONFLICT", "数据已被其他会话更新，请刷新后重试。") from error
                 updates[key] = (1, current)
             else:
@@ -240,6 +287,11 @@ class StateEntryStore:
                     "WHERE scope = :scope AND entry_id = :id AND rev = :rev"
                 ), {"scope": scope, "id": entry_id, "rev": known[0], "body": current})
                 if changed.rowcount != 1:
+                    if (scope, entry_id) == ("service_store", "session_times"):
+                        merged = _merge_session_times_retry(connection, previous, current)
+                        if merged is not None:
+                            updates[key] = merged
+                            continue
                     raise DomainError(409, "VERSION_CONFLICT", "数据已被其他会话更新，请刷新后重试。")
                 updates[key] = (known[0] + 1, current)
         return updates

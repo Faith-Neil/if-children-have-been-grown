@@ -76,7 +76,7 @@ def _migration_upload(entry: dict[str, Any], data: bytes) -> tuple[str, str, byt
             prepared = _prepare_word_pdf(original, data)
             if isinstance(prepared, str):
                 # 重建与上传同一分级口径：合法 .docx 回退原生字节搬库，损坏件与老式 .doc 严格阻断。
-                from icg.domain.office_pdf import DOCX_CORRUPT, DOC_LEGACY_BLOCKED
+                from icg.domain.office_pdf import DOCX_CORRUPT, DOCX_OVER_BUDGET, DOC_LEGACY_BLOCKED
                 if suffix == ".docx" and inspect_docx_package(data) == "ok":
                     # 降级字节仍是 DOCX：绝不沿用旧索引里的 .pdf 文件名与 application/pdf 类型，
                     # 否则新数据集会把 Word 字节按 PDF 走错误解析路径；从原始 Word 文件名重建安全名。
@@ -84,7 +84,9 @@ def _migration_upload(entry: dict[str, Any], data: bytes) -> tuple[str, str, byt
                     return (f"{stem}.docx",
                             "application/vnd.openxmlformats-officedocument.wordprocessingml.document", data)
                 if suffix == ".docx":
-                    raise DomainError(422, "INVALID_DOCX", DOCX_CORRUPT)
+                    # 与上传流程同一分流：超预算提示另存 PDF 或安装 LibreOffice，绝不误报为文件损坏。
+                    verdict = inspect_docx_package(data)
+                    raise DomainError(422, "INVALID_DOCX", DOCX_OVER_BUDGET if verdict == "over_budget" else DOCX_CORRUPT)
                 raise DomainError(422, "FILE_CONVERSION_FAILED", DOC_LEGACY_BLOCKED)
             if prepared is not None:
                 upload_name, converted = prepared

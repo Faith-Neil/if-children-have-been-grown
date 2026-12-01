@@ -57,6 +57,7 @@ import { isAbort, type ApplyResult } from './selection-rewrite-core.ts';
 import { activeStreamStage, hasVisibleStreamText, runSectionVolumeStream, streamProgressNotice } from './section-stream.ts';
 import { activeVolumeSession } from '../status/generation-session.ts';
 import { isLockConflict, resolveTakeoverPlan, SAME_ACCOUNT_REASON } from './lock-takeover.ts';
+import { LOCK_LOST_NOTICE, planResumeRecovery, RESUME_ACTION_LABEL, shouldAutoAcquireLock } from './lock-recovery.ts';
 import { createTextReveal, streamFailureNotice, volumeStreamChrome, type TextReveal } from './text-reveal.ts';
 import { EditorDiffDrawer, type ChapterVersionItem } from './EditorDiffDrawer.tsx';
 import { extractCitationIds, type CiteKind, type CitationMeta } from './cite-capsule';
@@ -341,9 +342,10 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
     return () => { ++epoch.current; void lock.releaseLock(chapterId).catch(() => undefined); };
   }, [chapterId, token]);
   useEffect(() => {
-    if (!chapter || !canEdit || held || loading) return;
+    // 失锁冻结（lock.lockLost）期间严禁静默抢锁：只保留显式恢复入口，防止旧窗口回抢并覆盖新窗口草稿。
+    if (!chapter || !shouldAutoAcquireLock({ canEdit, held, loading, lockLost: lock.lockLost })) return;
     void acquire(null, true);
-  }, [chapter?.id, canEdit, held, loading]);
+  }, [chapter?.id, canEdit, held, loading, lock.lockLost]);
 
   // 问题标注与侧栏联动（APP-M2-T166）：问题按段落键定位；正文段落标问题数，点标记只看这一段的问题
   const issues = useChapterIssues({ projectId: workspace.project.id, chapterId, token, revision: chapter?.revision, projectRevision: workspace.revision });
@@ -435,6 +437,44 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
       setContent(conflict.remoteContent); setChapter({ ...chapter, content: conflict.remoteContent, revision: conflict.remoteRevision });
       setNotice(`内容冲突已合并：${resolved.message}`); setConflict(null); void reload().catch(report);
     }
+  }
+
+  // 显式恢复编辑：用户点击后重新取锁，并对比服务端最新草稿序号/内容——服务端更新时加载最新草稿，
+  // 绝不把本窗口过时正文配上新草稿序号自动保存覆盖掉另一窗口的草稿。
+  async function resumeEditing() {
+    if (!chapter) return;
+    await run(async () => {
+      let active: Lease;
+      try {
+        active = await lock.acquireLock(null);
+      } catch (error) {
+        if (!(error instanceof ApiError && isLockConflict(error))) throw error;
+        // 与写入路径同一纪律：撞锁先拉服务端实时锁状态再决策，不依赖过期快照。
+        const fresh = await request<Chapter>(`/api/chapters/${chapterId}`, token).catch(() => null);
+        const plan = resolveTakeoverPlan(fresh?.lock ?? null, user?.id, Date.now() / 1000);
+        if (plan === 'foreign') { setNotice('编辑权在其他人手中，暂不能恢复。'); return; }
+        active = await lock.acquireLock(plan === 'same-account' ? SAME_ACCOUNT_REASON : null);
+      }
+      if (!active) return;
+      const latest = await request<Chapter>(`/api/chapters/${chapterId}`, token);
+      const decision = planResumeRecovery({
+        localSequence: sequence.current,
+        localContent: content,
+        serverDraftSequence: latest.draft?.sequence ?? null,
+        serverDraftContent: latest.draft?.content ?? null,
+        serverContent: latest.content,
+      });
+      if (decision.action === 'load-server') {
+        sequence.current = decision.sequence;
+        setChapter(latest); setContent(decision.content);
+        setEditFingerprint(latest.draft?.input_fingerprint ?? workspace.input_fingerprint);
+        setAutosavePaused(false);
+        setNotice('已加载另一窗口的最新草稿，可以继续编辑。');
+      } else {
+        setAutosavePaused(false);
+        setNotice('已恢复编辑权，内容与另一窗口一致，可以继续编辑。');
+      }
+    });
   }
 
   async function acquire(reason: string | null = null, silent = false) {
@@ -1350,6 +1390,10 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
             />
           )}
           {notice && <Alert className="editor-notice" showIcon type={notice.includes('变化') || notice.includes('失败') || notice.includes('失效') ? 'warning' : 'info'} message={notice} closable onClose={() => setNotice('')} />}
+          {lock.lockLost && (
+            <Alert data-testid="lock-lost-banner" className="editor-notice" type="warning" showIcon message={LOCK_LOST_NOTICE}
+              action={<Button size="small" type="primary" onClick={() => void resumeEditing()}>{RESUME_ACTION_LABEL}</Button>} />
+          )}
 
           {loading && !chapter ? (
             <div className="chapter-loading-skeleton" data-testid="chapter-loading-skeleton" aria-live="polite">

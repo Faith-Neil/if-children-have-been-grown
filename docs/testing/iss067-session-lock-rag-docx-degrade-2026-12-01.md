@@ -55,3 +55,14 @@
 | 同账号接管放宽 | 普通编写人会话 A 持锁 → 会话 B 无理由仍 409、带理由 200 接管成功；接管他人（manager）锁仍 403 |
 | fallback_reason 落盘 | 从持久化索引 read_index 重读条目，顶层 fallback_reason == converter_missing |
 | 通知轮询路径核对 | NotificationBell 轮询 URL `/api/v1/notifications/unread-count` 与 `/api/v1/notifications?...` 均命中后端 `/api/v1/notifications` 前缀跳过规则，无漏网轮询接口；mark/open 等 POST 为主动操作照常续期 |
+
+## 第三轮收口（Review 1 Bug + 3 Investigate）
+
+| 项 | 结论 | 证据 |
+| --- | --- | --- |
+| 失锁冻结（前端） | 心跳续约收到 423 LOCK_LOST 时进入 `lockLost` 冻结态：自动取锁副作用经 `shouldAutoAcquireLock` 纯函数门禁严禁静默抢锁，页面展示「当前章节已在另一窗口接管，编辑已暂停」警示条与显式「重新接管并加载最新草稿」按钮；恢复时 `planResumeRecovery` 对比服务端草稿序号/内容，服务端更新或内容不同一律加载服务端最新版本，绝不把本地过时正文配上新序号覆盖服务端草稿 | `frontend/web/src/editor/lock-recovery.ts`、`useEditorLock.ts`、`EditorPage.tsx`；`tests/unit/lock-recovery.test.mjs` 8 项全过（含双会话 seq5/seq6 场景） |
+| session_times 并发 409 | `StateEntryStore.save` 对 `service_store/session_times` 键的乐观更新冲突改为专用合并重试（`_merge_session_times_retry`）：SELECT FOR UPDATE 读库内最新行，本事务新增/推进的令牌按单调 max 合并、删除的令牌（注销/改密）照样删除，重试成功不再抛 409 | `state_entries.py`；真实 MySQL `test_iss067_mysql_touch_merge.py::test_session_times_concurrent_touch_merge_retry_keeps_all_sessions` 通过：并发 touch（甲）+既有（乙）+新增（丙）三方时间戳均不丢 |
+| 重建 over_budget 分流 | `_migration_upload` 与上传同一分流：超预算提示「另存为 PDF 或安装 LibreOffice」（DOCX_OVER_BUDGET），不再误报文件损坏 | `kb_admin.py`；`test_iss067_final_closure.py::test_rebuild_over_budget_reports_budget_not_corrupt` |
+| 压缩比熔断断言收紧 | 样本构造前置断言解压体积 ≥1MB 且压缩比 >100，`inspect_docx_package` 严格等于 `over_budget`，移除 `ok` 放行 | `test_iss067_final_closure.py::test_over_budget_ratio_bomb_reports_budget_not_corrupt` |
+
+边界不变：全部状态保持 in-review；MySQL 验证使用独立 icg_test 库（共享测试库，测试内做行级清理隔离），真实验收库 icg 未被触碰。
