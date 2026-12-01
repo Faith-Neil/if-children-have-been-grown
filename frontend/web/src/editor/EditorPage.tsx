@@ -56,6 +56,7 @@ import { VariableChip } from './VariableChip.tsx';
 import { isAbort, type ApplyResult } from './selection-rewrite-core.ts';
 import { activeStreamStage, hasVisibleStreamText, runSectionVolumeStream, streamProgressNotice } from './section-stream.ts';
 import { activeVolumeSession } from '../status/generation-session.ts';
+import { isLockConflict, resolveTakeoverPlan, SAME_ACCOUNT_REASON } from './lock-takeover.ts';
 import { createTextReveal, streamFailureNotice, volumeStreamChrome, type TextReveal } from './text-reveal.ts';
 import { EditorDiffDrawer, type ChapterVersionItem } from './EditorDiffDrawer.tsx';
 import { extractCitationIds, type CiteKind, type CitationMeta } from './cite-capsule';
@@ -444,10 +445,12 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
         await lock.acquireLock(reason);
       } catch (error) {
         // 上一页关掉后锁还在本人名下。负责人不能无理由接管，但回到自己的锁不应挡住自动保存。
-        if (!(silent && error instanceof ApiError && error.code === 'TAKEOVER_REASON_REQUIRED')) throw error;
-        const holder = chapter?.lock?.owner_id ?? (await request<Chapter>(`/api/chapters/${chapterId}`, token).catch(() => null))?.lock?.owner_id;
-        if (holder !== user?.id) throw error;
-        await lock.acquireLock('同一账号回到本节');
+        if (!(silent && error instanceof ApiError && isLockConflict(error))) throw error;
+        // 绝不依赖页面里可能过期的持锁人快照：先拉服务端实时锁状态再决策（持锁人可能已变更）。
+        const fresh = await request<Chapter>(`/api/chapters/${chapterId}`, token).catch(() => null);
+        const plan = resolveTakeoverPlan(fresh?.lock ?? null, user?.id, Date.now() / 1000);
+        if (plan === 'foreign') throw error;
+        await lock.acquireLock(plan === 'same-account' ? SAME_ACCOUNT_REASON : null);
       }
       if (start !== epoch.current) return;
       const latest = await request<Chapter>(`/api/chapters/${chapterId}`, token);
@@ -468,10 +471,13 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
     try {
       return await lock.acquireLock(null);
     } catch (error) {
-      if (!(error instanceof ApiError && error.code === 'TAKEOVER_REASON_REQUIRED')) throw error;
-      const holder = chapter?.lock?.owner_id ?? (await request<Chapter>(`/api/chapters/${chapterId}`, token).catch(() => null))?.lock?.owner_id;
-      if (holder !== user?.id) throw error;
-      return await lock.acquireLock('同一账号回到本节');
+      if (!(error instanceof ApiError && isLockConflict(error))) throw error;
+      // 写入撞锁（409/423）：先刷新服务端实时持锁人再判断，不依赖章节快照里的旧值——
+      // 他人已释放则直接重试普通取锁；本人另一会话持有才自动接管；他人持有原样报错。
+      const fresh = await request<Chapter>(`/api/chapters/${chapterId}`, token).catch(() => null);
+      const plan = resolveTakeoverPlan(fresh?.lock ?? null, user?.id, Date.now() / 1000);
+      if (plan === 'foreign') throw error;
+      return await lock.acquireLock(plan === 'same-account' ? SAME_ACCOUNT_REASON : null);
     }
   }
 

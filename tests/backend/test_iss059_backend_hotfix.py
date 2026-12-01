@@ -71,7 +71,7 @@ def kb_client():
 
 def _upload_converted_doc(client, fake, monkeypatch):
     import icg.domain.office_pdf as office_pdf
-    monkeypatch.setattr(office_pdf, "prepare_for_deepdoc", lambda filename, data: ("合成资料.pdf", b"%PDF-1.4\nconverted"))
+    monkeypatch.setattr(office_pdf, "prepare_for_deepdoc", lambda filename, data, diag=None: ("合成资料.pdf", b"%PDF-1.4\nconverted"))
     admin = login(client, ADMIN)
     ensured = client.post("/api/v1/kb-admin/datasets/materials/ensure", headers=admin, json={})
     assert ensured.status_code == 200, ensured.text
@@ -86,7 +86,7 @@ def _upload_converted_doc(client, fake, monkeypatch):
 def test_word_conversion_failure_is_422_on_upload(kb_client, monkeypatch):
     client, fake = kb_client
     import icg.domain.office_pdf as office_pdf
-    monkeypatch.setattr(office_pdf, "prepare_for_deepdoc", lambda filename, data: "合成转换失败")
+    monkeypatch.setattr(office_pdf, "prepare_for_deepdoc", lambda filename, data, diag=None: "合成转换失败")
     admin = login(client, ADMIN)
     assert client.post("/api/v1/kb-admin/datasets/materials/ensure", headers=admin, json={}).status_code == 200
     ole = bytes([0xD0, 0xCF, 0x11, 0xE0]) + b"legacy-doc"
@@ -134,7 +134,7 @@ def test_rebuild_conversion_failure_is_422_before_dataset_move(kb_client, monkey
     # 模拟存量条目实际取回的是未转换 Word 原件；重建必须先补转换，失败则不能搬库。
     remote["raw"] = bytes([0xD0, 0xCF, 0x11, 0xE0]) + b"legacy-doc"
     import icg.domain.office_pdf as office_pdf
-    monkeypatch.setattr(office_pdf, "prepare_for_deepdoc", lambda filename, data: "合成转换失败")
+    monkeypatch.setattr(office_pdf, "prepare_for_deepdoc", lambda filename, data, diag=None: "合成转换失败")
     result = client.post("/api/v1/kb-admin/datasets/materials/rebuild", headers=admin)
     assert result.status_code == 422, result.text
     assert result.json()["code"] == "FILE_CONVERSION_FAILED"

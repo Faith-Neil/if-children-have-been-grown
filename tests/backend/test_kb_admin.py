@@ -307,7 +307,7 @@ def test_doc_upload_is_converted_before_ragflow_upload(client, fake, monkeypatch
 
     seen = {}
 
-    def converted(filename, data):
+    def converted(filename, data, diag=None):
         seen["input"] = (filename, data[:4])
         return ("合成资料.pdf", b"%PDF-1.4" + bytes([10]) + b"converted")
 

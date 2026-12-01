@@ -37,3 +37,11 @@
 - 跨账号接管「填写理由」对话框 UI 未实现；后端 409 语义保留。
 - 本机无 LibreOffice，降级路径经 monkeypatch 模拟转换不可用验证；部署镜像已含 libreoffice-writer + fonts-noto-cjk（既有），三机实测留待部署窗口按 deploy/README 核验命令执行。
 - 会话滑动在 MySQL 持久化下每会话每分钟最多一次写库，负载可忽略；SSE 长连接期间无其他操作时仍按 idle 计时，属 PRD 语义内行为。
+
+## 第二轮 Review 收尾验证（2026-12-01）
+
+| 门禁 | 结果 |
+|---|---|
+| `tests/backend/test_iss067_review_closure.py`（新增 13 项） | 会话 3 项（轮询不续期/闲置过期/定向写入）、DOCX 安全 4 项（Zip Bomb/坏 XML+零 RAGFlow 调用/XXE/合法件）、迁移文件名 1 项、检索端到端 1 项、审计 fallback_reason 1 项、脱敏内容替换 1 项、转换诊断 1 项 |
+| 前端 `lock-takeover.test.mjs`（新增 7 项） | 持锁人变更场景全覆盖 |
+| 单测/模拟与三机实测边界 | 降级与诊断路径均为 monkeypatch 模拟转换不可用的单测结论；三台内网服务器真实 LibreOffice 转换路径留待部署窗口按 deploy/README 核验，本节结论不得外推为生产实测 |

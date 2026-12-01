@@ -41,11 +41,11 @@ UPLOAD_SUFFIXES = {
 CERT_FIELD_TO_LIBRARY = {"cert_name": "name", "valid_to": "valid_until"}
 
 
-def _prepare_word_pdf(filename: str, data: bytes) -> tuple[str, bytes] | str | None:
+def _prepare_word_pdf(filename: str, data: bytes, diag: dict | None = None) -> tuple[str, bytes] | str | None:
     """调用 Word→PDF 转换器，并把转换器异常/非 PDF 输出统一落成 422 语义。"""
     from icg.domain.office_pdf import CONVERT_FAILED, prepare_for_deepdoc
     try:
-        prepared = prepare_for_deepdoc(filename, data)
+        prepared = prepare_for_deepdoc(filename, data, diag=diag)
     except Exception as exc:
         raise DomainError(422, "FILE_CONVERSION_FAILED", CONVERT_FAILED) from exc
     if isinstance(prepared, tuple) and not prepared[1].startswith(b"%PDF-"):
@@ -78,7 +78,11 @@ def _migration_upload(entry: dict[str, Any], data: bytes) -> tuple[str, str, byt
                 # 重建与上传同一分级口径：合法 .docx 回退原生字节搬库，损坏件与老式 .doc 严格阻断。
                 from icg.domain.office_pdf import DOCX_CORRUPT, DOC_LEGACY_BLOCKED
                 if suffix == ".docx" and valid_docx_package(data):
-                    return stored, content_type or "application/vnd.openxmlformats-officedocument.wordprocessingml.document", data
+                    # 降级字节仍是 DOCX：绝不沿用旧索引里的 .pdf 文件名与 application/pdf 类型，
+                    # 否则新数据集会把 Word 字节按 PDF 走错误解析路径；从原始 Word 文件名重建安全名。
+                    stem = PurePosixPath(original).stem or "document"
+                    return (f"{stem}.docx",
+                            "application/vnd.openxmlformats-officedocument.wordprocessingml.document", data)
                 if suffix == ".docx":
                     raise DomainError(422, "INVALID_DOCX", DOCX_CORRUPT)
                 raise DomainError(422, "FILE_CONVERSION_FAILED", DOC_LEGACY_BLOCKED)
@@ -557,8 +561,10 @@ class KbAdminService:
 
         # 真实 .doc/.docx 先经 LibreOffice/本机 Word 转 PDF，再交给 RAGFlow DeepDOC；
         # 否则 Word 只能抽出文字流，丢失页码与版面位置。历史标书已在上方完成去实体化预处理。
-        prepared = _prepare_word_pdf(upload_name, data)
+        conversion_diag: dict = {}
+        prepared = _prepare_word_pdf(upload_name, data, diag=conversion_diag)
         conversion_notice = ""
+        fallback_reason = ""
         if isinstance(prepared, str):
             # 转换不可用/失败时的确定性分级（历史标书去实体化预处理已在上方完成，降级不跳过脱敏链）：
             # 合法 .docx 降级原生解析上传；损坏 .docx 严格 422；老式 .doc 无纯 Python 可靠读取路径，422 并给出出路。
@@ -566,7 +572,9 @@ class KbAdminService:
             word_suffix = PurePosixPath(upload_name).suffix.lower()
             if word_suffix == ".docx" and valid_docx_package(data):
                 conversion_notice = NATIVE_DOCX_NOTICE
+                fallback_reason = str(conversion_diag.get("reason") or "converter_missing")
                 user_meta.setdefault("parse_fallback", "native_docx")
+                user_meta.setdefault("fallback_reason", fallback_reason)
                 if not content_type:
                     content_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                 prepared = None
@@ -610,7 +618,12 @@ class KbAdminService:
                  "deferred_chunk_scrub": deferred_scrub, "conversion_notice": conversion_notice,
                  "user_meta": user_meta, "uploaded_by": principal.user.id, "updated_at": now}
         self.kb._update_index(company, lambda idx: idx["files"].__setitem__(entry["key"], entry))
-        self._audit(principal, "document.upload", entry["key"], {"kind": kind, "name": filename, "size": len(data)})
+        audit_details: dict[str, Any] = {"kind": kind, "name": filename, "size": len(data)}
+        if fallback_reason:
+            # 结构化降级诊断（converter_missing / timeout / exit_failed）：运维排障不再靠猜转换失败原因。
+            audit_details["fallback_reason"] = fallback_reason
+        entry["fallback_reason"] = fallback_reason
+        self._audit(principal, "document.upload", entry["key"], audit_details)
         self.kb.refresh_status(company)
         current = read_index(self.repository.read(), company)["files"].get(entry["key"], entry)
         return {k: v for k, v in current.items() if k != "content_hash"}

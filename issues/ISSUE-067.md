@@ -56,3 +56,25 @@
 | AC-06 | 转换器可用时仍优先 Word→PDF DeepDOC 路径 | 通过：`test_converter_path_still_preferred_when_available` 与存量 `test_doc_upload_is_converted_before_ragflow_upload` |
 | AC-07 | ICG_SOFFICE_PATH 环境变量优先探测；重建迁移链路同一分级口径 | 通过：`test_soffice_env_path_is_honored`；`_migration_upload` 同步分级 |
 | AC-08 | 上传降级后前端展示非阻断警示说明 | 通过：KnowledgeBaseAdminPage conversion_notice 警示条 |
+
+## Review 收尾（2026-12-01 第二轮）
+
+Devin Review 扫出 10 项（2 Critical + 3 Bug + 5 Investigate），本轮一次性清零：
+
+| 项 | 处理 |
+|---|---|
+| 通知轮询续期会话（CWE-613） | `authenticate(touch=)` 显式可控，`GET /api/v1/notifications*` 被动轮询不续期；3 项新回归 |
+| 续期全库加载性能雷 | 仓储层 `touch_session` 定向单行 upsert，绝不走全量 diff 事务；间谍测试验证 |
+| DOCX 解压无上限 + 正文 XML 不校验（CWE-409） | 三重上限 + 压缩比熔断 + 流式累计 + XXE 禁 DTD/ENTITY + 根节点校验；4 项新回归 |
+| 重建降级沿用旧 .pdf 文件名/MIME | `_migration_upload` 重建 `.docx` 名 + DOCX MIME；单测覆盖 |
+| 检索均衡轮转在截断后执行 | 改为对完整合并结果先轮转再截取；端到端合并→摘要回归 |
+| 写入撞锁依赖过期持锁人快照 | 前端新增 `lock-takeover.ts`，撞锁后先刷新服务端实时锁状态再决策；7 项前端回归 |
+| 上传审计缺降级诊断 | `fallback_reason` 结构化写入审计与索引（converter_missing/timeout/exit_failed） |
+| 降级脱敏断言不足 | 强化为真实内容替换断言：合成机构名消失、`[某甲方]` 占位符存在 |
+| 治理文档进度与基线同步结论 | 三份交付文档补齐 PRD/ROADMAP/ARCHITECTURE 影响结论，状态保持 in-review |
+
+### 基线同步结论
+
+- PRD v1.8：无需更新——所有修复均为实现对齐既有 PRD 语义（§5.12.1 无操作超时、知识库导入约束、涉密红线）。
+- ROADMAP：无影响。ARCHITECTURE：部署镜像已含 libreoffice-writer + fonts-noto-cjk（既有），无结构变化。
+- OpenAPI：`export_openapi.py --check` 通过，无契约漂移。

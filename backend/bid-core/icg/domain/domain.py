@@ -676,7 +676,9 @@ class DemoService:
 
         return self.repository.transaction(record_success)
 
-    def authenticate(self, token: str) -> Principal:
+    def authenticate(self, token: str, *, touch: bool = True) -> Principal:
+        """touch=False 用于后台被动轮询（通知铃铛定时拉取）：鉴权照常、绝不续期，
+        无人值守终端到达空闲超时后会话必然过期（CWE-613）；真实操作与 SSE 生成流走默认 True 续期。"""
         if hasattr(self.repository, "read_auth_state"):
             state = self.repository.read_auth_state(token)
         else:
@@ -699,10 +701,15 @@ class DemoService:
         # PRD v1.8 §5.12.1：超时按「无操作」计。认证通过即一次操作，滑动续期（按最小间隔节流写库），
         # 长时间生成正文、编辑 autosave 与正常点击都会续期，活跃使用不再被硬墙踢下线。
         from icg.domain.platform_security import session_touch_due, touch_session
-        if session_touch_due(state, token):
-            def slide_session(s: DemoState):
-                touch_session(s, token)
-            self.repository.transaction(slide_session)
+        if touch and session_touch_due(state, token):
+            if hasattr(self.repository, "touch_session"):
+                # 定向单行更新（MySQL）或内存单点修改：绝不触发全库加载与全量 diff 事务。
+                import time as _time
+                self.repository.touch_session(token, _time.time())
+            else:
+                def slide_session(s: DemoState):
+                    touch_session(s, token)
+                self.repository.transaction(slide_session)
         from icg.domain.password_login import company_disabled
         if company_disabled(state, user.company_id):
             raise DomainError(401, "UNAUTHENTICATED", "所属公司已停用。")

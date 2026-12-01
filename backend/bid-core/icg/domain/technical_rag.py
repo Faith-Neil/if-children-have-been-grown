@@ -881,13 +881,15 @@ def retrieve_for_section(
         "foreign_names": list(company_audit.get("foreign_names") or []),
         "routes": list(company_audit.get("routes") or []),
         "skip_reason": tender_audit.get("skip_reason") or company_audit.get("skip_reason") or "",
+        # 先对完整合并结果按来源轮转、再截取展示条数：顺序截断会把排在后面的历史标书挤出浮层，
+        # 即使它们真实入选生成配额（merged 顺序本标恒在前）。
         "top": [
             {
                 "name": item.get("name"),
                 "dataset_kind": item.get("dataset_kind") or retrieved_chunk_dataset_kind(item),
                 "score": item.get("score"),
             }
-            for item in merged[:8]
+            for item in _balanced_top_entries(merged, limit=8)
         ],
     }
     return merged[:limit], audit

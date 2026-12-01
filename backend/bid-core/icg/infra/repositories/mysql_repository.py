@@ -36,7 +36,7 @@ from icg.infra.repositories.jobs import (
 )
 from icg.infra.repositories.projects import project_snapshot, team_snapshot, save_projects
 from icg.infra.repositories.model_config import save_model_configs
-from icg.infra.repositories.state_entries import StateEntryStore, snapshot as entry_snapshot
+from icg.infra.repositories.state_entries import StateEntryStore, dumps as entry_dumps, snapshot as entry_snapshot
 from icg.infra.repositories import hot_reads
 
 T = TypeVar("T")
@@ -263,6 +263,23 @@ class MysqlConnectionRepository:
         self._load_shared(state, set())
         state.cap_receipts = False
         return state
+
+    def touch_session(self, token: str, at: float | None = None) -> None:
+        """滑动续期定向写入：内存改一处 + 单行 upsert demo_state_entry('service_store','session_times')。
+        绝不走 transaction() 的全库加载与全量 diff；rev 递增使条目缓存在下次事务按 rev 自动重载，保持一致性。
+        写入失败只记告警不阻断请求：续期丢失的最坏结果是会话按时过期，属安全方向退化。"""
+        import logging
+        tokens = self._memory.touch_session(token, at)
+        body = entry_dumps({"tokens": tokens})
+        try:
+            with self.engine.begin() as connection:
+                connection.execute(text(
+                    "INSERT INTO demo_state_entry (scope, entry_id, rev, body, updated_at) "
+                    "VALUES ('service_store', 'session_times', 1, :body, NOW(6)) "
+                    "ON DUPLICATE KEY UPDATE body = VALUES(body), rev = rev + 1, updated_at = NOW(6)"
+                ), {"body": body})
+        except Exception as error:
+            logging.getLogger("icg").warning("session touch persist skipped: %s", type(error).__name__)
 
     def transaction(self, operation: Callable[..., T]) -> T:
         loaded_project_ids: set[str] = set()

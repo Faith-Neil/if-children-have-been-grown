@@ -15,6 +15,8 @@ from fake_ragflow_v1 import FakeRagflowV1
 from icg.app.main import create_app as create_icg_app
 from test_reference_flow import login
 
+WNS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+
 ADMIN = "alpha-data-admin"
 
 
@@ -23,7 +25,7 @@ def _valid_docx(text: str = "巡检服务方案正文") -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("[Content_Types].xml", "<?xml version='1.0'?><Types xmlns='x'></Types>")
-        archive.writestr("word/document.xml", f"<?xml version='1.0'?><w:document xmlns:w='w'><w:body><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:body></w:document>")
+        archive.writestr("word/document.xml", f"<?xml version='1.0'?><w:document xmlns:w='{WNS}'><w:body><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:body></w:document>")
     return buffer.getvalue()
 
 
@@ -58,7 +60,7 @@ def test_valid_docx_degrades_to_native_upload_with_notice_when_conversion_unavai
     """无 LibreOffice/Word（转换失败）时合法 .docx 自动降级原生解析：上传成功、带非阻断提示、字节原样入库。"""
     client, fake = kb_client
     import icg.domain.office_pdf as office_pdf
-    monkeypatch.setattr(office_pdf, "prepare_for_deepdoc", lambda filename, data: "转换不可用")
+    monkeypatch.setattr(office_pdf, "prepare_for_deepdoc", lambda filename, data, diag=None: "转换不可用")
     admin = login(client, ADMIN)
     _ensure_materials(client, admin)
     docx = _valid_docx()
@@ -76,7 +78,7 @@ def test_valid_docx_degrades_to_native_upload_with_notice_when_conversion_unavai
 def test_corrupt_docx_still_rejected_422_when_conversion_unavailable(kb_client, monkeypatch):
     client, fake = kb_client
     import icg.domain.office_pdf as office_pdf
-    monkeypatch.setattr(office_pdf, "prepare_for_deepdoc", lambda filename, data: "转换不可用")
+    monkeypatch.setattr(office_pdf, "prepare_for_deepdoc", lambda filename, data, diag=None: "转换不可用")
     admin = login(client, ADMIN)
     _ensure_materials(client, admin)
     result = _upload(client, admin, "坏文件.docx", _corrupt_docx())
@@ -88,7 +90,7 @@ def test_corrupt_docx_still_rejected_422_when_conversion_unavailable(kb_client, 
 def test_legacy_doc_blocked_with_actionable_422_when_conversion_unavailable(kb_client, monkeypatch):
     client, fake = kb_client
     import icg.domain.office_pdf as office_pdf
-    monkeypatch.setattr(office_pdf, "prepare_for_deepdoc", lambda filename, data: "转换不可用")
+    monkeypatch.setattr(office_pdf, "prepare_for_deepdoc", lambda filename, data, diag=None: "转换不可用")
     admin = login(client, ADMIN)
     _ensure_materials(client, admin)
     ole = bytes([0xD0, 0xCF, 0x11, 0xE0]) + b"legacy-doc-bytes"
@@ -104,7 +106,7 @@ def test_converter_path_still_preferred_when_available(kb_client, monkeypatch):
     """转换器可用时仍优先 Word→PDF 走 DeepDOC，不进入降级分支。"""
     client, fake = kb_client
     import icg.domain.office_pdf as office_pdf
-    monkeypatch.setattr(office_pdf, "prepare_for_deepdoc", lambda filename, data: ("运维手册.pdf", b"%PDF-1.4\nconverted"))
+    monkeypatch.setattr(office_pdf, "prepare_for_deepdoc", lambda filename, data, diag=None: ("运维手册.pdf", b"%PDF-1.4\nconverted"))
     admin = login(client, ADMIN)
     _ensure_materials(client, admin)
     result = _upload(client, admin, "运维手册.docx", _valid_docx())
@@ -120,7 +122,7 @@ def test_history_docx_degrade_preserves_desensitization_chain(kb_client, monkeyp
     """历史标书降级上传：去实体化预处理链 100% 先生效，入库字节是脱敏后的 docx，deferred 标记保留。"""
     client, fake = kb_client
     import icg.domain.office_pdf as office_pdf
-    monkeypatch.setattr(office_pdf, "prepare_for_deepdoc", lambda filename, data: "转换不可用")
+    monkeypatch.setattr(office_pdf, "prepare_for_deepdoc", lambda filename, data, diag=None: "转换不可用")
     admin = login(client, ADMIN)
     assert client.post("/api/v1/kb-admin/datasets/history/ensure", headers=admin, json={}).status_code == 200
     ensured = client.post("/api/v1/kb-admin/datasets/history/documents", headers=admin,

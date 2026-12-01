@@ -103,6 +103,15 @@ class MemoryRepository:
                 self._depth = 0
                 self._working_state = None
 
+    def touch_session(self, token: str, at: float | None = None) -> dict:
+        """轻量滑动续期：仅改会话活动时间一处并返回 session_times 条目快照。
+        绝不走全量 deepcopy 事务；MySQL 仓储复用返回值做单行定向写入，纯内存模式本身就是全部持久化。"""
+        import time as _time
+        with self._lock:
+            tokens = self._state.service_stores.setdefault("session_times", {}).setdefault("tokens", {})
+            tokens[token] = float(at if at is not None else _time.time())
+            return dict(tokens)
+
     def read_chapter(self, chapter_id: str) -> dict | None:
         state = self.read()
         ch = state.chapters.get(chapter_id)

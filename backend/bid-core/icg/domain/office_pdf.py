@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from typing import Any
 from pathlib import Path, PurePosixPath
 
 log = logging.getLogger(__name__)
@@ -29,18 +30,71 @@ NATIVE_DOCX_NOTICE = (
 )
 
 
+# Zip Bomb / 解压资源攻击防护（CWE-409）：条目数、声明总量、真实解压量三重上限 + 高压缩比熔断。
+DOCX_MAX_ENTRIES = 200
+DOCX_MAX_TOTAL_UNCOMPRESSED = 50 * 1024 * 1024
+DOCX_MAX_MEMBER_BYTES = 20 * 1024 * 1024
+DOCX_MAX_RATIO = 100.0
+
+_WORDPROCESSINGML_DOCUMENT = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}document"
+
+
+def _read_member_capped(archive: Any, name: str, cap: int) -> bytes | None:
+    """流式读取单个 ZIP 成员并累计真实解压字节，超过 cap 立即返回 None（熔断）。"""
+    collected = bytearray()
+    with archive.open(name) as stream:
+        while True:
+            piece = stream.read(65536)
+            if not piece:
+                break
+            collected += piece
+            if len(collected) > cap:
+                return None
+    return bytes(collected)
+
+
+def _document_xml_safe(xml: bytes) -> bool:
+    """禁止 DTD / <!ENTITY（XXE 与 Billion Laughs）；正文 XML 必须可解析且根节点为 WordprocessingML document。"""
+    head = xml[:4096].upper()
+    if b"<!DOCTYPE" in head or b"<!ENTITY" in head:
+        return False
+    import xml.etree.ElementTree as ET
+    try:
+        root = ET.fromstring(xml)
+    except ET.ParseError:
+        return False
+    tag = root.tag if isinstance(root.tag, str) else ""
+    return tag == _WORDPROCESSINGML_DOCUMENT or tag == "document" or tag.endswith("}document")
+
+
 def valid_docx_package(data: bytes) -> bool:
-    """合法 .docx 必须是可完整读取的 ZIP 且含 word/document.xml；损坏/假文件一律 False。"""
+    """合法 .docx：ZIP 中央目录可读、条目/声明大小/压缩比在硬上限内、word/document.xml 存在且为合法 Word 正文 XML。
+    绝不全量解压所有成员（防 Zip Bomb 资源耗尽）；损坏正文或超限一律 False。"""
     import io as _io
     import zipfile
     if not data.startswith(_ZIP):
         return False
     try:
         with zipfile.ZipFile(_io.BytesIO(data)) as archive:
-            if archive.testzip() is not None:
+            infos = archive.infolist()
+            if not infos or len(infos) > DOCX_MAX_ENTRIES:
                 return False
-            return "word/document.xml" in archive.namelist()
-    except (zipfile.BadZipFile, ValueError, OSError):
+            declared = sum(max(0, int(info.file_size)) for info in infos)
+            compressed = sum(max(1, int(info.compress_size)) for info in infos)
+            if declared > DOCX_MAX_TOTAL_UNCOMPRESSED:
+                return False
+            if declared / max(1, compressed) > DOCX_MAX_RATIO:
+                return False
+            if "word/document.xml" not in archive.namelist():
+                return False
+            info = archive.getinfo("word/document.xml")
+            if int(info.file_size) > DOCX_MAX_MEMBER_BYTES:
+                return False
+            xml = _read_member_capped(archive, "word/document.xml", DOCX_MAX_MEMBER_BYTES)
+            if xml is None or not xml.strip():
+                return False
+            return _document_xml_safe(xml)
+    except (zipfile.BadZipFile, ValueError, OSError, RuntimeError):
         return False
 
 
@@ -53,28 +107,32 @@ def office_magic(suffix: str, data: bytes) -> bool:
     return False
 
 
-def prepare_for_deepdoc(filename: str, data: bytes) -> tuple[str, bytes] | str | None:
-    """Word 原件转为 PDF。None 表示不是 Word，调用方仍上传原件。字符串是失败说明。"""
+def prepare_for_deepdoc(filename: str, data: bytes, diag: dict | None = None) -> tuple[str, bytes] | str | None:
+    """Word 原件转为 PDF。None 表示不是 Word，调用方仍上传原件。字符串是失败说明。
+    diag 传入 dict 时回填结构化失败原因：converter_missing / timeout / exit_failed。"""
     suffix = PurePosixPath(filename).suffix.lower()
     if suffix not in {".doc", ".docx"} or not office_magic(suffix, data):
         return None
-    pdf = convert_office_to_pdf(data, suffix)
+    pdf = convert_office_to_pdf(data, suffix, diag=diag)
     if not pdf:
         return CONVERT_FAILED
     stem = PurePosixPath(filename).stem or "tender"
     return f"{stem}.pdf", pdf
 
 
-def convert_office_to_pdf(data: bytes, suffix: str) -> bytes | None:
+def convert_office_to_pdf(data: bytes, suffix: str, diag: dict | None = None) -> bytes | None:
     with tempfile.TemporaryDirectory(prefix="icg-office-") as folder:
         directory = Path(folder)
         source = directory / f"source{suffix}"
         source.write_bytes(data)
         target = directory / "source.pdf"
-        if _libreoffice(source, directory) and target.is_file() and target.stat().st_size > 0:
+        if _libreoffice(source, directory, diag) and target.is_file() and target.stat().st_size > 0:
             return target.read_bytes()
-        if sys.platform == "win32" and _word(source, target) and target.is_file() and target.stat().st_size > 0:
+        if sys.platform == "win32" and _word(source, target, diag) and target.is_file() and target.stat().st_size > 0:
             return target.read_bytes()
+        if diag is not None and "reason" not in diag:
+            # 两条转换路径都没真正执行（无 soffice 且非 Windows Word 环境）：转换器缺失。
+            diag["reason"] = "converter_missing"
         return None
 
 
@@ -99,7 +157,7 @@ def _soffice() -> str | None:
     return None
 
 
-def _libreoffice(source: Path, directory: Path) -> bool:
+def _libreoffice(source: Path, directory: Path, diag: dict | None = None) -> bool:
     binary = _soffice()
     if not binary:
         return False
@@ -110,16 +168,25 @@ def _libreoffice(source: Path, directory: Path) -> bool:
              "--convert-to", "pdf", "--outdir", str(directory), str(source)],
             timeout=180, capture_output=True, check=False,
         )
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    except subprocess.TimeoutExpired:
+        log.warning("libreoffice pdf conversion timed out")
+        if diag is not None:
+            diag["reason"] = "timeout"
+        return False
+    except OSError as exc:
         log.warning("libreoffice pdf conversion failed: %s", type(exc).__name__)
+        if diag is not None:
+            diag["reason"] = "exit_failed"
         return False
     if result.returncode != 0:
         log.warning("libreoffice pdf conversion exited %s", result.returncode)
+        if diag is not None:
+            diag["reason"] = "exit_failed"
         return False
     return True
 
 
-def _word(source: Path, target: Path) -> bool:
+def _word(source: Path, target: Path, diag: dict | None = None) -> bool:
     script = (
         "$ErrorActionPreference = 'Stop'; "
         "$word = New-Object -ComObject Word.Application; "
@@ -138,10 +205,19 @@ def _word(source: Path, target: Path) -> bool:
             ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
             timeout=180, capture_output=True, check=False, env=env,
         )
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    except subprocess.TimeoutExpired:
+        log.warning("word pdf conversion timed out")
+        if diag is not None:
+            diag["reason"] = "timeout"
+        return False
+    except OSError as exc:
         log.warning("word pdf conversion failed: %s", type(exc).__name__)
+        if diag is not None:
+            diag["reason"] = "exit_failed"
         return False
     if result.returncode != 0:
         log.warning("word pdf conversion exited %s", result.returncode)
+        if diag is not None:
+            diag["reason"] = "exit_failed"
         return False
     return True
