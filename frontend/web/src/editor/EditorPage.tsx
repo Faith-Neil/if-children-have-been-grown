@@ -462,11 +462,24 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
     });
   }
 
+  // 写入路径取锁：与静默进入路径同一容错——锁在本人另一会话（换浏览器/重新登录）时自动接管，
+  // 不再把「接管前必须填写理由」裸抛给同账号用户；锁在他人名下时仍按原样报错，需显式理由接管。
+  async function acquireForWrite() {
+    try {
+      return await lock.acquireLock(null);
+    } catch (error) {
+      if (!(error instanceof ApiError && error.code === 'TAKEOVER_REASON_REQUIRED')) throw error;
+      const holder = chapter?.lock?.owner_id ?? (await request<Chapter>(`/api/chapters/${chapterId}`, token).catch(() => null))?.lock?.owner_id;
+      if (holder !== user?.id) throw error;
+      return await lock.acquireLock('同一账号回到本节');
+    }
+  }
+
   // 草稿写入内核：指纹由调用方显式给出（常规保存用编辑器持有值，恢复重试用刚拉取的最新值）。
   // 返回 true 表示真正落盘；false 表示章节已切换、序号冲突已自愈或版本冲突已转交既有合并流程。
   async function writeDraftWith(fingerprint: string | null): Promise<boolean> {
     if (!chapter || !canEdit) return false;
-    const active = lease ?? await lock.acquireLock(null);
+    const active = lease ?? await acquireForWrite();
     const start = epoch.current;
     try {
       const value = await request<NonNullable<Chapter['draft']>>(`/api/chapters/${chapterId}/draft`, token, 'PUT', {
@@ -546,7 +559,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
   // 提交写入内核：指纹由调用方显式给出；提交成功后用重读的 workspace 采用最新项目指纹。
   async function writeCommitWith(fingerprint: string | null): Promise<boolean> {
     if (!chapter || !canEdit) return false;
-    const active = lease ?? await lock.acquireLock(null);
+    const active = lease ?? await acquireForWrite();
     const start = epoch.current;
     try {
       const committed = await request<{ paste_detected?: PastedParagraph[] | null }>(`/api/chapters/${chapterId}/versions`, token, 'POST', {

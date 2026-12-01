@@ -696,6 +696,13 @@ class DemoService:
                 forget_session(s, token)
             self.repository.transaction(expire_session)
             raise DomainError(401, "UNAUTHENTICATED", "登录已过期，请重新登录。")
+        # PRD v1.8 §5.12.1：超时按「无操作」计。认证通过即一次操作，滑动续期（按最小间隔节流写库），
+        # 长时间生成正文、编辑 autosave 与正常点击都会续期，活跃使用不再被硬墙踢下线。
+        from icg.domain.platform_security import session_touch_due, touch_session
+        if session_touch_due(state, token):
+            def slide_session(s: DemoState):
+                touch_session(s, token)
+            self.repository.transaction(slide_session)
         from icg.domain.password_login import company_disabled
         if company_disabled(state, user.company_id):
             raise DomainError(401, "UNAUTHENTICATED", "所属公司已停用。")

@@ -18,6 +18,32 @@ _OLE = b"\xd0\xcf\x11\xe0"
 _ZIP = b"PK\x03\x04"
 
 
+DOCX_CORRUPT = "这份 .docx 已损坏或不是合法的 Word 文档（压缩包结构无法读取），请重新导出或另存后上传。"
+DOC_LEGACY_BLOCKED = (
+    "老式 .doc 需要 LibreOffice 或 Microsoft Word 转换后才能按页识别版面。"
+    "请把文件另存为 .docx 或 .pdf 后重新上传，或在服务器安装 LibreOffice 后重试。"
+)
+NATIVE_DOCX_NOTICE = (
+    "当前环境未安装 LibreOffice / Word 或转换不可用，已改用原生 DOCX 解析上传："
+    "文字与表格可正常检索，但没有逐页版面位置。安装 LibreOffice 后重新上传可按页精准识别复杂版面。"
+)
+
+
+def valid_docx_package(data: bytes) -> bool:
+    """合法 .docx 必须是可完整读取的 ZIP 且含 word/document.xml；损坏/假文件一律 False。"""
+    import io as _io
+    import zipfile
+    if not data.startswith(_ZIP):
+        return False
+    try:
+        with zipfile.ZipFile(_io.BytesIO(data)) as archive:
+            if archive.testzip() is not None:
+                return False
+            return "word/document.xml" in archive.namelist()
+    except (zipfile.BadZipFile, ValueError, OSError):
+        return False
+
+
 def office_magic(suffix: str, data: bytes) -> bool:
     """只有真实 Word 二进制或 docx 压缩包才转换。测试里的纯文本假文件保持原样。"""
     if suffix == ".doc":
@@ -53,6 +79,10 @@ def convert_office_to_pdf(data: bytes, suffix: str) -> bytes | None:
 
 
 def _soffice() -> str | None:
+    # 显式环境变量优先：服务器自定义安装路径不进 PATH 时（如绿色版/非默认目录）也能用。
+    configured = (os.environ.get("ICG_SOFFICE_PATH") or "").strip().strip('"')
+    if configured and Path(configured).is_file():
+        return configured
     for name in ("soffice", "libreoffice"):
         found = shutil.which(name)
         if found:

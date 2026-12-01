@@ -71,11 +71,17 @@ def _migration_upload(entry: dict[str, Any], data: bytes) -> tuple[str, str, byt
     # 存量行可能记录着转换后的 .pdf 名，但旧数据集里实际仍是 Word 字节；按原件扩展名识别并补转换。
     suffix = PurePosixPath(original).suffix.lower() or PurePosixPath(stored).suffix.lower()
     if suffix in {".doc", ".docx"}:
-        from icg.domain.office_pdf import office_magic
+        from icg.domain.office_pdf import office_magic, valid_docx_package
         if office_magic(suffix, data):
             prepared = _prepare_word_pdf(original, data)
             if isinstance(prepared, str):
-                raise DomainError(422, "FILE_CONVERSION_FAILED", prepared)
+                # 重建与上传同一分级口径：合法 .docx 回退原生字节搬库，损坏件与老式 .doc 严格阻断。
+                from icg.domain.office_pdf import DOCX_CORRUPT, DOC_LEGACY_BLOCKED
+                if suffix == ".docx" and valid_docx_package(data):
+                    return stored, content_type or "application/vnd.openxmlformats-officedocument.wordprocessingml.document", data
+                if suffix == ".docx":
+                    raise DomainError(422, "INVALID_DOCX", DOCX_CORRUPT)
+                raise DomainError(422, "FILE_CONVERSION_FAILED", DOC_LEGACY_BLOCKED)
             if prepared is not None:
                 upload_name, converted = prepared
                 return upload_name, "application/pdf", converted
@@ -552,8 +558,24 @@ class KbAdminService:
         # 真实 .doc/.docx 先经 LibreOffice/本机 Word 转 PDF，再交给 RAGFlow DeepDOC；
         # 否则 Word 只能抽出文字流，丢失页码与版面位置。历史标书已在上方完成去实体化预处理。
         prepared = _prepare_word_pdf(upload_name, data)
+        conversion_notice = ""
         if isinstance(prepared, str):
-            raise DomainError(422, "FILE_CONVERSION_FAILED", prepared)
+            # 转换不可用/失败时的确定性分级（历史标书去实体化预处理已在上方完成，降级不跳过脱敏链）：
+            # 合法 .docx 降级原生解析上传；损坏 .docx 严格 422；老式 .doc 无纯 Python 可靠读取路径，422 并给出出路。
+            from icg.domain.office_pdf import DOCX_CORRUPT, DOC_LEGACY_BLOCKED, NATIVE_DOCX_NOTICE, valid_docx_package
+            word_suffix = PurePosixPath(upload_name).suffix.lower()
+            if word_suffix == ".docx" and valid_docx_package(data):
+                conversion_notice = NATIVE_DOCX_NOTICE
+                user_meta.setdefault("parse_fallback", "native_docx")
+                if not content_type:
+                    content_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                prepared = None
+            elif word_suffix == ".docx":
+                raise DomainError(422, "INVALID_DOCX", DOCX_CORRUPT)
+            elif word_suffix == ".doc":
+                raise DomainError(422, "FILE_CONVERSION_FAILED", DOC_LEGACY_BLOCKED)
+            else:
+                raise DomainError(422, "FILE_CONVERSION_FAILED", prepared)
         if prepared is not None:
             original_name = upload_name
             upload_name, data = prepared
@@ -585,7 +607,7 @@ class KbAdminService:
                  "item_type": kind, "revision": 1,
                  "document_id": doc.id, "status": STATUS_PARSING, "message": "", "chunk_count": 0,
                  "content_type": content_type, "size": len(data), "enabled": True,
-                 "deferred_chunk_scrub": deferred_scrub,
+                 "deferred_chunk_scrub": deferred_scrub, "conversion_notice": conversion_notice,
                  "user_meta": user_meta, "uploaded_by": principal.user.id, "updated_at": now}
         self.kb._update_index(company, lambda idx: idx["files"].__setitem__(entry["key"], entry))
         self._audit(principal, "document.upload", entry["key"], {"kind": kind, "name": filename, "size": len(data)})

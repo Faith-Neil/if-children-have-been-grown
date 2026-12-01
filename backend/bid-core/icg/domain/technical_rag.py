@@ -711,6 +711,35 @@ def _demote_foreign_history(
     return ranked
 
 
+def _balanced_top_entries(entries: list, *, limit: int = 6) -> list:
+    """覆盖视图浮层用：merged 顺序本标切片恒在最前，顺序截断会把历史/资料命中挤出可视区。
+    按数据集类型轮转选取，保证命中过的每类来源至少有一条代表，总数不超过 limit。"""
+    items = [item for item in entries if isinstance(item, dict)]
+    if len(items) <= limit:
+        return items[:limit]
+    groups: dict[str, list] = {}
+    order: list[str] = []
+    for item in items:
+        kind = str(item.get("dataset_kind") or "")
+        if kind not in groups:
+            groups[kind] = []
+            order.append(kind)
+        groups[kind].append(item)
+    picked: list = []
+    depth = 0
+    while len(picked) < limit:
+        added = False
+        for kind in order:
+            bucket = groups[kind]
+            if depth < len(bucket) and len(picked) < limit:
+                picked.append(bucket[depth])
+                added = True
+        if not added:
+            break
+        depth += 1
+    return picked
+
+
 def rag_summary(audit: dict | None, *, searched_at: str = "") -> dict[str, Any]:
     """覆盖视图用的单节检索摘要：历史库与资料三子库命中数、前 3 条来源、状态与原因。"""
     audit = audit or {}
@@ -731,7 +760,7 @@ def rag_summary(audit: dict | None, *, searched_at: str = "") -> dict[str, Any]:
         "material_hits": material, "tender_hits": int(audit.get("tender_hits") or 0), "error": error,
         "top": [
             {"name": item.get("name"), "dataset_kind": item.get("dataset_kind"), "score": item.get("score")}
-            for item in (audit.get("top") or [])[:3] if isinstance(item, dict)
+            for item in _balanced_top_entries(audit.get("top") or [])
         ],
         "searched_at": searched_at,
     }

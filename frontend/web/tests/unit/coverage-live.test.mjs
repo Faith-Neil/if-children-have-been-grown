@@ -91,3 +91,16 @@ test('task patches carry RAG summary and failure reason onto rows', async () => 
   assert.equal(ragLabel(null), '未检索');
   assert.equal(coverageStats([row({ confirm_reasons: ['知识库无依据'] })]).confirm, 1);
 });
+
+test('检索来源标签：复数 materials 与子库归资料库族，history 历史标书，tender/空本标', async () => {
+  const { ragSourceLabel } = await import('../../src/project/coverage-live.ts');
+  assert.equal(ragSourceLabel('materials'), '资料库');
+  assert.equal(ragSourceLabel('material'), '资料库');
+  assert.equal(ragSourceLabel('products'), '资料库·产品');
+  assert.equal(ragSourceLabel('manuals'), '资料库·手册');
+  assert.equal(ragSourceLabel('fault_cases'), '资料库·故障案例');
+  assert.equal(ragSourceLabel('history'), '历史标书');
+  assert.equal(ragSourceLabel('tender'), '本标');
+  assert.equal(ragSourceLabel(''), '本标');
+  assert.equal(ragSourceLabel(null), '本标');
+});

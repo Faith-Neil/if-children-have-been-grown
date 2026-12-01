@@ -756,6 +756,9 @@
 | [BE-ISS066-T01](tasks/ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD.md#be-iss066-t01) | 编号污染、断表合并与同节双份拼接根治 | in-review | PR #61 已合入 main（7895b89） | [ISSUE-066](../issues/ISSUE-066.md) | [docs/delivery/BE-ISS066-T01.md](delivery/BE-ISS066-T01.md) |
 | [BE-ISS066-T02](tasks/ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD.md#be-iss066-t02) | 全局事实最高基准、防伪造红线、materials 边界与质检增强 | in-review | [BE-ISS066-T01](tasks/ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD.md#be-iss066-t01) 可并行 | [ISSUE-066](../issues/ISSUE-066.md) | [docs/delivery/BE-ISS066-T02.md](delivery/BE-ISS066-T02.md) |
 | [FE-ISS066-T03](tasks/ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD.md#fe-iss066-t03) | PaperEditor Word A4 纸张样式与富文本渲染升级 | in-review | PR #60 编辑器映射基线 | [ISSUE-066](../issues/ISSUE-066.md) | [docs/delivery/FE-ISS066-T03.md](delivery/FE-ISS066-T03.md) |
+| [BE-ISS067-T01](tasks/ISS067-SESSION-LOCK-RAG-DOCX-DEGRADE.md#be-iss067-t01) | 会话滑动续期与检索来源均衡展示 | in-review | PR #62 已合入 main（605acc1） | [ISSUE-067](../issues/ISSUE-067.md) | [docs/delivery/BE-ISS067-T01.md](delivery/BE-ISS067-T01.md) |
+| [BE-ISS067-T02](tasks/ISS067-SESSION-LOCK-RAG-DOCX-DEGRADE.md#be-iss067-t02) | 知识库 DOCX 原生降级与转换探测增强 | in-review | [BE-ISS067-T01](tasks/ISS067-SESSION-LOCK-RAG-DOCX-DEGRADE.md#be-iss067-t01) 可并行 | [ISSUE-067](../issues/ISSUE-067.md) | [docs/delivery/BE-ISS067-T02.md](delivery/BE-ISS067-T02.md) |
+| [FE-ISS067-T03](tasks/ISS067-SESSION-LOCK-RAG-DOCX-DEGRADE.md#fe-iss067-t03) | 编辑锁写入容错、检索标签纠偏与降级提示展示 | in-review | 覆盖视图与编辑台既有基线 | [ISSUE-067](../issues/ISSUE-067.md) | [docs/delivery/FE-ISS067-T03.md](delivery/FE-ISS067-T03.md) |
 <!-- task-board:end -->
 
 ## 每次推进的同步顺序

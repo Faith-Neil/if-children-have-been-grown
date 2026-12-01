@@ -11,8 +11,7 @@ import { coverageInstruction, storePrefill } from '../editor/technical-assistant
 import { activeVolumeSession } from '../status/generation-session.ts';
 import {
   coverageLabel, coverageState, coverageStats, failureReasonLabel, mergeTaskPatch, parseTaskPatched, patchRows, ragLabel,
-  type CoveragePatches,
-} from './coverage-live.ts';
+  type CoveragePatches, ragSourceLabel } from './coverage-live.ts';
 import { parseHonesty } from './parse-honesty.ts';
 import { filteredClauseLabel, filteredClauseRows } from './filtered-clauses.ts';
 import { CoverageQualityPanel } from './CoverageQualityPanel.tsx';
@@ -101,7 +100,7 @@ function RagCell({ rag }: { rag?: CoverageRag | null }) {
     <div style={{ maxWidth: 360 }}>
       <div className="muted">检索词：{rag.query || '—'}</div>
       {(rag.top ?? []).map((item, index) => (
-        <div key={index}>{item.dataset_kind === 'material' ? '资料库' : item.dataset_kind === 'history' ? '历史标书' : '本标'} · {item.name || '未命名'}</div>
+        <div key={index}>{ragSourceLabel(item.dataset_kind)} · {item.name || '未命名'}</div>
       ))}
       {rag.searched_at && <div className="muted">{rag.searched_at}</div>}
     </div>
