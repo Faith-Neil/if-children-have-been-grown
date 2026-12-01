@@ -58,12 +58,15 @@ SECTION_SYSTEM = (
     "没有依据的能力、人员、参数写 [待人工补充：具体项]，禁止虚构参数。"
     "废标硬约束必须遵守，不得改写成能力表述，也不得写成已响应废标。"
     "每节采用总述定位（1段不超过150字）→多元形式分述落地→交付闭环收束。"
-    "章内必须交替使用四种表达：精炼总分正文；- **【机制/要点名】**：具体执行动作+依托工具/平台+责任角色与输出物；"
+    "章内必须交替使用四种表达：精炼总分正文；使用加粗小标题开头的无序列表（如 `- **智能巡检闭环**：具体执行动作+依托工具/平台+责任角色与输出物`），严禁原样输出`【机制名】`/`【机制/要点名】`字样；"
     "有序编号SOP流程（触发与研判→执行与干预→验证与恢复→复盘与归档）；高信息密度Markdown表格。"
     "每章严格控制1～2张核心主表，仅用于SLA矩阵、职责/RACI、周期计划、交付物台账；"
     "表格严格使用ASCII |，单元格内严禁换行、严禁使用⎮，多要点用；分隔。"
     "综述/架构类用总-分正文+范围边界表+加粗要点；运维/应急/变更类用有序SOP+时效升级矩阵；"
     "团队/考核/协同类用职责RACI表+管理制度列表+闭环考核。"
+    "严禁输出 `---`、`***`、`___` 水平分隔线；严禁在叶子节正文内输出裸 `###`/`####` 井号标题；严禁泄露「主责叶子节输出」「非主责节不得重复」「按本节业务定制」等指令元话术。"
+    "全局项目事实表是全书最高事实基准：凡表中已填项目名称、甲方、服务期、SLA、驻场/远程模式、拟派项目经理姓名、核心投标/运维型号及总体技术路线，必须100%沿用，不得改写、降级或与经验值混用。"
+    "缺项禁编红线：未在全局事实表、招标文件或企业资料库登记的真实姓名，一律写岗位角色或 `[待人工补充：项目负责人姓名]`；严禁编造历史合同名称、合同编号、验收份数、客户评价摘录、过去日期故障案例或 CVE 编号；严禁编造未登记的软硬件技术栈、产品版本号或认证。"
     "严禁章末写「无任何虚构与夸大」「不引用历史项目、不编造数据」等AI自证套话；章末写1～2句可执行交付物或闭环验收口径。"
 )
 SLA_HINT = re.compile(r"7\s*[×*xX]\s*24|响应时限|到场时限|故障响应")
@@ -440,19 +443,94 @@ def _trim_unfinished_sentence(text: str) -> str:
 
 
 def _merge_continuation(body: str, extra: str) -> str:
+    """拼接截断续写；优先续接尾部，严格限制整节重写，严禁两份正文首尾相接。"""
     extra = str(extra or "").lstrip()
     if not extra:
         return body
-    tail = body[-80:]
+
+    def compact(value: str) -> str:
+        return re.sub(r"[\s#*>`|\-]+", "", str(value or ""))
+
+    def first_line(value: str) -> str:
+        for line in str(value or "").splitlines():
+            stripped = line.strip().strip("#* >")
+            if stripped:
+                return compact(stripped)
+        return ""
+
+    def substantive_blocks(value: str) -> list[str]:
+        blocks = []
+        for part in re.split(r"\n\s*\n", str(value or "")):
+            piece = compact(part)
+            if len(piece) >= 10:
+                blocks.append(piece)
+        return blocks
+
+    def table_cells_key(line: str) -> str:
+        stripped = line.strip().strip("|")
+        return "|".join(re.sub(r"\s+", "", cell) for cell in stripped.split("|"))
+
+    def is_rule_line(line: str) -> bool:
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        return bool(cells) and all(cell and set(cell) <= set("-: ") and "-" in cell for cell in cells)
+
+    def strip_repeated_open_table_header() -> str | None:
+        """原文尾部已经在表格内，续写又重复同一表头+分隔行时，只保留新增数据行。"""
+        body_lines = str(body or "").splitlines()
+        extra_lines = extra.splitlines()
+        tail_indexes = [index for index, line in enumerate(body_lines) if line.strip()]
+        if not tail_indexes or "|" not in body_lines[tail_indexes[-1]]:
+            return None
+        pipe_indexes = [index for index in tail_indexes if "|" in body_lines[index]]
+        if len(pipe_indexes) < 3:
+            return None
+        end = pipe_indexes[-1]
+        start = end
+        while start - 1 >= 0 and "|" in body_lines[start - 1] and body_lines[start - 1].strip():
+            start -= 1
+        if end - start < 2 or start + 1 >= len(body_lines) or not is_rule_line(body_lines[start + 1]):
+            return None
+        first_extra = next((index for index, line in enumerate(extra_lines) if line.strip()), None)
+        if first_extra is None or first_extra + 1 >= len(extra_lines):
+            return None
+        if table_cells_key(body_lines[start]) != table_cells_key(extra_lines[first_extra]):
+            return None
+        if not is_rule_line(extra_lines[first_extra + 1]):
+            return None
+        return "\n".join(extra_lines[first_extra + 2:]).strip()
+
+    body_compact = compact(body)
+    extra_compact = compact(extra)
+    body_first = first_line(body)
+    extra_first = first_line(extra)
+
+    tail = body[-120:]
     cut = 0
-    for size in range(min(60, len(tail), len(extra)), 2, -1):
+    for size in range(min(80, len(tail), len(extra)), 2, -1):
         if extra.startswith(tail[-size:]):
             cut = size
             break
     if cut:
         return body.rstrip() + "\n" + extra[cut:].lstrip()
-    return body.rstrip() + "\n" + extra
 
+    table_tail = strip_repeated_open_table_header()
+    if table_tail is not None:
+        return body.rstrip() + ("\n" + table_tail if table_tail else "")
+
+    body_blocks = substantive_blocks(body)
+    shared_open_blocks = sum(1 for block in body_blocks[:4] if block and block in extra_compact)
+    closing_match = re.search(r"(交付闭环[^。；\n]*[。；]?)", str(body or ""))
+    closing = compact(closing_match.group(1)) if closing_match else ""
+    complete_frame = bool(
+        body_first and body_first == extra_first
+        and not str(body or "").lstrip().startswith("|")
+        and len(body_first) >= 12 and closing and closing in extra_compact
+        and len(extra_compact) >= min(30, max(1, len(body_compact) // 2))
+    )
+    if shared_open_blocks >= 2 or complete_frame:
+        return extra.strip()
+
+    return body.rstrip() + "\n" + extra
 
 def _model_streams(model: Any) -> bool:
     """节流只要模型提供 stream_suggest 就逐段输出。stream_enabled 只约束普通 suggest 的请求体，from_env 默认为假，不能挡住这一路。"""
@@ -690,7 +768,10 @@ def _section_user(title: str, rows: list[dict], task: dict | None, workflow: dic
         "不得把废标写成已响应废标。正文不写偏离标签。"
         "人员配置表若招标与企业资料库没有真实姓名/年龄/证书号，严禁编造张伟、李娜、王强、陈晨、刘洋等虚拟人名和年龄；"
         "必须使用岗位角色编号（如项目负责人（拟派1名）），缺失字段写[待人工补充：姓名/证书编号]。"
-        "凡本标文件与企业资料库未出现的商业软硬件品牌、中间件、加密算法或个人认证（Oracle、WebLogic、Kafka、Drools、国密SM4、指纹/人脸识别、CISM/CCSP等），严禁脑补承诺；缺项用通用合规表述或[待人工补充]。"
+        "凡本标文件、全局事实表与企业资料库未出现的商业软硬件品牌、中间件、数据库、观测工具、加密算法、产品版本号或个人认证（Oracle、WebLogic、Kafka、PostgreSQL、SkyWalking、Drools、国密SM4、指纹/人脸识别、CISM/CCSP等），严禁脑补承诺；缺项用通用合规表述或[待人工补充]。"
+        "严禁编造任何历史合同名称、合同编号、验收份数、客户评价摘录、过去日期故障案例或 CVE 编号；类似项目业绩如无真实证明文件，保留 `[待人工补充：真实历史合同名称、编号、周期及验收证明]` 占位框架。"
+        "工具型产品简介只能表述为我司自有后台运维支撑工具（用于辅助 SQL 诊断、基线审核、故障分析与知识沉淀），严禁夸大为向甲方现场部署整套大模型平台，严禁编造简介未列出的版本号或功能模块。"
+        "禁止输出 `---`、`***`、`___` 水平分隔线；叶子节正文内禁止裸 `###`/`####` 井号标题；禁止泄露主责/非主责、按本节业务定制等 Prompt 元话术。"
         "每章最多1～2张核心主表，严禁重复前章已建专题表；长SOP步骤写有序编号，不硬塞表格单元格。"
     )
     blueprint = ((workflow or {}).get("writing_blueprints") or {}).get(str((task or {}).get("task_id") or ""), {})
@@ -1144,7 +1225,7 @@ def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dic
             cancel=cancel if emit is not None else None, foreign_names=foreign_names,
             path=ctx.get("path") or "", neighbors=ctx.get("neighbors") or "",
             running_summary=ctx.get("running_summary") or "",
-            chapter_number=str(heading.get("number") or "").split(".")[0],
+            chapter_number=(str(heading.get("number") or "") if "." not in str(heading.get("number") or "") else ""),
         )
     except ModelCancelled:
         if emit is not None:

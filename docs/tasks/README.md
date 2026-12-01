@@ -15,6 +15,7 @@
 | [P0-HOTFIX.md](P0-HOTFIX.md) | P0 安全红线、保存导出阻断、平台配置知识库、部署止血与预发布热修 | ISSUE-059、ISSUE-062、ISSUE-063 |
 | [ISS064-WORKFLOW-QC-RAG-WRITING.md](ISS064-WORKFLOW-QC-RAG-WRITING.md) | 写标主流程重构、覆盖视图动态质检、写作助手逐节落库与 RAGFlow 检索调优 | ISSUE-064 |
 | [ISS065-WRITING-QUALITY-DOCX-POLISH.md](ISS065-WRITING-QUALITY-DOCX-POLISH.md) | 技术卷写作质量、DOCX 导出清洗、跨章口径账本与企业级 Prompt | ISSUE-065 |
+| [ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD.md](ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD.md) | 导出清洗回归根治、全局事实防伪造红线、materials 引用边界与编辑台 Word 纸张升级 | ISSUE-066 |
 | [TV-M0.md](TV-M0.md) | 技术分册 MVP、条款清洗分流与目录规划质量 | ISSUE-047、ISSUE-053、ISSUE-054、ISSUE-060 |
 | [REV-M0.md](REV-M0.md) | 接手审查、QA 签署与端到端冒烟验证 | ISSUE-013, REV-SMOKE-001 |
 | [FLOW.md](FLOW.md) | 三个登录角色和四段主路径 | ISSUE-048 |

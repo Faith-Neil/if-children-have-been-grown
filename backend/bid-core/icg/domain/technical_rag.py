@@ -419,6 +419,29 @@ def wants_fault_cases(title: str, points: list[str] | None = None, blueprint: di
     return any(hint in haystack for hint in _FAULT_CASE_HINT)
 
 
+
+# 工具型产品简介与这些章节主题明显无关；强制注入只会诱发机械硬塞与夸大部署。
+_PRODUCT_INTRO_IRRELEVANT_HINT = (
+    "知识产权", "保密", "履约能力", "履约信用", "信用", "类似项目业绩", "项目业绩",
+    "人员职责", "人员配置", "团队职责", "服务周期", "退场", "离场", "验收退场",
+)
+_PRODUCT_INTRO_PATTERN = re.compile(r"产品简介|平台简介|产品说明|运维管理平台|管理平台|监控平台|大模型平台")
+
+
+def suppress_generic_product_intro(title: str, breadcrumb: str = "", points: list[str] | None = None) -> bool:
+    haystack = str(title or "") + " " + str(breadcrumb or "") + " " + " ".join(str(p) for p in (points or []))
+    return any(hint in haystack for hint in _PRODUCT_INTRO_IRRELEVANT_HINT)
+
+
+def is_generic_product_intro_chunk(chunk: dict) -> bool:
+    raw_kind = str(chunk.get("dataset_kind") or chunk.get("kind") or "")
+    if raw_kind == "products":
+        return True
+    if raw_kind not in ("materials", "material"):
+        return False
+    blob = str(chunk.get("name") or "") + "\n" + str(chunk.get("content") or "")
+    return bool(_PRODUCT_INTRO_PATTERN.search(blob))
+
 def retrieve_dual(
     kb: Any,
     company_id: str,
@@ -760,6 +783,12 @@ def retrieve_for_section(
         history_user_meta={"deid_allow": allow_entities} if allow_entities else None,
         workflow=workflow,
     )
+    if suppress_generic_product_intro(query, breadcrumb, points):
+        before = len(company_hits)
+        company_hits = [chunk for chunk in company_hits if not is_generic_product_intro_chunk(chunk)]
+        suppressed = before - len(company_hits)
+        if suppressed:
+            company_audit["product_intro_suppressed"] = int(company_audit.get("product_intro_suppressed") or 0) + suppressed
     if not allow_fault:
         company_audit["fault_case_quota"] = "skipped_non_emergency_section"
     # 故障案例全书一次性配额：已在前序章节用过的案例 chunk 不再注入，消灭跨章复读
@@ -818,6 +847,7 @@ def retrieve_for_section(
         "product_hits": int(company_audit.get("product_hits") or 0),
         "manual_hits": int(company_audit.get("manual_hits") or 0),
         "fault_case_hits": int(company_audit.get("fault_case_hits") or 0),
+        "product_intro_suppressed": int(company_audit.get("product_intro_suppressed") or 0),
         "history_excluded": int(company_audit.get("history_excluded") or 0),
         "foreign_names": list(company_audit.get("foreign_names") or []),
         "routes": list(company_audit.get("routes") or []),

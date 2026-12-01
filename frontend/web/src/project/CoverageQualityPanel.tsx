@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Checkbox, Collapse, Space, Tag, Tooltip } from 'antd';
 import { CheckCircleFilled, DownOutlined, RightOutlined, WarningFilled } from '@ant-design/icons';
 import type { TechnicalQuality, TechnicalQualityHit, TechnicalQualityRule } from '../shared/types.ts';
-import { hitSectionKey, qualityCounts, qualityHitKey, qualityOverview, qualityRuleStatus } from './coverage-quality-core.ts';
+import { canRegenerateQualityHit, hitSectionKey, qualityCounts, qualityHitKey, qualityOverview, qualityRuleStatus } from './coverage-quality-core.ts';
 
 export type CoverageQualityPanelProps = {
   quality: TechnicalQuality | null | undefined;
@@ -72,9 +72,10 @@ export function CoverageQualityPanel({ quality, disabled, runningKeys, onAdjust,
                     {hits.length === 0 && status !== 'warning' ? <div className="quality-rule-clean">本章未发现命中章节。</div> : hits.map(hit => {
                       const key = hitSectionKey(hit);
                       const running = runningKeys.includes(key);
+                      const targetable = canRegenerateQualityHit(hit);
                       return (
                         <div className="quality-hit-row" key={qualityHitKey(rule, hit)} data-testid="quality-hit-row">
-                          <Checkbox disabled={!key || busy || running} checked={chosen.includes(key)} onChange={event => toggle(key, event.target.checked)} aria-label={`选择 ${hitLabel(hit)}`} />
+                          <Checkbox disabled={!targetable || busy || running} checked={chosen.includes(key)} onChange={event => toggle(key, event.target.checked)} aria-label={`选择 ${hitLabel(hit)}`} />
                           <div className="quality-hit-main">
                             <strong>{hitLabel(hit)}</strong>
                             <span>{hit.reason}</span>
@@ -83,7 +84,7 @@ export function CoverageQualityPanel({ quality, disabled, runningKeys, onAdjust,
                           <Space size={4} wrap>
                             <Button size="small" onClick={() => onAdjust(rule, hit)} disabled={!key}>去编辑台调整</Button>
                             <Tooltip title={running ? '本节正在重新生成' : ''}>
-                              <Button size="small" loading={running} disabled={!key || busy} onClick={() => key && onRegenerate([key])}>重新生成本节</Button>
+                              <Button size="small" loading={running} disabled={!targetable || busy} onClick={() => targetable && onRegenerate([key])}>重新生成本节</Button>
                             </Tooltip>
                           </Space>
                         </div>

@@ -31,8 +31,12 @@ export function qualityOverview(quality: TechnicalQuality | null | undefined): {
   return { tone: 'neutral', text: `质量核对已覆盖 ${counts.covered}/${counts.total} 条` };
 }
 
-export function hitSectionKey(hit: Pick<TechnicalQualityHit, 'task_id' | 'outline_title'>): string {
-  return (hit.task_id || hit.outline_title || '').trim();
+export function hitSectionKey(hit: Pick<TechnicalQualityHit, 'task_id' | 'section_key'>): string {
+  return (hit.section_key || hit.task_id || '').trim();
+}
+
+export function canRegenerateQualityHit(hit: Pick<TechnicalQualityHit, 'task_id' | 'section_key'>): boolean {
+  return !!hitSectionKey(hit);
 }
 
 export function qualityHitKey(rule: TechnicalQualityRule, hit: TechnicalQualityHit): string {
@@ -45,7 +49,7 @@ export function qualityHitsForSection(quality: TechnicalQuality | null | undefin
   const result: Array<{ rule: TechnicalQualityRule; hit: TechnicalQualityHit }> = [];
   for (const rule of quality?.rules ?? []) {
     for (const hit of rule.affected_sections ?? []) {
-      if (hitSectionKey(hit) === wanted || hit.outline_title === wanted) result.push({ rule, hit });
+      if (hitSectionKey(hit) === wanted) result.push({ rule, hit });
     }
   }
   return result;
@@ -120,4 +124,40 @@ export function reduceBatchProgress(progress: BatchStreamProgress, event: Record
   if (event.event === 'section.done') return { ...progress, completed: progress.completed + 1 };
   if (event.event === 'section.failed' || event.event === 'section.cancelled') return { ...progress, failed: progress.failed + 1 };
   return progress;
+}
+
+export type RegenerationOutcome = 'done' | 'failed' | 'skipped';
+export type RegenerationFeedback = {
+  key: string;
+  beforeWarnings: number;
+  afterWarnings: number;
+  failed: boolean;
+  generated: boolean;
+  message: string;
+};
+
+/** 对比重生成前后的质量命中数，生成覆盖视图需要展示的复检结论。 */
+export function buildRegenerationFeedback(
+  sectionKeys: string[],
+  beforeQuality: TechnicalQuality | null | undefined,
+  afterQuality: TechnicalQuality | null | undefined,
+  failures: Record<string, string> | string = {},
+  outcomes: Record<string, RegenerationOutcome> = {},
+): RegenerationFeedback[] {
+  return [...new Set(sectionKeys.map(key => key.trim()).filter(Boolean))].map(key => {
+    const beforeWarnings = qualityHitsForSection(beforeQuality, key).length;
+    const afterWarnings = qualityHitsForSection(afterQuality, key).length;
+    const failureMessage = typeof failures === 'string' ? failures : (failures[key] || '');
+    const outcome = outcomes[key] ?? 'skipped';
+    const failed = !!failureMessage || outcome === 'failed';
+    const generated = !failed && outcome === 'done';
+    const message = failed
+      ? `本节重新生成失败：${failureMessage || '服务端返回失败终态'}`
+      : !generated
+        ? '本节未被服务端确认为重新生成目标，或未收到完成事件，未生成新正文'
+        : afterWarnings === 0
+          ? '本节已重新生成并完成复检：警示已消除'
+          : `本节已重新生成并完成复检：仍余 ${afterWarnings} 项警示`;
+    return { key, beforeWarnings, afterWarnings, failed, generated, message };
+  });
 }

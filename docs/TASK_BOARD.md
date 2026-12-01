@@ -753,6 +753,9 @@
 | [BE-ISS065-T03](tasks/ISS065-WRITING-QUALITY-DOCX-POLISH.md#be-iss065-t03) | Volume Writing Ledger 跨章口径一致与主题独占分工 | in-review | [BE-ISS065-T01](tasks/ISS065-WRITING-QUALITY-DOCX-POLISH.md#be-iss065-t01) | [ISSUE-065](../issues/ISSUE-065.md) | [docs/delivery/BE-ISS065-T03.md](delivery/BE-ISS065-T03.md) |
 | [BE-ISS065-T04](tasks/ISS065-WRITING-QUALITY-DOCX-POLISH.md#be-iss065-t04) | 千问 30B 企业级服务方案写作 Prompt 升级 | in-review | [BE-ISS065-T03](tasks/ISS065-WRITING-QUALITY-DOCX-POLISH.md#be-iss065-t03) | [ISSUE-065](../issues/ISSUE-065.md) | [docs/delivery/BE-ISS065-T04.md](delivery/BE-ISS065-T04.md) |
 | [BE-ISS065-T05](tasks/ISS065-WRITING-QUALITY-DOCX-POLISH.md#be-iss065-t05) | 质量 8 条新检出规则、完整单测与离线实样本回归 | in-review | [BE-ISS065-T01](tasks/ISS065-WRITING-QUALITY-DOCX-POLISH.md#be-iss065-t01)～[BE-ISS065-T04](tasks/ISS065-WRITING-QUALITY-DOCX-POLISH.md#be-iss065-t04) | [ISSUE-065](../issues/ISSUE-065.md) | [docs/delivery/BE-ISS065-T05.md](delivery/BE-ISS065-T05.md) |
+| [BE-ISS066-T01](tasks/ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD.md#be-iss066-t01) | 编号污染、断表合并与同节双份拼接根治 | in-review | PR #61 已合入 main（7895b89） | [ISSUE-066](../issues/ISSUE-066.md) | [docs/delivery/BE-ISS066-T01.md](delivery/BE-ISS066-T01.md) |
+| [BE-ISS066-T02](tasks/ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD.md#be-iss066-t02) | 全局事实最高基准、防伪造红线、materials 边界与质检增强 | in-review | [BE-ISS066-T01](tasks/ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD.md#be-iss066-t01) 可并行 | [ISSUE-066](../issues/ISSUE-066.md) | [docs/delivery/BE-ISS066-T02.md](delivery/BE-ISS066-T02.md) |
+| [FE-ISS066-T03](tasks/ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD.md#fe-iss066-t03) | PaperEditor Word A4 纸张样式与富文本渲染升级 | in-review | PR #60 编辑器映射基线 | [ISSUE-066](../issues/ISSUE-066.md) | [docs/delivery/FE-ISS066-T03.md](delivery/FE-ISS066-T03.md) |
 <!-- task-board:end -->
 
 ## 每次推进的同步顺序

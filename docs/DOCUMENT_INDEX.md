@@ -10,6 +10,15 @@
 
 | 编号 | 更新日期 | 文档 | 层级/模块 | 版本 | 状态 | 关联 Issue/任务 | 说明 |
 |---|---|---|---|---|---|---|---|
+| D-1165 | 2026-11-30 | [ISSUE-066：导出清洗回归根治、全局事实防伪造红线与编辑台 Word 纸张升级](../issues/ISSUE-066.md) | Issue | sanitizer-word-editor-fact-guard-r3 | in-review | ISSUE-066 / BE-ISS066-T01～FE-ISS066-T03 | 编号污染、断表合并、双份拼接、事实防伪造、materials 边界与编辑器纸面升级登记 |
+| D-1166 | 2026-11-30 | [ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD 任务卡](tasks/ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD.md) | 任务 | sanitizer-word-editor-fact-guard-r3 | in-review | ISSUE-066 / BE-ISS066-T01～FE-ISS066-T03 | 三张任务卡覆盖后端清洗/事实红线与前端编辑器升级 |
+| D-1167 | 2026-11-30 | [BE-ISS066-T01 交付说明](delivery/BE-ISS066-T01.md) | 交付 | sanitizer-word-editor-fact-guard-r3 | in-review | ISSUE-066 / BE-ISS066-T01 | 编号污染、断表合并与同节双份拼接根治交付记录 |
+| D-1168 | 2026-11-30 | [BE-ISS066-T02 交付说明](delivery/BE-ISS066-T02.md) | 交付 | sanitizer-word-editor-fact-guard-r3 | in-review | ISSUE-066 / BE-ISS066-T02 | 全局事实最高基准、防伪造红线、materials 边界与质检增强交付记录 |
+| D-1169 | 2026-11-30 | [FE-ISS066-T03 交付说明](delivery/FE-ISS066-T03.md) | 交付 | sanitizer-word-editor-fact-guard-r3 | in-review | ISSUE-066 / FE-ISS066-T03 | PaperEditor Word A4 纸张样式交付记录 |
+| D-1170 | 2026-11-30 | [BE-ISS066-T01 代码说明](code/BE-ISS066-T01.md) | 代码说明 | sanitizer-word-editor-fact-guard-r3 | in-review | ISSUE-066 / BE-ISS066-T01 | 导出清洗器与整节替换代码说明 |
+| D-1171 | 2026-11-30 | [BE-ISS066-T02 代码说明](code/BE-ISS066-T02.md) | 代码说明 | sanitizer-word-editor-fact-guard-r3 | in-review | ISSUE-066 / BE-ISS066-T02 | Prompt、RAG 边界与质检代码说明 |
+| D-1172 | 2026-11-30 | [FE-ISS066-T03 代码说明](code/FE-ISS066-T03.md) | 代码说明 | sanitizer-word-editor-fact-guard-r3 | in-review | ISSUE-066 / FE-ISS066-T03 | PaperEditor 纸面样式与 Markdown 映射代码说明 |
+| D-1173 | 2026-11-30 | [ISSUE-066 验证记录](testing/iss066-sanitizer-word-editor-fact-guard-2026-11-30.md) | 测试记录 | sanitizer-word-editor-fact-guard-r3 | in-review | ISSUE-066 / BE-ISS066-T01～FE-ISS066-T03 | 后端聚焦、前端全量、OpenAPI、构建、治理与 health 验证记录 |
 | D-1152 | 2026-11-30 | [ISSUE-065：技术卷写作质量与 DOCX 导出确定性清洗、跨章口径账本及企业级 Prompt 升级](../issues/ISSUE-065.md) | Issue | writing-quality-docx-polish-r1 | in-progress | ISSUE-065 / BE-ISS065-T01～T05 | 表格防炸裂、标题编号纠偏、内部痕迹清理、上游条款分流、质检口径、Volume Writing Ledger 与 30B 写作 Prompt 升级；[PR #61](https://github.com/Faith-Neil/if-children-have-been-grown/pull/61) 已创建未合并 |
 | D-1153 | 2026-11-30 | [ISS065-WRITING-QUALITY-DOCX-POLISH 任务卡](tasks/ISS065-WRITING-QUALITY-DOCX-POLISH.md) | 任务 | writing-quality-docx-polish-r1 | in-progress | ISSUE-065 / BE-ISS065-T01～T05 | 五张任务卡：导出清洗、上游分流、口径账本、Prompt 结构、质量检出与验证 |
 | D-1154 | 2026-11-30 | [BE-ISS065-T01 交付](delivery/BE-ISS065-T01.md) | 交付说明 | writing-quality-docx-polish-r1 | in-review | ISSUE-065 / BE-ISS065-T01 | 正文/DOCX 清洗交付 |

@@ -83,7 +83,8 @@ def test_subheading_numbering_repairs_restart_duplicate_and_unnumbered_titles():
     assert "3.1 巡检组织" in out
     assert "3.2 巡检执行" in out
     assert "3.3 巡检复盘" in out
-    assert "3.4 优化业务流程，持续提升系统使用价值" in out
+    assert "3.4 优化业务流程，持续提升系统使用价值" not in out
+    assert "优化业务流程，持续提升系统使用价值" in out
 
 
 def test_internal_scars_duplicate_quotes_ai_tail_and_typo_are_removed():
@@ -153,8 +154,9 @@ def test_volume_ledger_prompt_carries_baseline_tables_and_anti_fabrication_rules
     assert "服务期：3年" in prompt and "响应/到达时限：15分钟" in prompt
     assert "故障应急表" in prompt and "严禁重复造同类表格" in prompt
     assert "严禁编造张伟、李娜、王强" in prompt
-    for token in ("精炼总分正文", "【机制/要点名】", "有序编号SOP流程", "高信息密度Markdown表格"):
+    for token in ("精炼总分正文", "有序编号SOP流程", "高信息密度Markdown表格"):
         assert token in SECTION_SYSTEM
+    assert "- **【机制/要点名】**：" not in SECTION_SYSTEM
 
 
 def _quality_workflow():

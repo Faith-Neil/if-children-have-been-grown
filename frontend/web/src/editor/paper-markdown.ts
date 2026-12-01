@@ -7,7 +7,7 @@ export interface PaperMark {
 
 export interface PaperNode {
   type: string;
-  attrs?: { level?: number };
+  attrs?: { level?: number; start?: number };
   content?: PaperNode[];
   text?: string;
   marks?: PaperMark[];
@@ -18,6 +18,8 @@ const TABLE_ROW = /^\s*\|.*\|\s*$/;
 const TABLE_RULE = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/;
 const BULLET = /^\s*[-*+]\s+(.+)$/;
 const ORDERED = /^\s*(\d{1,3})[.)、]\s+(.+)$/;
+const HORIZONTAL_RULE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
+const QUOTE = /^\s*>\s?(.*)$/;
 const INLINE = /<u>([\s\S]*?)<\/u>|\*\*([\s\S]*?)\*\*/g;
 
 function cells(line: string) {
@@ -72,6 +74,38 @@ function tableNode(rows: string[][]): PaperNode {
   };
 }
 
+function quotedBlocks(lines: string[]): PaperNode[] {
+  const nodes: PaperNode[] = [];
+  let index = 0;
+  while (index < lines.length) {
+    const line = lines[index];
+    if (BULLET.test(line)) {
+      const items: PaperNode[] = [];
+      while (index < lines.length && BULLET.test(lines[index])) {
+        items.push(listItem(lines[index].match(BULLET)?.[1] ?? ''));
+        index += 1;
+      }
+      nodes.push({ type: 'bulletList', content: items });
+      continue;
+    }
+    if (ORDERED.test(line)) {
+      const items: PaperNode[] = [];
+      let start = 1;
+      while (index < lines.length && ORDERED.test(lines[index])) {
+        const match = lines[index].match(ORDERED);
+        if (!items.length) start = Number(match?.[1] || 1);
+        items.push(listItem(match?.[2] ?? ''));
+        index += 1;
+      }
+      nodes.push({ type: 'orderedList', attrs: { start }, content: items });
+      continue;
+    }
+    nodes.push(paragraph(line));
+    index += 1;
+  }
+  return nodes.length ? nodes : [{ type: 'paragraph' }];
+}
+
 export function markdownToDoc(markdown: string): PaperNode {
   const lines = markdown ? markdown.split(/\r?\n/) : [];
   const content: PaperNode[] = [];
@@ -87,6 +121,20 @@ export function markdownToDoc(markdown: string): PaperNode {
         ...(body.length ? { content: body } : {}),
       });
       index += 1;
+      continue;
+    }
+    if (HORIZONTAL_RULE.test(line)) {
+      content.push({ type: 'horizontalRule' });
+      index += 1;
+      continue;
+    }
+    if (QUOTE.test(line)) {
+      const quotedLines: string[] = [];
+      while (index < lines.length && QUOTE.test(lines[index])) {
+        quotedLines.push(lines[index].match(QUOTE)?.[1] ?? '');
+        index += 1;
+      }
+      content.push({ type: 'blockquote', content: quotedBlocks(quotedLines) });
       continue;
     }
     if (TABLE_ROW.test(line) && index + 1 < lines.length && TABLE_RULE.test(lines[index + 1])) {
@@ -110,11 +158,14 @@ export function markdownToDoc(markdown: string): PaperNode {
     }
     if (ORDERED.test(line)) {
       const items: PaperNode[] = [];
+      let start = 1;
       while (index < lines.length && ORDERED.test(lines[index])) {
-        items.push(listItem(lines[index].match(ORDERED)?.[2] ?? ''));
+        const match = lines[index].match(ORDERED);
+        if (!items.length) start = Number(match?.[1] || 1);
+        items.push(listItem(match?.[2] ?? ''));
         index += 1;
       }
-      content.push({ type: 'orderedList', content: items });
+      content.push({ type: 'orderedList', attrs: { start }, content: items });
       continue;
     }
     if (!line.trim()) {
@@ -141,14 +192,31 @@ function inlineText(nodes: PaperNode[] | undefined) {
   }).join('');
 }
 
+function quoteChildLines(node: PaperNode): string[] {
+  if (node.type === 'paragraph') return [inlineText(node.content)];
+  if (node.type === 'bulletList') {
+    return (node.content ?? []).map(item => `- ${inlineText(item.content?.[0]?.content)}`);
+  }
+  if (node.type === 'orderedList') {
+    return (node.content ?? []).map((item, index) => `${(node.attrs?.start ?? 1) + index}. ${inlineText(item.content?.[0]?.content)}`);
+  }
+  return [];
+}
+
 function blockText(node: PaperNode) {
   if (node.type === 'heading') return `${'#'.repeat(node.attrs?.level || 1)} ${inlineText(node.content)}`.trimEnd();
   if (node.type === 'paragraph') return inlineText(node.content);
+  if (node.type === 'horizontalRule') return '---';
+  if (node.type === 'blockquote') {
+    return (node.content ?? [])
+      .flatMap(child => quoteChildLines(child).map(line => `> ${line}`))
+      .join('\n');
+  }
   if (node.type === 'bulletList') {
     return (node.content ?? []).map(item => `- ${inlineText(item.content?.[0]?.content)}`).join('\n');
   }
   if (node.type === 'orderedList') {
-    return (node.content ?? []).map((item, index) => `${index + 1}. ${inlineText(item.content?.[0]?.content)}`).join('\n');
+    return (node.content ?? []).map((item, index) => `${(node.attrs?.start ?? 1) + index}. ${inlineText(item.content?.[0]?.content)}`).join('\n');
   }
   if (node.type === 'table') {
     const rows = (node.content ?? []).map(row => (row.content ?? []).map(cell => inlineText(cell.content?.[0]?.content).replace(/\|/g, '｜')));
@@ -233,6 +301,24 @@ function emitInline(em: Emitter, nodes: PaperNode[] | undefined, pmStart: number
   }
 }
 
+function emitQuoteChild(em: Emitter, node: PaperNode, pmStart: number) {
+  if (node.type === 'paragraph') {
+    emitTextRun(em, '> ');
+    emitInline(em, node.content, pmStart + 1);
+    return;
+  }
+  if (node.type === 'bulletList' || node.type === 'orderedList') {
+    let itemPos = pmStart + 1;
+    (node.content ?? []).forEach((item, index) => {
+      if (index > 0) emitTextRun(em, '\n');
+      emitTextRun(em, node.type === 'bulletList' ? '> - ' : `> ${(node.attrs?.start ?? 1) + index}. `);
+      const first = item.content?.[0];
+      if (first) emitInline(em, first.content, itemPos + 2);
+      itemPos += nodeSize(item);
+    });
+  }
+}
+
 /** 块级节点在 Markdown 里以换行连接；只有块内文本节点产生映射段。 */
 function emitBlock(em: Emitter, node: PaperNode, pmStart: number) {
   const contentStart = pmStart + 1;
@@ -260,12 +346,27 @@ function emitBlock(em: Emitter, node: PaperNode, pmStart: number) {
     emitInline(em, node.content, contentStart);
     return;
   }
+  if (node.type === 'horizontalRule') {
+    emitTextRun(em, '---');
+    return;
+  }
+  if (node.type === 'blockquote') {
+    let pos = contentStart;
+    let index = 0;
+    for (const child of node.content ?? []) {
+      if (index > 0) emitTextRun(em, '\n');
+      emitQuoteChild(em, child, pos);
+      pos += nodeSize(child);
+      index += 1;
+    }
+    return;
+  }
   if (node.type === 'bulletList' || node.type === 'orderedList') {
     let pos = contentStart;
     let index = 0;
     for (const item of node.content ?? []) {
       if (index > 0) emitTextRun(em, '\n');
-      emitTextRun(em, node.type === 'bulletList' ? '- ' : `${index + 1}. `);
+      emitTextRun(em, node.type === 'bulletList' ? '- ' : `${(node.attrs?.start ?? 1) + index}. `);
       // 与 blockText 一致：只取列表项第一段；额外线段只占位置不出字
       const first = item.content?.[0];
       if (first) emitInline(em, first.content, pos + 1 + 1);

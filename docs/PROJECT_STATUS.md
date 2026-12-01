@@ -6,9 +6,15 @@
 
 维护日期：2026-11-30（UTC+8）。
 
+## ISSUE-066 导出清洗回归、事实防伪造红线与编辑台 Word 纸张升级（2026-11-30，当前焦点）
+
+[ISSUE-066](../issues/ISSUE-066.md) 已登记为 in-review，范围为 PR #61 真机导出样本暴露的编号污染、断表合并、单节双份拼接根治，全局事实表防伪造红线，materials 工具简介引用边界收紧，日志留存/假人名/疑似伪造合同编号质检增强，以及 PaperEditor Word A4 纸张样式升级。任务为 [BE-ISS066-T01](tasks/ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD.md#be-iss066-t01)、[BE-ISS066-T02](tasks/ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD.md#be-iss066-t02) 与 [FE-ISS066-T03](tasks/ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD.md#fe-iss066-t03)，当前均为 in-review；完成后最高 only in-review，严禁自行标 done 或 closed。
+
+PR #61 已合入 main（merge commit `7895b89c5d8eda0bc7a6c5bd7f1751f6b6533c2f`），本 Issue 分支 `feat/iss-066-sanitizer-word-editor-and-fact-guard` 基于该 main 创建，关联 [PR #62](https://github.com/Faith-Neil/if-children-have-been-grown/pull/62)（已创建未合并）。严禁触碰或提交 `.audit/`，严禁裸 `git add -A`，不得提交工作区未跟踪文件 `nul` / `probe_state.json`。
+
 ## ISSUE-065 写作质量与 DOCX 导出清洗（2026-11-30，当前焦点）
 
-[ISSUE-065](../issues/ISSUE-065.md) 已登记并开工：范围为技术卷正文后处理与 DOCX 导出确定性清洗、上游条款清洗与质检口径修补、Volume Writing Ledger 跨章口径一致、千问 30B 企业级服务方案 Prompt 升级，以及质量 8 条新检出规则与离线实样本回归。任务卡为 [BE-ISS065-T01](tasks/ISS065-WRITING-QUALITY-DOCX-POLISH.md#be-iss065-t01)～[BE-ISS065-T05](tasks/ISS065-WRITING-QUALITY-DOCX-POLISH.md#be-iss065-t05)，当前均为 in-progress；完成后最高仅 in-review，严禁擅自标 done 或 closed。
+[ISSUE-065](../issues/ISSUE-065.md) 已登记并开工：范围为技术卷正文后处理与 DOCX 导出确定性清洗、上游条款清洗与质检口径修补、Volume Writing Ledger 跨章口径一致、千问 30B 企业级服务方案 Prompt 升级，以及质量 8 条新检出规则与离线实样本回归。任务卡为 [BE-ISS065-T01](tasks/ISS065-WRITING-QUALITY-DOCX-POLISH.md#be-iss065-t01)～[BE-ISS065-T05](tasks/ISS065-WRITING-QUALITY-DOCX-POLISH.md#be-iss065-t05)，当前均为 in-review；完成后最高仅 in-review，严禁擅自标 done 或 closed。
 
 PR #60 已合入 main（merge commit `9e8d440455e3dc96904372e51b9e6216f155ae11`），ISSUE-065 分支 `feat/iss-065-writing-quality-and-docx-polish` 基于该 main。关联 [PR #61](https://github.com/Faith-Neil/if-children-have-been-grown/pull/61)（已创建未合并）；本轮验证以单元测试、集成测试与已有真实文本样本离线回归为主，不等待 30B 重跑整卷，不触碰或提交 `.audit/`。
 
