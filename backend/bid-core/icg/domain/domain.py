@@ -1088,7 +1088,12 @@ class DemoService:
                 return res
             if active:
                 from .project_access import chapter_structure
-                if not chapter_structure(state, chapter, principal.user.id):
+                same_account = old_lease.owner_id == principal.user.id
+                # 同一用户账号的另一登录会话（换了浏览器/重新登录）持锁：携带接管理由时，
+                # 任何有本章写权限的角色都可接管自己的旧会话锁——锁的归属本来就是这个人，不存在越权。
+                # 无理由时维持原有契约（普通编写人 423、负责人 409）；跨账号接管的角色限制严格不变。
+                same_account_allowed = same_account and bool(takeover_reason and takeover_reason.strip())
+                if not same_account_allowed and not chapter_structure(state, chapter, principal.user.id):
                     if takeover_reason is not None:
                         raise DomainError(403, "FORBIDDEN", "普通编写人没有接管其他会话的权限。")
                     raise DomainError(423, "LOCK_HELD", "其他会话正在编辑；项目负责人或本册负责人可以填写理由接管。")

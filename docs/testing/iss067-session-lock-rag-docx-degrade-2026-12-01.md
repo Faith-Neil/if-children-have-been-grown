@@ -45,3 +45,13 @@
 | `tests/backend/test_iss067_review_closure.py`（新增 13 项） | 会话 3 项（轮询不续期/闲置过期/定向写入）、DOCX 安全 4 项（Zip Bomb/坏 XML+零 RAGFlow 调用/XXE/合法件）、迁移文件名 1 项、检索端到端 1 项、审计 fallback_reason 1 项、脱敏内容替换 1 项、转换诊断 1 项 |
 | 前端 `lock-takeover.test.mjs`（新增 7 项） | 持锁人变更场景全覆盖 |
 | 单测/模拟与三机实测边界 | 降级与诊断路径均为 monkeypatch 模拟转换不可用的单测结论；三台内网服务器真实 LibreOffice 转换路径留待部署窗口按 deploy/README 核验，本节结论不得外推为生产实测 |
+
+## 封板轮 Review 收尾验证（2026-12-01 第三轮）
+
+| 项 | 验证 |
+|---|---|
+| MySQL 续期行级合并 | `test_iss067_mysql_touch_merge.py`（mysql 标记，真实 MySQL 双实例回放）：甲乙续期 → 全新 Repository 实例（模拟重启空内存）仅为甲续期 → 乙时间戳仍在库中未被抹掉；旧时间戳迟到续期不回退更新的值 |
+| DOCX 预算校准 | `test_iss067_final_closure.py`：350 条目多图标书 inspect=ok 且上传/重建均降级成功；高压缩比大成员熔断判 over_budget 而非 corrupt；既有 Zip Bomb/坏 XML/XXE 用例保持通过 |
+| 同账号接管放宽 | 普通编写人会话 A 持锁 → 会话 B 无理由仍 409、带理由 200 接管成功；接管他人（manager）锁仍 403 |
+| fallback_reason 落盘 | 从持久化索引 read_index 重读条目，顶层 fallback_reason == converter_missing |
+| 通知轮询路径核对 | NotificationBell 轮询 URL `/api/v1/notifications/unread-count` 与 `/api/v1/notifications?...` 均命中后端 `/api/v1/notifications` 前缀跳过规则，无漏网轮询接口；mark/open 等 POST 为主动操作照常续期 |

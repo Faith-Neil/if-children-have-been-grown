@@ -78,3 +78,7 @@ Devin Review 扫出 10 项（2 Critical + 3 Bug + 5 Investigate），本轮一�
 - PRD v1.8：无需更新——所有修复均为实现对齐既有 PRD 语义（§5.12.1 无操作超时、知识库导入约束、涉密红线）。
 - ROADMAP：无影响。ARCHITECTURE：部署镜像已含 libreoffice-writer + fonts-noto-cjk（既有），无结构变化。
 - OpenAPI：`export_openapi.py --check` 通过，无契约漂移。
+
+## 封板轮（2026-12-01 第三轮）
+
+第二轮 Review 5 项清零：MySQL 续期改 SELECT FOR UPDATE 行级原子合并（不再整行覆盖、时间戳单调不回退，真实 MySQL 双实例回放验证）；DOCX 资源预算校准为 2000 条目/256MB/64MB 且压缩比熔断仅针对 ≥1MB 成员，over_budget 与 corrupt 明确分流；普通编写人同账号另一会话带理由可接管（跨账号限制不变）；fallback_reason 先于索引持久化赋值落盘；tender_remote 测试替身兼容 diag。状态保持 in-review。

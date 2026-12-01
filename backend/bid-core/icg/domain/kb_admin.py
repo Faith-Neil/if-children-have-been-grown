@@ -71,13 +71,13 @@ def _migration_upload(entry: dict[str, Any], data: bytes) -> tuple[str, str, byt
     # 存量行可能记录着转换后的 .pdf 名，但旧数据集里实际仍是 Word 字节；按原件扩展名识别并补转换。
     suffix = PurePosixPath(original).suffix.lower() or PurePosixPath(stored).suffix.lower()
     if suffix in {".doc", ".docx"}:
-        from icg.domain.office_pdf import office_magic, valid_docx_package
+        from icg.domain.office_pdf import office_magic, inspect_docx_package
         if office_magic(suffix, data):
             prepared = _prepare_word_pdf(original, data)
             if isinstance(prepared, str):
                 # 重建与上传同一分级口径：合法 .docx 回退原生字节搬库，损坏件与老式 .doc 严格阻断。
                 from icg.domain.office_pdf import DOCX_CORRUPT, DOC_LEGACY_BLOCKED
-                if suffix == ".docx" and valid_docx_package(data):
+                if suffix == ".docx" and inspect_docx_package(data) == "ok":
                     # 降级字节仍是 DOCX：绝不沿用旧索引里的 .pdf 文件名与 application/pdf 类型，
                     # 否则新数据集会把 Word 字节按 PDF 走错误解析路径；从原始 Word 文件名重建安全名。
                     stem = PurePosixPath(original).stem or "document"
@@ -568,9 +568,10 @@ class KbAdminService:
         if isinstance(prepared, str):
             # 转换不可用/失败时的确定性分级（历史标书去实体化预处理已在上方完成，降级不跳过脱敏链）：
             # 合法 .docx 降级原生解析上传；损坏 .docx 严格 422；老式 .doc 无纯 Python 可靠读取路径，422 并给出出路。
-            from icg.domain.office_pdf import DOCX_CORRUPT, DOC_LEGACY_BLOCKED, NATIVE_DOCX_NOTICE, valid_docx_package
+            from icg.domain.office_pdf import DOCX_CORRUPT, DOCX_OVER_BUDGET, DOC_LEGACY_BLOCKED, NATIVE_DOCX_NOTICE, inspect_docx_package
             word_suffix = PurePosixPath(upload_name).suffix.lower()
-            if word_suffix == ".docx" and valid_docx_package(data):
+            verdict = inspect_docx_package(data) if word_suffix == ".docx" else ""
+            if word_suffix == ".docx" and verdict == "ok":
                 conversion_notice = NATIVE_DOCX_NOTICE
                 fallback_reason = str(conversion_diag.get("reason") or "converter_missing")
                 user_meta.setdefault("parse_fallback", "native_docx")
@@ -579,7 +580,8 @@ class KbAdminService:
                     content_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                 prepared = None
             elif word_suffix == ".docx":
-                raise DomainError(422, "INVALID_DOCX", DOCX_CORRUPT)
+                # 明确区分「超出资源安全预算」与「文档结构损坏」：前者建议转 PDF 或装 LibreOffice，后者要求重新导出。
+                raise DomainError(422, "INVALID_DOCX", DOCX_OVER_BUDGET if verdict == "over_budget" else DOCX_CORRUPT)
             elif word_suffix == ".doc":
                 raise DomainError(422, "FILE_CONVERSION_FAILED", DOC_LEGACY_BLOCKED)
             else:
@@ -617,12 +619,13 @@ class KbAdminService:
                  "content_type": content_type, "size": len(data), "enabled": True,
                  "deferred_chunk_scrub": deferred_scrub, "conversion_notice": conversion_notice,
                  "user_meta": user_meta, "uploaded_by": principal.user.id, "updated_at": now}
-        self.kb._update_index(company, lambda idx: idx["files"].__setitem__(entry["key"], entry))
         audit_details: dict[str, Any] = {"kind": kind, "name": filename, "size": len(data)}
         if fallback_reason:
             # 结构化降级诊断（converter_missing / timeout / exit_failed）：运维排障不再靠猜转换失败原因。
             audit_details["fallback_reason"] = fallback_reason
+        # 必须先落进 entry 再持久化索引：事务提交时按状态快照序列化，事后改对象写不进库。
         entry["fallback_reason"] = fallback_reason
+        self.kb._update_index(company, lambda idx: idx["files"].__setitem__(entry["key"], entry))
         self._audit(principal, "document.upload", entry["key"], audit_details)
         self.kb.refresh_status(company)
         current = read_index(self.repository.read(), company)["files"].get(entry["key"], entry)

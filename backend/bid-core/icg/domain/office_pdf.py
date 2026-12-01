@@ -31,10 +31,13 @@ NATIVE_DOCX_NOTICE = (
 
 
 # Zip Bomb / 解压资源攻击防护（CWE-409）：条目数、声明总量、真实解压量三重上限 + 高压缩比熔断。
-DOCX_MAX_ENTRIES = 200
-DOCX_MAX_TOTAL_UNCOMPRESSED = 50 * 1024 * 1024
-DOCX_MAX_MEMBER_BYTES = 20 * 1024 * 1024
+# 预算贴合真实政企标书：带大量截图/嵌图的历史标书常达数百条目、解压后上百 MB；
+# 压缩比熔断只针对解压体积 ≥1MB 的成员，正常高压缩率小 XML 不误报。
+DOCX_MAX_ENTRIES = int(os.environ.get("ICG_DOCX_MAX_ENTRIES", "2000"))
+DOCX_MAX_TOTAL_UNCOMPRESSED = int(os.environ.get("ICG_DOCX_MAX_TOTAL_MB", "256")) * 1024 * 1024
+DOCX_MAX_MEMBER_BYTES = int(os.environ.get("ICG_DOCX_MAX_MEMBER_MB", "64")) * 1024 * 1024
 DOCX_MAX_RATIO = 100.0
+DOCX_RATIO_MIN_MEMBER = 1024 * 1024
 
 _WORDPROCESSINGML_DOCUMENT = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}document"
 
@@ -67,35 +70,50 @@ def _document_xml_safe(xml: bytes) -> bool:
     return tag == _WORDPROCESSINGML_DOCUMENT or tag == "document" or tag.endswith("}document")
 
 
-def valid_docx_package(data: bytes) -> bool:
-    """合法 .docx：ZIP 中央目录可读、条目/声明大小/压缩比在硬上限内、word/document.xml 存在且为合法 Word 正文 XML。
-    绝不全量解压所有成员（防 Zip Bomb 资源耗尽）；损坏正文或超限一律 False。"""
+# 校验结论：ok=合法；corrupt=结构损坏/正文 XML 非法；over_budget=超出资源安全预算（文档本身未必损坏）。
+DOCX_OVER_BUDGET = (
+    "这份 .docx 超出安全处理预算（条目或解压体积过大），已按安全口径拒绝。"
+    "请把它另存为 .pdf 后上传，或安装 LibreOffice 后改走转换路径。"
+)
+
+
+def inspect_docx_package(data: bytes) -> str:
+    """返回 ok / corrupt / over_budget。绝不全量解压所有成员（防 Zip Bomb 资源耗尽）。"""
     import io as _io
     import zipfile
     if not data.startswith(_ZIP):
-        return False
+        return "corrupt"
     try:
         with zipfile.ZipFile(_io.BytesIO(data)) as archive:
             infos = archive.infolist()
-            if not infos or len(infos) > DOCX_MAX_ENTRIES:
-                return False
+            if not infos:
+                return "corrupt"
+            if len(infos) > DOCX_MAX_ENTRIES:
+                return "over_budget"
             declared = sum(max(0, int(info.file_size)) for info in infos)
-            compressed = sum(max(1, int(info.compress_size)) for info in infos)
             if declared > DOCX_MAX_TOTAL_UNCOMPRESSED:
-                return False
-            if declared / max(1, compressed) > DOCX_MAX_RATIO:
-                return False
+                return "over_budget"
+            # 高压缩比熔断只针对解压体积 ≥1MB 的成员：小 XML 天然高压缩率，不算炸弹特征。
+            for info in infos:
+                if int(info.file_size) >= DOCX_RATIO_MIN_MEMBER and int(info.compress_size) > 0 \
+                        and int(info.file_size) / max(1, int(info.compress_size)) > DOCX_MAX_RATIO:
+                    return "over_budget"
             if "word/document.xml" not in archive.namelist():
-                return False
+                return "corrupt"
             info = archive.getinfo("word/document.xml")
             if int(info.file_size) > DOCX_MAX_MEMBER_BYTES:
-                return False
+                return "over_budget"
             xml = _read_member_capped(archive, "word/document.xml", DOCX_MAX_MEMBER_BYTES)
             if xml is None or not xml.strip():
-                return False
-            return _document_xml_safe(xml)
+                return "corrupt"
+            return "ok" if _document_xml_safe(xml) else "corrupt"
     except (zipfile.BadZipFile, ValueError, OSError, RuntimeError):
-        return False
+        return "corrupt"
+
+
+def valid_docx_package(data: bytes) -> bool:
+    """合法 .docx 布尔门面：仅 inspect_docx_package 为 ok 时 True。"""
+    return inspect_docx_package(data) == "ok"
 
 
 def office_magic(suffix: str, data: bytes) -> bool:

@@ -209,7 +209,7 @@ def test_word_binary_is_uploaded_as_pdf(monkeypatch):
     from icg.domain.parsing import ParsedDocument
     from icg.domain.tender_remote import RemoteOutcome, RemoteTenderParser
 
-    monkeypatch.setattr(office_pdf, "convert_office_to_pdf", lambda data, suffix: b"%PDF-1.4 probe")
+    monkeypatch.setattr(office_pdf, "convert_office_to_pdf", lambda data, suffix, diag=None: b"%PDF-1.4 probe")
     seen = {}
 
     class Document:
@@ -241,7 +241,7 @@ def test_word_conversion_failure_does_not_upload(monkeypatch):
     from icg.domain.tender_remote import RemoteTenderParser
 
     assert prepare_for_deepdoc("合成.doc", "不是 Word".encode("utf-8")) is None
-    monkeypatch.setattr(office_pdf, "convert_office_to_pdf", lambda data, suffix: None)
+    monkeypatch.setattr(office_pdf, "convert_office_to_pdf", lambda data, suffix, diag=None: None)
     parser = RemoteTenderParser(object())
     parser.client = lambda company_id: object()
     outcome = parser.submit("alpha", "招标.doc", b"\xd0\xcf\x11\xe0rest")

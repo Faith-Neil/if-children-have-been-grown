@@ -36,7 +36,7 @@ from icg.infra.repositories.jobs import (
 )
 from icg.infra.repositories.projects import project_snapshot, team_snapshot, save_projects
 from icg.infra.repositories.model_config import save_model_configs
-from icg.infra.repositories.state_entries import StateEntryStore, dumps as entry_dumps, snapshot as entry_snapshot
+from icg.infra.repositories.state_entries import StateEntryStore, dumps as entry_dumps, loads as entry_loads, snapshot as entry_snapshot
 from icg.infra.repositories import hot_reads
 
 T = TypeVar("T")
@@ -265,21 +265,47 @@ class MysqlConnectionRepository:
         return state
 
     def touch_session(self, token: str, at: float | None = None) -> None:
-        """滑动续期定向写入：内存改一处 + 单行 upsert demo_state_entry('service_store','session_times')。
-        绝不走 transaction() 的全库加载与全量 diff；rev 递增使条目缓存在下次事务按 rev 自动重载，保持一致性。
+        """滑动续期定向写入：行级原子合并，绝不整行覆盖、绝不回退时间戳。
+
+        进程内存只反映本进程见过的令牌；重启后内存为空，若从内存序列化整行覆盖，
+        会把其他在线用户的会话时间戳从 MySQL 记录里抹掉（等同于强制登出）。
+        因此在独立短事务内 SELECT ... FOR UPDATE 锁定这一条 session_times 记录，
+        读出库中全部现有令牌，仅对目标 token 写入单调不回退的 max(existing, new)，
+        再写回并递增 rev；记录不存在时才插入。全程不加载全库业务状态。
         写入失败只记告警不阻断请求：续期丢失的最坏结果是会话按时过期，属安全方向退化。"""
         import logging
-        tokens = self._memory.touch_session(token, at)
-        body = entry_dumps({"tokens": tokens})
+        import time as _time
+        moment = float(at if at is not None else _time.time())
         try:
             with self.engine.begin() as connection:
-                connection.execute(text(
-                    "INSERT INTO demo_state_entry (scope, entry_id, rev, body, updated_at) "
-                    "VALUES ('service_store', 'session_times', 1, :body, NOW(6)) "
-                    "ON DUPLICATE KEY UPDATE body = VALUES(body), rev = rev + 1, updated_at = NOW(6)"
-                ), {"body": body})
+                row = connection.execute(text(
+                    "SELECT body FROM demo_state_entry WHERE scope = 'service_store' AND entry_id = 'session_times' FOR UPDATE"
+                )).one_or_none()
+                if row is None:
+                    body = entry_dumps({"tokens": {token: moment}})
+                    connection.execute(text(
+                        "INSERT INTO demo_state_entry (scope, entry_id, rev, body, updated_at) "
+                        "VALUES ('service_store', 'session_times', 1, :body, NOW(6))"
+                    ), {"body": body})
+                    merged_tokens = {token: moment}
+                else:
+                    raw = row[0]
+                    stored = entry_loads(raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else raw) or {}
+                    tokens = dict(stored.get("tokens") or {})
+                    existing = tokens.get(token)
+                    # 单调不回退：时钟回拨或乱序续期绝不让会话活动时间变早。
+                    tokens[token] = max(float(existing), moment) if isinstance(existing, (int, float)) else moment
+                    merged_tokens = tokens
+                    body = entry_dumps({"tokens": tokens})
+                    connection.execute(text(
+                        "UPDATE demo_state_entry SET body = :body, rev = rev + 1, updated_at = NOW(6) "
+                        "WHERE scope = 'service_store' AND entry_id = 'session_times'"
+                    ), {"body": body})
         except Exception as error:
             logging.getLogger("icg").warning("session touch persist skipped: %s", type(error).__name__)
+            merged_tokens = {token: moment}
+        # 内存侧与库中合并结果对齐（本进程后续读取一致；多出的其他令牌无害，下次条目加载会校准）。
+        self._memory.merge_session_times(merged_tokens)
 
     def transaction(self, operation: Callable[..., T]) -> T:
         loaded_project_ids: set[str] = set()

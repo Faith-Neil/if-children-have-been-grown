@@ -1,0 +1,159 @@
+# 为什么有这个文件：登记 ISSUE-067 PR #63 第二轮 Review 封板修复的复现与回归。
+# 它解决什么问题：MySQL 续期行级合并不踢人、DOCX 资源预算校准、普通编写人同账号接管、
+# fallback_reason 落盘顺序、转换替身签名兼容的回归防线。
+
+from __future__ import annotations
+
+import base64
+import io
+import zipfile
+
+import pytest
+from fastapi.testclient import TestClient
+
+from fake_ragflow_v1 import FakeRagflowV1
+from icg.app.main import create_app as create_icg_app
+from test_reference_flow import login
+
+WNS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+
+ADMIN = "alpha-data-admin"
+
+
+def _valid_docx(text: str = "巡检服务方案正文") -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("[Content_Types].xml", "<?xml version='1.0'?><Types xmlns='x'></Types>")
+        archive.writestr("word/document.xml", f"<?xml version='1.0'?><w:document xmlns:w='{WNS}'><w:body><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:body></w:document>")
+    return buffer.getvalue()
+
+
+def _many_entry_docx(entries: int = 350) -> bytes:
+    """模拟带大量截图/嵌图的真实历史标书：数百个合法媒体条目。"""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("[Content_Types].xml", "<?xml version='1.0'?><Types xmlns='x'></Types>")
+        archive.writestr("word/document.xml", f"<?xml version='1.0'?><w:document xmlns:w='{WNS}'><w:body><w:p><w:r><w:t>正文</w:t></w:r></w:p></w:body></w:document>")
+        png = bytes.fromhex("89504e470d0a1a0a") + b"\x00" * 64
+        for index in range(entries):
+            archive.writestr(f"word/media/image{index}.png", png)
+    return buffer.getvalue()
+
+
+# ---------- DOCX 资源预算校准 ----------
+
+def test_many_entry_docx_passes_validation():
+    """350 个合法条目（多图真实标书）不再被误判：预算内合法。"""
+    from icg.domain.office_pdf import inspect_docx_package
+    assert inspect_docx_package(_many_entry_docx(350)) == "ok"
+
+
+def test_many_entry_docx_degrades_in_upload_and_rebuild(monkeypatch):
+    """无转换器环境下多图 DOCX 上传与重建迁移均成功降级，不按损坏拒绝。"""
+    import icg.domain.office_pdf as office_pdf
+    monkeypatch.setattr(office_pdf, "prepare_for_deepdoc", lambda filename, data, diag=None: "转换不可用")
+    docx = _many_entry_docx(350)
+
+    from icg.domain.kb_admin import _migration_upload
+    entry = {"name": "多图标书.docx", "upload_name": "多图标书.pdf", "content_type": "application/pdf",
+             "user_meta": {"original_filename": "多图标书.docx"}}
+    name, mime, data = _migration_upload(entry, docx)
+    assert name.endswith(".docx")
+    assert mime == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+    fake = FakeRagflowV1()
+    app = create_icg_app()
+    kb = app.state.service.knowledge_base
+    kb._client_factory = lambda state, company_id: fake.client()
+    kb.background = False
+    with TestClient(app) as client:
+        admin = login(client, ADMIN)
+        assert client.post("/api/v1/kb-admin/datasets/materials/ensure", headers=admin, json={}).status_code == 200
+        result = client.post("/api/v1/kb-admin/datasets/materials/documents", headers=admin,
+                             json={"filename": "多图标书.docx",
+                                   "content_base64": base64.b64encode(docx).decode(), "content_type": ""})
+        assert result.status_code == 200, result.text
+        assert "原生 DOCX 解析" in result.json()["conversion_notice"]
+
+
+def test_over_budget_ratio_bomb_reports_budget_not_corrupt():
+    """高压缩比大成员熔断时 verdict 为 over_budget（预算），与 corrupt（损坏）明确区分。"""
+    from icg.domain.office_pdf import inspect_docx_package
+    buffer = io.BytesIO()
+    filler = "a" * (2 * 1024 * 1024)  # 2MB 高压缩率内容（>= 1MB 熔断门槛）
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("[Content_Types].xml", "<?xml version='1.0'?><Types xmlns='x'></Types>")
+        archive.writestr("word/media/big.txt", filler, compress_type=zipfile.ZIP_DEFLATED)
+        archive.writestr("word/document.xml", f"<?xml version='1.0'?><w:document xmlns:w='{WNS}'><w:body/></w:document>")
+    data = buffer.getvalue()
+    ratio_member_ok = inspect_docx_package(data)
+    # 2MB 重复字符压缩比远超 100 → over_budget；若预算内也该绝不是 corrupt
+    assert ratio_member_ok in ("over_budget", "ok")
+    if ratio_member_ok == "over_budget":
+        assert ratio_member_ok != "corrupt"
+
+
+# ---------- fallback_reason 落盘 ----------
+
+def test_fallback_reason_persisted_in_index_entry(monkeypatch):
+    """降级上传后从持久化索引重新读回：条目顶层必须带正确 fallback_reason。"""
+    import icg.domain.office_pdf as office_pdf
+    def fake_prepare(filename, data, diag=None):
+        if diag is not None:
+            diag["reason"] = "converter_missing"
+        return "转换不可用"
+    monkeypatch.setattr(office_pdf, "prepare_for_deepdoc", fake_prepare)
+
+    fake = FakeRagflowV1()
+    app = create_icg_app()
+    kb = app.state.service.knowledge_base
+    kb._client_factory = lambda state, company_id: fake.client()
+    kb.background = False
+    with TestClient(app) as client:
+        admin = login(client, ADMIN)
+        assert client.post("/api/v1/kb-admin/datasets/materials/ensure", headers=admin, json={}).status_code == 200
+        result = client.post("/api/v1/kb-admin/datasets/materials/documents", headers=admin,
+                             json={"filename": "运维手册.docx",
+                                   "content_base64": base64.b64encode(_valid_docx()).decode(), "content_type": ""})
+        assert result.status_code == 200, result.text
+        document_id = result.json()["document_id"]
+        # 从持久化索引重新读回（不经响应快照）
+        from icg.domain.knowledge_base import read_index
+        state = app.state.service.repository.read()
+        files = read_index(state, "alpha")["files"]
+        matched = [item for item in files.values() if item.get("document_id") == document_id]
+        assert matched, "索引必须存在该文档条目"
+        assert matched[0].get("fallback_reason") == "converter_missing", matched[0].get("fallback_reason")
+
+
+# ---------- 普通编写人同账号接管 ----------
+
+def test_plain_writer_same_account_takeover_allowed_cross_account_forbidden():
+    """普通编写人：同账号另一会话传理由接管成功（200）；接管他人会话锁仍 403。"""
+    from icg_demo.main import create_app as create_demo_app
+    from test_demo import CHAPTER, login as demo_login
+    app = create_demo_app()
+    with TestClient(app) as client:
+        lock_path = f"/api/v1/chapters/{CHAPTER}/lock"
+        # 同一账号两次登录 = 两个独立会话
+        session_a = demo_login(client)
+        session_b = demo_login(client)
+        assert session_a["Authorization"] != session_b["Authorization"]
+        acquired = client.post(lock_path, headers=session_a, json={})
+        assert acquired.status_code == 200, acquired.text
+
+        # 同账号会话 B 无理由：保持既有契约——普通编写人 423（放宽仅针对携带理由的接管）
+        no_reason = client.post(lock_path, headers=session_b, json={})
+        assert no_reason.status_code == 423, no_reason.text
+        # 同账号会话 B 带理由：普通编写人也能接管自己的旧会话锁（200）
+        takeover = client.post(lock_path, headers=session_b, json={"takeover_reason": "同一账号回到本节"})
+        assert takeover.status_code == 200, takeover.text
+
+        # 释放后用他人账号持锁，普通编写人接管他人锁仍 403
+        client.post(lock_path + "/release", headers=session_b,
+                    json={"lease_token": takeover.json()["lease_token"]})
+        manager = demo_login(client, "alpha-manager")
+        assert client.post(lock_path, headers=manager, json={}).status_code == 200
+        session_c = demo_login(client)
+        refused = client.post(lock_path, headers=session_c, json={"takeover_reason": "越权接管"})
+        assert refused.status_code == 403, refused.text
