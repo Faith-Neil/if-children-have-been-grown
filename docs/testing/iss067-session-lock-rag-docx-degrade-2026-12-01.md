@@ -66,3 +66,13 @@
 | 压缩比熔断断言收紧 | 样本构造前置断言解压体积 ≥1MB 且压缩比 >100，`inspect_docx_package` 严格等于 `over_budget`，移除 `ok` 放行 | `test_iss067_final_closure.py::test_over_budget_ratio_bomb_reports_budget_not_corrupt` |
 
 边界不变：全部状态保持 in-review；MySQL 验证使用独立 icg_test 库（共享测试库，测试内做行级清理隔离），真实验收库 icg 未被触碰。
+
+## 第四轮补丁（b4f71f1 引入的 3 Bug + 1 测试清理）
+
+| 项 | 结论 | 证据 |
+| --- | --- | --- |
+| 合并写回内存快照 | session_times 合并重试成功后立即把合并映射同步回当前内存工作快照，下一事务不再拿旧快照覆盖数据库 | mysql_repository.py transaction 收尾同步；真实 MySQL test_merge_then_real_login_never_regresses_other_instance：冲突合并后真实 auth_login，实例乙推进的 2500.0 时间戳未回退、四方令牌俱在 |
+| 测试清理令牌级 | 共享 icg_test 库不再整行 DELETE session_times，仅移除本文件专属测试 token | _reset_session_times_row 改为读行-删测试令牌-写回 |
+| 恢复编辑版本/指纹同步 | planResumeSync 统一裁决：过期草稿（base_revision 落后于 revision）绝不参与正文抉择、加载正式正文并保留核对入口；无论保留/加载都同步 latest.revision 与最新草稿序号；有效草稿用其来源指纹、正式正文按提交后同一逻辑刷新项目指纹 | lock-recovery.ts planResumeSync；EditorPage resumeEditing 重接；4 项新前端回归含指定三场景（相同文字 v4 无冲突/不同文字加载 v4+项目指纹/过期草稿加载正式正文） |
+
+domain.py:1095-1096 旧线程确认无需改动：前端失锁冻结（lockLost + shouldAutoAcquireLock 门禁）已生效。

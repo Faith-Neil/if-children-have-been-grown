@@ -90,3 +90,9 @@ Devin Review 扫出 10 项（2 Critical + 3 Bug + 5 Investigate），本轮一�
 - 并发写零 409：`session_times` 乐观更新冲突改为行级合并重试，登录/注销与并发续期交错时不再 409、双方会话时间戳均不丢失（真实 MySQL 验证）。
 - 重建链路与上传链路同一 over_budget/corrupt 分流；压缩比熔断测试断言收紧为严格 over_budget。
 - 验证记录：`docs/testing/iss067-session-lock-rag-docx-degrade-2026-12-01.md` 第三轮收口章节。
+
+### 第四轮补丁（2026-12-01 Review 清零收尾）
+
+- session_times 合并后同步内存快照，杜绝下一事务旧快照回退（真实 MySQL 双实例 + 真实登录验证）。
+- 测试清理改令牌级，不动共享行。
+- 恢复编辑：过期草稿不参与正文抉择、版本/序号/指纹同步统一裁决，4 项新前端回归。

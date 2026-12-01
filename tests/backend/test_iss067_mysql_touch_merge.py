@@ -36,12 +36,28 @@ def _read_tokens(engine) -> dict:
     return dict(stored.get("tokens") or {})
 
 
+TEST_TOKENS = ("token-alpha", "token-beta", "token-gamma", "token-delta")
+
+
 def _reset_session_times_row(engine) -> None:
-    """测试隔离：icg_test 是共享测试库，清掉本测试专用的 session_times 行，保证起点确定。"""
+    """测试隔离：icg_test 是共享测试库——绝不能删除整行 session_times（会清掉别的用例/实例的会话），
+    只移除本文件生成的专属测试 token，其余令牌原样保留。"""
+    from icg.infra.repositories.state_entries import dumps, loads
     with engine.begin() as connection:
+        row = connection.execute(text(
+            "SELECT rev, body FROM demo_state_entry WHERE scope = 'service_store' AND entry_id = 'session_times' FOR UPDATE"
+        )).one_or_none()
+        if row is None:
+            return
+        raw = row[1]
+        stored = loads(raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else raw) or {}
+        tokens = dict(stored.get("tokens") or {})
+        for token in TEST_TOKENS:
+            tokens.pop(token, None)
         connection.execute(text(
-            "DELETE FROM demo_state_entry WHERE scope = 'service_store' AND entry_id = 'session_times'"
-        ))
+            "UPDATE demo_state_entry SET body = :body, rev = rev + 1, updated_at = UTC_TIMESTAMP(6) "
+            "WHERE scope = 'service_store' AND entry_id = 'session_times'"
+        ), {"body": dumps({"tokens": tokens})})
 
 
 def test_touch_session_row_merge_survives_restart_and_never_regresses():
@@ -92,9 +108,8 @@ def test_session_times_concurrent_touch_merge_retry_keeps_all_sessions():
     engine = repo.engine
     key = ("service_store", "session_times")
 
-    # 清零该行与缓存，确定起点
-    with engine.begin() as connection:
-        connection.execute(text("DELETE FROM demo_state_entry WHERE scope = 'service_store' AND entry_id = 'session_times'"))
+    # 令牌级清理与缓存失效，确定起点（绝不清空共享行）
+    _reset_session_times_row(engine)
     store.cache.pop(key, None)
 
     # 事务一：写入乙的会话（缓存 rev 定格为 1）
@@ -121,3 +136,51 @@ def test_session_times_concurrent_touch_merge_retry_keeps_all_sessions():
     assert tokens.get("token-alpha") == 1000.0, tokens
     assert tokens.get("token-beta") == 2000.0, tokens
     assert tokens.get("token-gamma") == 3000.0, tokens
+
+
+def test_merge_then_real_login_never_regresses_other_instance():
+    """实例甲冲突合并成功后，再在实例甲执行一次真实登录（auth_login 完整事务链），
+    实例乙写入的续期时间戳必须保持最新、绝不因旧内存快照覆盖数据库而回退。"""
+    _upgrade()
+    from icg_demo.main import create_app
+
+    app_a = create_app()
+    repo_a = app_a.state.service.repository
+    assert repo_a.mode == "mysql"
+    _reset_session_times_row(repo_a.engine)
+    repo_a._entries.cache.pop(("service_store", "session_times"), None)
+
+    # 1) 实例甲真实事务写入乙的会话（内存快照与版本缓存定格在此时）
+    def write_beta(state):
+        state.service_stores.setdefault("session_times", {}).setdefault("tokens", {})["token-beta"] = 2000.0
+    repo_a.transaction(write_beta)
+
+    # 2) 实例乙并发续期甲的会话：该行 rev 递增，实例甲缓存变旧
+    app_b = create_app()
+    repo_b = app_b.state.service.repository
+    repo_b.touch_session("token-alpha", 1000.0)
+
+    # 3) 实例甲新事务写入丙的会话 → 乐观更新冲突 → 行级合并重试
+    def write_gamma(state):
+        state.service_stores.setdefault("session_times", {}).setdefault("tokens", {})["token-gamma"] = 3000.0
+    repo_a.transaction(write_gamma)
+
+    tokens = _read_tokens(repo_a.engine)
+    assert tokens.get("token-alpha") == 1000.0, tokens
+    assert tokens.get("token-beta") == 2000.0, tokens
+    assert tokens.get("token-gamma") == 3000.0, tokens
+
+    # 4) 实例乙把自己的续期推进到更晚时间戳（这是库里最新的值）
+    repo_b.touch_session("token-beta", 2500.0)
+
+    # 5) 实例甲执行真实登录（完整 auth_login 事务链：建会话 + 写 session_times）
+    result = app_a.state.service.auth_login("admin", "X_2026")
+    login_token = result.get("access_token") or result.get("token")
+    assert login_token, result
+
+    # 关键断言：实例乙推进的 2500.0 未被实例甲的旧内存快照回退；甲乙丙及真实登录令牌俱在
+    final = _read_tokens(repo_a.engine)
+    assert final.get("token-beta") == 2500.0, final
+    assert final.get("token-alpha") == 1000.0, final
+    assert final.get("token-gamma") == 3000.0, final
+    assert final.get(login_token) is not None, final

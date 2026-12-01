@@ -314,7 +314,10 @@ class MysqlConnectionRepository:
         entry_keys: list = []
         entry_updates: dict = {}
 
+        captured: dict[str, DemoState] = {}
+
         def wrapped(state: DemoState) -> T:
+            captured["state"] = state
             self._entry_context.keys = entry_keys
             self._load_shared(state, loaded_project_ids, loaded_chapter_ids, loaded_check_ids)
             state.cap_receipts = False
@@ -354,6 +357,15 @@ class MysqlConnectionRepository:
             self._entries.forget(entry_keys)
             raise
         self._entries.commit(entry_updates)
+        # 合并重试写库的 session_times 必须立刻同步进内存工作快照：
+        # 否则内存里仍是本事务合并前的旧令牌映射，下一次事务会以旧快照 diff 覆盖数据库，
+        # 把并发实例刚写入的续期时间戳回退掉。非冲突路径写回内容相同，是无害恒等操作。
+        merged_key = ("service_store", "session_times")
+        merged_update = entry_updates.get(merged_key)
+        if merged_update is not None and "state" in captured:
+            merged_body = entry_loads(merged_update[1]) or {}
+            store = captured["state"].service_stores.setdefault("session_times", {})
+            store["tokens"] = dict(merged_body.get("tokens") or {})
         return result
 
     def _load_shared(self, state: DemoState, loaded_project_ids: set[str],

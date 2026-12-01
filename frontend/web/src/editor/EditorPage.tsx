@@ -57,7 +57,7 @@ import { isAbort, type ApplyResult } from './selection-rewrite-core.ts';
 import { activeStreamStage, hasVisibleStreamText, runSectionVolumeStream, streamProgressNotice } from './section-stream.ts';
 import { activeVolumeSession } from '../status/generation-session.ts';
 import { isLockConflict, resolveTakeoverPlan, SAME_ACCOUNT_REASON } from './lock-takeover.ts';
-import { LOCK_LOST_NOTICE, planResumeRecovery, RESUME_ACTION_LABEL, shouldAutoAcquireLock } from './lock-recovery.ts';
+import { LOCK_LOST_NOTICE, planResumeSync, RESUME_ACTION_LABEL, shouldAutoAcquireLock } from './lock-recovery.ts';
 import { createTextReveal, streamFailureNotice, volumeStreamChrome, type TextReveal } from './text-reveal.ts';
 import { EditorDiffDrawer, type ChapterVersionItem } from './EditorDiffDrawer.tsx';
 import { extractCitationIds, type CiteKind, type CitationMeta } from './cite-capsule';
@@ -457,21 +457,32 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
       }
       if (!active) return;
       const latest = await request<Chapter>(`/api/chapters/${chapterId}`, token);
-      const decision = planResumeRecovery({
+      // 过期草稿（base_revision 落后于正式 revision）绝不参与正文抉择：
+      // 加载 v4 正式正文并沿用既有「核对并恢复」过期草稿入口，不用过期旧草稿替换新版正式正文。
+      const plan = planResumeSync({
         localSequence: sequence.current,
         localContent: content,
-        serverDraftSequence: latest.draft?.sequence ?? null,
-        serverDraftContent: latest.draft?.content ?? null,
-        serverContent: latest.content,
+        revision: latest.revision,
+        content: latest.content,
+        draft: latest.draft ?? null,
       });
-      if (decision.action === 'load-server') {
-        sequence.current = decision.sequence;
-        setChapter(latest); setContent(decision.content);
-        setEditFingerprint(latest.draft?.input_fingerprint ?? workspace.input_fingerprint);
-        setAutosavePaused(false);
-        setNotice('已加载另一窗口的最新草稿，可以继续编辑。');
+      // 无论保留本地还是加载服务端：章节状态必须同步到最新 revision 与最新草稿序号。
+      sequence.current = plan.sequence;
+      setChapter(latest);
+      if (plan.action === 'load-server') setContent(plan.content);
+      // 指纹同步：采用有效草稿正文时保留该草稿来源指纹；加载正式正文时按提交后同一逻辑刷新项目最新指纹。
+      if (plan.fingerprintSource === 'draft') {
+        setEditFingerprint(plan.draftFingerprint ?? workspace.input_fingerprint);
       } else {
-        setAutosavePaused(false);
+        const current = await request<Workspace>(`/api/v1/projects/${workspace.project.id}/workspace`, token).catch(() => null);
+        if (current) setEditFingerprint(current.input_fingerprint);
+      }
+      setAutosavePaused(false);
+      if (plan.staleDraft) {
+        setNotice('存在基于旧版本的个人草稿。当前先展示新版本正文，旧草稿没有自动覆盖。');
+      } else if (plan.action === 'load-server') {
+        setNotice('已加载另一窗口的最新内容，可以继续编辑。');
+      } else {
         setNotice('已恢复编辑权，内容与另一窗口一致，可以继续编辑。');
       }
     });

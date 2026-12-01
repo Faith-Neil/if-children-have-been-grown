@@ -36,3 +36,43 @@ export function planResumeRecovery(input: {
   }
   return { action: 'keep-local', content: input.localContent, sequence: input.localSequence };
 }
+
+/** 恢复编辑的完整同步计划：planResumeRecovery 只决定编辑区正文，本函数额外统一裁决
+ * 章节版本/草稿序号同步、来源指纹来源与过期草稿处置——
+ * 无论保留本地还是加载服务端，章节状态都必须同步到服务端最新 revision 与最新草稿序号。 */
+export function planResumeSync(input: {
+  localSequence: number;
+  localContent: string;
+  revision: number;
+  content: string;
+  draft: { sequence: number; content: string; base_revision: number; input_fingerprint?: string | null } | null;
+}): {
+  action: 'load-server' | 'keep-local';
+  content: string;
+  sequence: number;
+  fingerprintSource: 'draft' | 'project';
+  draftFingerprint: string | null;
+  staleDraft: boolean;
+} {
+  const draft = input.draft ?? null;
+  const staleDraft = !!draft && draft.base_revision !== input.revision;
+  const draftValid = !!draft && !staleDraft;
+  // 过期草稿绝不参与正文抉择：只看正式正文，过期草稿走既有「核对并恢复」入口。
+  const decision = planResumeRecovery({
+    localSequence: input.localSequence,
+    localContent: input.localContent,
+    serverDraftSequence: draftValid ? draft!.sequence : null,
+    serverDraftContent: draftValid ? draft!.content : null,
+    serverContent: input.content,
+  });
+  return {
+    action: decision.action,
+    content: decision.content,
+    // 始终同步到服务端最新草稿序号（无草稿时保留本地计数），绝不沿用过期序号。
+    sequence: draft ? draft.sequence : input.localSequence,
+    // 采用有效草稿正文时用该草稿的来源指纹；加载正式正文（或无草稿）时刷新项目最新指纹。
+    fingerprintSource: draftValid ? 'draft' : 'project',
+    draftFingerprint: draftValid ? (draft!.input_fingerprint ?? null) : null,
+    staleDraft,
+  };
+}
