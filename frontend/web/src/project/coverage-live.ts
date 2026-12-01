@@ -123,6 +123,17 @@ export function patchRows(rows: CoverageRow[], patches: CoveragePatches): Covera
 
 const RAG_LABEL: Record<CoverageRag['status'], string> = { hit: '有依据', empty: '无命中', skipped: '未检索', failed: '检索失败' };
 
+/** 检索来源标签：与后端 dataset_kind 真相源对齐 —— materials/products/manuals/fault_cases 都是企业资料库族，
+ * 只有 history 是历史标书、tender/空是本标切片；复数 materials 不得兜底错标成本标。 */
+export function ragSourceLabel(kind: string | null | undefined): string {
+  if (kind === 'history') return '历史标书';
+  if (kind === 'products') return '资料库·产品';
+  if (kind === 'manuals') return '资料库·手册';
+  if (kind === 'fault_cases') return '资料库·故障案例';
+  if (kind === 'materials' || kind === 'material') return '资料库';
+  return '本标';
+}
+
 /** 检索列文案：历史 n · 资料 n（有四库细分命中时附 产/手/案）；没检索时给原因。 */
 export function ragLabel(rag: CoverageRag | null | undefined): string {
   if (!rag) return '未检索';

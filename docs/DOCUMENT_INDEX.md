@@ -19,6 +19,15 @@
 | D-1171 | 2026-11-30 | [BE-ISS066-T02 代码说明](code/BE-ISS066-T02.md) | 代码说明 | sanitizer-word-editor-fact-guard-r3 | in-review | ISSUE-066 / BE-ISS066-T02 | Prompt、RAG 边界与质检代码说明 |
 | D-1172 | 2026-11-30 | [FE-ISS066-T03 代码说明](code/FE-ISS066-T03.md) | 代码说明 | sanitizer-word-editor-fact-guard-r3 | in-review | ISSUE-066 / FE-ISS066-T03 | PaperEditor 纸面样式与 Markdown 映射代码说明 |
 | D-1173 | 2026-11-30 | [ISSUE-066 验证记录](testing/iss066-sanitizer-word-editor-fact-guard-2026-11-30.md) | 测试记录 | sanitizer-word-editor-fact-guard-r3 | in-review | ISSUE-066 / BE-ISS066-T01～FE-ISS066-T03 | 后端聚焦、前端全量、OpenAPI、构建、治理与 health 验证记录 |
+| D-1174 | 2026-12-01 | [ISSUE-067：会话滑动续期、编辑锁同账号接管容错、检索来源展示纠偏与知识库 DOCX 原生降级](../issues/ISSUE-067.md) | Issue | session-lock-rag-docx-degrade-r1 | in-review | ISSUE-067 / BE-ISS067-T01～FE-ISS067-T03 | 会话硬墙、同账号挤锁 409、检索来源错标与 DOCX 上传硬阻断登记 |
+| D-1175 | 2026-12-01 | [ISS067-SESSION-LOCK-RAG-DOCX-DEGRADE 任务卡](tasks/ISS067-SESSION-LOCK-RAG-DOCX-DEGRADE.md) | 任务 | session-lock-rag-docx-degrade-r1 | in-review | ISSUE-067 / BE-ISS067-T01～FE-ISS067-T03 | 三张任务卡覆盖后端续期/降级与前端容错展示 |
+| D-1176 | 2026-12-01 | [BE-ISS067-T01 交付说明](delivery/BE-ISS067-T01.md) | 交付 | session-lock-rag-docx-degrade-r1 | in-review | ISSUE-067 / BE-ISS067-T01 | 会话滑动续期与检索来源均衡展示交付记录 |
+| D-1177 | 2026-12-01 | [BE-ISS067-T02 交付说明](delivery/BE-ISS067-T02.md) | 交付 | session-lock-rag-docx-degrade-r1 | in-review | ISSUE-067 / BE-ISS067-T02 | 知识库 DOCX 原生降级与转换探测增强交付记录 |
+| D-1178 | 2026-12-01 | [FE-ISS067-T03 交付说明](delivery/FE-ISS067-T03.md) | 交付 | session-lock-rag-docx-degrade-r1 | in-review | ISSUE-067 / FE-ISS067-T03 | 编辑锁写入容错、检索标签纠偏与降级提示展示交付记录 |
+| D-1179 | 2026-12-01 | [BE-ISS067-T01 代码说明](code/BE-ISS067-T01.md) | 代码说明 | session-lock-rag-docx-degrade-r1 | in-review | ISSUE-067 / BE-ISS067-T01 | 会话滑动与均衡选取代码说明 |
+| D-1180 | 2026-12-01 | [BE-ISS067-T02 代码说明](code/BE-ISS067-T02.md) | 代码说明 | session-lock-rag-docx-degrade-r1 | in-review | ISSUE-067 / BE-ISS067-T02 | office_pdf 与 kb_admin 降级代码说明 |
+| D-1181 | 2026-12-01 | [FE-ISS067-T03 代码说明](code/FE-ISS067-T03.md) | 代码说明 | session-lock-rag-docx-degrade-r1 | in-review | ISSUE-067 / FE-ISS067-T03 | 编辑锁容错、ragSourceLabel 与提示展示代码说明 |
+| D-1182 | 2026-12-01 | [ISSUE-067 验证记录](testing/iss067-session-lock-rag-docx-degrade-2026-12-01.md) | 测试记录 | session-lock-rag-docx-degrade-r1 | in-review | ISSUE-067 / BE-ISS067-T01～FE-ISS067-T03 | 后端新增、受影响回归、前端全量、OpenAPI、构建、治理与 health 验证记录 |
 | D-1152 | 2026-11-30 | [ISSUE-065：技术卷写作质量与 DOCX 导出确定性清洗、跨章口径账本及企业级 Prompt 升级](../issues/ISSUE-065.md) | Issue | writing-quality-docx-polish-r1 | in-progress | ISSUE-065 / BE-ISS065-T01～T05 | 表格防炸裂、标题编号纠偏、内部痕迹清理、上游条款分流、质检口径、Volume Writing Ledger 与 30B 写作 Prompt 升级；[PR #61](https://github.com/Faith-Neil/if-children-have-been-grown/pull/61) 已创建未合并 |
 | D-1153 | 2026-11-30 | [ISS065-WRITING-QUALITY-DOCX-POLISH 任务卡](tasks/ISS065-WRITING-QUALITY-DOCX-POLISH.md) | 任务 | writing-quality-docx-polish-r1 | in-progress | ISSUE-065 / BE-ISS065-T01～T05 | 五张任务卡：导出清洗、上游分流、口径账本、Prompt 结构、质量检出与验证 |
 | D-1154 | 2026-11-30 | [BE-ISS065-T01 交付](delivery/BE-ISS065-T01.md) | 交付说明 | writing-quality-docx-polish-r1 | in-review | ISSUE-065 / BE-ISS065-T01 | 正文/DOCX 清洗交付 |

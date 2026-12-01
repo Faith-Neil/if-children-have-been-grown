@@ -36,7 +36,7 @@ from icg.infra.repositories.jobs import (
 )
 from icg.infra.repositories.projects import project_snapshot, team_snapshot, save_projects
 from icg.infra.repositories.model_config import save_model_configs
-from icg.infra.repositories.state_entries import StateEntryStore, snapshot as entry_snapshot
+from icg.infra.repositories.state_entries import StateEntryStore, dumps as entry_dumps, loads as entry_loads, snapshot as entry_snapshot
 from icg.infra.repositories import hot_reads
 
 T = TypeVar("T")
@@ -264,6 +264,49 @@ class MysqlConnectionRepository:
         state.cap_receipts = False
         return state
 
+    def touch_session(self, token: str, at: float | None = None) -> None:
+        """滑动续期定向写入：行级原子合并，绝不整行覆盖、绝不回退时间戳。
+
+        进程内存只反映本进程见过的令牌；重启后内存为空，若从内存序列化整行覆盖，
+        会把其他在线用户的会话时间戳从 MySQL 记录里抹掉（等同于强制登出）。
+        因此在独立短事务内 SELECT ... FOR UPDATE 锁定这一条 session_times 记录，
+        读出库中全部现有令牌，仅对目标 token 写入单调不回退的 max(existing, new)，
+        再写回并递增 rev；记录不存在时才插入。全程不加载全库业务状态。
+        写入失败只记告警不阻断请求：续期丢失的最坏结果是会话按时过期，属安全方向退化。"""
+        import logging
+        import time as _time
+        moment = float(at if at is not None else _time.time())
+        try:
+            with self.engine.begin() as connection:
+                row = connection.execute(text(
+                    "SELECT body FROM demo_state_entry WHERE scope = 'service_store' AND entry_id = 'session_times' FOR UPDATE"
+                )).one_or_none()
+                if row is None:
+                    body = entry_dumps({"tokens": {token: moment}})
+                    connection.execute(text(
+                        "INSERT INTO demo_state_entry (scope, entry_id, rev, body, updated_at) "
+                        "VALUES ('service_store', 'session_times', 1, :body, NOW(6))"
+                    ), {"body": body})
+                    merged_tokens = {token: moment}
+                else:
+                    raw = row[0]
+                    stored = entry_loads(raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else raw) or {}
+                    tokens = dict(stored.get("tokens") or {})
+                    existing = tokens.get(token)
+                    # 单调不回退：时钟回拨或乱序续期绝不让会话活动时间变早。
+                    tokens[token] = max(float(existing), moment) if isinstance(existing, (int, float)) else moment
+                    merged_tokens = tokens
+                    body = entry_dumps({"tokens": tokens})
+                    connection.execute(text(
+                        "UPDATE demo_state_entry SET body = :body, rev = rev + 1, updated_at = NOW(6) "
+                        "WHERE scope = 'service_store' AND entry_id = 'session_times'"
+                    ), {"body": body})
+        except Exception as error:
+            logging.getLogger("icg").warning("session touch persist skipped: %s", type(error).__name__)
+            merged_tokens = {token: moment}
+        # 内存侧与库中合并结果对齐（本进程后续读取一致；多出的其他令牌无害，下次条目加载会校准）。
+        self._memory.merge_session_times(merged_tokens)
+
     def transaction(self, operation: Callable[..., T]) -> T:
         loaded_project_ids: set[str] = set()
         loaded_chapter_ids: set[str] = set()
@@ -271,7 +314,10 @@ class MysqlConnectionRepository:
         entry_keys: list = []
         entry_updates: dict = {}
 
+        captured: dict[str, DemoState] = {}
+
         def wrapped(state: DemoState) -> T:
+            captured["state"] = state
             self._entry_context.keys = entry_keys
             self._load_shared(state, loaded_project_ids, loaded_chapter_ids, loaded_check_ids)
             state.cap_receipts = False
@@ -311,6 +357,15 @@ class MysqlConnectionRepository:
             self._entries.forget(entry_keys)
             raise
         self._entries.commit(entry_updates)
+        # 合并重试写库的 session_times 必须立刻同步进内存工作快照：
+        # 否则内存里仍是本事务合并前的旧令牌映射，下一次事务会以旧快照 diff 覆盖数据库，
+        # 把并发实例刚写入的续期时间戳回退掉。非冲突路径写回内容相同，是无害恒等操作。
+        merged_key = ("service_store", "session_times")
+        merged_update = entry_updates.get(merged_key)
+        if merged_update is not None and "state" in captured:
+            merged_body = entry_loads(merged_update[1]) or {}
+            store = captured["state"].service_stores.setdefault("session_times", {})
+            store["tokens"] = dict(merged_body.get("tokens") or {})
         return result
 
     def _load_shared(self, state: DemoState, loaded_project_ids: set[str],

@@ -100,3 +100,21 @@ def session_expired(state: Any, token: str, now: float | None = None) -> bool:
         return True
     minutes = policy_for_state(state).session_timeout_minutes
     return float(now if now is not None else time.time()) - float(started) > minutes * 60
+
+
+# PRD v1.8 §5.12.1：会话超时按「无操作」计，不是从登录时刻起算的硬墙。
+# 认证通过即视为一次操作并滑动续期；为控制写库频率，距上次记录不足续期间隔时不重复写。
+SESSION_TOUCH_MIN_INTERVAL_SECONDS = 60.0
+
+
+def session_touch_due(state: Any, token: str, now: float | None = None) -> bool:
+    """距上次活动记录已超过最小续期间隔时返回 True，避免每个请求都写一次库。"""
+    last = session_times(state).get(token)
+    if not isinstance(last, (int, float)):
+        return False
+    return float(now if now is not None else time.time()) - float(last) >= SESSION_TOUCH_MIN_INTERVAL_SECONDS
+
+
+def touch_session(state: Any, token: str, now: float | None = None) -> None:
+    """把会话最近活动时间滑到当前时刻；与 remember_session 同写一处存储。"""
+    remember_session(state, token, now)

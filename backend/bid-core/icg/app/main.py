@@ -156,7 +156,10 @@ def create_app(repository: Repository | None = None, model_provider: ModelProvid
         scheme, _, token = (authorization or "").partition(" ")
         if scheme.lower() != "bearer" or not token.strip():
             raise DomainError(401, "UNAUTHENTICATED", "请先登录。")
-        principal = service.authenticate(token.strip())
+        # 无人值守保活防护（CWE-613）：通知铃铛每分钟轮询的被动读取绝不续期会话；
+        # 只按通知轮询路由跳过，不误伤 SSE 生成流、编辑保存与其他真实操作的续期。
+        touch = not (request.method == "GET" and request.url.path.startswith("/api/v1/notifications"))
+        principal = service.authenticate(token.strip(), touch=touch)
         # 须改密的会话只能改密、读密码规则和注销（APP-M2-T260），所有使用登录身份的接口都经过这里。
         from icg.domain.password_login import require_password_changed
         require_password_changed(principal, request.method, request.url.path)

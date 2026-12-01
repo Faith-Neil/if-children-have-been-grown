@@ -676,7 +676,9 @@ class DemoService:
 
         return self.repository.transaction(record_success)
 
-    def authenticate(self, token: str) -> Principal:
+    def authenticate(self, token: str, *, touch: bool = True) -> Principal:
+        """touch=False 用于后台被动轮询（通知铃铛定时拉取）：鉴权照常、绝不续期，
+        无人值守终端到达空闲超时后会话必然过期（CWE-613）；真实操作与 SSE 生成流走默认 True 续期。"""
         if hasattr(self.repository, "read_auth_state"):
             state = self.repository.read_auth_state(token)
         else:
@@ -696,6 +698,18 @@ class DemoService:
                 forget_session(s, token)
             self.repository.transaction(expire_session)
             raise DomainError(401, "UNAUTHENTICATED", "登录已过期，请重新登录。")
+        # PRD v1.8 §5.12.1：超时按「无操作」计。认证通过即一次操作，滑动续期（按最小间隔节流写库），
+        # 长时间生成正文、编辑 autosave 与正常点击都会续期，活跃使用不再被硬墙踢下线。
+        from icg.domain.platform_security import session_touch_due, touch_session
+        if touch and session_touch_due(state, token):
+            if hasattr(self.repository, "touch_session"):
+                # 定向单行更新（MySQL）或内存单点修改：绝不触发全库加载与全量 diff 事务。
+                import time as _time
+                self.repository.touch_session(token, _time.time())
+            else:
+                def slide_session(s: DemoState):
+                    touch_session(s, token)
+                self.repository.transaction(slide_session)
         from icg.domain.password_login import company_disabled
         if company_disabled(state, user.company_id):
             raise DomainError(401, "UNAUTHENTICATED", "所属公司已停用。")
@@ -1074,7 +1088,12 @@ class DemoService:
                 return res
             if active:
                 from .project_access import chapter_structure
-                if not chapter_structure(state, chapter, principal.user.id):
+                same_account = old_lease.owner_id == principal.user.id
+                # 同一用户账号的另一登录会话（换了浏览器/重新登录）持锁：携带接管理由时，
+                # 任何有本章写权限的角色都可接管自己的旧会话锁——锁的归属本来就是这个人，不存在越权。
+                # 无理由时维持原有契约（普通编写人 423、负责人 409）；跨账号接管的角色限制严格不变。
+                same_account_allowed = same_account and bool(takeover_reason and takeover_reason.strip())
+                if not same_account_allowed and not chapter_structure(state, chapter, principal.user.id):
                     if takeover_reason is not None:
                         raise DomainError(403, "FORBIDDEN", "普通编写人没有接管其他会话的权限。")
                     raise DomainError(423, "LOCK_HELD", "其他会话正在编辑；项目负责人或本册负责人可以填写理由接管。")

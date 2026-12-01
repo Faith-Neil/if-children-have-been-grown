@@ -56,6 +56,8 @@ import { VariableChip } from './VariableChip.tsx';
 import { isAbort, type ApplyResult } from './selection-rewrite-core.ts';
 import { activeStreamStage, hasVisibleStreamText, runSectionVolumeStream, streamProgressNotice } from './section-stream.ts';
 import { activeVolumeSession } from '../status/generation-session.ts';
+import { isLockConflict, resolveTakeoverPlan, SAME_ACCOUNT_REASON } from './lock-takeover.ts';
+import { LOCK_LOST_NOTICE, planResumeSync, RESUME_ACTION_LABEL, shouldAutoAcquireLock } from './lock-recovery.ts';
 import { createTextReveal, streamFailureNotice, volumeStreamChrome, type TextReveal } from './text-reveal.ts';
 import { EditorDiffDrawer, type ChapterVersionItem } from './EditorDiffDrawer.tsx';
 import { extractCitationIds, type CiteKind, type CitationMeta } from './cite-capsule';
@@ -340,9 +342,10 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
     return () => { ++epoch.current; void lock.releaseLock(chapterId).catch(() => undefined); };
   }, [chapterId, token]);
   useEffect(() => {
-    if (!chapter || !canEdit || held || loading) return;
+    // 失锁冻结（lock.lockLost）期间严禁静默抢锁：只保留显式恢复入口，防止旧窗口回抢并覆盖新窗口草稿。
+    if (!chapter || !shouldAutoAcquireLock({ canEdit, held, loading, lockLost: lock.lockLost })) return;
     void acquire(null, true);
-  }, [chapter?.id, canEdit, held, loading]);
+  }, [chapter?.id, canEdit, held, loading, lock.lockLost]);
 
   // 问题标注与侧栏联动（APP-M2-T166）：问题按段落键定位；正文段落标问题数，点标记只看这一段的问题
   const issues = useChapterIssues({ projectId: workspace.project.id, chapterId, token, revision: chapter?.revision, projectRevision: workspace.revision });
@@ -436,6 +439,55 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
     }
   }
 
+  // 显式恢复编辑：用户点击后重新取锁，并对比服务端最新草稿序号/内容——服务端更新时加载最新草稿，
+  // 绝不把本窗口过时正文配上新草稿序号自动保存覆盖掉另一窗口的草稿。
+  async function resumeEditing() {
+    if (!chapter) return;
+    await run(async () => {
+      let active: Lease;
+      try {
+        active = await lock.acquireLock(null);
+      } catch (error) {
+        if (!(error instanceof ApiError && isLockConflict(error))) throw error;
+        // 与写入路径同一纪律：撞锁先拉服务端实时锁状态再决策，不依赖过期快照。
+        const fresh = await request<Chapter>(`/api/chapters/${chapterId}`, token).catch(() => null);
+        const plan = resolveTakeoverPlan(fresh?.lock ?? null, user?.id, Date.now() / 1000);
+        if (plan === 'foreign') { setNotice('编辑权在其他人手中，暂不能恢复。'); return; }
+        active = await lock.acquireLock(plan === 'same-account' ? SAME_ACCOUNT_REASON : null);
+      }
+      if (!active) return;
+      const latest = await request<Chapter>(`/api/chapters/${chapterId}`, token);
+      // 过期草稿（base_revision 落后于正式 revision）绝不参与正文抉择：
+      // 加载 v4 正式正文并沿用既有「核对并恢复」过期草稿入口，不用过期旧草稿替换新版正式正文。
+      const plan = planResumeSync({
+        localSequence: sequence.current,
+        localContent: content,
+        revision: latest.revision,
+        content: latest.content,
+        draft: latest.draft ?? null,
+      });
+      // 无论保留本地还是加载服务端：章节状态必须同步到最新 revision 与最新草稿序号。
+      sequence.current = plan.sequence;
+      setChapter(latest);
+      if (plan.action === 'load-server') setContent(plan.content);
+      // 指纹同步：采用有效草稿正文时保留该草稿来源指纹；加载正式正文时按提交后同一逻辑刷新项目最新指纹。
+      if (plan.fingerprintSource === 'draft') {
+        setEditFingerprint(plan.draftFingerprint ?? workspace.input_fingerprint);
+      } else {
+        const current = await request<Workspace>(`/api/v1/projects/${workspace.project.id}/workspace`, token).catch(() => null);
+        if (current) setEditFingerprint(current.input_fingerprint);
+      }
+      setAutosavePaused(false);
+      if (plan.staleDraft) {
+        setNotice('存在基于旧版本的个人草稿。当前先展示新版本正文，旧草稿没有自动覆盖。');
+      } else if (plan.action === 'load-server') {
+        setNotice('已加载另一窗口的最新内容，可以继续编辑。');
+      } else {
+        setNotice('已恢复编辑权，内容与另一窗口一致，可以继续编辑。');
+      }
+    });
+  }
+
   async function acquire(reason: string | null = null, silent = false) {
     if (!canEdit || combinedBusy) return;
     await run(async () => {
@@ -444,10 +496,12 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
         await lock.acquireLock(reason);
       } catch (error) {
         // 上一页关掉后锁还在本人名下。负责人不能无理由接管，但回到自己的锁不应挡住自动保存。
-        if (!(silent && error instanceof ApiError && error.code === 'TAKEOVER_REASON_REQUIRED')) throw error;
-        const holder = chapter?.lock?.owner_id ?? (await request<Chapter>(`/api/chapters/${chapterId}`, token).catch(() => null))?.lock?.owner_id;
-        if (holder !== user?.id) throw error;
-        await lock.acquireLock('同一账号回到本节');
+        if (!(silent && error instanceof ApiError && isLockConflict(error))) throw error;
+        // 绝不依赖页面里可能过期的持锁人快照：先拉服务端实时锁状态再决策（持锁人可能已变更）。
+        const fresh = await request<Chapter>(`/api/chapters/${chapterId}`, token).catch(() => null);
+        const plan = resolveTakeoverPlan(fresh?.lock ?? null, user?.id, Date.now() / 1000);
+        if (plan === 'foreign') throw error;
+        await lock.acquireLock(plan === 'same-account' ? SAME_ACCOUNT_REASON : null);
       }
       if (start !== epoch.current) return;
       const latest = await request<Chapter>(`/api/chapters/${chapterId}`, token);
@@ -462,11 +516,27 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
     });
   }
 
+  // 写入路径取锁：与静默进入路径同一容错——锁在本人另一会话（换浏览器/重新登录）时自动接管，
+  // 不再把「接管前必须填写理由」裸抛给同账号用户；锁在他人名下时仍按原样报错，需显式理由接管。
+  async function acquireForWrite() {
+    try {
+      return await lock.acquireLock(null);
+    } catch (error) {
+      if (!(error instanceof ApiError && isLockConflict(error))) throw error;
+      // 写入撞锁（409/423）：先刷新服务端实时持锁人再判断，不依赖章节快照里的旧值——
+      // 他人已释放则直接重试普通取锁；本人另一会话持有才自动接管；他人持有原样报错。
+      const fresh = await request<Chapter>(`/api/chapters/${chapterId}`, token).catch(() => null);
+      const plan = resolveTakeoverPlan(fresh?.lock ?? null, user?.id, Date.now() / 1000);
+      if (plan === 'foreign') throw error;
+      return await lock.acquireLock(plan === 'same-account' ? SAME_ACCOUNT_REASON : null);
+    }
+  }
+
   // 草稿写入内核：指纹由调用方显式给出（常规保存用编辑器持有值，恢复重试用刚拉取的最新值）。
   // 返回 true 表示真正落盘；false 表示章节已切换、序号冲突已自愈或版本冲突已转交既有合并流程。
   async function writeDraftWith(fingerprint: string | null): Promise<boolean> {
     if (!chapter || !canEdit) return false;
-    const active = lease ?? await lock.acquireLock(null);
+    const active = lease ?? await acquireForWrite();
     const start = epoch.current;
     try {
       const value = await request<NonNullable<Chapter['draft']>>(`/api/chapters/${chapterId}/draft`, token, 'PUT', {
@@ -546,7 +616,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
   // 提交写入内核：指纹由调用方显式给出；提交成功后用重读的 workspace 采用最新项目指纹。
   async function writeCommitWith(fingerprint: string | null): Promise<boolean> {
     if (!chapter || !canEdit) return false;
-    const active = lease ?? await lock.acquireLock(null);
+    const active = lease ?? await acquireForWrite();
     const start = epoch.current;
     try {
       const committed = await request<{ paste_detected?: PastedParagraph[] | null }>(`/api/chapters/${chapterId}/versions`, token, 'POST', {
@@ -1331,6 +1401,10 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
             />
           )}
           {notice && <Alert className="editor-notice" showIcon type={notice.includes('变化') || notice.includes('失败') || notice.includes('失效') ? 'warning' : 'info'} message={notice} closable onClose={() => setNotice('')} />}
+          {lock.lockLost && (
+            <Alert data-testid="lock-lost-banner" className="editor-notice" type="warning" showIcon message={LOCK_LOST_NOTICE}
+              action={<Button size="small" type="primary" onClick={() => void resumeEditing()}>{RESUME_ACTION_LABEL}</Button>} />
+          )}
 
           {loading && !chapter ? (
             <div className="chapter-loading-skeleton" data-testid="chapter-loading-skeleton" aria-live="polite">

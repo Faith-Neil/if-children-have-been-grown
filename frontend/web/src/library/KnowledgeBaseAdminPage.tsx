@@ -151,6 +151,7 @@ function DatasetsTab({ call, perms, token, report, setNotice, role, leadsProject
   const [topKind, setTopKind] = useState<KbKind>(lockKind ?? 'history');
   const [subKind, setSubKind] = useState<MaterialSubKind>('manuals');
   const [uploadModel, setUploadModel] = useState('');
+  const [degradedNotice, setDegradedNotice] = useState('');
   const kind: KbPhysicalKind = (lockKind ?? topKind) === 'history' ? 'history' : subKind;
   const [datasets, setDatasets] = useState<Row[]>([]);
   const [docs, setDocs] = useState<Row[]>([]);
@@ -186,8 +187,9 @@ function DatasetsTab({ call, perms, token, report, setNotice, role, leadsProject
     try {
       const params: Record<string, string> = { filename: file.name, content_type: file.type };
       if (kind !== 'history' && uploadModel.trim()) params.model = uploadModel.trim();
-      await uploadRaw(rawUploadPath(`${kbApi.documents(kind).split('?')[0]}/raw`, params), token, file);
+      const uploaded = await uploadRaw<{ conversion_notice?: string }>(rawUploadPath(`${kbApi.documents(kind).split('?')[0]}/raw`, params), token, file);
       setNotice(`已上传并预处理入库：${file.name}`);
+      if (uploaded?.conversion_notice) setDegradedNotice(uploaded.conversion_notice);
       await load();
     } catch (error) { report?.(error); } finally { setBusy(false); }
     return false;
@@ -202,6 +204,7 @@ function DatasetsTab({ call, perms, token, report, setNotice, role, leadsProject
 
   return (
     <Space direction="vertical" style={{ width: '100%' }} size="middle">
+      {degradedNotice && <Alert type="warning" showIcon closable message="已降级为原生 DOCX 解析" description={degradedNotice} onClose={() => setDegradedNotice('')} />}
       {!info?.dataset_id && (
         <Alert type="warning" showIcon message={`本公司「${kindDisplay}」数据集尚未建立，请公司管理员点击下方建立。`} />
       )}

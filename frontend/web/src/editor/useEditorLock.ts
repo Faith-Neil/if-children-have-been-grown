@@ -36,6 +36,7 @@ export function useEditorLock({
   heartbeatMs = 60_000,
 }: UseEditorLockOptions) {
   const [lease, setLease] = useState<Lease | null>(null);
+  const [lockLost, setLockLost] = useState(false);
   const currentLease = useRef<Lease | null>(null);
   const lastActivity = useRef(0);
   const lastHeartbeat = useRef(0);
@@ -87,7 +88,13 @@ export function useEditorLock({
         if (start === epoch.current && activeLease.lease_token === currentLease.current?.lease_token) {
           currentLease.current = null;
           setLease(null);
-          setNotice('编辑连接中断，文字还在页面上。');
+          if (error instanceof ApiError && error.status === 423) {
+            // 心跳确认锁已被另一会话接管/失效：进入失锁冻结，严禁静默抢回，等用户显式恢复。
+            setLockLost(true);
+            setNotice('当前章节已在另一窗口接管，编辑已暂停。');
+          } else {
+            setNotice('编辑连接中断，文字还在页面上。');
+          }
           report(error);
           if (error instanceof ApiError && [403, 404].includes(error.status)) {
             void reload().catch(report);
@@ -106,6 +113,7 @@ export function useEditorLock({
     });
     currentLease.current = result;
     setLease(result);
+    setLockLost(false);
     return result;
   };
 
@@ -126,6 +134,7 @@ export function useEditorLock({
   const clearLease = () => {
     currentLease.current = null;
     setLease(null);
+    setLockLost(false);
   };
 
   return {
@@ -133,6 +142,7 @@ export function useEditorLock({
     setLease,
     currentLease,
     held,
+    lockLost,
     acquireLock,
     releaseLock,
     clearLease,

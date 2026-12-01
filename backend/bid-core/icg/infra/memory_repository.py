@@ -103,6 +103,28 @@ class MemoryRepository:
                 self._depth = 0
                 self._working_state = None
 
+    def merge_session_times(self, tokens: dict) -> None:
+        """把库中合并后的令牌时间戳并回内存：只取每个令牌的最大值，绝不回退、绝不删除内存里更新的值。"""
+        with self._lock:
+            current = self._state.service_stores.setdefault("session_times", {}).setdefault("tokens", {})
+            for key, value in (tokens or {}).items():
+                try:
+                    moment = float(value)
+                except (TypeError, ValueError):
+                    continue
+                existing = current.get(key)
+                if not isinstance(existing, (int, float)) or moment > float(existing):
+                    current[key] = moment
+
+    def touch_session(self, token: str, at: float | None = None) -> dict:
+        """轻量滑动续期：仅改会话活动时间一处并返回 session_times 条目快照。
+        绝不走全量 deepcopy 事务；MySQL 仓储复用返回值做单行定向写入，纯内存模式本身就是全部持久化。"""
+        import time as _time
+        with self._lock:
+            tokens = self._state.service_stores.setdefault("session_times", {}).setdefault("tokens", {})
+            tokens[token] = float(at if at is not None else _time.time())
+            return dict(tokens)
+
     def read_chapter(self, chapter_id: str) -> dict | None:
         state = self.read()
         ch = state.chapters.get(chapter_id)
