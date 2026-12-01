@@ -202,8 +202,12 @@ def _split_table_cells(line: str) -> list[str]:
     return [part.strip() for part in inner.split("|")]
 
 
+_ORDERED_PIECE = re.compile(r"^\s*(\d{1,2})(?:\.(?!\d)|[)）、])\s*(.+?)\s*$")
+_ORDERED_PREFIX = re.compile(r"^\s*\d{1,2}(?:\.(?!\d)|[)）、])\s*")
+
+
 def _ordered_piece(line: str) -> tuple[bool, str]:
-    match = re.match(r"^\s*(\d{1,2})[.)、]\s*(.+?)\s*$", line or "")
+    match = _ORDERED_PIECE.match(line or "")
     return (bool(match), match.group(2).strip() if match else str(line or "").strip())
 
 
@@ -264,8 +268,8 @@ def _repair_table_block(header: str, rule: str, data_lines: list[str]) -> tuple[
         if new_row:
             finish()
             current = cells[:]
-            open_list = bool(current and re.match(r"^\d{1,2}[.)、]\s*", current[-1]))
-            if stripped.endswith("|"):
+            open_list = bool(current and _ORDERED_PREFIX.match(current[-1]))
+            if stripped.endswith("|") and len(current) >= width:
                 finish()
             consumed += 1
             continue
@@ -304,8 +308,8 @@ def _repair_table_block(header: str, rule: str, data_lines: list[str]) -> tuple[
                 current.append(part)
             elif part:
                 current[-1] = (current[-1].rstrip() + "；" + part) if current[-1].strip() else part
-        open_list = bool(current and re.search(r"\d{1,2}[.)、]\s*[^；|]*$", current[-1]))
-        if stripped.endswith("|"):
+        open_list = bool(current and re.search(r"\d{1,2}(?:\.(?!\d)|[)）、])\s*[^；|]*$", current[-1]))
+        if stripped.endswith("|") and len(current) >= width:
             finish()
         consumed += 1
 
@@ -335,9 +339,9 @@ def repair_broken_markdown_tables(text: str) -> str:
             cursor += 1
             if not probe or probe.startswith("#"):
                 break
-            if "|" not in probe and not re.match(r"^\d{1,2}[.)、]\s+", probe):
+            if "|" not in probe and not _ORDERED_PREFIX.match(probe):
                 # 普通行可能是续行；继续多看一行，若再无表格特征则由状态机精确截停。
-                if cursor >= len(lines) or ("|" not in normalize_table_pipe_chars(lines[cursor]) and not re.match(r"^\s*\d{1,2}[.)、]\s+", lines[cursor])):
+                if cursor >= len(lines) or ("|" not in normalize_table_pipe_chars(lines[cursor]) and not _ORDERED_PREFIX.match(lines[cursor])):
                     break
         repaired, consumed = _repair_table_block(stripped, next_line, data)
         if result and result[-1].strip():

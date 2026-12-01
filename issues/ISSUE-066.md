@@ -77,11 +77,13 @@
 |---|---|---|---|
 | 2026-11-30 | sanitizer-word-editor-fact-guard-r1 / in-review | 三张任务实现完成并交付；聚焦后端 190 passed、前端 764 passed、tsc/build/OpenAPI/git diff 通过；治理与本地 health 已核验；PR #62 已创建，不合并 | 本轮自动化验证记录 |
 | 2026-11-30 | sanitizer-word-editor-fact-guard-r2 / in-review | Devin Review 5 项封板修复完成：断表末格续行与闭合边界、跨小节重复段落保留、续写重复表头无缝续表、引用块嵌套列表映射、覆盖视图重生成复检反馈闭环；后端聚焦 234 passed、前端 768 passed、OpenAPI/tsc/build/治理/git diff 通过；PR #62 更新后不自动合并 | 本轮自动化验证记录 |
+| 2026-11-30 | sanitizer-word-editor-fact-guard-r3 / in-review | Devin Review 二次 5 项封板修复完成：小数阈值不误判列表、未满列表格续列、引用列表起始编号保留、未挂载条款禁止重生成、复检成功严格以服务端目标与完成事件为准；后端聚焦 235 passed、前端 771 passed、OpenAPI/tsc/build/治理/git diff 通过；PR #62 更新后不自动合并 | 本轮自动化验证记录 |
 
 ## 本地验收与后续合入发布
 
 - 本地验收结论与日期：2026-11-30 进入 in-review；后端聚焦 190 passed / 0 failed，前端 764 passed / 0 failed，类型检查、生产构建、OpenAPI 与 git diff 检查通过。
 - 2026-11-30 封板追加验证：后端直接受影响聚焦回归 234 passed / 0 failed，前端全量 768 passed / 0 failed，引用块列表映射聚焦 17/17 passed，OpenAPI、tsc、build、治理检查与 git diff --check 通过。
+- 2026-11-30 二次封板验证：后端新增回归 11/11 passed，直接受影响聚焦回归 235 passed / 0 failed；前端全量 771 passed / 0 failed，引用块列表映射聚焦 18/18 passed。
 - 验证方式、通过及失败项、未覆盖范围：见 [ISSUE-066 验证记录](../docs/testing/iss066-sanitizer-word-editor-fact-guard-2026-11-30.md)；未用真实 30B 重跑整卷。
 - 六份基线同步与互链复核：PRD/ROADMAP/ARCHITECTURE 无结构性影响，TASK_BOARD/PROJECT_STATUS/DOCUMENT_INDEX/issues/index 已同步。
 - PR 状态：[PR #62](https://github.com/Faith-Neil/if-children-have-been-grown/pull/62) 已创建未合并。

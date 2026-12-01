@@ -7,7 +7,7 @@ export interface PaperMark {
 
 export interface PaperNode {
   type: string;
-  attrs?: { level?: number };
+  attrs?: { level?: number; start?: number };
   content?: PaperNode[];
   text?: string;
   marks?: PaperMark[];
@@ -90,11 +90,14 @@ function quotedBlocks(lines: string[]): PaperNode[] {
     }
     if (ORDERED.test(line)) {
       const items: PaperNode[] = [];
+      let start = 1;
       while (index < lines.length && ORDERED.test(lines[index])) {
-        items.push(listItem(lines[index].match(ORDERED)?.[2] ?? ''));
+        const match = lines[index].match(ORDERED);
+        if (!items.length) start = Number(match?.[1] || 1);
+        items.push(listItem(match?.[2] ?? ''));
         index += 1;
       }
-      nodes.push({ type: 'orderedList', content: items });
+      nodes.push({ type: 'orderedList', attrs: { start }, content: items });
       continue;
     }
     nodes.push(paragraph(line));
@@ -155,11 +158,14 @@ export function markdownToDoc(markdown: string): PaperNode {
     }
     if (ORDERED.test(line)) {
       const items: PaperNode[] = [];
+      let start = 1;
       while (index < lines.length && ORDERED.test(lines[index])) {
-        items.push(listItem(lines[index].match(ORDERED)?.[2] ?? ''));
+        const match = lines[index].match(ORDERED);
+        if (!items.length) start = Number(match?.[1] || 1);
+        items.push(listItem(match?.[2] ?? ''));
         index += 1;
       }
-      content.push({ type: 'orderedList', content: items });
+      content.push({ type: 'orderedList', attrs: { start }, content: items });
       continue;
     }
     if (!line.trim()) {
@@ -192,7 +198,7 @@ function quoteChildLines(node: PaperNode): string[] {
     return (node.content ?? []).map(item => `- ${inlineText(item.content?.[0]?.content)}`);
   }
   if (node.type === 'orderedList') {
-    return (node.content ?? []).map((item, index) => `${index + 1}. ${inlineText(item.content?.[0]?.content)}`);
+    return (node.content ?? []).map((item, index) => `${(node.attrs?.start ?? 1) + index}. ${inlineText(item.content?.[0]?.content)}`);
   }
   return [];
 }
@@ -210,7 +216,7 @@ function blockText(node: PaperNode) {
     return (node.content ?? []).map(item => `- ${inlineText(item.content?.[0]?.content)}`).join('\n');
   }
   if (node.type === 'orderedList') {
-    return (node.content ?? []).map((item, index) => `${index + 1}. ${inlineText(item.content?.[0]?.content)}`).join('\n');
+    return (node.content ?? []).map((item, index) => `${(node.attrs?.start ?? 1) + index}. ${inlineText(item.content?.[0]?.content)}`).join('\n');
   }
   if (node.type === 'table') {
     const rows = (node.content ?? []).map(row => (row.content ?? []).map(cell => inlineText(cell.content?.[0]?.content).replace(/\|/g, '｜')));
@@ -305,7 +311,7 @@ function emitQuoteChild(em: Emitter, node: PaperNode, pmStart: number) {
     let itemPos = pmStart + 1;
     (node.content ?? []).forEach((item, index) => {
       if (index > 0) emitTextRun(em, '\n');
-      emitTextRun(em, node.type === 'bulletList' ? '> - ' : `> ${index + 1}. `);
+      emitTextRun(em, node.type === 'bulletList' ? '> - ' : `> ${(node.attrs?.start ?? 1) + index}. `);
       const first = item.content?.[0];
       if (first) emitInline(em, first.content, itemPos + 2);
       itemPos += nodeSize(item);
@@ -360,7 +366,7 @@ function emitBlock(em: Emitter, node: PaperNode, pmStart: number) {
     let index = 0;
     for (const item of node.content ?? []) {
       if (index > 0) emitTextRun(em, '\n');
-      emitTextRun(em, node.type === 'bulletList' ? '- ' : `${index + 1}. `);
+      emitTextRun(em, node.type === 'bulletList' ? '- ' : `${(node.attrs?.start ?? 1) + index}. `);
       // 与 blockText 一致：只取列表项第一段；额外线段只占位置不出字
       const first = item.content?.[0];
       if (first) emitInline(em, first.content, pos + 1 + 1);

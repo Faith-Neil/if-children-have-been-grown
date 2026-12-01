@@ -25,6 +25,7 @@ import {
   sectionStreamRequestBody,
   type BatchStreamProgress,
   type RegenerationFeedback,
+  type RegenerationOutcome,
 } from './coverage-quality-core.ts';
 import {
   consumeCoverageFocus,
@@ -158,27 +159,49 @@ export function CoverageView() {
     if (!keys.length) return;
     const beforeQuality = workspace.technical_quality;
     const failures: Record<string, string> = {};
+    const serverTargets = new Set<string>();
+    const doneSections = new Set<string>();
+    let volumeDone = false;
     setRegenFeedback([]);
     setRunningKeys(keys);
     setBatchProgress(emptyBatchProgress(keys.length));
     try {
       await streamEvents(technicalVolumeStreamPath(workspace.project.id), token, sectionStreamRequestBody(keys), raw => {
         setBatchProgress(current => reduceBatchProgress(current ?? emptyBatchProgress(keys.length), raw));
-        if (raw.event === 'section.failed') {
-          const sectionId = typeof raw.section_id === 'string' ? raw.section_id : '';
-          if (sectionId) failures[sectionId] = typeof raw.message === 'string' && raw.message.trim() ? raw.message : '本节生成失败';
+        if (raw.event === 'sections.fanout' && Array.isArray(raw.section_ids)) {
+          for (const item of raw.section_ids) if (typeof item === 'string' && item.trim()) serverTargets.add(item);
         }
+        if (raw.event === 'section.done') {
+          const sectionId = typeof raw.section_id === 'string' ? raw.section_id : '';
+          if (sectionId) doneSections.add(sectionId);
+        }
+        if (raw.event === 'section.failed' || raw.event === 'section.cancelled') {
+          const sectionId = typeof raw.section_id === 'string' ? raw.section_id : '';
+          if (sectionId) failures[sectionId] = typeof raw.message === 'string' && raw.message.trim() ? raw.message : (raw.event === 'section.cancelled' ? '本节生成已取消' : '本节生成失败');
+        }
+        if (raw.event === 'volume.done') volumeDone = true;
         if (raw.event === 'volume.failed') {
           const message = typeof raw.message === 'string' && raw.message.trim() ? raw.message : '正文提交失败';
           for (const key of keys) failures[key] = failures[key] || message;
         }
       }, undefined, { 'If-Match': String(workspace.revision), 'Idempotency-Key': newIdempotencyKey() });
       const fresh = await reload();
-      setRegenFeedback(buildRegenerationFeedback(keys, beforeQuality, fresh?.technical_quality ?? workspace.technical_quality, failures));
+      const outcomes = Object.fromEntries(keys.map(key => [key, (
+        failures[key] ? 'failed'
+          : volumeDone && serverTargets.has(key) && doneSections.has(key) ? 'done'
+            : 'skipped'
+      ) as RegenerationOutcome]));
+      setRegenFeedback(buildRegenerationFeedback(keys, beforeQuality, fresh?.technical_quality ?? workspace.technical_quality, failures, outcomes));
     } catch (error) {
       report(error);
       const message = error instanceof Error && error.message ? error.message : '生成请求失败';
-      setRegenFeedback(buildRegenerationFeedback(keys, beforeQuality, workspace.technical_quality, Object.fromEntries(keys.map(key => [key, message]))));
+      setRegenFeedback(buildRegenerationFeedback(
+        keys,
+        beforeQuality,
+        workspace.technical_quality,
+        Object.fromEntries(keys.map(key => [key, message])),
+        Object.fromEntries(keys.map(key => [key, 'failed' as RegenerationOutcome])),
+      ));
     } finally {
       setRunningKeys([]);
       setBatchProgress(null);
@@ -191,7 +214,7 @@ export function CoverageView() {
   }
 
   function adjustQualityHit(rule: TechnicalQualityRule, hit: TechnicalQualityHit) {
-    const section = hit.task_id || hit.outline_title;
+    const section = hit.section_key || hit.task_id;
     if (!section) return;
     storePrefill(workspace.project.id, {
       section,
@@ -362,7 +385,7 @@ export function CoverageView() {
       )}
       {regenFeedback.length > 0 && (
         <Alert
-          type={regenFeedback.some(item => item.failed) ? 'error' : regenFeedback.some(item => item.afterWarnings > 0) ? 'warning' : 'success'}
+          type={regenFeedback.some(item => !item.generated) ? 'error' : regenFeedback.some(item => item.afterWarnings > 0) ? 'warning' : 'success'}
           showIcon
           className="coverage-inline-alert"
           data-testid="coverage-regen-feedback"
@@ -371,9 +394,9 @@ export function CoverageView() {
             <Space direction="vertical" size={6}>
               {regenFeedback.map(item => (
                 <Space key={item.key} wrap size={8} data-testid={`coverage-regen-result-${item.key}`}>
-                  <Tag color={item.failed ? 'red' : item.afterWarnings ? 'gold' : 'green'}>{item.key}</Tag>
+                  <Tag color={!item.generated ? 'red' : item.afterWarnings ? 'gold' : 'green'}>{item.key}</Tag>
                   <span>{item.message}</span>
-                  {!item.failed && (
+                  {item.generated && (
                     <Button size="small" type="link" data-testid={`coverage-view-new-${item.key}`} onClick={() => viewRegeneratedSection(item)}>
                       查看新正文
                     </Button>

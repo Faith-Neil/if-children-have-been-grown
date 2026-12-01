@@ -273,6 +273,29 @@ def test_table_last_cell_plain_and_unspaced_ordered_continuations_close_precisel
     assert "归档确认 |" not in out
 
 
+def test_table_decimal_thresholds_and_underfilled_row_continue_until_width():
+    decimals = """| 指标 | 阈值 |
+| --- | --- |
+| 响应时间 | 2.5 毫秒
+3.5 毫秒为告警阈值 |
+"""
+    out = sanitize_markdown(decimals)
+    assert "2.5 毫秒" in out
+    assert "3.5 毫秒为告警阈值" in out
+    assert "；5 毫秒为告警阈值" not in out
+
+    three_cols = """| 故障 | 处置 | 复核 |
+| --- | --- | --- |
+| 宕机 | 1. 定位故障 |
+2. 切换备库 | 已复核 |
+"""
+    out = sanitize_markdown(three_cols)
+    row = next(line for line in out.splitlines() if line.startswith("| 宕机 |"))
+    assert len([cell for cell in row.strip().strip("|").split("|")]) == 3
+    assert "定位故障" in row and "切换备库" in row and row.rstrip().endswith("已复核 |")
+    assert "已复核" not in out.replace(row, "")
+
+
 def test_duplicate_delivery_paragraph_dedupe_resets_at_section_boundaries():
     promise = "我司承诺在服务期内按照招标文件要求完成巡检、记录、复核、报告输出与归档闭环，确保交付物可追溯。"
     markdown = f"""# 1 服务方案

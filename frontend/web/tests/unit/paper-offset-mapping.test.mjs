@@ -235,3 +235,22 @@ test('引用块内混合段落、有序列表和无序列表的加粗下划线�
     assert.equal(serial.markdown.slice(seg.mdStart, seg.mdStart + seg.length), real[index].text);
   });
 });
+
+
+test('引用有序列表保留起始编号 3，往返序列化与偏移映射不回退为 1', () => {
+  const md = '> 3. 巡检要求\n> 4. 复核要求';
+  const json = markdownToDoc(md);
+  const list = json.content?.[0]?.content?.[0];
+  assert.equal(list?.type, 'orderedList');
+  assert.equal(list?.attrs?.start, 3);
+  assert.equal(docToMarkdown(json), md);
+  assert.equal(docToMarkdown(markdownToDoc(md)), md);
+  const serial = serializeDocWithMapping(json);
+  assert.equal(serial.markdown, md);
+  const real = realTextPositions(json);
+  assert.equal(serial.segments.length, real.length);
+  serial.segments.forEach((seg, index) => {
+    assert.equal(seg.pmStart, real[index].pos);
+    assert.equal(serial.markdown.slice(seg.mdStart, seg.mdStart + seg.length), real[index].text);
+  });
+});

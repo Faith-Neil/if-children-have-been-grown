@@ -16,3 +16,18 @@ test('覆盖视图重生成包含生成中、终态跟踪、重拉质量与查�
   assert.ok(source.includes('data-testid={`coverage-view-new-${item.key}`}'), '必须提供查看新正文入口');
   assert.ok(source.includes('查看新正文'), '查看入口文案必须明确');
 });
+
+test('未挂载条款不可勾选且反馈必须由服务端 fanout、section.done 与 volume.done 共同确认', () => {
+  const view = readFileSync(new URL('../../src/project/CoverageView.tsx', import.meta.url), 'utf8');
+  assert.ok(view.includes("raw.event === 'sections.fanout'"), '必须读取服务端确认的生成目标');
+  assert.ok(view.includes("raw.event === 'section.done'"), '必须读取单节完成事件');
+  assert.ok(view.includes("raw.event === 'volume.done'"), '必须读取落库提交完成事件');
+  assert.ok(view.includes("serverTargets.has(key) && doneSections.has(key)"), '成功必须同时命中服务端目标与单节完成事件');
+  assert.ok(view.includes('volumeDone && serverTargets.has(key)'), '成功必须以 volume.done 落库提交为前提');
+  assert.ok(view.includes("item.generated && ("), '未生成或跳过项不得渲染查看新正文按钮');
+
+  const panel = readFileSync(new URL('../../src/project/CoverageQualityPanel.tsx', import.meta.url), 'utf8');
+  assert.ok(panel.includes('canRegenerateQualityHit(hit)'), '质量面板必须使用可重生成目标判定');
+  assert.ok(panel.includes('disabled={!targetable || busy || running}'), '未挂载条款不得进入批量勾选集合');
+  assert.ok(panel.includes('onClick={() => targetable && onRegenerate([key])}'), '未挂载条款不得触发单节重生成');
+});

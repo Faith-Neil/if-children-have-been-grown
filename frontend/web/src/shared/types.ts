@@ -446,7 +446,7 @@ export type WriterModelStatus = {
   is_real?: boolean;
   is_local?: boolean;
 };
-export type TechnicalQualityHit = { task_id: string; outline_number: string; outline_title: string; reason: string; rewrite_hint?: string | null };
+export type TechnicalQualityHit = { task_id: string; section_key?: string | null; outline_number: string; outline_title: string; reason: string; rewrite_hint?: string | null };
 export type TechnicalQualityRule = { id: number; name: string; passed: boolean; status?: 'passed' | 'warning' | 'pending'; checked?: boolean; detail?: string; suggestion?: string; affected_sections?: TechnicalQualityHit[] };
 export type TechnicalQuality = {
   rules: TechnicalQualityRule[];

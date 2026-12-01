@@ -3,8 +3,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildRegenerationFeedback,
+  canRegenerateQualityHit,
   emptyBatchProgress,
   qualityCounts,
+  hitSectionKey,
   qualityHitsForSection,
   qualityOverview,
   reduceBatchProgress,
@@ -59,17 +61,34 @@ test('重新生成完成后按前后质量结果生成复检结论，失败时�
   const hit = { task_id: 'TASK-1', outline_number: '2.1', outline_title: '健康检查', reason: '服务期限冲突' };
   const before = { passed: false, failed_count: 1, review_titles: [], warning: '', rules: [rule(4, { affected_sections: [hit] })] };
   const after = { passed: true, failed_count: 0, review_titles: [], warning: '', rules: [rule(4, { passed: true, status: 'passed', affected_sections: [] })] };
-  const [cleared] = buildRegenerationFeedback(['TASK-1'], before, after);
+  const [cleared] = buildRegenerationFeedback(['TASK-1'], before, after, {}, { 'TASK-1': 'done' });
   assert.equal(cleared.beforeWarnings, 1);
   assert.equal(cleared.afterWarnings, 0);
   assert.equal(cleared.failed, false);
   assert.equal(cleared.message, '本节已重新生成并完成复检：警示已消除');
 
   const stillWarning = { ...after, rules: [rule(4, { affected_sections: [hit] })] };
-  const [remaining] = buildRegenerationFeedback(['TASK-1'], before, stillWarning);
+  const [remaining] = buildRegenerationFeedback(['TASK-1'], before, stillWarning, {}, { 'TASK-1': 'done' });
   assert.equal(remaining.message, '本节已重新生成并完成复检：仍余 1 项警示');
 
-  const [failed] = buildRegenerationFeedback(['TASK-1'], before, after, { 'TASK-1': '模型服务连接中断' });
+  const [failed] = buildRegenerationFeedback(['TASK-1'], before, after, { 'TASK-1': '模型服务连接中断' }, { 'TASK-1': 'failed' });
   assert.equal(failed.failed, true);
   assert.equal(failed.message, '本节重新生成失败：模型服务连接中断');
+});
+
+
+test('未挂载质量命中没有可重生成目标，跳过项不会被标为已生成', () => {
+  const mounted = { task_id: 'TASK-1', outline_number: '2.1', outline_title: '健康检查', reason: '正文过薄' };
+  const unmounted = { task_id: '', outline_number: '', outline_title: '甲方要求每月巡检', reason: '技术条款未挂载到目录' };
+  assert.equal(hitSectionKey(mounted), 'TASK-1');
+  assert.equal(hitSectionKey(unmounted), '');
+  assert.equal(canRegenerateQualityHit(mounted), true);
+  assert.equal(canRegenerateQualityHit(unmounted), false);
+
+  const quality = { passed: false, failed_count: 1, review_titles: [], warning: '', rules: [rule(1, { affected_sections: [unmounted] })] };
+  assert.deepEqual(qualityHitsForSection(quality, '甲方要求每月巡检'), [], '未挂载条款不得用标题冒充 section_key');
+
+  const [skipped] = buildRegenerationFeedback(['甲方要求每月巡检'], quality, quality, {}, { '甲方要求每月巡检': 'skipped' });
+  assert.equal(skipped.generated, false);
+  assert.equal(skipped.message, '本节未被服务端确认为重新生成目标，或未收到完成事件，未生成新正文');
 });
