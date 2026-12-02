@@ -58,7 +58,7 @@ def test_broken_unicode_pipe_table_repaired_and_exported_as_real_docx_table():
     assert len(doc.tables) == 1
     table = doc.tables[0]
     assert len(table.rows) == 3
-    assert table.cell(1, 2).text == "1. 制定计划；组织培训；输出记录"
+    assert table.cell(1, 2).text == "制定计划；组织培训；输出记录"
     assert not any("⎮" in paragraph.text or "| " in paragraph.text for paragraph in doc.paragraphs)
 
 

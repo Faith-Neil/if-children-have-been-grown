@@ -388,7 +388,7 @@ def _section_profile(weight: str):
     return {"core": SECTION_CORE_CALL, "brief": SECTION_BRIEF_CALL}.get(weight, SECTION_CALL)
 
 
-_CLOSE_END = re.compile(r"(?:[。！？；;]|[)）\]】」”]|\|)\s*$")
+_CLOSE_END = re.compile(r"(?:[。！？；;]|[)）\]】」”》]|\|)\s*$")
 _CONTINUE_SYSTEM = (
     "你是投标服务方案续写助手。上一节正文写到一半被截断。"
     "只输出尚未写完的剩余内容：先把截断的那一行补完整，再把本节自然收尾。"
@@ -396,8 +396,13 @@ _CONTINUE_SYSTEM = (
 )
 
 
+def _strip_trailing_marks(text: str) -> str:
+    """闭合判断先忽略末尾 Markdown 强调/代码符号；它们不是正文未写完的证据。"""
+    return str(text or "").rstrip().rstrip("*_`\t\r\n")
+
+
 def _unclosed_tail(text: str) -> bool:
-    tail = str(text or "").rstrip()
+    tail = _strip_trailing_marks(text)
     if not tail:
         return False
     last = tail.splitlines()[-1].strip()
@@ -429,7 +434,7 @@ def _finish_reason(model: Any) -> str:
 def _trim_unfinished_sentence(text: str) -> str:
     """续写失败时不把半句逗号尾巴交付导出：优先删除末尾未闭合短行，长行退到最近句读。"""
     tail = _trim_broken_tail(text)
-    if not tail or _CLOSE_END.search(tail):
+    if not tail or _CLOSE_END.search(_strip_trailing_marks(tail)):
         return tail
     lines = tail.splitlines()
     last = lines[-1].strip() if lines else ""
@@ -440,6 +445,87 @@ def _trim_unfinished_sentence(text: str) -> str:
             return trimmed
     cut = max(tail.rfind(mark) for mark in ("。", "！", "？", "；", ";"))
     return tail[:cut + 1].rstrip() if cut >= max(0, len(tail) - 500) else tail
+
+
+
+def _bigram_overlap(left: str, right: str) -> float:
+    def grams(value: str) -> set[str]:
+        compact = re.sub(r"\s+", "", str(value or ""))
+        return {compact[i:i + 2] for i in range(max(0, len(compact) - 1))}
+    a, b = grams(left), grams(right)
+    return len(a & b) / len(a) if a else 0.0
+
+
+def _continuation_is_fresh_section(body: str, extra: str) -> bool:
+    """识别续写实际变成整节重写；长度只是新开篇信号的辅助条件，绝不单独判丢弃。"""
+    body_text, extra_text = str(body or ""), str(extra or "").lstrip()
+    if not body_text.strip() or not extra_text:
+        return False
+
+    def compact(value: str) -> str:
+        return re.sub(r"[\s#*>`|\-]+", "", str(value or ""))
+
+    def is_rule(line: str) -> bool:
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        return bool(cells) and all(cell and set(cell) <= set("-: ") and "-" in cell for cell in cells)
+
+    def key(line: str) -> str:
+        return "|".join(re.sub(r"\s+", "", cell) for cell in line.strip().strip("|").split("|"))
+
+    def headers(value: str) -> set[str]:
+        lines = str(value or "").splitlines()
+        return {key(lines[i]) for i in range(len(lines) - 1)
+                if "|" in lines[i] and is_rule(lines[i + 1]) and not is_rule(lines[i])}
+
+    def trailing_table_key(value: str) -> str:
+        lines = str(value or "").splitlines()
+        ids = [i for i, line in enumerate(lines) if line.strip()]
+        if not ids or "|" not in lines[ids[-1]]:
+            return ""
+        start = ids[-1]
+        while start - 1 >= 0 and lines[start - 1].strip() and "|" in lines[start - 1]:
+            start -= 1
+        for i in range(start, ids[-1] + 1):
+            if i + 1 < len(lines) and "|" in lines[i] and is_rule(lines[i + 1]):
+                return key(lines[i])
+        return ""
+
+    repeated_table = bool((headers(body_text) & headers(extra_text)) - {trailing_table_key(body_text)})
+    ordinal = re.compile(r"^(?:#{1,6}\s*)?(?:\*\*)?([一二三四五六七八九十]+)、")
+    bold = re.compile(r"^\*\*([^*]{2,20})\*\*[：:]?\s*$")
+    body_marks: set[str] = set()
+    for line in body_text.splitlines():
+        stripped = line.strip()
+        match = ordinal.match(stripped)
+        if match:
+            body_marks.add("序:" + match.group(1))
+        match = bold.match(stripped)
+        if match:
+            body_marks.add("题:" + re.sub(r"\s+", "", match.group(1)))
+    restarted = False
+    for line in [line.strip() for line in extra_text.splitlines() if line.strip()][:3]:
+        match = ordinal.match(line)
+        restarted = restarted or bool(match and "序:" + match.group(1) in body_marks)
+        match = bold.match(line)
+        restarted = restarted or bool(match and "题:" + re.sub(r"\s+", "", match.group(1)) in body_marks)
+
+    def first_paragraph(value: str) -> str:
+        for part in re.split(r"\n\s*\n", str(value or "")):
+            text = " ".join(line.strip() for line in part.splitlines()
+                            if line.strip() and not line.strip().startswith(("|", "#", "-", "*")))
+            if text:
+                return text
+        return ""
+
+    opening = first_paragraph(extra_text)
+    s3 = bool(
+        len(opening) >= 60
+        and re.match(r"^(?:本项目|我司|为保障|围绕|针对|在.{2,20}(?:项目|服务)中)", opening)
+        and _bigram_overlap(opening, first_paragraph(body_text)) >= 0.3
+    )
+    if repeated_table or restarted:
+        return True
+    return bool(s3 and len(compact(extra_text)) >= max(600, 0.5 * len(compact(body_text))))
 
 
 def _merge_continuation(body: str, extra: str) -> str:
@@ -530,6 +616,9 @@ def _merge_continuation(body: str, extra: str) -> str:
     if shared_open_blocks >= 2 or complete_frame:
         return extra.strip()
 
+    if _continuation_is_fresh_section(body, extra):
+        return _trim_unfinished_sentence(body)
+
     return body.rstrip() + "\n" + extra
 
 def _model_streams(model: Any) -> bool:
@@ -548,7 +637,7 @@ def _stop_if_cancelled(cancel: Any) -> None:
 
 
 def _complete_section(model: Any, user: str, *, on_delta: Callable[[str], None] | None, cancel: Any,
-                      profile: Any = None) -> str:
+                      profile: Any = None, system: str = SECTION_SYSTEM) -> str:
     from icg.infra.openai_model import SECTION_CALL, AuditIoLabel, call_with_profile
     profile = profile or SECTION_CALL
 
@@ -561,10 +650,10 @@ def _complete_section(model: Any, user: str, *, on_delta: Callable[[str], None] 
 
         with AuditIoLabel("SECTION"):
             return call_model(
-                model, SECTION_SYSTEM, user, on_delta=guard, cancel=cancel, profile=profile,
+                model, system, user, on_delta=guard, cancel=cancel, profile=profile,
             ).text
     with AuditIoLabel("SECTION"):
-        text = call_with_profile(model.suggest, SECTION_SYSTEM, user, profile=profile)
+        text = call_with_profile(model.suggest, system, user, profile=profile)
     _stop_if_cancelled(cancel)
     if on_delta is not None:
         on_delta(text)
@@ -856,14 +945,22 @@ def produce_section(title: str, row: dict, model: Any, *, knowledge: str = "",
         profile = _section_profile(weight)
         text = _complete_section(model, user, on_delta=on_delta, cancel=cancel, profile=profile)
         emitted = on_delta is not None
-        truncated = _unclosed_tail(text) or _finish_reason(model) == "length"
+        reason = _finish_reason(model)
+        if reason == "length":
+            truncated = True
+        elif reason == "stop":
+            truncated = False
+            text = _trim_broken_tail(text)
+        else:
+            truncated = _unclosed_tail(text)
         if truncated and not _cancelled(cancel):
             base = _trim_broken_tail(text)
             continue_user = (
                 "本节标题：" + title + "\n\n以下是被截断的正文末尾，请从这里接着写完：\n\n" + base[-600:]
             )
             try:
-                extra = _complete_section(model, continue_user, on_delta=None, cancel=cancel, profile=profile)
+                from icg.infra.openai_model import SECTION_BRIEF_CALL
+                extra = _complete_section(model, continue_user, on_delta=None, cancel=cancel, profile=SECTION_BRIEF_CALL, system=_CONTINUE_SYSTEM)
                 extra = strip_model_thinking(extra)
                 if not str(extra or "").strip():
                     raise RuntimeError("empty continuation")

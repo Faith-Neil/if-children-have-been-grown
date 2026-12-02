@@ -77,7 +77,7 @@ def test_heading_styles_levels_and_multilevel_numbering():
         item = style(styles, style_id)
         assert attr(item.find(f"{W}name"), "val") == style_name
         assert attr(item.find(f".//{W}outlineLvl"), "val") == level
-        assert attr(item.find(f".//{W}ilvl"), "val") == level
+        assert item.find(f".//{W}numPr") is None
     assert "word/numbering.xml" in names
     levels = [attr(item.find(f"{W}lvlText"), "val") for item in parts["word/numbering.xml"].iter(W + "lvl")]
     assert levels[:3] == ["%1", "%1.%2", "%1.%2.%3"]

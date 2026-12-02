@@ -70,9 +70,9 @@ def inject_scoring_scorecard(markdown: str, scoring_rules: list[dict] | None) ->
         if not re.match(r"^#{1,3}\s*\d+\s+.*评分对照", line.strip()):
             continue
         following = "\n".join(lines[index:index + 80])
-        if "昆航DBA服务需求" in following and "数据库每月巡检" in following:
-            return markdown
         section_no = (re.match(r"^#{1,3}\s*(\d+)", line.strip()) or [None, "8"])[1]
+        if all((not str(rule.get("item") or "")) or f"## {section_no}.{pos} {str(rule.get('item') or '')}" in following for pos, rule in enumerate(scoring_rules[:4], start=1)):
+            return markdown
         blocks = []
         for pos, rule in enumerate(scoring_rules[:4], start=1):
             item = str(rule.get("item") or "")
@@ -97,12 +97,25 @@ def strip_internal_markers(text: str) -> str:
     return out
 
 
-def normalize_markdown_noise(text: str) -> str:
-    """把不适合裸露进 Word 的符号转成形：<br>→换行、$$ 清除、Markdown 强调只留文字。"""
-    out = _BR.sub("\n", text)
+def normalize_markdown_noise(text: str, *, keep_bold: bool = False) -> str:
+    """收敛 Markdown 噪声；表格行里的 <br> 必须变成单元格内分号，不能炸断表格。"""
+    lines = []
+    for line in str(text or "").splitlines():
+        lines.append(_BR.sub("；" if "|" in line else "\n", line))
+    out = "\n".join(lines)
     out = _DOLLAR.sub("", out)
-    out = _MD_STRONG.sub(r"\1", out)
-    out = _MD_STRONG_TOKEN.sub("", out)
+    if keep_bold:
+        kept: list[str] = []
+        def stash(match: re.Match) -> str:
+            kept.append(match.group(0))
+            return f"\x00B{len(kept) - 1}\x00"
+        out = _MD_STRONG.sub(stash, out)
+        out = _MD_STRONG_TOKEN.sub("", out)
+        for index, value in enumerate(kept):
+            out = out.replace(f"\x00B{index}\x00", value)
+    else:
+        out = _MD_STRONG.sub(r"\1", out)
+        out = _MD_STRONG_TOKEN.sub("", out)
     out = _INTERNAL_SECTION_REF.sub("", out)
     out = re.sub(r"(响应|落实|对照|满足)\s*[、，,\s]*中", r"\1招标文件中", out)
     out = out.replace("满足中", "满足招标文件要求").replace("符合中", "符合招标文件要求")
@@ -138,7 +151,7 @@ def sanitize_body(text: str, *, title: str = "") -> str:
     out = normalize_written_markdown(out)
     out = strip_internal_markers(out)
     out = clean_internal_scars_and_ai_noise(out)
-    out = normalize_markdown_noise(out)
+    out = normalize_markdown_noise(out, keep_bold=True)
     lines = []
     for line in out.splitlines():
         if _REVIEW_MARK.match(line):
@@ -527,13 +540,181 @@ def dedupe_exact_duplicate_paragraphs(text: str) -> str:
     return "\n".join(out)
 
 
+_META_STRONG = re.compile(r"写作规划卡|规划卡要求|主责(?:叶子)?节|非主责|主责输出|核心主表|不设表|不输出.{0,6}主表|不重复描述|形成互补")
+_META_CONDITIONAL = re.compile(r"本节|本表|不输出|不设|不展开|不另行|不重复|主表")
+_FORMAT_PLACEHOLDER = re.compile(r"〔(?:指标|日期|本标对应平台)〕")
+_PSEUDO_CITATION = re.compile(r"\[标[:：][a-z]*_[a-z_]+\]")
+
+
+def unwrap_quoted_tables(text: str) -> str:
+    """引用块里混入表格时抽出整段表格；表格前保留空行，避免导出器看不见。"""
+    lines = str(text or "").splitlines()
+    out: list[str] = []
+    index = 0
+    while index < len(lines):
+        if not lines[index].lstrip().startswith(">"):
+            out.append(lines[index]); index += 1; continue
+        end = index
+        block: list[str] = []
+        while end < len(lines) and lines[end].lstrip().startswith(">"):
+            block.append(re.sub(r"^\s*>\s?", "", lines[end])); end += 1
+        has_table = any("|" in line for line in block) and any(_is_table_rule(line) for line in block)
+        if has_table:
+            if out and out[-1].strip(): out.append("")
+            out.extend(block)
+        else:
+            out.extend(lines[index:end])
+        index = end
+    return "\n".join(out)
+
+
+def normalize_table_cell_breaks(text: str) -> str:
+    """表格单元格内 <br> 与多步编号收敛为中文分号，绝不把表格行炸断。"""
+    lines = str(text or "").splitlines()
+    out = list(lines)
+
+    def clean_cell(cell: str) -> str:
+        value = _BR.sub("；", str(cell or ""))
+        pieces = []
+        for piece in value.split("；"):
+            piece = re.sub(r"^\s*(?:\d{1,2}(?:\.(?!\d)|[、)）])|[•·●]|[-*])\s*", "", piece).strip()
+            if piece: pieces.append(piece)
+        return "；".join(pieces)
+
+    def clean_row(line: str) -> str:
+        cells = _split_table_cells(line)
+        return "| " + " | ".join(clean_cell(cell) for cell in cells) + " |"
+
+    index = 0
+    while index < len(lines):
+        if "|" in lines[index] and index + 1 < len(lines) and _is_table_rule(lines[index + 1]):
+            out[index] = clean_row(lines[index])
+            cursor = index + 2
+            while cursor < len(lines) and lines[cursor].strip() and "|" in lines[cursor]:
+                if not _is_table_rule(lines[cursor]): out[cursor] = clean_row(lines[cursor])
+                cursor += 1
+            index = cursor
+        else:
+            index += 1
+    return "\n".join(out)
+
+
+def _delete_meta_sentences(line: str) -> str:
+    if line.strip().startswith("|"):
+        return line
+    parts = re.split(r"([。！？；;])", line)
+    kept: list[str] = []
+    for pos in range(0, len(parts), 2):
+        clause = parts[pos]
+        end = parts[pos + 1] if pos + 1 < len(parts) else ""
+        sentence = clause + end
+        if _META_STRONG.search(sentence):
+            continue
+        if "因招标文件未明确" in sentence and _META_CONDITIONAL.search(sentence):
+            continue
+        kept.append(sentence)
+    return "".join(kept).strip()
+
+
+def strip_model_meta_commentary(text: str) -> str:
+    """删除模型把写作约束复述进正文的元说明；合法的招标事实承诺句不误删。"""
+    out: list[str] = []
+    for raw in str(text or "").splitlines():
+        stripped = raw.strip()
+        probe = stripped.replace("**", "")
+        if stripped.startswith(">") and re.match(r"^>\s*(?:注|说明|特别说明|提示)", probe) and re.search(r"本节|本表|主责|后续章节|前序章节|不重复|互补|规划卡", probe):
+            continue
+        if stripped.startswith("✅") and re.search(r"主责|主表", stripped):
+            continue
+        line = re.sub(r"（主责节台账）|（全文完[^）]*）|共约\d+字", "", raw)
+        line = _PSEUDO_CITATION.sub("", line)
+        line = _delete_meta_sentences(line)
+        if line.strip() or not stripped:
+            out.append(line.rstrip())
+    return "\n".join(out)
+
+
+def normalize_list_structure(text: str) -> str:
+    """嵌套黑点分组头改为加粗独立行，子项全部降为一级无序列表。"""
+    lines = str(text or "").splitlines()
+    out: list[str] = []
+    child = re.compile(r"^\s+(?:[-*+•]\s+|\d+[.)、]\s+)(.+?)\s*$")
+    parent = re.compile(r"^\s*[-*+•]\s+(?:\*\*)?(.{1,30}?)(?:\*\*)?\s*[：:]\s*(?:\*\*)?\s*$")
+    for index, raw in enumerate(lines):
+        line = raw
+        match = parent.match(line)
+        is_parent = bool(match and index + 1 < len(lines) and (child.match(lines[index + 1]) or lines[index + 1].lstrip().startswith("- ")))
+        if is_parent:
+            if out and out[-1].strip(): out.append("")
+            line = "**" + match.group(1).strip().strip("*") + "：**"
+        else:
+            nested = child.match(line)
+            if nested:
+                line = "- " + nested.group(1).strip()
+            elif re.match(r"^\s*•\s+", line):
+                line = re.sub(r"^\s*•\s+", "- ", line)
+            elif re.match(r"^\s{2,}[-*+]\s+", line):
+                line = re.sub(r"^\s{2,}[-*+]\s+", "- ", line)
+        if line.count("**") % 2:
+            at = line.rfind("**")
+            line = line[:at] + line[at + 2:]
+        long_bold = re.match(r"^\*\*([^*]{60,})\*\*$", line.strip())
+        if long_bold:
+            line = long_bold.group(1)
+        out.append(line.rstrip())
+    return "\n".join(out)
+
+
+def _table_signatures(text: str) -> list[str]:
+    lines = str(text or "").splitlines()
+    found: list[str] = []
+    for index in range(len(lines) - 1):
+        if "|" in lines[index] and _is_table_rule(lines[index + 1]):
+            found.append("|".join(re.sub(r"\s+", "", cell) for cell in lines[index].strip().strip("|").split("|")))
+    return found
+
+
+def find_format_defects(body: str) -> list[str]:
+    """导出/质检共用的硬格式缺陷清单；只报告，不在导出层编造替代事实。"""
+    text = str(body or "")
+    defects: list[str] = []
+    if any("|" in line and _BR.search(line) for line in text.splitlines()):
+        defects.append("表格单元格残留 <br>，会破坏 Word 表格结构")
+    if re.search(r"(?m)^\s*>\s*\|", text):
+        defects.append("表格被包在引用块内，无法正确导出为 Word 表格")
+    if re.search(r"(?m)^\s{2,}(?:[-*+•]|\d+[.)、])\s+", text):
+        defects.append("存在嵌套列表，投标正文只允许一级列表")
+    for line in text.splitlines():
+        if line.strip().startswith("|"):
+            continue
+        parts = re.split(r"([。！？；;])", line)
+        for pos in range(0, len(parts), 2):
+            sentence = parts[pos] + (parts[pos + 1] if pos + 1 < len(parts) else "")
+            if _META_STRONG.search(sentence) or ("因招标文件未明确" in sentence and _META_CONDITIONAL.search(sentence)):
+                defects.append("正文残留写作规划/主责表格等元说明")
+                break
+        if line.count("**") % 2:
+            defects.append("存在未闭合的 Markdown 加粗标记")
+            break
+    signatures = _table_signatures(text)
+    if any(signatures.count(signature) >= 2 for signature in set(signatures)):
+        defects.append("同一节出现重复表头，疑似两份正文拼接")
+    if _FORMAT_PLACEHOLDER.search(text):
+        defects.append("正文照抄了写法范式占位符，请按全局项目事实改写或标[待人工补充]")
+    return list(dict.fromkeys(defects))
+
+
 def normalize_written_markdown(text: str, *, chapter_number: str | int = "", protected_headings: set[str] | frozenset[str] | None = None) -> str:
     """逐节落库与导出共用的确定性正文规范化入口。"""
-    out = strip_template_meta_and_placeholders(str(text or ""))
+    out = unwrap_quoted_tables(str(text or ""))
+    out = strip_model_meta_commentary(out)
+    out = strip_template_meta_and_placeholders(out)
     out = strip_polluted_number_prefixes(out)
     out = dedupe_tender_quote_blocks(out)
     out = normalize_inner_markdown_headings(out)
+    out = normalize_list_structure(out)
     out = repair_broken_markdown_tables(out)
+    out = normalize_table_cell_breaks(out)
     out = clean_internal_scars_and_ai_noise(out)
     out = dedupe_exact_duplicate_paragraphs(out)
     out = "\n".join(line for line in out.splitlines() if not (_HR.match(line) and not line.strip().startswith("|")))
@@ -691,11 +872,12 @@ def deformalize_section_openings(markdown: str) -> str:
 
 def sanitize_markdown(markdown: str) -> str:
     """整册 markdown 出口净化（标题行/表格行结构保留，只处理正文行内的内部标记与噪声）。"""
+    markdown = unwrap_quoted_tables(markdown)
     markdown = normalize_written_markdown(markdown)
     markdown = preserve_table_citation_labels(markdown)
     out = strip_internal_markers(markdown)
     out = clean_internal_scars_and_ai_noise(out)
-    out = normalize_markdown_noise(out)
+    out = normalize_markdown_noise(out, keep_bold=True)
     out = enforce_export_consistency(out)
     lines = []
     for line in out.splitlines():

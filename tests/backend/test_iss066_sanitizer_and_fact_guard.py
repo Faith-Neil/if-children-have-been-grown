@@ -79,9 +79,9 @@ def test_real_broken_six_row_emergency_table_restores_rows_columns_and_docx_cell
     table = doc.tables[0]
     assert len(table.rows) == 7
     assert table.cell(1, 0).text == "数据库服务崩溃"
-    assert table.cell(1, 2).text == "1. 隔离实例；切换备库；验证恢复"
+    assert table.cell(1, 2).text == "隔离实例；切换备库；验证恢复"
     assert table.cell(2, 0).text == "中间件服务崩溃（WebLogic/Nginx）"
-    assert table.cell(2, 2).text == "1. 重启服务；检查线程；验证恢复"
+    assert table.cell(2, 2).text == "重启服务；检查线程；验证恢复"
     assert all("；" not in table.cell(row, 0).text for row in range(1, 7))
 
 
@@ -96,14 +96,14 @@ def test_real_broken_two_row_fault_classification_table_does_not_merge_rows():
 2. 升级处理 |
 """
     cleaned = sanitize_markdown(broken)
-    assert "| 一级故障 | 核心业务中断 | 1. 立即响应；启动应急预案 |" in cleaned
-    assert "| 二级故障 | 局部功能受损 | 1. 限时响应；升级处理 |" in cleaned
+    assert "| 一级故障 | 核心业务中断 | 立即响应；启动应急预案 |" in cleaned
+    assert "| 二级故障 | 局部功能受损 | 限时响应；升级处理 |" in cleaned
     doc = _docx(cleaned)
     table = doc.tables[0]
     assert len(table.rows) == 3
-    assert table.cell(1, 2).text == "1. 立即响应；启动应急预案"
+    assert table.cell(1, 2).text == "立即响应；启动应急预案"
     assert table.cell(2, 0).text == "二级故障"
-    assert table.cell(2, 2).text == "1. 限时响应；升级处理"
+    assert table.cell(2, 2).text == "限时响应；升级处理"
 
 
 def test_section_rewrite_replaces_in_place_and_continuation_never_concatenates_full_copies():
@@ -260,15 +260,15 @@ def test_table_last_cell_plain_and_unspaced_ordered_continuations_close_precisel
 2.切换备库 |
 """
     out = sanitize_markdown(ordered)
-    assert "| 宕机 | 1.定位故障；切换备库 |" in out
+    assert "| 宕机 | 定位故障；切换备库 |" in out
 
     closed = """| 故障 | 措施 |
 | --- | --- |
-| 宕机 | 1. 定位故障 |
+| 宕机 | 定位故障 |
 1. 归档确认
 """
     out = sanitize_markdown(closed)
-    assert "| 宕机 | 1. 定位故障 |" in out
+    assert "| 宕机 | 定位故障 |" in out
     assert "\n1. 归档确认" in out
     assert "归档确认 |" not in out
 
@@ -286,7 +286,7 @@ def test_table_decimal_thresholds_and_underfilled_row_continue_until_width():
 
     three_cols = """| 故障 | 处置 | 复核 |
 | --- | --- | --- |
-| 宕机 | 1. 定位故障 |
+| 宕机 | 定位故障 |
 2. 切换备库 | 已复核 |
 """
     out = sanitize_markdown(three_cols)
