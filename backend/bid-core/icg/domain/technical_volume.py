@@ -69,6 +69,8 @@ SECTION_SYSTEM = (
     "缺项禁编红线：未在全局事实表、招标文件或企业资料库登记的真实姓名，一律写岗位角色或 `[待人工补充：项目负责人姓名]`；严禁编造历史合同名称、合同编号、验收份数、客户评价摘录、过去日期故障案例或 CVE 编号；严禁编造未登记的软硬件技术栈、产品版本号或认证。"
     "严禁章末写「无任何虚构与夸大」「不引用历史项目、不编造数据」等AI自证套话；章末写1～2句可执行交付物或闭环验收口径。"
 )
+from icg.domain.technical_section_prompt import SECTION_SYSTEM_V2
+SECTION_SYSTEM = SECTION_SYSTEM_V2
 SLA_HINT = re.compile(r"7\s*[×*xX]\s*24|响应时限|到场时限|故障响应")
 SLA_TITLES = ("运维", "巡检", "故障", "保障", "响应", "服务级别")
 
@@ -1280,6 +1282,17 @@ def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dic
         breadcrumb=ctx.get("path") or "", points=section_points, model=model,
         section_key=key,
     )
+    if isinstance(workflow, dict):
+        from icg.domain.technical_rag_consume import record_usage, select_for_prompt
+        blueprint_for_key = (workflow.get("writing_blueprints") or {}).get(key) or {}
+        usage = workflow.setdefault("rag_injection_usage", {"version": 1, "chunks": {}})
+        selected_chunks, injected_audit = select_for_prompt(
+            chunks, section_key=key, entry=blueprint_for_key, usage=usage, workflow=workflow,
+        )
+        chunks = [item for kind in ("tender", "materials", "history") for item in selected_chunks.get(kind) or []]
+        workflow["rag_injection_usage"] = record_usage(usage, key, selected_chunks)
+        rag_audit["injected_counts"] = {kind: len(selected_chunks.get(kind) or []) for kind in ("tender", "materials", "history")}
+        rag_audit["injected"] = injected_audit
     rag_audit["section"] = title
     rag_audit["task_id"] = heading.get("task_id")
     rag_audit["requirement_ids"] = req_ids
@@ -1306,7 +1319,16 @@ def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dic
         for name in foreign_names:
             if name not in collected:
                 collected.append(name)
-    knowledge = knowledge_prompt_block(chunks, workflow)
+    if isinstance(workflow, dict) and workflow.get("rag_injection_usage"):
+        from icg.domain.technical_rag_consume import render_knowledge_blocks
+        grouped = {"tender": [], "materials": [], "history": []}
+        from icg.domain.writing_knowledge_prompt import retrieved_chunk_dataset_kind
+        for item in chunks:
+            grouped.setdefault(retrieved_chunk_dataset_kind(item), []).append(item)
+        blocks = render_knowledge_blocks(grouped, workflow)
+        knowledge = "\n\n".join(blocks.get(kind, "") for kind in ("tender", "materials", "history") if blocks.get(kind)).strip()
+    else:
+        knowledge = knowledge_prompt_block(chunks, workflow)
 
     patch_task({"stage": "write_section", "response_types": response_type_map()})
 
@@ -1417,6 +1439,13 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
     all_outline_leaves = _leaves(outline)
     blueprints = dict(workflow.get("writing_blueprints") or {})
     blueprints.update(build_volume_blueprints(all_outline_leaves, rows, tasks))
+    from icg.domain.technical_blueprint import assign_owned_themes, enhance_blueprint
+    theme_map = assign_owned_themes(all_outline_leaves, tasks)
+    for order_index, item in enumerate(all_outline_leaves):
+        key = _leaf_key(item)
+        entry = enhance_blueprint(blueprints.get(key) or {}, item, order_index=order_index)
+        entry["owned_themes"] = list(theme_map.get(key) or [])
+        blueprints[key] = entry
     workflow["writing_blueprints"] = blueprints
     current = chapter.content or ""
     markers = outline_heading_markers(outline)
@@ -1548,7 +1577,8 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
                 "running_summary": running_summary,
             }
 
-        if on_event is not None and len(group) > 1:
+        write_mode = os.environ.get("ICG_VOLUME_WRITE_MODE", "sequential").strip().lower()
+        if write_mode == "parallel" and on_event is not None and len(group) > 1:
             cap = min(_stream_concurrency(), len(group))
             with ThreadPoolExecutor(max_workers=cap) as pool:
                 futures = {pool.submit(draft, item, ctx_for(item)): item for item in group}
@@ -1558,7 +1588,13 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
                     drafted[patch["key"]] = patch
             group_patches = [drafted[_leaf_key(item)] for item in group]
         else:
-            group_patches = [draft(item, ctx_for(item)) for item in group]
+            group_patches = []
+            for item in group:
+                patch = draft(item, ctx_for(item))
+                group_patches.append(patch)
+                if patch.get("body") and not patch.get("failed") and not patch.get("cancelled"):
+                    update_volume_writing_ledger(ledger, patch.get("title") or "", patch.get("body") or "")
+                    workflow["volume_writing_ledger"] = ledger
         patches.extend(group_patches)
         for patch in group_patches:
             if patch.get("body") and not patch.get("failed") and not patch.get("cancelled"):
