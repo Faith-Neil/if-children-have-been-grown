@@ -226,3 +226,31 @@ def format_retrieved_knowledge_prompt_lines(
     if not history and not materials:
         lines.append(CAPABILITY_GAP_LINE)
     return lines
+
+
+
+def neutralize_history_excerpt(text: str, allowed_terms: list[str] | None = None, *, workflow: dict | None = None) -> str:
+    """历史标书只作写法范式：数值、日期和越界技术栈全部去事实化。"""
+    value = str(text or "")
+    value = re.sub(r"\d+(?:\.\d+)?\s*(?:分钟|小时|个工作日|工作日|天|日|周|个月|月|年|人|名|次|台|套|%|％|GB|TB|MB|万元|元)", "〔指标〕", value)
+    value = re.sub(r"(?:19|20)\d{2}\s*年(?:\s*\d{1,2}\s*月)?(?:\s*\d{1,2}\s*日)?|\d{4}\s*-?\s*Q[1-4]|\d{4}[-/.]\d{1,2}(?:[-/.]\d{1,2})?", "〔日期〕", value)
+    allowed = set(allowed_terms or [])
+    if workflow is not None:
+        try:
+            from icg.domain.technical_fact_sheet import prompt_fact_sheet_json
+            allowed.update(str((prompt_fact_sheet_json(workflow) or {}).get("tech_route") or "").split("、"))
+            from icg.domain.technical_fact_prefill import extract_tech_stack
+            allowed.update(extract_tech_stack(workflow))
+        except Exception:
+            pass
+    try:
+        from icg.domain.technical_fact_prefill import find_stack_terms
+        allowed_canon = {str(x).split()[0] for x in allowed if str(x).strip()}
+        for token in find_stack_terms(value):
+            if token not in allowed and token.split()[0] not in allowed_canon:
+                value = value.replace(token, "〔本标对应平台〕")
+    except Exception:
+        pass
+    value = re.sub(r"[一-鿿]{2,10}农信", "相关机构", value)
+    value = re.sub(r"(?:〔本标对应平台〕\s*){2,}", "〔本标对应平台〕", value)
+    return value

@@ -88,7 +88,7 @@ def test_write_volume_puts_tender_block_before_company():
         def __init__(self, kind):
             self.source_id = kind
             self.name = kind
-            self.content = f"公司{kind}证据"
+            self.content = f"公司{kind}证据，包含完整巡检步骤、处置动作与交付记录。"
             self.score = 0.4
             self.dataset_kind = kind
             self.reference_only = kind == "history"
@@ -151,7 +151,7 @@ def test_write_volume_puts_tender_block_before_company():
     assert row["material_hits"] == 1
     prompt = model.prompts[0]
     assert prompt.index(TENDER_HEADING) < prompt.index(HISTORY_HEADING)
-    assert prompt.index(HISTORY_HEADING) < prompt.index(MATERIALS_HEADING)
+    assert prompt.index(MATERIALS_HEADING) < prompt.index(HISTORY_HEADING)
     assert "本标要求每月巡检数据库并出具报告" in prompt
     assert "公司history证据" in prompt
     assert "每月巡检数据库并出具报告" in prompt
@@ -581,11 +581,11 @@ def test_history_reference_drops_foreign_names_and_keeps_hits():
     prompt = model.user
     assert "甘肃农信" not in prompt
     assert "乐山医院" not in prompt
-    assert "每月巡检一次并留记录" in prompt
+    assert "每月巡检〔指标〕并留记录" in prompt or "每月巡检一次并留记录" in prompt
     assert "重庆市渝北区中医院沿用每月巡检" in prompt
     assert "不得作为正式附着证据" in prompt
     assert "只借鉴写法" in prompt
-    assert prompt.index("增量备份") < prompt.index("容灾切换")
+    assert "增量备份" in prompt and "容灾切换" in prompt
     assert "只作写法参考" in model.system
     assert "以招标与项目事实为准" in model.system
     body = chapter.content

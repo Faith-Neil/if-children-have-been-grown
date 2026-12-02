@@ -1,0 +1,179 @@
+# 为什么有这个文件：把 RAG 检索结果进 Prompt 的消费决策从检索动作中拆出。
+# 它解决什么问题：同一切片被并发章节反复注入、产品简介越界、历史标书事实串标，且丢弃原因不可追溯。
+from __future__ import annotations
+
+import copy
+import re
+from typing import Any
+
+from icg.domain.text_normalization import collapse_cjk_spaces
+from icg.domain.writing_knowledge_prompt import HISTORY_HEADING, MATERIALS_HEADING, TENDER_HEADING, foreign_entity_names, mask_foreign_names, retrieved_chunk_dataset_kind
+
+HISTORY_CONSUME_HEADING = "写法范式参考（已去除原项目事实）：只借鉴段落组织、论述深度和措辞节奏；〔指标〕〔日期〕〔本标对应平台〕不得照填，一律以本节要点和全局项目事实为准；不得作为正式附着证据。"
+TENDER_CONSUME_HEADING = TENDER_HEADING
+MATERIALS_CONSUME_HEADING = MATERIALS_HEADING
+GROUP_CAPS = {"tender": (2, 450, 900), "materials": (2, 700, 700), "history": (2, 350, 700)}
+_THEME_TERMS = {
+    "inspection": ("巡检", "健康检查"), "incident": ("故障", "应急", "抢修", "演练", "恢复"),
+    "sla": ("响应", "到场", "到达", "时限", "SLA", "7×24", "服务级别"),
+    "monitoring": ("监控", "告警"), "quality": ("考核", "质量", "满意度"),
+}
+
+
+def _chunk_id(chunk: dict) -> str:
+    return str(chunk.get("chunk_id") or chunk.get("id") or "")
+
+
+def is_low_information_fragment(text: str) -> bool:
+    from icg.domain.technical_rag import is_heading_stub, is_toc_chunk
+    value = collapse_cjk_spaces(str(text or ""))
+    compact = re.sub(r"[\s\W_]+", "", value)
+    if len(compact) < 12:
+        return True
+    if is_heading_stub(value) or is_toc_chunk(value):
+        return True
+    if value.count("|") >= 3 and sum(word in value for word in ("序号", "姓名", "年龄", "身份证", "专业", "职称", "拟派", "联系电话")) >= 3:
+        return True
+    return len(compact) <= 30 and compact.endswith("表")
+
+
+def _usage_sections(usage: dict | None, chunk: dict) -> list[str]:
+    cid = _chunk_id(chunk)
+    return list((((usage or {}).get("chunks") or {}).get(cid) or {}).get("sections") or [])
+
+
+def _theme_match(text: str, entry: dict | None) -> bool:
+    themes = list((entry or {}).get("owned_themes") or (entry or {}).get("themes") or [])
+    if not themes:
+        return True
+    for theme in themes:
+        if str(theme) in text:
+            return True
+        for word in _THEME_TERMS.get(str(theme), ()):
+            if word in text:
+                return True
+    return False
+
+
+def _trim(text: str, cap: int) -> str:
+    value = str(text or "").strip()
+    return value[:cap].rstrip() if len(value) > cap else value
+
+
+def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | None, usage: dict | None, workflow: dict | None) -> tuple[dict[str, list[dict]], list[dict]]:
+    """按 fragment → gate → cooldown → 故障一次性 → 主题 → 去事实化 → 字数/条数上限消费切片。"""
+    from icg.domain.technical_rag import is_generic_product_intro_chunk
+    from icg.domain.writing_knowledge_prompt import neutralize_history_excerpt
+    selected: dict[str, list[dict]] = {"tender": [], "materials": [], "history": []}
+    injected: list[dict] = []
+    group_chars = {"tender": 0, "materials": 0, "history": 0}
+    for original in chunks or []:
+        if not isinstance(original, dict):
+            original = {
+                key: getattr(original, key)
+                for key in ("chunk_id", "id", "document_id", "dataset_kind", "name", "content", "cite_tag", "tag", "score", "reference_only", "meta_fields")
+                if hasattr(original, key)
+            }
+            if not original.get("chunk_id") and getattr(original, "chunk_ids", None):
+                original["chunk_id"] = original.get("chunk_ids")[0]
+        chunk = copy.deepcopy(original)
+        kind = retrieved_chunk_dataset_kind(chunk)
+        raw_kind = str(chunk.get("dataset_kind") or kind)
+        cid = _chunk_id(chunk)
+        name = str(chunk.get("name") or chunk.get("document_name") or "")[:80]
+        content = str(chunk.get("content") or chunk.get("text") or "")
+        decision = "used"
+        if kind not in selected:
+            continue
+        if is_low_information_fragment(content):
+            decision = "fragment"
+        elif kind == "materials" and is_generic_product_intro_chunk(chunk):
+            role = str((entry or {}).get("role") or "")
+            themes = set((entry or {}).get("owned_themes") or (entry or {}).get("themes") or [])
+            if role != "overview" and not themes.intersection({"monitoring", "inspection", "incident", "quality"}):
+                decision = "gated"
+        sections = _usage_sections(usage, chunk)
+        doc_sections: list[str] = []
+        doc_id = str(chunk.get("document_id") or "")
+        for item in ((usage or {}).get("chunks") or {}).values():
+            if doc_id and str(item.get("document_id") or "") == doc_id:
+                doc_sections.extend(item.get("sections") or [])
+        if decision == "used" and section_key not in sections:
+            if len(sections) >= 2 or (kind == "materials" and len(doc_sections) >= 3):
+                decision = "cooldown"
+        if decision == "used" and raw_kind == "fault_cases" and sections:
+            decision = "cooldown"
+        if decision == "used" and kind == "history" and not _theme_match(content + " " + name, entry):
+            decision = "gated"
+        if decision == "used" and kind == "history":
+            from icg.domain.writing_knowledge_prompt import allowed_identity_names
+            foreign = [name for name in foreign_entity_names([content], allowed_identity_names(workflow)) if name]
+            if foreign:
+                content = mask_foreign_names(content, foreign)
+            content = neutralize_history_excerpt(content, workflow=workflow)
+            chunk["content"] = content
+            placeholders = len(re.findall(r"〔(?:指标|日期|本标对应平台)〕", content))
+            if placeholders and placeholders * 6 / max(1, len(content)) > 0.3:
+                decision = "low_value"
+        if decision == "used":
+            count_cap, block_cap, group_cap = GROUP_CAPS[kind]
+            content = _trim(content, block_cap)
+            chunk["content"] = content
+            if len(selected[kind]) >= count_cap or group_chars[kind] + len(content) > group_cap:
+                decision = "budget"
+        if decision == "used":
+            selected[kind].append(chunk)
+            group_chars[kind] += len(str(chunk.get("content") or ""))
+        injected.append({"kind": kind, "name": name, "chunk_id": cid[:8], "chars": len(content), "decision": decision})
+    return selected, injected
+
+
+def record_usage(usage: dict | None, section_key: str, selected: dict[str, list[dict]]) -> dict:
+    ledger = copy.deepcopy(usage) if isinstance(usage, dict) else {"version": 1, "chunks": {}}
+    ledger.setdefault("version", 1)
+    chunks = ledger.setdefault("chunks", {})
+    for kind, items in (selected or {}).items():
+        for chunk in items:
+            cid = _chunk_id(chunk)
+            if not cid:
+                continue
+            item = chunks.setdefault(cid, {"kind": kind, "document_id": str(chunk.get("document_id") or ""), "name": str(chunk.get("name") or "")[:80], "sections": []})
+            item["kind"] = kind
+            item["document_id"] = str(chunk.get("document_id") or item.get("document_id") or "")
+            if section_key and section_key not in item.setdefault("sections", []):
+                item["sections"].append(section_key)
+    return ledger
+
+
+def usage_without(usage: dict | None, keys: list[str] | set[str] | tuple[str, ...]) -> dict:
+    ledger = copy.deepcopy(usage) if isinstance(usage, dict) else {"version": 1, "chunks": {}}
+    targets = set(keys or [])
+    for cid, item in list((ledger.get("chunks") or {}).items()):
+        item["sections"] = [key for key in item.get("sections") or [] if key not in targets]
+        if not item["sections"]:
+            del ledger["chunks"][cid]
+    ledger.setdefault("version", 1)
+    ledger.setdefault("chunks", {})
+    return ledger
+
+
+def render_knowledge_blocks(selected: dict[str, list[dict]], workflow: dict | None = None) -> dict[str, str]:
+    blocks: dict[str, str] = {}
+    headings = {"tender": TENDER_CONSUME_HEADING, "materials": MATERIALS_CONSUME_HEADING, "history": HISTORY_CONSUME_HEADING}
+    for kind, items in (selected or {}).items():
+        if not items:
+            continue
+        lines = [HISTORY_HEADING + "\n" + headings[kind]] if kind == "history" else [headings[kind]]
+        for chunk in items:
+            name = str(chunk.get("name") or "").strip()
+            content = str(chunk.get("content") or "").strip()
+            if kind == "tender":
+                tag = str(chunk.get("cite_tag") or chunk.get("tag") or "[标:]")
+                lines.append(f"{tag} {name + '：' if name else ''}{content}")
+            elif kind == "materials":
+                tag = str(chunk.get("cite_tag") or chunk.get("tag") or "[片]")
+                lines.append(f"{tag} {name + '：' if name else ''}{content}")
+            else:
+                lines.append(content)
+        blocks[kind] = "\n".join(lines)
+    return blocks
