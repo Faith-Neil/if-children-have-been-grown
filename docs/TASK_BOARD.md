@@ -759,6 +759,11 @@
 | [BE-ISS067-T01](tasks/ISS067-SESSION-LOCK-RAG-DOCX-DEGRADE.md#be-iss067-t01) | 会话滑动续期与检索来源均衡展示 | in-review | PR #62 已合入 main（605acc1） | [ISSUE-067](../issues/ISSUE-067.md) | [docs/delivery/BE-ISS067-T01.md](delivery/BE-ISS067-T01.md) |
 | [BE-ISS067-T02](tasks/ISS067-SESSION-LOCK-RAG-DOCX-DEGRADE.md#be-iss067-t02) | 知识库 DOCX 原生降级与转换探测增强 | in-review | [BE-ISS067-T01](tasks/ISS067-SESSION-LOCK-RAG-DOCX-DEGRADE.md#be-iss067-t01) 可并行 | [ISSUE-067](../issues/ISSUE-067.md) | [docs/delivery/BE-ISS067-T02.md](delivery/BE-ISS067-T02.md) |
 | [FE-ISS067-T03](tasks/ISS067-SESSION-LOCK-RAG-DOCX-DEGRADE.md#fe-iss067-t03) | 编辑锁写入容错、检索标签纠偏与降级提示展示 | in-review | 覆盖视图与编辑台既有基线 | [ISSUE-067](../issues/ISSUE-067.md) | [docs/delivery/FE-ISS067-T03.md](delivery/FE-ISS067-T03.md) |
+| [BE-ISS068-T01](tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t01) | 格式根治与双份封堵 | in-progress | PR #63 已合入 main（a46128d） | [ISSUE-068](../issues/ISSUE-068.md) | 待补：`docs/delivery/BE-ISS068-T01.md` |
+| [FE-ISS068-T02](tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#fe-iss068-t02) | 编辑台 `<br>` 往返与目录撞车告警展示 | ready | [BE-ISS068-T01](tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t01) | [ISSUE-068](../issues/ISSUE-068.md) | 待补：`docs/delivery/FE-ISS068-T02.md` |
+| [BE-ISS068-T03](tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t03) | 事实表预填与技术栈核验 | ready | [FE-ISS068-T02](tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#fe-iss068-t02) | [ISSUE-068](../issues/ISSUE-068.md) | 待补：`docs/delivery/BE-ISS068-T03.md` |
+| [BE-ISS068-T05](tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t05) | RAG 消费契约 | ready | [BE-ISS068-T03](tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t03) | [ISSUE-068](../issues/ISSUE-068.md) | 待补：`docs/delivery/BE-ISS068-T05.md` |
+| [BE-ISS068-T04](tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t04) | 全书蓝图、顺序滚动写作、Prompt v2、质检提示与骨架 MECE | ready | [BE-ISS068-T05](tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t05) | [ISSUE-068](../issues/ISSUE-068.md) | 待补：`docs/delivery/BE-ISS068-T04.md` |
 <!-- task-board:end -->
 
 ## 每次推进的同步顺序

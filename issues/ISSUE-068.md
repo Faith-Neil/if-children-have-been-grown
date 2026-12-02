@@ -1,0 +1,103 @@
+为什么有这个文件：登记整卷贯通写作、RAG 消费重构、事实表预填与 Word/格式根治的正式实施 Issue。
+
+它解决什么问题：把 2026-12-01 真机样本暴露的双份正文、整卷割裂、RAG 污染、Word 标题双序号和表格退化纳入同一变更链，避免无登记直接改主路径。
+
+# ISSUE-068：整卷贯通写作、RAG 消费重构、事实表预填与 Word/格式根治
+
+| 项目 | 内容 |
+|---|---|
+| Issue ID | ISSUE-068 |
+| 类型 | change |
+| 优先级 | P0 |
+| 状态 | in-progress |
+| 登记日期 | 2026-12-02 |
+| 最后更新日期 | 2026-12-02 |
+| revision | volume-coherence-rag-docx-r1 |
+| 关联 Task | [BE-ISS068-T01](../docs/tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t01)、[FE-ISS068-T02](../docs/tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#fe-iss068-t02)、[BE-ISS068-T03](../docs/tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t03)、[BE-ISS068-T05](../docs/tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t05)、[BE-ISS068-T04](../docs/tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t04) |
+| 关联 PR | 未创建 |
+| 本地验收 | 未执行 |
+| 合入 | 未合入 |
+| 发布 | 未发布 |
+| 交付说明 | 待补（五张卡完成后登记 `docs/delivery/`） |
+| 代码 / 流程解释 | 待补（五张卡完成后登记 `docs/code/`） |
+| 验证记录 | 待补（统一登记 `docs/testing/`） |
+
+## 现象与证据
+
+依据 2026-12-01 修订后的实施蓝图与 `.audit/model-io.jsonl` 离线证据（审计材料不入库）：
+
+1. `1.1.1` 完整正文因结束符 `**` / `》` 未被闭合判断识别而误触发续写；续写请求仍使用整节 System Prompt，模型重写全节后追加成双份正文。
+2. Word `Heading1-8` 样式悬挂自动编号，同时正文标题文本自带 `1.1.1`，导出后出现双序号。
+3. `<br>` 在导出清洗时换成真换行切断表格行，3 行表格被合并为分号长文；成对加粗也被导出清洗删除；编辑台 `paper-markdown.ts` 不认识字面 `<br>`，往返不一致。
+4. 同一章内并发写作看不到彼此产出，蓝图、滚动记忆、预算、RAG 冷却/门控/去事实化缺失，导致巡检、SLA 等主题跨节重复展开，历史标书事实污染正文。
+5. 事实表预填被“无明确……”占位句锁死；真实 SLA、驻场/远程服务模式与技术栈无法进入全局事实基准，越界技术栈无法核验。
+6. 目录骨架缺少 MECE 约束与主题撞车提示；元话术（主责、规划卡、主表）和写法范式占位符可能进入正文。
+
+## 影响与分流
+
+- 影响范围：`backend/bid-core/icg/domain/technical_volume.py`、`export_sanitizer.py`、`export_service.py`、`technical_model_extract.py`、`technical_fact_sheet.py`、`technical_verifier.py`、`technical_quality.py`、`technical_query_plan.py`、`technical_rag.py`、`writing_knowledge_prompt.py`、`generation_orchestrator.py`、`technical_digest_outline.py`、`backend/bid-core/icg/infra/docx_style.py`、前端 `paper-markdown.ts` / `CoverageView.tsx` / `shared/types.ts`、前后端测试与治理文档。
+- 本次处理范围：按批准蓝图以 T01 → T02 → T03 → T05 → T04 顺序实施；每卡定向测试 0 failed 后单独提交；最高仅 in-review。
+- 不处理范围：不自动合并 PR；不触碰或提交 `.audit/`；不提交 `nul` / `probe_state.json`；不承诺真实 30B 全量重写已经通过。
+- 依赖：PR #63（ISSUE-067）已合入 main，当前 main merge commit 为 `a46128d`；本 Issue 分支从该 main 切出。
+
+## 实施任务与互链
+
+| Task ID | 输入与目标 | 涉及路径 | 验收 | 当前状态 |
+|---|---|---|---|---|
+| [BE-ISS068-T01](../docs/tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t01) | 格式根治与双份封堵 | 后端导出清洗、docx 样式、续写合并、后端测试 | AC-01～AC-04 | in-progress |
+| [FE-ISS068-T02](../docs/tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#fe-iss068-t02) | 编辑台 `<br>` 往返与目录撞车告警展示 | 前端编辑器、覆盖视图、前端测试 | AC-05～AC-07 | ready |
+| [BE-ISS068-T03](../docs/tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t03) | 事实表预填与技术栈核验 | 事实抽取、事实表、verifier、质量规则、后端测试 | AC-08～AC-11 | ready |
+| [BE-ISS068-T05](../docs/tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t05) | RAG 消费契约 | 查询规划、三路选材、去事实化、用量账本、后端测试 | AC-12～AC-15 | ready |
+| [BE-ISS068-T04](../docs/tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t04) | 全书蓝图、顺序滚动写作、Prompt v2、质检提示与骨架 MECE | 写作编排、Prompt、目录告警、质量规则、后端测试 | AC-16～AC-21 | ready |
+
+## 验收条目
+
+| 编号 | 可检查的完成条件 | 结果与证据 |
+|---|---|---|
+| AC-01 | `finish_reason=stop` 且正常收尾不续写；仅 `length` 续写且使用专用 `_CONTINUE_SYSTEM`；整节重写续写不追加，长度不得单独作为丢弃条件 | 未执行 |
+| AC-02 | Word Heading 无 `w:numPr` 且保留 outline 层级；标题文本不双序号；导出保留成对加粗 | 未执行 |
+| AC-03 | 表格 `<br>`、引用块表格、嵌套分组、元说明、`〔指标〕/〔日期〕/〔本标对应平台〕` 残留按规则清洗或硬缺陷检出，合法承诺句不误删 | 未执行 |
+| AC-04 | 删除 export_service 残留调试日志与评分卡硬编码 | 未执行 |
+| AC-05 | 编辑台字面 `<br>` 解析为 hardBreak，Markdown/doc/offset 映射往返一致 | 未执行 |
+| AC-06 | 覆盖视图能展示非阻断目录主题提示 warnings，不影响 passed 语义 | 未执行 |
+| AC-07 | 前端全量单测、类型检查、生产构建通过 | 未执行 |
+| AC-08 | 事实表技术栈、SLA、服务模式自动预填；占位句不锁死真实值；人工非空值不被覆盖 | 未执行 |
+| AC-09 | 含“未要求驻场”“不含本条”等条件排除标注的合同模板句不进入服务模式/SLA，并记入审计 | 未执行 |
+| AC-10 | verifier 对本标未登记技术栈报警，对已登记技术栈不误报 | 未执行 |
+| AC-11 | ledger 新增团队人数/服务模式口径并参与跨章一致性检查 | 未执行 |
+| AC-12 | 查询拆解默认确定性规则，模型拆解仅显式开关启用；审计记录 query_plan_source | 未执行 |
+| AC-13 | tender/materials/history 三路按预算、冷却、门控、碎片过滤、去事实化注入；每次丢弃有 decision 原因 | 未执行 |
+| AC-14 | history 仅作写法范式，数值、日期、越界产品词去事实化，不携带 chunk/document ID 或逐条免责尾巴 | 未执行 |
+| AC-15 | `rag_usage_ledger` 整卷清空、单节重生成排除本节后复用；检索预取线程不写 workflow | 未执行 |
+| AC-16 | 默认 sequential 写作峰值并发为 1；下一节仅后台预取，section.started 在写作开始发出 | 未执行 |
+| AC-17 | 滚动记忆注入上一节承接、已详述主题、已建表和已确立口径；重生成时排除目标节重建记忆 | 未执行 |
+| AC-18 | SECTION_SYSTEM v2 与弹性表格指引落地；Prompt 不含主责/规划卡/主表/要求编号/[medium] 等元话术，首部保留 `标题：` | 未执行 |
+| AC-19 | Prompt 预算默认 6500 字，超预算按 history → materials → tender → memory → cross 顺序裁剪并审计 | 未执行 |
+| AC-20 | 目录主题撞车写入 warnings，不进 issues、不改 passed | 未执行 |
+| AC-21 | 硬格式缺陷让 rule 5 失败；段落/表格/跨节相似温和提示只作 hint，不改变 passed | 未执行 |
+
+## 六份基线 impact 与同步表
+
+| 基线 | impact：有影响 / 无影响 / 待评估及原因 | 更新路径 / 章节 | revision / Issue ID / 日期 | 同步状态 |
+|---|---|---|---|---|
+| PRD | 待评估；当前判断为实现既有 PRD 主链路与不编造红线，不新增业务需求 | `docs/PRD.md`；若无影响将在交付同步表写明理由 | volume-coherence-rag-docx-r1 / ISSUE-068 / 2026-12-02 | 待处理 |
+| ROADMAP | 待评估；当前判断为不改变里程碑、优先级或发布顺序 | `docs/ROADMAP.md`；若无影响将在交付同步表写明理由 | 同上 | 待处理 |
+| ARCHITECTURE | 有影响；需补“写作编排：顺序滚动 + 蓝图 + RAG 消费契约” | `docs/ARCHITECTURE.md` | 同上 | 待处理 |
+| TASK_BOARD | 有影响；新增五张 ISS068 卡 | `docs/TASK_BOARD.md` | 同上 | 已登记，逐卡更新 |
+| PROJECT_STATUS | 有影响；登记当前焦点与分支前提 | `docs/PROJECT_STATUS.md` | 同上 | 已登记，逐卡更新 |
+| DOCUMENT_INDEX | 有影响；登记 Issue 与任务卡，后续补交付/代码/验证条目 | `docs/DOCUMENT_INDEX.md` D-1183～D-1184 | 同上 | 已登记首批 |
+
+## 处理与复核记录
+
+| 日期 | revision / 状态 | 完成事实、问题与下一步 | 证据 / 复核人 |
+|---|---|---|---|
+| 2026-12-02 | volume-coherence-rag-docx-r1 / in-progress | 已按批准蓝图登记 Issue、五张任务卡与看板；下一步实施 T01 | 用户批准实施蓝图；SWE-2.1 |
+
+## 本地验收与后续合入发布
+
+- 本地验收结论与日期：待执行。
+- 验证方式、通过及失败项、未覆盖范围：待填写；最终以 `docs/testing/iss068-volume-coherence-rag-docx-2026-12-02.md` 为准。
+- 六份基线同步与互链复核：待执行。
+- PR 状态：未创建。
+- 合入提交与日期：未合入。
+- 发布版本与日期：未发布。
