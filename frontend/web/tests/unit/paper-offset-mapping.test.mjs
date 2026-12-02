@@ -254,3 +254,16 @@ test('引用有序列表保留起始编号 3，往返序列化与偏移映射不
     assert.equal(serial.markdown.slice(seg.mdStart, seg.mdStart + seg.length), real[index].text);
   });
 });
+
+test('<br> 后的 ProseMirror 位置映射到 <br> 后的 Markdown 偏移', () => {
+  const md = 'a<br>b';
+  const json = markdownToDoc(md);
+  const serial = serializeDocWithMapping(json);
+  assert.equal(serial.markdown, md);
+  assert.deepEqual(serial.segments, [
+    { pmStart: 1, mdStart: 0, length: 1 },
+    { pmStart: 3, mdStart: 5, length: 1 },
+  ]);
+  assert.equal(pmPositionToMarkdownOffset(serial, 3), 5);
+  assert.equal(serial.markdown.slice(pmPositionToMarkdownOffset(serial, 3)), 'b');
+});

@@ -411,6 +411,7 @@ export type ResponseTask = {
 export type PlanValidation = {
   passed?: boolean;
   issues?: string[];
+  warnings?: string[];
   unmapped_requirement_ids?: string[];
   missing_rejection_ids?: string[];
   duplicate_titles?: string[];
