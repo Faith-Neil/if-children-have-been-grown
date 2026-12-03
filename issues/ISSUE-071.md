@@ -9,7 +9,7 @@
 | Issue ID | ISSUE-071 |
 | 类型 | bug |
 | 优先级 | P0 |
-| 状态 | in-progress |
+| 状态 | in-review |
 | 登记日期 | 2026-12-04 |
 | 最后更新日期 | 2026-12-04 |
 | revision | circuit-sse-retry-r1 |
@@ -18,9 +18,9 @@
 | 本地验收 | 未执行 |
 | 合入 | 未合入 |
 | 发布 | 未发布 |
-| 交付说明 | 待补，负责人 backend/frontend |
-| 代码 / 流程解释 | 待补 |
-| 验证记录 | 未执行 |
+| 交付说明 | [T01](../docs/delivery/BE-ISS071-T01.md)、[T02](../docs/delivery/FE-ISS071-T02.md) |
+| 代码 / 流程解释 | [T01](../docs/code/BE-ISS071-T01.md)、[T02](../docs/code/FE-ISS071-T02.md) |
+| 验证记录 | [iss071-circuit-sse-retry-2026-12-04](../docs/testing/iss071-circuit-sse-retry-2026-12-04.md) |
 
 ## 现象与证据
 

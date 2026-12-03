@@ -962,11 +962,26 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
       } else if (requestError) {
         setContent(base);
       } else {
-        setContent(base);
-        if (userStopped || outcome?.phase === 'cancelled') setNotice('已停止。这次生成没有写入章节。');
-        else {
+        if (userStopped || outcome?.phase === 'cancelled') {
+          setContent(base);
+          setNotice('已停止。这次生成没有写入章节。');
+        } else {
           setStreamFailed(true);
           setNotice(streamFailureNotice(outcome?.message || '生成没有完成，章节保持原样。'));
+          // 失败也要回到服务端真相（ISSUE-071）：熔断/中断前已写入的节与失败任务记录都在服务端，
+          // 重读章节与 workspace 后「重试失败章节」按钮才能按真实失败计数闭合重试入口；
+          // 读不到章节时退回生成前底稿，绝不把内存态当真源。
+          try {
+            const updated = await request<Chapter>(`/api/chapters/${target}`, token);
+            if (streamRun.current !== runId) return;
+            setChapter(updated);
+            setContent(updated.content);
+          } catch {
+            setContent(base);
+          }
+          const fresh = await reload().catch(() => undefined);
+          if (streamRun.current !== runId) return;
+          if (fresh?.input_fingerprint) setEditFingerprint(fresh.input_fingerprint);
         }
       }
     } catch (error) {

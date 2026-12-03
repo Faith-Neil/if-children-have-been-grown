@@ -16,7 +16,7 @@
 | 项目 | 内容 |
 |---|---|
 | Task ID | BE-ISS071-T01 |
-| 状态 | ready |
+| 状态 | in-review |
 | 输入 | 取证：`volume.circuit_open` 不在 `_SECTION_EVENTS`，`format_section_sse` raise ValueError 致流 500；8710 err.log 两次崩溃实证 |
 | 目标 | 白名单与全部实际发射事件 100% 对齐；熔断事件正常下发不崩流；积压重放不崩；防漂移断言入回归 |
 | 涉及路径 | `backend/bid-core/icg/domain/technical_volume.py`、`backend/bid-core/icg/domain/technical_volume_sessions.py`、`tests/backend/` |
@@ -34,7 +34,7 @@
 | 项目 | 内容 |
 |---|---|
 | Task ID | FE-ISS071-T02 |
-| 状态 | ready |
+| 状态 | in-review |
 | 输入 | 后端契约：SSE `volume.circuit_open`（含 message）、`section.failed`（transport_error）；rebuild-model HTTP 200 + `ok:false`/`tree_model_failed`/`outline_reason` |
 | 目标 | 生成中加载态正确终结、明确错误提示可见、重试入口可用；目录失败不静默呈现成功 |
 | 涉及路径 | `frontend/web/src`（editor/project 域 SSE 消费与目录重建入口）、`frontend/web/tests/` |

@@ -54,7 +54,8 @@ export type SectionEvent =
   | { event: 'task.patched'; task_id: string; stage: string }
   | { event: 'volume.done'; chapter_id: string; revision: number | null; failed: string[]; replay: boolean }
   | { event: 'volume.cancelled' }
-  | { event: 'volume.failed'; message: string };
+  | { event: 'volume.failed'; message: string }
+  | { event: 'volume.circuit_open'; message: string };
 
 const LIVE_PHASE: ReadonlySet<SectionPhase> = new Set(['queued', 'writing', 'done', 'failed']);
 
@@ -173,6 +174,9 @@ export function parseSectionEvent(raw: unknown): SectionEvent | null {
   }
   if (name === 'volume.cancelled') return { event: 'volume.cancelled' };
   if (name === 'volume.failed') return { event: 'volume.failed', message: readString(raw, 'message') ?? '生成失败' };
+  // 熔断开路即终态：剩余章节都会被跳过，继续展示“生成中”是欺骗——
+  // 立即结束时加载态并把后端明确原因上浮给 reducer/页面。
+  if (name === 'volume.circuit_open') return { event: 'volume.circuit_open', message: readString(raw, 'message') ?? '模型服务连接中断或不可用，请检查模型服务状态后重试。' };
   return null;
 }
 
@@ -319,6 +323,10 @@ export function applySectionEvent(state: VolumeStreamState, event: SectionEvent)
     case 'volume.cancelled':
       return { ...state, phase: 'cancelled' };
     case 'volume.failed':
+      return { ...state, phase: 'failed', message: event.message };
+    case 'volume.circuit_open':
+      // 熔断后剩余章节必然全部跳过，不存在“再等一等就会好”：直接终结加载态，
+      // 以后端下发的明确原因作为失败提示；后续 volume.done/section.failed 不再改写结论。
       return { ...state, phase: 'failed', message: event.message };
     default: {
       const unreachable: never = event;

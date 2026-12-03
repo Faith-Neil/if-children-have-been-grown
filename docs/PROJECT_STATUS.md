@@ -6,9 +6,9 @@
 
 维护日期：2026-12-03（UTC+8）。
 
-## ISSUE-071 熔断事件 SSE 白名单与前端失败态重试闭环（2026-12-04，in-progress）
+## ISSUE-071 熔断事件 SSE 白名单与前端失败态重试闭环（2026-12-04，in-review）
 
-[ISSUE-071](../issues/ISSUE-071.md) 已登记并开工：真机项目目录/正文生成失败根因分析实证——主因为内网 Ollama 模型服务硬故障（三阶段同一 RemoteProtocolError 签名，现场探测端点持续 Empty reply），放大缺陷为 `volume.circuit_open` 未登记 SSE 白名单致 `format_section_sse` raise 流 500、用户看不到诚实失败原因与重试引导。任务卡 [BE-ISS071-T01](tasks/ISS071-CIRCUIT-SSE-RETRY.md#be-iss071-t01)、[FE-ISS071-T02](tasks/ISS071-CIRCUIT-SSE-RETRY.md#fe-iss071-t02)，分支 feat/iss-071-circuit-open-sse-retry；完成后最高仅 in-review，严禁擅自标 done 或 closed。
+[ISSUE-071](../issues/ISSUE-071.md) 已登记并开工：真机项目目录/正文生成失败根因分析实证——主因为内网 Ollama 模型服务硬故障（三阶段同一 RemoteProtocolError 签名，现场探测端点持续 Empty reply），放大缺陷为 `volume.circuit_open` 未登记 SSE 白名单致 `format_section_sse` raise 流 500、用户看不到诚实失败原因与重试引导。任务卡 [BE-ISS071-T01](tasks/ISS071-CIRCUIT-SSE-RETRY.md#be-iss071-t01)、[FE-ISS071-T02](tasks/ISS071-CIRCUIT-SSE-RETRY.md#fe-iss071-t02) 均为 in-review：后端白名单补登+全量盘点对齐+4 项回归（红绿实证），前端 circuit_open 终结加载态/失败路径回读重试闭环+3 项单测（目录失败态核验既有实现已完整）。门禁：后端定向除存量 test_generation_session 陈旧失败（stash 实证与本分支无关）外全绿，前端 798/798+tsc+build 全绿。分支 feat/iss-071-circuit-open-sse-retry，未合并未发布；最高仅 in-review，严禁擅自标 done 或 closed。
 
 ## ISSUE-069 重庆中烟主链路生成稿缺陷合并治理（2026-12-04，已收口）
 
