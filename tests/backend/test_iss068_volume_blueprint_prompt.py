@@ -141,3 +141,44 @@ def test_quality_hard_defects_fail_rule5_and_hints_do_not_fail_rule6():
     clean = "1 巡检服务\n\n" + clean_body + "\n\n| 项目 | 频次 |\n| --- | --- |\n| 巡检 | 每月 |\n"
     clean_result = evaluate_quality(workflow, clean)
     assert next(rule for rule in clean_result["rules"] if rule["id"] == 5)["passed"] is True
+
+
+def test_sequential_prefetch_retrieves_next_without_rewriting_workflow(monkeypatch):
+    import threading
+    monkeypatch.delenv("ICG_VOLUME_WRITE_MODE", raising=False)
+    import icg.domain.technical_volume as volume
+    state, workflow, chapter = _volume_fixture(["巡检服务方案", "SLA响应保障"])
+    original = volume._retrieve_one
+    second_retrieval_started = threading.Event()
+    retrieval_keys = []
+
+    def wrapped(*args, **kwargs):
+        result = original(*args, **kwargs)
+        retrieval_keys.append(result["key"])
+        if result["key"] == "t2":
+            second_retrieval_started.set()
+        return result
+
+    monkeypatch.setattr(volume, "_retrieve_one", wrapped)
+
+    class Model:
+        is_real_model = True
+        is_local = True
+
+        def suggest(self, _system, user):
+            title = user.split("标题：", 1)[1].split("\n", 1)[0]
+            if "巡检" in title:
+                assert second_retrieval_started.wait(1.0), "下一节纯检索应在当前节写作期间后台预取"
+            return f"{title}按招标要求执行。服务期3年，一级故障2小时内到达现场。巡检记录按月归档，过程可追溯。本节完成。"
+
+    before_keys = set(workflow)
+    probe = original(state_chapter_headings(workflow)[0], {row["id"]: row for row in workflow["requirements"].values()}, workflow["response_tasks"], Model(), workflow, None, "alpha", {})
+    assert probe["key"] == "t1"
+    assert set(workflow) == before_keys
+    result = volume.write_volume(state, "p", workflow, None, Model())
+    assert result["failed"] == []
+    assert retrieval_keys.count("t1") >= 1 and retrieval_keys.count("t2") == 1
+
+
+def state_chapter_headings(workflow):
+    return list((workflow.get("technical_outline") or {}).get("headings") or [])

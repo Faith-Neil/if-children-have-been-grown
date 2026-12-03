@@ -245,8 +245,9 @@ def _same_section_duplicate(body: str) -> bool:
     if len(paragraphs) < 2:
         return False
     first = _bigrams(paragraphs[0])
-    midpoint = max(1, len(paragraphs) // 2)
-    return any(_jaccard(first, _bigrams(part)) >= 0.5 for part in paragraphs[midpoint:])
+    text = str(body or "")
+    tail = text[int(len(text) * 0.4):]
+    return bool(tail.strip()) and _jaccard(first, _bigrams(tail)) >= 0.5
 
 
 def _list_pileup(body: str) -> bool:
@@ -420,7 +421,14 @@ def evaluate_quality(workflow: dict, content: str) -> dict[str, Any]:
                 hit["severity"] = "hint"
                 gentle_hits.append(hit)
             for signature in _quality_table_signatures(body):
-                signature_leaves.setdefault(signature, []).append(leaf)
+                cells = set(signature.split("|"))
+                matched = None
+                for existing in signature_leaves:
+                    existing_cells = set(existing.split("|"))
+                    if _jaccard(cells, existing_cells) >= 0.8:
+                        matched = existing
+                        break
+                signature_leaves.setdefault(matched or signature, []).append(leaf)
         for _signature, owners in signature_leaves.items():
             unique: list[dict] = []
             for leaf in owners:

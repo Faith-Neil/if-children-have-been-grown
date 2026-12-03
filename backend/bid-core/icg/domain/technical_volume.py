@@ -809,21 +809,32 @@ def update_volume_writing_ledger(ledger: dict, title: str, body: str) -> dict:
 
 
 def volume_ledger_prompt(workflow: dict | None) -> str:
-    """生成注入单节 User Prompt 的跨章写作账本块。"""
+    """生成注入单节 User Prompt 的跨章写作账本块；只渲染真实口径，占位合并为一行。"""
     ledger = (workflow or {}).get("volume_writing_ledger")
-    if not isinstance(ledger, dict) or not ledger.get("baseline"):
+    if not isinstance(ledger, dict):
         return "（无）"
     labels = dict(_VOLUME_LEDGER_KEYS)
-    lines = ["全书统一基准口径卡（已锁定，严禁跨章冲突）："]
-    lines.extend(f"- {labels[key]}：{ledger['baseline'].get(key) or _MISSING_BASELINE}" for key, _label in _VOLUME_LEDGER_KEYS)
+    baseline = ledger.get("baseline") or {}
+    lines: list[str] = []
+    real_lines = [
+        f"- {labels[key]}：{baseline.get(key)}"
+        for key, _label in _VOLUME_LEDGER_KEYS
+        if str(baseline.get(key) or "").strip()
+    ]
+    if real_lines:
+        lines.append("全书统一基准口径卡（已锁定，严禁跨章冲突）：")
+        lines.extend(real_lines)
+        missing_count = sum(1 for key, _label in _VOLUME_LEDGER_KEYS if not str(baseline.get(key) or "").strip())
+        if missing_count:
+            lines.append("其余口径由首次写到的小节确定，后文沿用。")
     established = ledger.get("established") or {}
     if established:
         lines.append("前序章节已确立关键承诺：" + "；".join(f"{key}={value}" for key, value in list(established.items())[:10]))
     topics = list(ledger.get("table_topics") or [])
     if topics:
         lines.append("前序章节已详述并建表专题：" + "、".join(topics))
-        lines.append("本节严禁重复造同类表格；确需提及用1句话跨章引用，把篇幅留给本节独有执行细则。")
-    return "\n".join(lines)
+        lines.append("确需提及前序表格时用1句话承接，把篇幅留给本节独有执行细则。")
+    return "\n".join(lines) if lines else "（无）"
 
 
 def _section_user(title: str, rows: list[dict], task: dict | None, workflow: dict | None,
@@ -1185,20 +1196,13 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dict, knowledge_base: Any,
-               company_id: str, emit: Callable[[dict], None] | None, cancel: Any,
-               plan_ctx: dict | None = None) -> dict:
-    """写一节。只返回这一节的正文和任务补丁，不改共享的 bodies。"""
-    from icg.domain.technical_rag import knowledge_prompt_block, rag_summary, retrieve_for_section, section_query
-    from icg.infra.openai_model import ModelCancelled
 
+def _retrieve_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dict, knowledge_base: Any,
+                  company_id: str, plan_ctx: dict | None = None) -> dict:
+    """纯检索准备：可后台预取；不写 workflow、不发事件、不消费用量账本。"""
+    from icg.domain.technical_rag import retrieve_raw_for_section, section_query
     key = _leaf_key(heading)
     title = heading.get("title") or ""
-    if emit is not None and _cancelled(cancel):
-        emit({"event": "section.cancelled", "section_id": key})
-        return {"key": key, "title": title, "cancelled": True}
-    if emit is not None:
-        emit({"event": "section.started", "section_id": key, "title": title})
     task = tasks.get(heading.get("task_id") or "") if heading.get("task_id") else None
     req_ids = list(heading.get("requirement_ids") or [])
     if not req_ids and heading.get("requirement_id"):
@@ -1208,13 +1212,66 @@ def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dic
     req_rows = [rows[rid] for rid in req_ids if rid in rows]
     primary = req_rows[0] if req_rows else rows.get(heading.get("requirement_id"))
     if primary is None:
+        return {
+            "key": key, "title": title, "heading": heading, "task": task, "req_rows": req_rows,
+            "primary": None, "chunks": [], "audit": {"section": title, "task_id": key, "skipped": "no_requirement"},
+        }
+    ctx = plan_ctx or {}
+    section_points = list((task or {}).get("response_points") or [])
+    query = section_query(title, points=section_points)
+    # 预取线程不得回写 workflow。浅拷贝已足够隔离 tender_index / fact_prefill_audit 等顶层懒加载写；
+    # 已存在的审计嵌套对象单独复制，避免后台线程与主线程共用可变 dict。
+    import copy
+    retrieval_workflow = dict(workflow or {})
+    if isinstance(retrieval_workflow.get("fact_prefill_audit"), dict):
+        retrieval_workflow["fact_prefill_audit"] = copy.deepcopy(retrieval_workflow["fact_prefill_audit"])
+    chunks, rag_audit = retrieve_raw_for_section(
+        knowledge_base, company_id, query, retrieval_workflow,
+        breadcrumb=ctx.get("path") or "", points=section_points, model=model,
+        section_key=key,
+    )
+    rag_audit["section"] = title
+    rag_audit["task_id"] = heading.get("task_id")
+    rag_audit["requirement_ids"] = req_ids
+    rag_audit["stage"] = "retrieve"
+    return {
+        "key": key, "title": title, "heading": heading, "task": task, "req_rows": req_rows,
+        "primary": primary, "chunks": chunks, "audit": rag_audit, "query": query,
+    }
+
+
+def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dict, knowledge_base: Any,
+               company_id: str, emit: Callable[[dict], None] | None, cancel: Any,
+               plan_ctx: dict | None = None, retrieved: dict | None = None) -> dict:
+    """写一节。只返回这一节的正文和任务补丁，不改共享的 bodies。"""
+    from icg.domain.technical_rag import knowledge_prompt_block, rag_summary, retrieve_for_section, section_query
+    from icg.infra.openai_model import ModelCancelled
+
+    key = _leaf_key(heading)
+    title = heading.get("title") or ""
+    if emit is not None and _cancelled(cancel):
+        emit({"event": "section.cancelled", "section_id": key})
+        return {"key": key, "title": title, "cancelled": True}
+    if retrieved is None:
+        retrieved = _retrieve_one(heading, rows, tasks, model, workflow, knowledge_base, company_id, plan_ctx)
+    key = str(retrieved.get("key") or key)
+    title = str(retrieved.get("title") or title)
+    heading = retrieved.get("heading") or heading
+    task = retrieved.get("task")
+    req_ids = list((retrieved.get("audit") or {}).get("requirement_ids") or [])
+    req_rows = list(retrieved.get("req_rows") or [])
+    primary = retrieved.get("primary")
+    if primary is None:
         body = "待补\n【待确认】本节未挂接招标要求。"
         if emit is not None:
+            emit({"event": "section.started", "section_id": key, "title": title})
             emit({"event": "section.done", "section_id": key, "text": body})
         return {
             "key": key, "title": title, "body": body, "skipped": True,
-            "audit": {"section": title, "task_id": key, "skipped": "no_requirement"},
+            "audit": dict(retrieved.get("audit") or {"section": title, "task_id": key, "skipped": "no_requirement"}),
         }
+    if emit is not None:
+        emit({"event": "section.started", "section_id": key, "title": title})
     def patch_task(change: dict | None) -> None:
         if emit is not None and task is not None and change:
             emit({"event": "task.patched", "task_id": heading["task_id"], "section_title": title, **change})
@@ -1227,15 +1284,9 @@ def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dic
         }
 
     patch_task({"generation_status": "generating", "stage": "retrieve"})
-    # 即使矩阵检索失败，仍用模型或替身写实质框架，缺依据标待确认，禁止整节空「待补」冒充完成。
     ctx = plan_ctx or {}
-    section_points = list((task or {}).get("response_points") or [])
-    query = section_query(title, points=section_points)
-    chunks, rag_audit = retrieve_for_section(
-        knowledge_base, company_id, query, workflow,
-        breadcrumb=ctx.get("path") or "", points=section_points, model=model,
-        section_key=key,
-    )
+    chunks = list(retrieved.get("chunks") or [])
+    rag_audit = dict(retrieved.get("audit") or {})
     if isinstance(workflow, dict):
         from icg.domain.technical_rag_consume import record_usage, select_for_prompt
         blueprint_for_key = (workflow.get("writing_blueprints") or {}).get(key) or {}
@@ -1248,10 +1299,6 @@ def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dic
         workflow["rag_injection_usage"] = workflow["rag_usage_ledger"]
         rag_audit["injected_counts"] = {kind: len(selected_chunks.get(kind) or []) for kind in ("tender", "materials", "history")}
         rag_audit["injected"] = injected_audit
-    rag_audit["section"] = title
-    rag_audit["task_id"] = heading.get("task_id")
-    rag_audit["requirement_ids"] = req_ids
-    rag_audit["stage"] = "retrieve"
     if _cancelled(cancel):
         if emit is not None:
             emit({"event": "section.cancelled", "section_id": key})
@@ -1484,6 +1531,14 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
         memories = {}
     workflow["rag_injection_usage"] = workflow["rag_usage_ledger"]
     workflow["chapter_memory"] = memories
+    # 懒加载副作用在主线程先完成：事实预填审计与本标索引属于写卷输入准备；
+    # 后续后台预取只读浅拷贝，绝不把检索线程变成隐藏写线程。
+    if isinstance(workflow, dict):
+        from icg.domain.technical_fact_sheet import build_global_fact_sheet
+        from icg.domain.technical_tender_index import build_local_index
+        build_global_fact_sheet(state, project_id, workflow)
+        if not isinstance(workflow.get("tender_index"), dict):
+            build_local_index(workflow)
 
     if on_event is not None and headings:
         emit({
@@ -1493,14 +1548,38 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
         })
 
     all_leaves = _leaves(outline)
+    target_index = {_leaf_key(item): index for index, item in enumerate(headings)}
+    prefetch_pool = ThreadPoolExecutor(max_workers=1) if write_mode != "parallel" and headings else None
+    prefetch_futures: dict[str, Any] = {}
+
+    def schedule_prefetch(index: int) -> None:
+        """只预取原始检索结果；消费、记账、事件和写作全部留在主线程。"""
+        if prefetch_pool is None or index >= len(headings) or breaker_open() or _cancelled(cancel):
+            return
+        item = headings[index]
+        key = _leaf_key(item)
+        if key in prefetch_futures:
+            return
+        ctx = {"path": _breadcrumb(item, outline)}
+        prefetch_futures[key] = prefetch_pool.submit(
+            _retrieve_one, item, rows, tasks, model, workflow, knowledge_base, company_id, ctx,
+        )
 
     def draft(heading: dict, plan_ctx: dict | None = None) -> dict:
         if breaker_open():
             return circuit_skip(heading)
+        key = _leaf_key(heading)
+        retrieved = None
+        future = prefetch_futures.pop(key, None)
+        if future is not None:
+            retrieved = future.result()
+        # 当前节检索一到手就排队下一节纯检索；后续模型写作仍在主线程顺序执行。
+        if write_mode != "parallel":
+            schedule_prefetch(int(target_index.get(key, -1)) + 1)
         listener = emit if on_event is not None else None
         patch = _draft_one(
             heading, rows, tasks, model, workflow, knowledge_base, company_id, listener, cancel,
-            plan_ctx=plan_ctx,
+            plan_ctx=plan_ctx, retrieved=retrieved,
         )
         breaker_note(patch)
         return patch
@@ -1664,6 +1743,8 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
         workflow["needs_regeneration"] = [
             item for item in (workflow.get("needs_regeneration") or []) if item != chapter.id
         ]
+    if prefetch_pool is not None:
+        prefetch_pool.shutdown(wait=False, cancel_futures=True)
     return {
         "task_ids": [item["task_id"] for item in headings if item.get("task_id")],
         "failed": failed,

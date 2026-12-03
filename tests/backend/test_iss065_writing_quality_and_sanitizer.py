@@ -152,7 +152,7 @@ def test_volume_ledger_prompt_carries_baseline_tables_and_anti_fabrication_rules
     prompt = _section_user("巡检服务", [{"id": "r1", "text": "每月巡检"}], None, workflow, "")
     assert "全书统一基准口径卡" in prompt
     assert "服务期：3年" in prompt and "响应/到达时限：15分钟" in prompt
-    assert "故障应急表" in prompt and "严禁重复造同类表格" in prompt
+    assert "故障应急表" in prompt and "用1句话承接" in prompt and "严禁重复造同类表格" not in prompt
     assert "严禁编造未登记的软硬件技术栈" in SECTION_SYSTEM
     for token in ("完整自然段论述为主", "一张表格或一组简短列表", "全局项目事实表是全书最高事实基准"):
         assert token in SECTION_SYSTEM
@@ -351,7 +351,7 @@ def test_independent_section_generations_rebuild_and_carry_volume_writing_ledger
     assert "前序章节已确立关键承诺" in second_prompt
     assert "training_frequency=培训，每年2次" in second_prompt
     assert "培训计划表" in second_prompt
-    assert "严禁重复造同类表格" in second_prompt
+    assert "用1句话承接" in second_prompt and "严禁重复造同类表格" not in second_prompt
 
 
 def test_manual_rewrite_of_prior_section_invalidates_stale_ledger_commitments():
