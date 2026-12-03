@@ -95,7 +95,7 @@
 | 估算 | 6 小时 |
 | 关联 Issue | [ISSUE-068](../../issues/ISSUE-068.md) |
 | 依赖 | [BE-ISS068-T03](ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t03) 完成后开工；PR #63 检索来源展示兼容基线 |
-| PRD / 架构出处 | 知识库依据可追溯、多租户隔离、不编造；历史标书仅作写法范式 |
+| PRD / 架构出处 | 知识库依据可追溯、多租户隔离、不编造；历史标书作为公司过往同类服务响应参考，复用成熟机制但剥离旧项目专属事实 |
 | 完成时交付 | [../delivery/BE-ISS068-T05.md](../delivery/BE-ISS068-T05.md) |
 | 代码解释 | [../code/BE-ISS068-T05.md](../code/BE-ISS068-T05.md) |
 
@@ -133,6 +133,6 @@
 
 - [x] sequential 峰值并发为 1；第 2 节 prompt 含第 1 节 tail 和“前文已详述”承接；parallel 开关保留旧路径。
 - [x] 跨节主题要点进“他节详述”，主题拥有者导入同主题要点且不改动挂载覆盖事实。
-- [x] Prompt 不含主责/非主责/规划卡/主表/要求编号/[medium]，首行保留 `标题：`，预算审计 user_chars 不超过 6500；超长先裁 history。
+- [x] Prompt 不含主责/非主责/规划卡/主表/要求编号/[medium]，首行保留 `标题：`，预算审计 user_chars 不超过 6500；history 先降至 500 字机制保底，可裁块仍不足时最后取消。
 - [x] `rag_usage_ledger`、`document_blueprint`、`writing_blueprints` 经 `_apply_technical_volume` 落盘。
 - [x] 撞车告警进 warnings 不进 issues；rule 5 硬缺陷失败，rule 6 温和提示不改变 passed。

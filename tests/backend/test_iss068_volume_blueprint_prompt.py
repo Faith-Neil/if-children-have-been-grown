@@ -182,3 +182,23 @@ def test_sequential_prefetch_retrieves_next_without_rewriting_workflow(monkeypat
 
 def state_chapter_headings(workflow):
     return list((workflow.get("technical_outline") or {}).get("headings") or [])
+
+
+def test_history_floor_before_other_drops_and_priority_one_is_never_trimmed():
+    from icg.domain.technical_section_prompt import assemble_section_prompt
+    prompt, audit = assemble_section_prompt({
+        "全局项目事实": "service_period：3年",
+        "本节必答要点": "必须回答的服务机制",
+        "本节硬约束": "不得违反的技术废标",
+        "本标切片": "t" * 900,
+        "滚动记忆": "m" * 700,
+        "公司过往同类服务响应参考": "h" * 1200,
+        "写作提醒": "约 1600 字，写完即止",
+    }, total_cap=1800)
+    assert "公司过往同类服务响应参考:floor" in audit["dropped_blocks"]
+    assert any(name in audit["dropped_blocks"] for name in ("本标切片", "滚动记忆", "企业资料"))
+    assert "service_period：3年" in prompt
+    assert "必须回答的服务机制" in prompt
+    assert "不得违反的技术废标" in prompt
+    history_block = prompt.split("【公司过往同类服务响应参考】\n", 1)[1].split("\n\n", 1)[0]
+    assert len(history_block) <= 500

@@ -40,15 +40,18 @@ BLOCK_PRIORITY: dict[str, int] = {
     "写作提醒": 1,
     "他节详述": 2,
     "滚动记忆": 2,
-    "本节硬约束": 2,
+    "本节硬约束": 1,
     "本标切片": 3,
     "企业资料": 4,
     "公司过往同类服务响应参考": 4,
     "参考资料": 4,
 }
-# 超预算时先压信息重叠度更高的 tender 与 memory，再收 cross/materials；history 保留 500 字机制参考底线。
-DROP_ORDER = ("本标切片", "滚动记忆", "他节详述", "参考资料", "企业资料", "公司过往同类服务响应参考")
-DROP_FLOORS = {"公司过往同类服务响应参考": 500}
+# history 先降到 500 字机制保底；其他可裁块清完后才允许取消 history。优先级 1 块永不裁剪。
+DROP_STAGES = (
+    ("公司过往同类服务响应参考", 500),
+    ("本标切片", 0), ("滚动记忆", 0), ("他节详述", 0), ("参考资料", 0), ("企业资料", 0),
+    ("公司过往同类服务响应参考", 0),
+)
 
 
 def user_prompt_budget() -> int:
@@ -89,14 +92,13 @@ def assemble_section_prompt(blocks: dict[str, str] | list[tuple[str, str]], *, t
     total = sum(len(block) for _name, block in rendered if block) + 2 * max(0, sum(1 for _name, block in rendered if block) - 1)
     trimmed: list[str] = []
     if total > cap:
-        for drop_name in DROP_ORDER:
+        for drop_name, floor in DROP_STAGES:
             if total <= cap:
                 break
             next_rendered: list[tuple[str, str]] = []
             changed = False
             for name, block in rendered:
                 if name == drop_name and block:
-                    floor = DROP_FLOORS.get(name, 0)
                     if floor and len(block) > floor + 3:
                         kept = block[:floor].rstrip()
                         total -= len(block) - len(kept)
@@ -113,7 +115,7 @@ def assemble_section_prompt(blocks: dict[str, str] | list[tuple[str, str]], *, t
                     continue
                 next_rendered.append((name, block))
             if changed:
-                trimmed.append(drop_name)
+                trimmed.append(drop_name if not floor else drop_name + ":floor")
                 rendered = next_rendered
     if total > cap:
         # 低优先级整块删完仍超限时，截断非关键块；标题、任务、事实与末尾写作提醒始终保留。
@@ -129,21 +131,6 @@ def assemble_section_prompt(blocks: dict[str, str] | list[tuple[str, str]], *, t
             total -= len(block) - len(rendered[index][1])
             sizes[name] = len(rendered[index][1])
             trimmed.append(name + ":truncated")
-    if total > cap:
-        # 极端小预算或关键块本身过长时，继续压缩事实/约束等中间块；标题定位与末尾写作提醒优先保留。
-        for index in range(len(rendered) - 1, -1, -1):
-            if total <= cap:
-                break
-            name, block = rendered[index]
-            if name in ("标题与定位", "写作提醒") or not block:
-                continue
-            excess = total - cap
-            keep = max(0, len(block) - excess)
-            rendered[index] = (name, block[:keep].rstrip())
-            total -= len(block) - len(rendered[index][1])
-            sizes[name] = len(rendered[index][1])
-            if (name + ":truncated") not in trimmed:
-                trimmed.append(name + ":truncated")
     text = "\n\n".join(block for _name, block in rendered if block)
     audit = {
         "system_chars": len(SECTION_SYSTEM_V2),
