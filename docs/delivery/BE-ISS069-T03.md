@@ -6,7 +6,7 @@
 
 | 项目 | 内容 |
 |---|---|
-| 状态 | in-review；分支 feat/iss-069-cq-mainchain-fixes，未合并未发布 |
+| 状态 | done；PR #65 已合入 main（`bb91903`），按用户/PM 本轮明确指示收口；未发布 |
 | 关联 Issue | [ISSUE-069](../../issues/ISSUE-069.md) |
 | 任务卡 | [ISS069-CQ-MAINCHAIN-FIXES](../tasks/ISS069-CQ-MAINCHAIN-FIXES.md) |
 
@@ -16,7 +16,7 @@
 | 任务ID | BE-ISS069-T03 |
 | 代码解释 | [代码说明](../code/BE-ISS069-T03.md) |
 | 验收 | `test_iss069_memory_prompt_leak.py` 9/9；iss068_volume_blueprint_prompt/iss066_sanitizer 无回归。 |
-| 项目进度 | in-review。合并聚焦测试（4 定向 + 全部受影响存量套件）实跑 0 failed；OpenAPI 零漂移；治理检查通过。建议 PM 复核后按流程收口。 |
+| 项目进度 | done。合并聚焦测试（4 定向 + 全部受影响存量套件）实跑 0 failed；终板定向门禁 66 passed / 0 failed；OpenAPI 零漂移；治理检查通过；PR #65 已合入 main（`bb91903`），按用户/PM 合后指示收口。 |
 <!-- task-delivery:end -->
 
 ## 实际修改

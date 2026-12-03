@@ -18,7 +18,7 @@
 | 项目 | 内容 |
 |---|---|
 | Task ID | BE-ISS069-T01 |
-| 状态 | in-progress |
+| 状态 | done |
 | 输入 | 取证：22-28 页零抽取、score 全 null、`_noise`/`DROP` 误杀、兜底盲标 scoring；招标原文交叉评审：数据行无评分关键词、14 分父项+7×(0-2分) 子项、7 分质保父项+子项、商务/技术部分须区分、系统介绍跨 45-48 页、30MB/月在 48 页、5个以内接口开发在 49 页 |
 | 目标 | 表头状态机确定性抽取评分表（全/半角括号、空格兼容）；完整性门禁+版本标记；业务系统介绍按标题边界结构化 |
 | 涉及路径 | `backend/bid-core/icg/domain/technical_clause_extract.py`、`technical_fact_prefill.py`、`technical_fact_sheet.py`、`technical_digest.py`、`parse_jobs.py`、`tender_orchestrator.py` |
@@ -39,7 +39,7 @@
 | 项目 | 内容 |
 |---|---|
 | Task ID | BE-ISS069-T02 |
-| 状态 | ready |
+| 状态 | done |
 | 输入 | 取证：句号切分绕过 `_CONDITIONAL_CLAUSE`；招标原文交叉评审：6.2 条跨两段三句，豁免尾注在第二段末尾 |
 | 目标 | 整条级豁免作用域（编号条款段内任一尾注命中即整段排除）；不误伤第五章真实服务模式/SLA |
 | 涉及路径 | `backend/bid-core/icg/domain/technical_fact_prefill.py`、`technical_clause_extract.py`、`technical_outline.py` |
@@ -58,7 +58,7 @@
 | 项目 | 内容 |
 |---|---|
 | Task ID | BE-ISS069-T03 |
-| 状态 | ready |
+| 状态 | done |
 | 输入 | 取证：render_memory_block 拼接 `巡检（1）`、_cross_text 示例句誊抄、_chapter_running_summary 表格行污染放大回路 |
 | 目标 | prompt 与滚动记忆不再含可誊抄机器记号与元话术；清洗覆盖全部泄漏形态且不误删合法承诺 |
 | 涉及路径 | `backend/bid-core/icg/domain/technical_blueprint.py`、`technical_section_prompt.py`、`technical_volume.py`、`export_sanitizer.py` |
@@ -77,7 +77,7 @@
 | 项目 | 内容 |
 |---|---|
 | Task ID | BE-ISS069-T04 |
-| 状态 | ready |
+| 状态 | done |
 | 输入 | 取证：矩阵 response 全系"历史做法"编造对比+错贴污染；严重故障 30 分钟 vs 15 分钟并存；`招标文件2.7条`虚构、`7.2条`张冠李戴 |
 | 目标 | 停自动填充严守 SSOT；跨节故障分级/人员流程数字冲突检出；条款号存在性+错配双管警示 |
 | 涉及路径 | `backend/bid-core/icg/domain/technical_matrix.py`、`tender_orchestrator.py`、`technical_verifier.py` |

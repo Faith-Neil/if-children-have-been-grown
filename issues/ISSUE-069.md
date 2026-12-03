@@ -9,18 +9,18 @@
 | Issue ID | ISSUE-069 |
 | 类型 | bug |
 | 优先级 | P0 |
-| 状态 | in-review |
+| 状态 | closed |
 | 登记日期 | 2026-12-04 |
 | 最后更新日期 | 2026-12-04 |
 | revision | cq-mainchain-forensics-r1 |
 | 关联 Task | [BE-ISS069-T01](../docs/tasks/ISS069-CQ-MAINCHAIN-FIXES.md#be-iss069-t01)、[BE-ISS069-T02](../docs/tasks/ISS069-CQ-MAINCHAIN-FIXES.md#be-iss069-t02)、[BE-ISS069-T03](../docs/tasks/ISS069-CQ-MAINCHAIN-FIXES.md#be-iss069-t03)、[BE-ISS069-T04](../docs/tasks/ISS069-CQ-MAINCHAIN-FIXES.md#be-iss069-t04)、[BE-ISS069-T05](../docs/tasks/ISS069-CQ-MAINCHAIN-FIXES.md#be-iss069-t05) |
-| 关联 PR | 未创建 |
-| 本地验收 | 未执行 |
-| 合入 | 未合入 |
+| 关联 PR | [PR #65](https://github.com/Faith-Neil/if-children-have-been-grown/pull/65)（已合并） |
+| 本地验收 | 通过；终板定向门禁 66 passed / 0 failed；合并聚焦套件 162 项 0 failed；OpenAPI 零漂移；8710 验活 healthy/persistent/mysql |
+| 合入 | 已合入 main：`bb91903`（2026-12-04） |
 | 发布 | 未发布 |
-| 交付说明 | 待补，负责人 backend |
-| 代码 / 流程解释 | 待补 |
-| 验证记录 | 取证快照 `.audit/iss069-rootcause-2026-12-04/`（本机证据，不入库） |
+| 交付说明 | [T01](../docs/delivery/BE-ISS069-T01.md)、[T02](../docs/delivery/BE-ISS069-T02.md)、[T03](../docs/delivery/BE-ISS069-T03.md)、[T04](../docs/delivery/BE-ISS069-T04.md) |
+| 代码 / 流程解释 | [T01](../docs/code/BE-ISS069-T01.md)、[T02](../docs/code/BE-ISS069-T02.md)、[T03](../docs/code/BE-ISS069-T03.md)、[T04](../docs/code/BE-ISS069-T04.md) |
+| 验证记录 | [iss069-cq-mainchain-fixes-2026-12-04](../docs/testing/iss069-cq-mainchain-fixes-2026-12-04.md)；取证快照 `.audit/iss069-rootcause-2026-12-04/`（本机证据，不入库） |
 
 ## 现象与证据
 
