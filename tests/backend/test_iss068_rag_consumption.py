@@ -68,3 +68,11 @@ def test_rule_query_plan_separates_history_style_from_stack_queries():
     assert plan.product_queries[0].startswith("Oracle Linux")
     assert "Redis" not in plan.product_queries[0]
     assert plan.manual_queries[0].startswith("Oracle Linux")
+
+
+def test_history_neutralization_replaces_stack_raw_spans_across_case_and_spacing():
+    text = "历史方案采用Oracle 19C、Oracle19C、Oracle 11G以及Oracle  19c。"
+    out = neutralize_history_excerpt(text, workflow={"files": {}})
+    for raw in ("Oracle 19C", "Oracle19C", "Oracle 11G", "Oracle  19c"):
+        assert raw not in out
+    assert out.count("〔本标对应平台〕") == 4

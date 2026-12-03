@@ -250,12 +250,15 @@ def neutralize_history_excerpt(text: str, allowed_terms: list[str] | None = None
         except Exception:
             pass
     try:
-        from icg.domain.technical_fact_prefill import find_stack_terms
+        from icg.domain.technical_fact_prefill import find_stack_term_matches
         allowed_canon = {str(x).split()[0] for x in allowed if str(x).strip()}
-        for token in find_stack_terms(value):
+        replacements: list[tuple[int, int]] = []
+        for token, _raw, start, end in find_stack_term_matches(value):
             reusable_hit = any(term in token or token in term for term in COMPANY_REUSABLE_TERMS)
             if not reusable_hit and token not in allowed and token.split()[0] not in allowed_canon:
-                value = value.replace(token, "〔本标对应平台〕")
+                replacements.append((start, end))
+        for start, end in sorted(replacements, reverse=True):
+            value = value[:start] + "〔本标对应平台〕" + value[end:]
     except Exception:
         pass
     value = re.sub(r"[一-鿿]{2,10}农信", "相关机构", value)

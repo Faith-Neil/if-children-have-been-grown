@@ -89,3 +89,13 @@ def test_oracle_glued_version_suffixes_prefill_and_verify_without_oraclelinux_fa
     spaced = find_stack_terms("Oracle 19c Oracle12c OracleLinux")
     assert "Oracle 19c" in spaced and "Oracle 12c" in spaced
     assert not any(token == "Oracle" for token in spaced)
+
+
+def test_letter_version_suffix_is_product_specific_and_must_touch_digits():
+    assert find_stack_terms("PostgreSQL 16 I/O") == ["PostgreSQL 16"]
+    assert find_stack_terms("MySQL 8 C++ Connector") == ["MySQL 8"]
+    assert find_stack_terms("Oracle 19 I/O") == ["Oracle 19"]
+    assert "Oracle 19c" in find_stack_terms("Oracle19c Oracle 19c")
+    assert "Oracle 11g" in find_stack_terms("Oracle11G")
+    assert not find_stack_terms("DMZ")
+    assert not find_stack_terms("OracleLinux")

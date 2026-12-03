@@ -26,10 +26,23 @@ _ALIASES: list[tuple[str, str]] = sorted(
 )
 # 中文/字母边界不能用 \b；这里显式排除前导 ASCII 字母数字，允许产品名与版本粘连（DB210.1）。
 # 右侧同样要求 ASCII 边界，避免把 DMZ、OracleLinux 这类更长英文词切成技术栈别名。
-_STACK_RE = re.compile(
-    r"(?<![A-Za-z0-9])(" + "|".join(re.escape(alias) for alias, _ in _ALIASES) + r")(\s*)(\d+(?:\.\d+)*(?:\s*[cCgGiI])?)?(?![A-Za-z0-9])",
-    re.IGNORECASE,
-)
+# 字母版本后缀只对 Oracle 等明确使用该命名法的产品开放，且必须紧贴数字；PostgreSQL/MySQL 不适用。
+_LETTER_SUFFIX_PRODUCTS = {"Oracle"}
+
+
+def _alias_stack_pattern(alias: str, canonical: str) -> re.Pattern:
+    version = r"\d+(?:\.\d+)*"
+    if canonical in _LETTER_SUFFIX_PRODUCTS:
+        version += r"(?:[cCgGiI])?"
+    return re.compile(
+        r"(?<![A-Za-z0-9])" + re.escape(alias) + r"(\s*)(" + version + r")?(?![A-Za-z0-9])",
+        re.IGNORECASE,
+    )
+
+
+_ALIAS_PATTERNS: list[tuple[str, str, re.Pattern]] = [
+    (alias, canonical, _alias_stack_pattern(alias, canonical)) for alias, canonical in _ALIASES
+]
 _CONDITIONAL_CLAUSE = re.compile(r"未要求驻场|不含本条|(?:如|若)(?:需|要求)驻场|(?:适用于|仅限)[^。；]{0,12}标段|视(?:情况|需要)")
 _SLA_RE = re.compile(r"\d+(?:\.\d+)?\s*(?:分钟|小时)\s*内?\s*(?:到达|到场|响应|赶到)")
 
@@ -64,12 +77,27 @@ def _canonical_hit(alias: str, version: str) -> tuple[str, str]:
     return canonical, clean_version
 
 
+def find_stack_term_matches(text: str) -> list[tuple[str, str, int, int]]:
+    """返回 `(规范化词, 原文片段, start, end)`；长别名优先并跳过重叠命中。"""
+    accepted: list[tuple[str, str, int, int]] = []
+    occupied: list[tuple[int, int]] = []
+    for alias, _canonical, pattern in _ALIAS_PATTERNS:
+        for match in pattern.finditer(str(text or "")):
+            start, end = match.span()
+            if any(start < used_end and end > used_start for used_start, used_end in occupied):
+                continue
+            canonical, version = _canonical_hit(alias, match.group(2) or "")
+            token = canonical + (" " + version if version else "")
+            accepted.append((token, match.group(0), start, end))
+            occupied.append((start, end))
+    accepted.sort(key=lambda item: item[2])
+    return accepted
+
+
 def find_stack_terms(text: str) -> list[str]:
     """从任意文本识别规范化技术栈词；保留版本号，按首次出现顺序去重。"""
     found: list[str] = []
-    for match in _STACK_RE.finditer(str(text or "")):
-        canonical, version = _canonical_hit(match.group(1), match.group(3) or "")
-        token = canonical + (" " + version if version else "")
+    for token, _raw, _start, _end in find_stack_term_matches(text):
         if token not in found:
             found.append(token)
     return found

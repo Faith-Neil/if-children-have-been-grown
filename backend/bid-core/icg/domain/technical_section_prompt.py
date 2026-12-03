@@ -148,12 +148,24 @@ def _compress_service_points(body: str, budget: int) -> str:
         return -1
 
     selected: list[tuple[int, str]] = []
-    if required:
+    if required and scoring:
+        pair_found = False
+        for req_pos, req in enumerate(required):
+            for score_pos, score in enumerate(scoring):
+                if selected_size([req, score]) <= budget:
+                    selected.extend([req, score])
+                    required.pop(req_pos)
+                    scoring.pop(score_pos)
+                    pair_found = True
+                    break
+            if pair_found:
+                break
+    if not selected and required:
         seed = first_fit(required, selected)
         if seed < 0:
             raise ValueError("section prompt budget is too small for any mounted required point")
         selected.append(required.pop(seed))
-    elif scoring:
+    elif not selected and scoring:
         seed = first_fit(scoring, selected)
         if seed < 0:
             raise ValueError("section prompt budget is too small for any scoring criterion")
@@ -203,6 +215,7 @@ def assemble_section_prompt(
         block = f"【{name}】\n{text}" if text else ""
         rendered.append((name, block))
         sizes[name] = len(block)
+    original_blocks = dict(rendered)
     total = _rendered_total(rendered)
     trimmed: list[str] = []
     if total > cap:
@@ -284,6 +297,33 @@ def assemble_section_prompt(
             sizes[name] = len(compressed)
             trimmed.append(name + ":structured-compressed")
             total = _rendered_total(rendered)
+    if any(item == "本节必答要点:structured-compressed" for item in trimmed) and total < cap:
+        # 必答块整条舍弃释放出的余量，可用来恢复此前被紧缩的完整事实字段行。
+        for index, (name, block) in enumerate(rendered):
+            original = original_blocks.get("全局项目事实", "")
+            if name != "全局项目事实" or not original or len(block) >= len(original):
+                continue
+            header = f"【{name}】\n"
+            current_body = block[len(header):] if block.startswith(header) else block
+            original_body = original[len(header):] if original.startswith(header) else original
+            max_block_len = len(block) + (cap - total)
+            body_budget = max(0, max_block_len - len(header))
+            restored_lines: list[str] = []
+            restored_size = 0
+            for line in [line.strip() for line in original_body.splitlines() if line.strip()]:
+                extra = len(line) + (1 if restored_lines else 0)
+                if restored_size + extra <= body_budget:
+                    restored_lines.append(line)
+                    restored_size += extra
+            if restored_lines:
+                restored_body = "\n".join(restored_lines)
+                restored = header + restored_body
+                if restored_body != current_body and len(restored) <= len(original):
+                    rendered[index] = (name, restored)
+                    sizes[name] = len(restored)
+                    trimmed.append(name + ":restored")
+                    total = _rendered_total(rendered)
+            break
     total = _rendered_total(rendered)
     if total > cap:
         raise ValueError("section prompt budget is too small for mandatory hard constraints")

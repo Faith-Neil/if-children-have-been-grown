@@ -368,3 +368,35 @@ def test_structured_compression_keeps_scoring_and_required_lines_as_whole_entrie
     must_block = prompt.split("【本节必答要点】\n", 1)[1].split("\n\n", 1)[0]
     source_lines = (scoring + "\n".join(points)).splitlines()
     assert all(line in source_lines for line in must_block.splitlines())  # 只整条取舍，无半条截断
+
+
+def test_compress_service_points_prefers_feasible_required_scoring_pair():
+    from icg.domain.technical_section_prompt import _compress_service_points
+    long_required = "- 长必答点" + "长" * 120
+    short_required = "- 每月提交数据库配置核查记录"
+    scoring = "- 评分细则：方案完整得10分"
+    body = "\n".join([long_required, short_required, scoring])
+    budget = len(short_required) + 1 + len(scoring)
+    compressed = _compress_service_points(body, budget)
+    assert short_required in compressed
+    assert scoring in compressed
+    assert long_required not in compressed
+
+
+def test_service_compression_releases_budget_to_restore_complete_fact_lines():
+    from icg.domain.technical_section_prompt import assemble_section_prompt
+    facts = "service_period：" + ("3年" * 180) + "\nowner：业主单位\ntech_route：Oracle 19c、Linux"
+    scoring = "".join(f"- 评分细则：评分项{i}（10分）：" + "细" * 330 + "\n" for i in range(3))
+    points = "".join(f"- 必答要点{i}" + "要" * 250 + "\n" for i in range(4))
+    prompt, audit = assemble_section_prompt({
+        "标题与定位": "章节路径：巡检",
+        "全局项目事实": facts,
+        "本节必答要点": scoring + points,
+        "本节硬约束": "- 未提供恢复演练记录则否决投标",
+        "写作提醒": "约 1600 字，写完即止",
+    }, total_cap=1800)
+    assert len(prompt) <= 1800
+    assert "本节必答要点:structured-compressed" in audit["dropped_blocks"]
+    assert "全局项目事实:restored" in audit["dropped_blocks"]
+    assert "tech_route：Oracle 19c、Linux" in prompt
+    assert "未提供恢复演练记录则否决投标" in prompt
