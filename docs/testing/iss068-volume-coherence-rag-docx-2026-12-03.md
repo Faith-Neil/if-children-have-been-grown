@@ -47,3 +47,7 @@
 | 服务重启与 `/health` | `Restart-Icg8710.ps1` exit 0；`healthy: true`、`persistent: true`、`repository: mysql` |
 
 新增回归覆盖：产品化字母版本后缀边界、历史参考 span 精准净化大小写/空白变体、紧缩预算必答点+评分细则可行组合、必答块压缩后完整事实行恢复。最终后端全量：`82 failed, 1686 passed, 58 skipped`；与 `main` 基线 83 failed 按 nodeid 对照 `new_on_branch=0`。
+
+## PR #64 封板补丁复跑（2026-12-03）
+
+新增回归覆盖：历史参考净化不跨行吞掉下一行编号；`Oracle  19c`、`Oracle19c`、`DM8` 识别保持；4 条长评分细则触发 1800 字紧缩预算时完整事实行恢复且审计同步。按要求本轮仅跑本 Issue 专项与直接受影响套件，不触发后端全量 pytest。合并套件最终结果：168 passed, 0 failed。

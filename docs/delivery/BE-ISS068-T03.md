@@ -39,3 +39,8 @@ PRD/ROADMAP 无影响：本卡实现既有全局事实表与不编造红线。AR
 
 1. `Oracle19c`、`Oracle 19c`、`Oracle12c`、`Oracle11G` 均可预填并规范化进事实表；正文核验使用同一 `find_stack_terms`，未登记时能正向告警，已登记时不误报。
 2. `DMZ` 仍不识别为达梦，`OracleLinux` 不误识别为 Oracle 数据库。
+
+## PR #64 封板补丁补充（2026-12-03）
+
+1. 修复历史参考净化把 `Linux\n1.` 识别成 `Linux 1` 的问题；换行和下一行编号完整保留，仅替换技术栈原文 span。
+2. 同一行多空格 `Oracle  19c`、粘连版本 `Oracle19c` / `DM8` 保持识别。
