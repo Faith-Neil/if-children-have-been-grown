@@ -24,3 +24,7 @@
 
 - `_STACK_RE` 对别名及可选版本整体要求 ASCII 右边界，防止在更长英文词中间命中短别名。
 - `build_global_fact_sheet` 的 SLA 自动候选使用 `_first_meaningful_nonempty` 逐个过滤占位句；人工保存值仍优先，不被自动值覆盖。
+
+## PR #64 二次 review 修复入口
+
+- 技术栈版本模式支持 `c/C`、`g/G`、`i/I` 合法后缀，兼容 `Oracle19c` 粘连写法与 `Oracle 19c` 空格写法；ASCII 右边界仍在完整版本匹配后生效。

@@ -26,3 +26,14 @@
 新增回归覆盖：表格负值/小数、上下文化“形成互补”、生产路径本节废标约束优先级、完整评分细则、跨节移交溢出/去重、9～11 字挂载条款、SLA 占位回落、DMZ 边界、history 别名保底顺序、最小预算不超限。本地服务已重启，`/health` 返回 `healthy: true`、`persistent: true`、`repository: mysql`。
 
 最终后端全量：`82 failed, 1679 passed, 58 skipped`。与 `main` 基线 `83 failed, 1645 passed, 58 skipped` 逐项按 nodeid 对照，`new_on_branch=0`；分支少 1 个基线失败 `tests/backend/test_technical_coverage_view.py::test_rag_summary_status_follows_hits_and_errors`。82 个失败均为 main 存量失败，不构成本次 review 修复新增回归。
+
+## PR #64 二次 review 修复复跑（2026-12-03）
+
+| 门禁 | 结果 |
+|---|---|
+| ISSUE-068 专项 | 35 passed, 0 failed |
+| ISSUE-068 + 受影响存量合并套件 | 163 passed, 0 failed |
+| 新增评分/必答与 Oracle 定向 | 24 passed, 0 failed（包含于上项） |
+| 服务重启与 `/health` | `Restart-Icg8710.ps1` exit 0；`healthy: true`、`persistent: true`、`repository: mysql` |
+
+新增回归覆盖：默认 6500 预算下 3 条长评分细则不挤掉当前节与跨节承接必答点；1800 字紧缩预算下必答块只整条取舍且核心必答不裁空；`Oracle19c` / `Oracle 19c` / `Oracle12c` / `Oracle11G` 正向识别，`DMZ` / `OracleLinux` 反向不误报。最终后端全量：`82 failed, 1682 passed, 58 skipped`；与 `main` 基线 `83 failed` 按 nodeid 对照 `new_on_branch=0`，分支仍只少 1 个基线失败 `tests/backend/test_technical_coverage_view.py::test_rag_summary_status_follows_hits_and_errors`。
