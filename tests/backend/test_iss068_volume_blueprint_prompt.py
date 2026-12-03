@@ -1,9 +1,26 @@
-# 为什么有这个文件：锁定 ISSUE-068 全书蓝图、章节记忆与 Prompt V2 预算装配契约。
+# 为什么有这个文件：锁定 ISSUE-068 全书蓝图、章节记忆、Prompt V2 与质检提示契约。
 import sys
+from types import SimpleNamespace
 sys.path.insert(0, __file__.replace("tests\backend\test_iss068_volume_blueprint_prompt.py", "backend\bid-core").replace("tests/backend/test_iss068_volume_blueprint_prompt.py", "backend/bid-core"))
 
-from icg.domain.technical_blueprint import assign_owned_themes, outline_theme_warnings, render_memory, update_chapter_memory
+from icg.domain.technical_blueprint import (
+    assign_owned_themes, build_document_blueprint, extract_section_memory,
+    outline_theme_warnings, render_memory_block,
+)
 from icg.domain.technical_section_prompt import SECTION_SYSTEM_V2, assemble_prompt_blocks, build_section_prompt
+
+
+def _volume_fixture(titles):
+    headings, requirements, tasks = [], {}, {}
+    for index, title in enumerate(titles, start=1):
+        rid, tid = f"r{index}", f"t{index}"
+        headings.append({"level": 1, "number": str(index), "title": title, "task_id": tid, "requirement_id": rid, "requirement_ids": [rid]})
+        requirements[rid] = {"id": rid, "technical_clause": True, "text": f"{title}的招标要求", "extracted_summary": f"{title}的招标要求", "status": "confirmed", "response": "按招标执行", "response_type": "comply"}
+        tasks[tid] = {"task_id": tid, "requirement_ids": [rid], "response_points": [f"{title}的招标要求"]}
+    workflow = {"plan_confirmed": True, "technical_outline": {"chapter_id": "c1", "headings": headings}, "requirements": requirements, "response_tasks": tasks, "files": {}}
+    chapter = SimpleNamespace(id="c1", content="", revision=1)
+    state = SimpleNamespace(chapters={"c1": chapter}, projects={"p": SimpleNamespace(id="p", company_id="alpha")})
+    return state, workflow, chapter
 
 
 def test_theme_ownership_memory_and_collision_warning():
@@ -17,22 +34,110 @@ def test_theme_ownership_memory_and_collision_warning():
     assert "incident" in owned["t2"]
     assert "inspection" not in owned["t3"]
     warnings = outline_theme_warnings(leaves)
-    assert warnings and "巡检" in warnings[0]
-    memory = update_chapter_memory({}, "巡检服务方案", "服务期3年。一级故障2小时内到达现场。", {"owned_themes": ["inspection"]})
-    rendered = render_memory(memory)
-    assert "服务期" in rendered and "2小时" in rendered and "巡检" in rendered
+    assert warnings and "巡检" in warnings[0] and "非阻断" not in warnings[0]
+    memory = extract_section_memory({"number": "1.1", "title": "巡检服务方案"}, "服务期3年。一级故障2小时内到达现场。巡检记录按月归档。")
+    assert "inspection" in memory["themes_written"]
+    rendered = render_memory_block({"t1": memory}, "t2", {})
+    assert "上一节衔接" in rendered and "2小时" in rendered and "巡检" in rendered
+    assert len(rendered) <= 700
+
+
+def test_document_blueprint_owner_imports_cross_points_and_table_scope():
+    leaves = [
+        {"task_id": "t1", "title": "巡检服务方案", "number": "1.1"},
+        {"task_id": "t2", "title": "SLA响应保障", "number": "1.2"},
+    ]
+    tasks = {
+        "t1": {"response_points": ["每月巡检", "2小时内到达现场"]},
+        "t2": {"response_points": ["2小时内到达现场"]},
+    }
+    document = build_document_blueprint(leaves, {}, tasks)
+    assert document["themes"]["inspection"]["owner"] == "t1"
+    assert document["themes"]["sla"]["owner"] == "t2"
+    assert "2小时内到达现场" in document["sections"]["t2"]["own_points"]
+    assert document["sections"]["t1"]["cross_points"][0]["owner_key"] == "t2"
+    assert document["sections"]["t1"]["table"]["allowed"] is True
 
 
 def test_prompt_v2_system_budget_and_structure():
-    assert "只输出本节正文" not in SECTION_SYSTEM_V2
-    blocks, audit = assemble_prompt_blocks({"任务与评分点": "任务", "招标原文约束": "原文", "history": "史" * 1000, "章节记忆": "记" * 900}, total_cap=1200)
+    assert "只输出正文" in SECTION_SYSTEM_V2
+    assert "不输出核心主表" not in SECTION_SYSTEM_V2
+    assert "[medium]" not in SECTION_SYSTEM_V2
+    blocks, audit = assemble_prompt_blocks({"本节必答要点": "任务", "本节硬约束": "原文", "写法范式": "史" * 1000, "滚动记忆": "记" * 900}, total_cap=1200)
     assert audit["total_chars"] <= 1200
-    assert "章节记忆" in audit["dropped_blocks"] or "history" in audit["dropped_blocks"] or any(":truncated" in x for x in audit["dropped_blocks"])
+    assert "写法范式" in audit["dropped_blocks"] or "滚动记忆" in audit["dropped_blocks"] or any(":truncated" in x for x in audit["dropped_blocks"])
     prompt, paudit = build_section_prompt(
         title="数据库巡检", rows=[{"text": "每月巡检"}], task={"response_points": ["每月巡检"]},
-        fact_sheet={"service_period": "3年"}, knowledge_blocks={"materials": "资料"}, blueprint={"role": "core_solution", "owned_themes": ["inspection"], "word_target": 700},
+        fact_sheet={"service_period": "3年"}, knowledge_blocks={"materials": "资料"},
+        entry={"role": "core_solution", "own_points": ["每月巡检"], "target_words": 700, "table": {"allowed": True, "theme": "inspection"}},
+        memory_block="上一节衔接：服务期3年。",
     )
     assert prompt.startswith("标题：数据库巡检")
     assert "【全局项目事实】" in prompt and "3年" in prompt
-    assert "【章节记忆】" in prompt and "输出要求" in prompt
+    assert "【滚动记忆】" in prompt and "【写作提醒】" in prompt
+    assert prompt.rindex("【写作提醒】") > prompt.rindex("【企业资料】")
+    assert "非主责" not in prompt and "规划卡" not in prompt and "[medium]" not in prompt
     assert paudit["total_chars"] == len(prompt)
+
+
+def test_write_volume_sequential_memory_blueprint_usage_and_budget(monkeypatch):
+    monkeypatch.delenv("ICG_VOLUME_WRITE_MODE", raising=False)
+    from icg.domain.technical_volume import write_volume
+    state, workflow, chapter = _volume_fixture(["巡检服务方案", "SLA响应保障"])
+    prompts = []
+
+    class Model:
+        is_real_model = True
+        is_local = True
+
+        def suggest(self, _system, user):
+            prompts.append(user)
+            title = user.split("标题：", 1)[1].split("\n", 1)[0]
+            return f"{title}按招标要求执行。服务期3年，一级故障2小时内到达现场。巡检记录按月归档，过程可追溯。本节完成。"
+
+    result = write_volume(state, "p", workflow, None, Model())
+    assert result["failed"] == []
+    assert set((workflow.get("chapter_memory") or {}).keys()) == {"t1", "t2"}
+    assert "上一节衔接" in prompts[1] and "巡检服务方案" in prompts[1]
+    assert workflow.get("document_blueprint", {}).get("sections", {}).get("t1")
+    assert workflow.get("rag_usage_ledger", {}).get("version") == 1
+    audit = workflow.get("technical_rag_audit", [])[-1]
+    assert audit.get("prompt_budget", {}).get("total_chars", 0) <= 6500
+
+
+def test_single_section_rebuilds_memory_before_and_after_and_usage_is_scoped():
+    from icg.domain.technical_volume import write_volume
+    state, workflow, chapter = _volume_fixture(["巡检服务方案", "SLA响应保障", "培训服务方案"])
+    chapter.content = (
+        "1 巡检服务方案\n\n服务期3年，巡检记录按月归档并保留验收证据。\n\n"
+        "2 SLA响应保障\n\n旧正文。\n\n"
+        "3 培训服务方案\n\n每年2次培训，签到记录归档并供验收核对。\n"
+    )
+    workflow["rag_usage_ledger"] = {"version": 1, "chunks": {"a": {"sections": ["t2"], "last_used_section": "t2"}, "b": {"sections": ["t1"], "last_used_section": "t1"}}}
+
+    class Model:
+        is_real_model = True
+        is_local = True
+
+        def suggest(self, _system, _user):
+            return "SLA按招标执行，一级故障2小时内到达现场，响应记录可追溯，处置结果按月归档并供验收核对。本节完成。"
+
+    result = write_volume(state, "p", workflow, "t2", Model())
+    assert result["failed"] == []
+    assert set((workflow.get("chapter_memory") or {}).keys()) == {"t1", "t2", "t3"}
+    assert "b" in workflow["rag_usage_ledger"]["chunks"] and "a" not in workflow["rag_usage_ledger"]["chunks"]
+
+
+def test_quality_hard_defects_fail_rule5_and_hints_do_not_fail_rule6():
+    from icg.domain.technical_quality import evaluate_quality
+    outline = {"headings": [{"number": "1", "title": "巡检服务", "task_id": "t1", "requirement_ids": ["r1"]}]}
+    workflow = {"technical_outline": outline, "requirements": {}, "response_tasks": {}}
+    bad = "1 巡检服务\n\n巡检指标以〔指标〕为准，输出内容不少于500字。运维团队按月巡检并保留记录。\n\n| 项目 | 频次 |\n| --- | --- |\n| 巡检 | 每月 |\n"
+    result = evaluate_quality(workflow, bad)
+    rule5 = next(rule for rule in result["rules"] if rule["id"] == 5)
+    assert rule5["passed"] is False
+    assert result["review_titles"]
+    clean_body = "巡检服务按招标要求执行。" + "运维团队按月巡检并记录结果，发现风险后当天处置。" * 30
+    clean = "1 巡检服务\n\n" + clean_body + "\n\n| 项目 | 频次 |\n| --- | --- |\n| 巡检 | 每月 |\n"
+    clean_result = evaluate_quality(workflow, clean)
+    assert next(rule for rule in clean_result["rules"] if rule["id"] == 5)["passed"] is True

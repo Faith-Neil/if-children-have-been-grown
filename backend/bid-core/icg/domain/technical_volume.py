@@ -284,8 +284,8 @@ def format_section_sse(event: dict) -> str:
     return f"event: {kind}\ndata: {json.dumps(event, ensure_ascii=False)}\n\n"
 
 
-PRIMARY_TABLE_INSTRUCTION = "主责叶子节输出1张核心主表（列名贴业务，禁用千篇一律的事项/周期/交付物三列），且不得重复写作账本中前章已建专题表"
-NONPRIMARY_TABLE_INSTRUCTION = "非主责叶子节不输出核心主表；优先总—分—总正文+加粗要点列表或有序SOP步骤，确需提及前章表格时用1句话跨章引用，不得重复写作账本中前章已建专题表"
+PRIMARY_TABLE_INSTRUCTION = "本节涉及该主题，条目较多时可用一张表呈现（列名贴合本节业务），表外用自然段论述"
+NONPRIMARY_TABLE_INSTRUCTION = "本节以自然段论述为主，确需罗列时用一组简短列表；他节已详述内容用一句话承接"
 _TABLE_SUITABLE = re.compile(r"SLA|响应|职责|岗位|人员|团队|考核|巡检|培训|应急|故障|变更|交付|计划|矩阵|台账|清单|周期|服务级别", re.IGNORECASE)
 
 
@@ -358,17 +358,33 @@ def select_primary_table_sections(leaves: list[dict], rows: dict[str, dict], tas
 
 
 def build_volume_blueprints(leaves: list[dict], rows: dict[str, dict], tasks: dict) -> dict[str, dict]:
-    """按确认目录全量重建写作规划卡，确保同章主责表格分配一致且不超 1～2 张。"""
-    primary_keys = select_primary_table_sections(leaves, rows, tasks)
+    """按确认目录全量重建写作规划卡；主题所有权与表格建议由全书蓝图确定性派生。"""
+    from icg.domain.technical_blueprint import build_document_blueprint
+    document = build_document_blueprint(leaves, rows, tasks)
+    sections = document.get("sections") or {}
     blueprints: dict[str, dict] = {}
     for item in leaves:
         key = _leaf_key(item)
         item_task, item_rows = _blueprint_requirement_rows(item, rows, tasks)
-        blueprints[key] = build_section_blueprint(
-            item, item_rows, item_task, _section_weight(item_rows, item_task), primary_table=key in primary_keys,
+        entry = dict(sections.get(key) or {})
+        card = build_section_blueprint(
+            item, item_rows, item_task, _section_weight(item_rows, item_task),
+            primary_table=bool((entry.get("table") or {}).get("allowed")),
         )
+        card.update({
+            "number": entry.get("number") or item.get("number") or "",
+            "role": entry.get("role") or "core_solution",
+            "owned_themes": list(entry.get("owned_themes") or []),
+            "own_points": list(entry.get("own_points") or card.get("must_cover") or []),
+            "cross_points": list(entry.get("cross_points") or []),
+            "table": dict(entry.get("table") or {"allowed": False, "theme": ""}),
+            "prev": entry.get("prev") or "",
+            "next": entry.get("next") or "",
+            "word_target": card.get("target_words"),
+        })
+        card["must_cover"] = list(card.get("own_points") or [])[:6]
+        blueprints[key] = card
     return blueprints
-
 
 def _section_weight(rows: list[dict], task: dict | None) -> str:
     """按章节权重分档：高分核心节 core、普通支撑节 normal、简明承诺节 brief。"""
@@ -812,96 +828,32 @@ def volume_ledger_prompt(workflow: dict | None) -> str:
 
 def _section_user(title: str, rows: list[dict], task: dict | None, workflow: dict | None,
                   knowledge: str, *, path: str = "", neighbors: str = "",
-                  running_summary: str = "") -> str:
-    """五段多源隔离 Prompt。固定标签：项目级约束→本章任务→招标原文→知识库→生成规则，空块写（无）。
-
-    与旧版差异：1. 前置「写作定位 + 全局项目事实」两段；2. 废标只注入 L0 全局技术约束（项目级约束）
-    与本节关联 L1（本章硬约束），资格/商务/包装类废标不再全量灌入每节；3. 知识库内公司资料是唯一
-    技术事实源，历史标书仅作写法参考；4. 缺事实强制 [待人工补充] 占位，禁止编造。
-    """
-    cover = _tender_rows(rows)
+                  running_summary: str = "", memory_block: str = "",
+                  knowledge_blocks: dict[str, str] | None = None) -> str:
+    """构建 Prompt v2；保留旧签名入口，旧 knowledge 字符串作为参考资料块兼容。"""
+    from icg.domain.technical_section_prompt import build_section_prompt
+    wf = workflow or {}
+    key = str((task or {}).get("task_id") or "")
+    document = wf.get("document_blueprint") or {}
+    entry = ((document.get("sections") or {}).get(key) or {}) if isinstance(document, dict) else {}
+    if not entry:
+        entry = dict((wf.get("writing_blueprints") or {}).get(key) or {})
     graded = build_constraint_context(rows, workflow, task)
-    ids = _requirement_ids(rows, task)
-    points = _section_points(title, task, workflow)
-    tender = _bullet_block(
-        f"[{item.get('risk_level') or 'medium'}] {_shown_clause(item)}" for item in cover
+    constraints = "\n".join(f"- {str(item)[:120]}" for item in list(graded.section)[:4])
+    memory = str(memory_block or "").strip()
+    ledger_memory = volume_ledger_prompt(workflow)
+    if ledger_memory != "（无）" and ledger_memory not in memory:
+        memory = (memory + "\n" if memory else "") + ledger_memory
+    if running_summary and running_summary not in memory:
+        memory = (memory + "\n" if memory else "") + "章节摘要：" + running_summary
+    blocks = knowledge_blocks if knowledge_blocks is not None else ({"参考资料": knowledge} if str(knowledge or "").strip() else {})
+    prompt, audit = build_section_prompt(
+        title, rows, task, workflow, blocks,
+        entry=entry, memory_block=memory, path=path, tender_text=constraints,
     )
-    evidence = knowledge.strip() if str(knowledge or "").strip() else CAPABILITY_GAP_LINE
-    from icg.domain.technical_digest import scoring_criteria
-    from icg.domain.technical_fact_sheet import prompt_fact_sheet_json
-
-    fact_sheet = prompt_fact_sheet_json(workflow)
-    fact_block = json.dumps(fact_sheet, ensure_ascii=False, indent=2) if fact_sheet else "（未固化，业主/工期/SLA 以本标要求为准）"
-
-    location_body = "\n".join([
-        f"当前章节路径：{path or title}",
-        f"相邻章节边界（本节勿大段重复其内容）：{neighbors or '（无）'}",
-        f"已生成前文关键承诺摘要：{running_summary or '（无）'}",
-    ])
-    task_body = "\n".join([
-        f"标题：{title}",
-        "要求编号：" + ("、".join(ids) if ids else "（无）"),
-        "挂载要点：",
-        _bullet_block(points),
-        "评分标准：",
-        _bullet_block(scoring_criteria(rows)),
-        "本章硬约束：",
-        _bullet_block(list(graded.section)),
-    ])
-    rules = (
-        "不虚构能力、参数或资质。资料库查不到的具体工具名/参数/人数标 [待人工补充：说明]，禁止编造型号或指标。"
-        "针对每个评分细则给出实质性落地举措；表格只按本节写作规划卡的主责分配使用，非主责节用总—分—总正文、加粗要点列表或有序SOP呈现，评分加分项在本节开篇亮出显性量化承诺。"
-        "故障案例提炼为「典型故障场景→根因定位→标准化处置→预防措施」的应急预案，不得原样贴成流水账；"
-        "非应急故障类章节不得引用故障案例。"
-        "历史标书仅借结构与话术，严禁照抄旧客户名、旧工期、旧金额或旧型号。"
-        "全局事实中的 current_year 是当前日期基准年份；排期、重保计划和培训计划不得使用早于 current_year 的年份，也不得照搬招标文件历史模板年份。"
-        "评分对照表只许使用招标原文评分表和全局事实 scoring_rules 中明确给出的分值、区间与规则；严禁自行发明权重、计算系数、公式或加分条件。"
-        "不得把废标写成已响应废标。正文不写偏离标签。"
-        "人员配置表若招标与企业资料库没有真实姓名/年龄/证书号，严禁编造张伟、李娜、王强、陈晨、刘洋等虚拟人名和年龄；"
-        "必须使用岗位角色编号（如项目负责人（拟派1名）），缺失字段写[待人工补充：姓名/证书编号]。"
-        "凡本标文件、全局事实表与企业资料库未出现的商业软硬件品牌、中间件、数据库、观测工具、加密算法、产品版本号或个人认证（Oracle、WebLogic、Kafka、PostgreSQL、SkyWalking、Drools、国密SM4、指纹/人脸识别、CISM/CCSP等），严禁脑补承诺；缺项用通用合规表述或[待人工补充]。"
-        "严禁编造任何历史合同名称、合同编号、验收份数、客户评价摘录、过去日期故障案例或 CVE 编号；类似项目业绩如无真实证明文件，保留 `[待人工补充：真实历史合同名称、编号、周期及验收证明]` 占位框架。"
-        "工具型产品简介只能表述为我司自有后台运维支撑工具（用于辅助 SQL 诊断、基线审核、故障分析与知识沉淀），严禁夸大为向甲方现场部署整套大模型平台，严禁编造简介未列出的版本号或功能模块。"
-        "禁止输出 `---`、`***`、`___` 水平分隔线；叶子节正文内禁止裸 `###`/`####` 井号标题；禁止泄露主责/非主责、按本节业务定制等 Prompt 元话术。"
-        "每章最多1～2张核心主表，严禁重复前章已建专题表；长SOP步骤写有序编号，不硬塞表格单元格。"
-    )
-    blueprint = ((workflow or {}).get("writing_blueprints") or {}).get(str((task or {}).get("task_id") or ""), {})
-    if not blueprint:
-        blueprint = {}
-    blueprint_body = ""
-    if blueprint:
-        hooks = "、".join(blueprint.get("scoring_hooks") or []) or "（无）"
-        must = "；".join(blueprint.get("must_cover") or []) or "（无）"
-        blueprint_body = "\n".join([
-            "本节写作规划卡（必须执行）：",
-            f"目标篇幅：约 {blueprint.get('target_words') or 1600} 字",
-            f"评分钩子：{hooks}",
-            f"必覆要点：{must}",
-            f"表格要求：{blueprint.get('assigned_tables') or ''}",
-            f"边界：{blueprint.get('forbidden_overlap') or ''}",
-        ])
-    parts = [
-        "写作定位",
-        location_body,
-        "全局项目事实（全书唯一事实基准，本节口径必须与其一致）",
-        fact_block,
-        "全书写作上下文账本（跨章口径一致与主题独占约束）",
-        volume_ledger_prompt(workflow),
-        "项目级约束",
-        _bullet_block(list(graded.project)),
-        "本章任务",
-        task_body,
-        "招标原文",
-        tender,
-        "知识库",
-        evidence,
-        "生成规则",
-        rules,
-    ]
-    if blueprint_body:
-        parts[2:2] = [blueprint_body]
-    return "\n".join(parts)
-
+    if isinstance(workflow, dict):
+        workflow.setdefault("_prompt_budgets", {})[key or title] = audit
+    return prompt
 
 def is_model_infra_failure(exc: BaseException) -> bool:
     """沿异常 cause 链判定是否为模型基础设施故障（transport 断连 / timeout 超时）。
@@ -932,7 +884,8 @@ def produce_section(title: str, row: dict, model: Any, *, knowledge: str = "",
                     workflow: dict | None = None, on_delta: Callable[[str], None] | None = None,
                     cancel: Any = None, foreign_names: list[str] | None = None,
                     path: str = "", neighbors: str = "", running_summary: str = "",
-                    chapter_number: str = "") -> str:
+                    chapter_number: str = "", memory_block: str = "",
+                    knowledge_blocks: dict[str, str] | None = None) -> str:
     rows = requirements or ([row] if row else [])
     primary = rows[0] if rows else (row or {})
     emitted = False
@@ -942,6 +895,7 @@ def produce_section(title: str, row: dict, model: Any, *, knowledge: str = "",
         user = _section_user(
             title, rows, task, workflow, knowledge,
             path=path, neighbors=neighbors, running_summary=running_summary,
+            memory_block=memory_block, knowledge_blocks=knowledge_blocks,
         )
         weight = _section_weight(rows, task)
         profile = _section_profile(weight)
@@ -1285,12 +1239,13 @@ def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dic
     if isinstance(workflow, dict):
         from icg.domain.technical_rag_consume import record_usage, select_for_prompt
         blueprint_for_key = (workflow.get("writing_blueprints") or {}).get(key) or {}
-        usage = workflow.setdefault("rag_injection_usage", {"version": 1, "chunks": {}})
+        usage = workflow.setdefault("rag_usage_ledger", {"version": 1, "chunks": {}})
         selected_chunks, injected_audit = select_for_prompt(
             chunks, section_key=key, entry=blueprint_for_key, usage=usage, workflow=workflow,
         )
         chunks = [item for kind in ("tender", "materials", "history") for item in selected_chunks.get(kind) or []]
-        workflow["rag_injection_usage"] = record_usage(usage, key, selected_chunks)
+        workflow["rag_usage_ledger"] = record_usage(usage, key, selected_chunks)
+        workflow["rag_injection_usage"] = workflow["rag_usage_ledger"]
         rag_audit["injected_counts"] = {kind: len(selected_chunks.get(kind) or []) for kind in ("tender", "materials", "history")}
         rag_audit["injected"] = injected_audit
     rag_audit["section"] = title
@@ -1319,14 +1274,15 @@ def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dic
         for name in foreign_names:
             if name not in collected:
                 collected.append(name)
-    if isinstance(workflow, dict) and workflow.get("rag_injection_usage"):
+    knowledge_blocks: dict[str, str] | None = None
+    if isinstance(workflow, dict) and workflow.get("rag_usage_ledger"):
         from icg.domain.technical_rag_consume import render_knowledge_blocks
         grouped = {"tender": [], "materials": [], "history": []}
         from icg.domain.writing_knowledge_prompt import retrieved_chunk_dataset_kind
         for item in chunks:
             grouped.setdefault(retrieved_chunk_dataset_kind(item), []).append(item)
-        blocks = render_knowledge_blocks(grouped, workflow)
-        knowledge = "\n\n".join(blocks.get(kind, "") for kind in ("tender", "materials", "history") if blocks.get(kind)).strip()
+        knowledge_blocks = render_knowledge_blocks(grouped, workflow)
+        knowledge = "\n\n".join(knowledge_blocks.get(kind, "") for kind in ("tender", "materials", "history") if knowledge_blocks.get(kind)).strip()
     else:
         knowledge = knowledge_prompt_block(chunks, workflow)
 
@@ -1345,6 +1301,7 @@ def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dic
             path=ctx.get("path") or "", neighbors=ctx.get("neighbors") or "",
             running_summary=ctx.get("running_summary") or "",
             chapter_number=(str(heading.get("number") or "") if "." not in str(heading.get("number") or "") else ""),
+            memory_block=ctx.get("memory_block") or "", knowledge_blocks=knowledge_blocks,
         )
     except ModelCancelled:
         if emit is not None:
@@ -1370,6 +1327,9 @@ def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dic
             "key": key, "title": title, "failed": True, "body": fallback, "audit": rag_audit,
             "task": task, "task_patch": task_patch, "transport_error": transport,
         }
+    budget = ((workflow or {}).get("_prompt_budgets") or {}).get(str((task or {}).get("task_id") or key) or title)
+    if isinstance(budget, dict):
+        rag_audit["prompt_budget"] = dict(budget)
     if emit is not None:
         emit({"event": "section.done", "section_id": key, "text": body})
     company_hits = int(rag_audit.get("history_hits") or 0) + int(rag_audit.get("material_hits") or 0)
@@ -1439,13 +1399,9 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
     all_outline_leaves = _leaves(outline)
     blueprints = dict(workflow.get("writing_blueprints") or {})
     blueprints.update(build_volume_blueprints(all_outline_leaves, rows, tasks))
-    from icg.domain.technical_blueprint import assign_owned_themes, enhance_blueprint
-    theme_map = assign_owned_themes(all_outline_leaves, tasks)
-    for order_index, item in enumerate(all_outline_leaves):
-        key = _leaf_key(item)
-        entry = enhance_blueprint(blueprints.get(key) or {}, item, order_index=order_index)
-        entry["owned_themes"] = list(theme_map.get(key) or [])
-        blueprints[key] = entry
+    from icg.domain.technical_blueprint import build_document_blueprint
+    document_blueprint = build_document_blueprint(all_outline_leaves, rows, tasks)
+    workflow["document_blueprint"] = document_blueprint
     workflow["writing_blueprints"] = blueprints
     current = chapter.content or ""
     markers = outline_heading_markers(outline)
@@ -1516,10 +1472,23 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
             "task": task, "task_patch": task_patch, "transport_error": True,
         }
 
+    write_mode = os.environ.get("ICG_VOLUME_WRITE_MODE", "sequential").strip().lower() or "sequential"
+    target_keys = {_leaf_key(item) for item in headings}
+    from icg.domain.technical_blueprint import build_memories_from_content, extract_section_memory, render_memory_block
+    from icg.domain.technical_rag_consume import usage_without
+    if section or sections or retry_failed:
+        workflow["rag_usage_ledger"] = usage_without(workflow.get("rag_usage_ledger"), target_keys)
+        memories = build_memories_from_content(current, outline, target_keys)
+    else:
+        workflow["rag_usage_ledger"] = {"version": 1, "chunks": {}}
+        memories = {}
+    workflow["rag_injection_usage"] = workflow["rag_usage_ledger"]
+    workflow["chapter_memory"] = memories
+
     if on_event is not None and headings:
         emit({
             "event": "sections.fanout",
-            "concurrency": _stream_concurrency(),
+            "concurrency": 1 if write_mode != "parallel" else _stream_concurrency(),
             "section_ids": [_leaf_key(item) for item in headings],
         })
 
@@ -1571,13 +1540,14 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
     for top, group in groups:
         running_summary = _summary_before(top)
         def ctx_for(item: dict) -> dict:
+            key = _leaf_key(item)
             return {
                 "path": _breadcrumb(item, outline),
                 "neighbors": _neighbors(item, all_leaves),
                 "running_summary": running_summary,
+                "memory_block": render_memory_block(memories, key, document_blueprint),
             }
 
-        write_mode = os.environ.get("ICG_VOLUME_WRITE_MODE", "sequential").strip().lower()
         if write_mode == "parallel" and on_event is not None and len(group) > 1:
             cap = min(_stream_concurrency(), len(group))
             with ThreadPoolExecutor(max_workers=cap) as pool:
@@ -1595,11 +1565,19 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
                 if patch.get("body") and not patch.get("failed") and not patch.get("cancelled"):
                     update_volume_writing_ledger(ledger, patch.get("title") or "", patch.get("body") or "")
                     workflow["volume_writing_ledger"] = ledger
+                    heading_for_memory = next((leaf for leaf in all_leaves if _leaf_key(leaf) == patch.get("key")), item)
+                    memories[patch.get("key")] = extract_section_memory(heading_for_memory, patch.get("body") or "")
+                    workflow["chapter_memory"] = memories
         patches.extend(group_patches)
         for patch in group_patches:
             if patch.get("body") and not patch.get("failed") and not patch.get("cancelled"):
                 update_volume_writing_ledger(ledger, patch.get("title") or "", patch.get("body") or "")
+                if patch.get("key") not in memories:
+                    heading_for_memory = next((leaf for leaf in all_leaves if _leaf_key(leaf) == patch.get("key")), None)
+                    if heading_for_memory is not None:
+                        memories[patch.get("key")] = extract_section_memory(heading_for_memory, patch.get("body") or "")
         workflow["volume_writing_ledger"] = ledger
+        workflow["chapter_memory"] = memories
         if not section and not sections:
             patch_map = {patch["key"]: patch for patch in group_patches}
             summary = _chapter_running_summary(group, patch_map)

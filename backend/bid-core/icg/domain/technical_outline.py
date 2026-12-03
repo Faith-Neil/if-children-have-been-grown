@@ -488,6 +488,8 @@ def replace_outline(state: Any, project_id: str, workflow: dict, headings: list[
     rows = [row for row in (workflow.get("requirements") or {}).values()
             if row.get("technical_clause") and row.get("status") != "rejected"]
     validation = validate_plan(rows, list((workflow.get("response_tasks") or {}).values()), cleaned)
+    from icg.domain.technical_blueprint import attach_outline_warnings
+    validation = attach_outline_warnings(validation, cleaned)
     workflow["plan_validation"] = validation
     workflow["technical_outline"] = {
         "title": chapter.title,

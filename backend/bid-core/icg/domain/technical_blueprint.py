@@ -1,39 +1,50 @@
-# 为什么有这个文件：把目录写作卡升级为全书蓝图（角色、主题所有权、点题矩阵与章节记忆）。
+# 为什么有这个文件：把确认目录升级为全书写作蓝图，并从已写正文提取顺序滚动记忆。
+# 它解决什么问题：整卷写作时主题重复展开、跨章口径漂移、表格反复复制；这里用确定性规则分配主题所有权、
+# 生成跨节承接上下文，不额外调用模型，也不改变需求挂载与覆盖视图真相源。
 from __future__ import annotations
 
 import re
 from typing import Any
 
 THEMES: dict[str, dict[str, Any]] = {
-    "inspection": {"label": "巡检计划与执行", "keywords": ["巡检", "健康检查", "月度巡检", "季度巡检"]},
-    "incident": {"label": "应急响应与故障处置", "keywords": ["应急", "故障", "抢修", "恢复", "演练", "预案"]},
-    "sla": {"label": "SLA响应与时限承诺", "keywords": ["SLA", "响应", "到场", "到达", "修复", "7×24"]},
-    "monitoring": {"label": "监控告警体系", "keywords": ["监控", "告警", "预警"]},
-    "architecture": {"label": "系统架构与部署", "keywords": ["架构", "部署", "拓扑", "设计", "配置"]},
-    "team": {"label": "团队配置与资质", "keywords": ["团队", "人员", "项目经理", "工程师", "驻场", "组织"]},
-    "quality": {"label": "质量保障与考核", "keywords": ["质量", "考核", "验收", "满意度"]},
-    "security": {"label": "安全管理与合规", "keywords": ["安全", "保密", "权限", "审计", "等保"]},
-    "backup": {"label": "备份恢复与容灾", "keywords": ["备份", "容灾", "恢复", "切换"]},
-    "training": {"label": "培训与知识转移", "keywords": ["培训", "移交", "知识转移"]},
-    "service_mode": {"label": "服务模式与覆盖", "keywords": ["远程", "驻场", "现场", "服务模式"]},
-    "patch": {"label": "补丁升级与变更", "keywords": ["补丁", "升级", "变更"]},
-    "asset": {"label": "资产台账与配置管理", "keywords": ["资产", "台账", "配置"]},
+    "inspection": {"label": "巡检", "keywords": ["巡检", "健康检查"], "tableable": True},
+    "incident": {"label": "故障应急", "keywords": ["故障", "应急", "抢修", "演练", "恢复"], "tableable": True},
+    "sla": {"label": "SLA响应", "keywords": ["响应", "到场", "到达", "时限", "SLA", "7×24", "服务级别"], "tableable": True},
+    "change": {"label": "变更升级", "keywords": ["变更", "配置", "发布", "升级", "补丁"], "tableable": False},
+    "backup": {"label": "备份容灾", "keywords": ["备份", "容灾", "数据管理"], "tableable": False},
+    "security": {"label": "安全合规", "keywords": ["安全", "加固", "漏洞", "权限", "等保"], "tableable": False},
+    "training": {"label": "培训转移", "keywords": ["培训", "知识转移"], "tableable": True},
+    "staffing": {"label": "人员团队", "keywords": ["人员", "团队", "岗位", "驻场", "项目经理"], "tableable": True},
+    "delivery": {"label": "交付验收", "keywords": ["交付", "验收", "成果", "文档"], "tableable": True},
+    "monitoring": {"label": "监控告警", "keywords": ["监控", "告警"], "tableable": False},
+    "communication": {"label": "沟通汇报", "keywords": ["沟通", "汇报", "例会"], "tableable": False},
+    "quality": {"label": "质量考核", "keywords": ["考核", "质量", "满意度"], "tableable": False},
 }
+TABLEABLE_THEMES = {key for key, item in THEMES.items() if item.get("tableable")}
 GENERIC_COMPANY_WORDS = {"诊断", "分析", "审核", "优化", "监控", "知识库", "自动化", "可视化", "平台"}
-SECTION_ROLES = ("overview", "core_solution", "support_process", "assurance")
+SECTION_ROLES = ("overview", "delivery_acceptance", "compliance", "governance", "core_solution")
+
+_COMMITMENT_PATTERNS: tuple[tuple[str, str], ...] = (
+    ("service_period", r"(?:服务期|服务期限|合同期|维保期|运维期)[^\n。；]{0,20}\d+\s*(?:年|个月|月|天|日)"),
+    ("sla_response", r"\d+(?:\.\d+)?\s*(?:分钟|小时)\s*内?\s*(?:电话)?响应"),
+    ("onsite_arrival", r"\d+(?:\.\d+)?\s*(?:分钟|小时)\s*内?\s*(?:到达现场|到场|到达)"),
+    ("inspection_frequency", r"每(?:日|周|月|季度|年)[^\n。；]{0,18}巡检|巡检[^\n。；]{0,18}每(?:日|周|月|季度|年)"),
+    ("training_frequency", r"培训[^\n。；]{0,30}(?:每年|/年)\s*\d+\s*次|(?:每年|/年)\s*\d+\s*次[^\n。；]{0,20}培训"),
+    ("log_retention", r"日志[^\n。；]{0,20}(?:留存|保存)[^\n。；]{0,12}\d+\s*(?:年|个月|月|天|日)"),
+    ("availability_target", r"可用(?:率|性)[^\n。；]{0,12}\d+(?:\.\d+)?\s*%"),
+    ("on_site_staff", r"驻场[^\n。；]{0,20}\d+\s*(?:人|名)"),
+    ("team_size", r"(?:团队|项目组|运维人员|服务人员|技术人员)[^\n。；]{0,10}(?:共|合计|配置|投入)?\s*\d+\s*(?:人|名)"),
+    ("service_mode", r"远程为主|驻场为主|现场为辅|远程支持为主|7\s*[×xX*]\s*24[^\n。；]{0,12}远程"),
+)
 
 
-def classify_section_role(title: str, path: str = "", order_index: int = 0) -> str:
-    blob = f"{path} {title}"
-    if re.search(r"理解|总体|概述|架构|方案总述|需求分析", blob):
-        return "overview"
-    if re.search(r"应急|故障|巡检|运维|维保|数据库|中间件|操作系统|网络|备份|容灾|实施|部署", blob):
-        return "core_solution"
-    if re.search(r"培训|移交|文档|沟通|汇报|变更|流程", blob):
-        return "support_process"
-    if re.search(r"质量|考核|验收|保障|安全|保密|风险", blob):
-        return "assurance"
-    return "core_solution" if order_index else "overview"
+def leaf_key(leaf: dict) -> str:
+    return str(leaf.get("task_id") or leaf.get("requirement_id") or leaf.get("number") or leaf.get("title") or "")
+
+
+def _theme_count(text: str, theme: str) -> int:
+    blob = str(text or "")
+    return sum(blob.count(word) for word in THEMES.get(theme, {}).get("keywords") or [])
 
 
 def point_themes(text: str) -> list[str]:
@@ -41,91 +52,377 @@ def point_themes(text: str) -> list[str]:
     return [key for key, item in THEMES.items() if any(word in blob for word in item["keywords"])]
 
 
+def _best_point_theme(point: str) -> str:
+    best = ""
+    best_count = 0
+    for key in THEMES:
+        count = _theme_count(point, key)
+        if count > best_count:
+            best = key
+            best_count = count
+    return best
+
+
+def classify_section_role(title: str, path: str = "", order_index: int = 0) -> str:
+    blob = f"{path} {title}"
+    if order_index == 0 or re.search(r"概述|理解|总体|背景|架构", blob):
+        return "overview"
+    if re.search(r"交付|验收|成果", blob):
+        return "delivery_acceptance"
+    if re.search(r"保密|合规|知识产权|廉洁|承诺", blob):
+        return "compliance"
+    if re.search(r"团队|人员|组织|考核|质量|沟通", blob):
+        return "governance"
+    return "core_solution"
+
+
+def _rows_iter(rows: Any) -> list[dict]:
+    if isinstance(rows, dict):
+        return [row for row in rows.values() if isinstance(row, dict)]
+    return [row for row in rows or [] if isinstance(row, dict)]
+
+
+def _leaf_task_and_points(leaf: dict, rows: Any, tasks: dict | None) -> tuple[dict, list[str]]:
+    task = (tasks or {}).get(str(leaf.get("task_id") or "")) if leaf.get("task_id") else None
+    if not isinstance(task, dict):
+        task = {}
+    points = [str(point).strip() for point in task.get("response_points") or [] if str(point or "").strip()]
+    req_ids = list(task.get("requirement_ids") or leaf.get("requirement_ids") or [])
+    if not req_ids and leaf.get("requirement_id"):
+        req_ids = [leaf.get("requirement_id")]
+    row_map = rows if isinstance(rows, dict) else {str(row.get("id")): row for row in _rows_iter(rows)}
+    for rid in req_ids:
+        row = row_map.get(str(rid)) or {}
+        text = str(row.get("score_item") or "").strip()
+        if text and text not in points:
+            points.append(text)
+    return task, points
+
+
+def build_document_blueprint(leaves: list[dict], rows: Any, tasks: dict | None) -> dict[str, Any]:
+    """按目录全量构建全书蓝图：角色、主题所有权、必答/承接要点、表格建议与前后邻。"""
+    leaves = list(leaves or [])
+    infos: list[dict[str, Any]] = []
+    scores: dict[str, dict[str, int]] = {}
+    for index, leaf in enumerate(leaves):
+        key = leaf_key(leaf)
+        title = str(leaf.get("title") or "")
+        number = str(leaf.get("number") or "")
+        _task, points = _leaf_task_and_points(leaf, rows, tasks)
+        per_theme: dict[str, int] = {}
+        for theme in THEMES:
+            title_hits = _theme_count(title, theme)
+            point_hit_count = sum(1 for point in points if _theme_count(point, theme))
+            score = 3 * title_hits + min(3, point_hit_count)
+            if score:
+                per_theme[theme] = score
+        scores[key] = per_theme
+        infos.append({
+            "key": key, "leaf": leaf, "number": number, "title": title, "points": points,
+            "role": classify_section_role(title, str(leaf.get("path") or ""), index),
+            "order_index": index,
+        })
+
+    owners: dict[str, str] = {}
+    for theme in THEMES:
+        best_key = ""
+        best_score = 0
+        for info in infos:
+            score = scores[info["key"]].get(theme, 0)
+            if score > best_score:
+                best_key = info["key"]
+                best_score = score
+        if best_key and best_score >= 2:
+            owners[theme] = best_key
+
+    sections: dict[str, dict[str, Any]] = {}
+    for index, info in enumerate(infos):
+        key = info["key"]
+        owned = [theme for theme, owner in owners.items() if owner == key]
+        own_points: list[str] = []
+        cross_points: list[dict[str, str]] = []
+        for point in info["points"]:
+            theme = _best_point_theme(point)
+            owner = owners.get(theme, "")
+            if not theme or not owner or owner == key:
+                if point not in own_points:
+                    own_points.append(point)
+            else:
+                owner_info = sections.get(owner) or next((item for item in infos if item["key"] == owner), {})
+                cross_points.append({
+                    "point": point,
+                    "theme": theme,
+                    "owner_key": owner,
+                    "owner_number": str(owner_info.get("number") or ""),
+                    "owner_title": str(owner_info.get("title") or ""),
+                })
+        table_theme = ""
+        table_allowed = False
+        for theme in owned:
+            if theme not in TABLEABLE_THEMES:
+                continue
+            related = sum(1 for point in info["points"] if _theme_count(point, theme))
+            if related >= 2 or _theme_count(info["title"], theme):
+                table_theme = theme
+                table_allowed = True
+                break
+        sections[key] = {
+            "number": info["number"], "title": info["title"], "role": info["role"],
+            "owned_themes": owned, "own_points": own_points[:8], "cross_points": cross_points[:8],
+            "table": {"allowed": table_allowed, "theme": table_theme},
+            "prev": infos[index - 1]["key"] if index else "",
+            "next": infos[index + 1]["key"] if index + 1 < len(infos) else "",
+        }
+
+    # 主题拥有者导入他节挂载的同主题要点，保证每条评分/要求至少有一处展开作答；挂载关系不变。
+    for key, entry in sections.items():
+        owned = set(entry.get("owned_themes") or [])
+        if not owned:
+            continue
+        imported = list(entry.get("own_points") or [])
+        for other_key, other in sections.items():
+            if other_key == key:
+                continue
+            for cross in other.get("cross_points") or []:
+                if cross.get("theme") in owned and cross.get("point") and cross["point"] not in imported:
+                    imported.append(cross["point"])
+                if len(imported) >= 6:
+                    break
+            if len(imported) >= 6:
+                break
+        entry["own_points"] = imported[:6]
+
+    return {
+        "version": 1,
+        "themes": {
+            theme: {"label": THEMES[theme]["label"], "owner": owner}
+            for theme, owner in owners.items()
+        },
+        "sections": sections,
+    }
+
+
+# ---- 顺序滚动记忆 ----
+
+def _first_sentence(text: str, limit: int = 80) -> str:
+    value = re.sub(r"\s+", " ", str(text or "")).strip()
+    match = re.search(r"^(.{8,120}?[。！？])", value)
+    return (match.group(1) if match else value)[:limit].strip()
+
+
+def _natural_blocks(body: str) -> list[str]:
+    blocks: list[str] = []
+    current: list[str] = []
+    def flush() -> None:
+        if not current:
+            return
+        text = " ".join(current).strip()
+        current.clear()
+        if len(re.sub(r"[\s\W_]+", "", text)) >= 20:
+            blocks.append(text)
+    for raw in str(body or "").splitlines():
+        line = raw.strip()
+        structural = (
+            line.startswith(("#", ">", "|")) or bool(re.match(r"^(?:[-*+•]|\d+[.)、])\s+", line))
+        )
+        if not line:
+            flush()
+            continue
+        if structural:
+            flush()
+            continue
+        current.append(line)
+    flush()
+    return blocks
+
+
+def _table_signature(header: str) -> str:
+    cells = [re.sub(r"\s+", "", cell) for cell in str(header or "").strip().strip("|").split("|")]
+    return "|".join(cell for cell in cells if cell)
+
+
+def _table_theme(signature: str) -> str:
+    for key in THEMES:
+        if _theme_count(signature, key):
+            return key
+    return ""
+
+
+def extract_section_memory(heading: dict, body: str) -> dict[str, Any]:
+    """从一节正文提取跨章衔接记忆；纯确定性提取，不调用模型。"""
+    text = str(body or "")
+    blocks = _natural_blocks(text)
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    tables: list[dict[str, str]] = []
+    for index, line in enumerate(lines):
+        if line.startswith("|") and index + 1 < len(lines) and re.match(r"^\|?\s*:?-{2,}", lines[index + 1]):
+            signature = _table_signature(line)
+            if signature and all(item.get("signature") != signature for item in tables):
+                tables.append({"signature": signature, "theme": _table_theme(signature)})
+    themes: list[str] = []
+    detect_text = str(heading.get("title") or "") + "。" + text
+    for key in THEMES:
+        if _theme_count(detect_text, key) >= 2 or any(item.get("theme") == key for item in tables):
+            themes.append(key)
+    commitments: dict[str, str] = {}
+    for key, pattern in _COMMITMENT_PATTERNS:
+        match = re.search(pattern, text, re.IGNORECASE)
+        if match:
+            commitments[key] = re.sub(r"\s+", "", match.group(0))[:80]
+    return {
+        "number": str(heading.get("number") or ""),
+        "title": str(heading.get("title") or ""),
+        "lead": _first_sentence(blocks[0] if blocks else ""),
+        "tail": _first_sentence(blocks[-1] if blocks else ""),
+        "themes_written": themes,
+        "tables": tables[:4],
+        "commitments": commitments,
+    }
+
+
+def build_memories_from_content(content: str, outline: dict, exclude_keys: list[str] | set[str] | tuple[str, ...] | None = None) -> dict[str, dict[str, Any]]:
+    """单节/多节重生成时，从当前正文重建其他所有节的记忆（前后都保留）。"""
+    from icg.domain.technical_volume import outline_heading_markers, section_body
+    excluded = set(exclude_keys or [])
+    markers = outline_heading_markers(outline or {})
+    memories: dict[str, dict[str, Any]] = {}
+    for item in (outline or {}).get("headings") or []:
+        if not (item.get("task_id") or item.get("requirement_id")):
+            continue
+        key = leaf_key(item)
+        if key in excluded:
+            continue
+        body = section_body(content or "", str(item.get("number") or ""), str(item.get("title") or ""), markers)
+        if len(str(body or "").strip()) >= 20 and str(body).strip() not in ("待补", "（待补）"):
+            memories[key] = extract_section_memory(item, body)
+    return memories
+
+
+def render_memory_block(memories: dict[str, dict[str, Any]] | list[dict[str, Any]] | None, current_key: str = "", blueprint: dict | None = None) -> str:
+    """渲染注入 Prompt 的滚动记忆块；总长不超过 700 字，优先保留上一节衔接。"""
+    if isinstance(memories, dict):
+        ordered = [(key, value) for key, value in memories.items() if isinstance(value, dict)]
+    else:
+        ordered = [(str((value or {}).get("number") or (value or {}).get("title") or index), value) for index, value in enumerate(memories or []) if isinstance(value, dict)]
+    if not ordered:
+        return ""
+    keys = [key for key, _ in ordered]
+    current_index = keys.index(current_key) if current_key in keys else len(ordered)
+    before = ordered[:current_index] if current_key in keys else ordered
+    if not before:
+        return ""
+    _previous_key, previous = before[-1]
+    lines: list[str] = []
+    if previous.get("tail"):
+        lines.append(f"上一节衔接：{previous.get('number')} {previous.get('title')}——{previous.get('tail')}")
+    theme_items: list[str] = []
+    for _key, memory in before:
+        for theme in memory.get("themes_written") or []:
+            label = THEMES.get(theme, {}).get("label") or theme
+            note = f"{label}（{memory.get('number')}"
+            table = next((item for item in memory.get("tables") or [] if item.get("theme") == theme), None)
+            if table and table.get("signature"):
+                note += f"，已有表「{str(table.get('signature')).replace('|', '/')[:60]}」"
+            note += "）"
+            if note not in theme_items:
+                theme_items.append(note)
+    if theme_items:
+        lines.append("前文已详述（本节不再重写步骤和表格，需要时一句承接）：" + "；".join(theme_items[:8]))
+    commitments: list[str] = []
+    seen_values: set[str] = set()
+    for _key, memory in before:
+        for value in (memory.get("commitments") or {}).values():
+            clean = str(value or "").strip()
+            if clean and clean not in seen_values:
+                seen_values.add(clean)
+                commitments.append(clean)
+    if commitments:
+        lines.append("前文已确立的口径：" + "；".join(commitments[:10]))
+    text = "\n".join(lines)
+    # 截断优先级：先删数值口径尾部，再删主题尾部，上一节衔接始终保留。
+    while len(text) > 700 and len(commitments) > 4:
+        commitments = commitments[:-1]
+        if commitments:
+            lines[-1:] = ["前文已确立的口径：" + "；".join(commitments)]
+        else:
+            lines[-1:] = []
+        text = "\n".join(lines)
+    while len(text) > 700 and len(theme_items) > 3:
+        theme_items = theme_items[:-1]
+        lines[1:2] = ["前文已详述（本节不再重写步骤和表格，需要时一句承接）：" + "；".join(theme_items)]
+        text = "\n".join(lines)
+    return text[:700].rstrip()
+
+
+# ---- 目录主题撞车告警 ----
+
+def outline_theme_collisions(headings: list[dict]) -> list[str]:
+    """同一主题被 2 个以上叶子标题命中时给出非阻断目录告警。"""
+    hits: dict[str, list[dict]] = {}
+    for item in headings or []:
+        if not (item.get("task_id") or item.get("requirement_id")):
+            continue
+        title = str(item.get("title") or "")
+        for theme in THEMES:
+            if _theme_count(title, theme):
+                hits.setdefault(theme, []).append(item)
+    warnings: list[str] = []
+    for theme, items in hits.items():
+        if len(items) < 2:
+            continue
+        refs = "、".join(str(item.get("number") or item.get("title") or "") for item in items[:5])
+        warnings.append(f"主题重复：{THEMES[theme]['label']}（{refs}），建议合并为一节")
+    return warnings[:6]
+
+
+def attach_outline_warnings(check: dict, headings: list[dict]) -> dict:
+    """把主题撞车提示挂到 plan_validation.warnings；绝不进入 issues，也不改变 passed。"""
+    warnings = outline_theme_collisions(headings)
+    if warnings:
+        check["warnings"] = warnings
+    elif "warnings" in check:
+        check.pop("warnings", None)
+    return check
+
+
+# ---- 兼容包装：供过渡期和既有调用使用 ----
+
 def assign_owned_themes(leaves: list[dict], tasks: dict | None = None) -> dict[str, list[str]]:
-    """每个主题只给首个标题/要点明确匹配的叶子；其余章节只点题，不重复展开。"""
-    claimed: set[str] = set()
-    result: dict[str, list[str]] = {}
-    for leaf in leaves or []:
-        key = str(leaf.get("task_id") or leaf.get("number") or leaf.get("title") or "")
-        task = (tasks or {}).get(str(leaf.get("task_id") or ""), {})
-        blob = " ".join([str(leaf.get("title") or ""), str(leaf.get("path") or ""), " ".join(str(x) for x in task.get("response_points") or [])])
-        owned = [theme for theme in point_themes(blob) if theme not in claimed]
-        claimed.update(owned)
-        result[key] = owned
-    return result
+    document = build_document_blueprint(leaves, {}, tasks or {})
+    return {key: list(entry.get("owned_themes") or []) for key, entry in (document.get("sections") or {}).items()}
 
 
 def own_and_cross_points(points: list[str], owned: list[str], theme_owner: dict[str, str] | None = None) -> tuple[list[str], list[str]]:
-    owned_set = set(owned)
+    owned_set = set(owned or [])
     own: list[str] = []
     cross: list[str] = []
     for point in points or []:
-        themes = point_themes(str(point))
-        if themes and owned_set.intersection(themes):
+        theme = _best_point_theme(str(point))
+        if not theme or theme in owned_set:
             own.append(str(point))
-        elif themes:
-            cross.append(str(point))
         else:
-            own.append(str(point))
+            cross.append(str(point))
     return own, cross
 
 
 def enhance_blueprint(entry: dict, leaf: dict, *, order_index: int = 0) -> dict:
     out = dict(entry or {})
     title = str(leaf.get("title") or out.get("title") or "")
-    key = str(leaf.get("task_id") or leaf.get("number") or title)
-    path = str(leaf.get("path") or "")
-    out.setdefault("role", classify_section_role(title, path, order_index))
+    out.setdefault("role", classify_section_role(title, str(leaf.get("path") or ""), order_index))
     out.setdefault("owned_themes", [])
-    out.setdefault("word_target", {"normal": 700, "brief": 420, "core": 1100}.get(out.get("weight") or out.get("size"), 700))
+    out.setdefault("word_target", {"normal": 1600, "brief": 900, "core": 2600}.get(out.get("weight"), 1600))
     return out
 
 
 def update_chapter_memory(memory: dict, title: str, body: str, entry: dict | None = None) -> dict:
-    text = str(body or "")
-    blob = str(title or "") + "\n" + text
-    row = memory.setdefault(str(title)[:80], {})
-    service = re.search(r"服务期[^\n。；]{0,20}\d+\s*(?:年|个月|月|天)|合同期[^\n。；]{0,20}\d+\s*(?:年|个月|月)", blob)
-    if service and "service_period" not in row:
-        row["service_period"] = service.group(0)[:80]
-    sla = re.search(r"\d+(?:\.\d+)?\s*(?:分钟|小时)\s*内?\s*(?:到达|到场|响应)", blob)
-    if sla and "sla_promise" not in row:
-        row["sla_promise"] = sla.group(0)[:80]
-    owned = [THEMES[key]["label"] for key in (entry or {}).get("owned_themes") or [] if key in THEMES]
-    if owned:
-        row["themes"] = owned
-    numbers = re.findall(r"\d+(?:\.\d+)?\s*(?:分钟|小时|次|人|名|台|套|%|年|个月)", blob)[:8]
-    if numbers:
-        row["metrics"] = sorted(set(numbers))[:8]
+    key = str(title or "")[:80]
+    memory[key] = extract_section_memory({"number": key, "title": title}, body)
     return memory
 
 
 def render_memory(memory: dict | None, *, max_items: int = 6) -> str:
-    lines: list[str] = []
-    for title, row in list((memory or {}).items())[-max_items:]:
-        if not isinstance(row, dict):
-            continue
-        parts = []
-        if row.get("service_period"):
-            parts.append("服务期=" + str(row["service_period"]))
-        if row.get("sla_promise"):
-            parts.append("SLA=" + str(row["sla_promise"]))
-        if row.get("themes"):
-            parts.append("主题=" + "、".join(row["themes"][:3]))
-        if parts:
-            lines.append(f"{title}：" + "；".join(parts))
-    return "\n".join(lines) or "（无）"
+    return render_memory_block(memory or {}) or "（无）"
 
 
 def outline_theme_warnings(headings: list[dict], tasks: dict | None = None) -> list[str]:
-    titles = [str(item.get("title") or "") for item in headings or []]
-    hits: dict[str, list[str]] = {}
-    for title in titles:
-        for key, item in THEMES.items():
-            if any(word in title for word in item["keywords"]):
-                hits.setdefault(key, []).append(title)
-    warnings = []
-    for key, names in hits.items():
-        if len(names) > 1:
-            warnings.append(f"目录主题可能重复：{THEMES[key]['label']}出现于「{'」「'.join(names[:4])}」，请确认是否主动分章或合并")
-    return warnings[:4]
+    return outline_theme_collisions(headings)

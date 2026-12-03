@@ -642,6 +642,8 @@ def build_from_mounts(workflow: dict, digest: dict, skeleton: list[dict], mounts
         if row.get("technical_clause") and row.get("status") != "rejected" and not row.get("merged_into")
     ]
     check = validate_plan(rows, tasks, headings)
+    from icg.domain.technical_blueprint import attach_outline_warnings
+    check = attach_outline_warnings(check, headings)
     check["unmounted_digest_refs"] = missing_refs
     check["patched_requirement_ids"] = []
     if missing_refs:

@@ -767,7 +767,7 @@ def rag_summary(audit: dict | None, *, searched_at: str = "") -> dict[str, Any]:
         "injected_counts": dict(audit.get("injected_counts") or {}),
         "top": [
             {"name": item.get("name"), "dataset_kind": item.get("dataset_kind"), "score": item.get("score")}
-            for item in _balanced_top_entries(audit.get("top") or [])
+            for item in _balanced_top_entries(audit.get("top") or [], limit=3)
         ],
         "searched_at": searched_at,
     }

@@ -153,8 +153,8 @@ def test_volume_ledger_prompt_carries_baseline_tables_and_anti_fabrication_rules
     assert "全书统一基准口径卡" in prompt
     assert "服务期：3年" in prompt and "响应/到达时限：15分钟" in prompt
     assert "故障应急表" in prompt and "严禁重复造同类表格" in prompt
-    assert "严禁编造张伟、李娜、王强" in prompt
-    for token in ("精炼总分正文", "有序编号SOP流程", "高信息密度Markdown表格"):
+    assert "严禁编造未登记的软硬件技术栈" in SECTION_SYSTEM
+    for token in ("完整自然段论述为主", "一张表格或一组简短列表", "全局项目事实表是全书最高事实基准"):
         assert token in SECTION_SYSTEM
     assert "- **【机制/要点名】**：" not in SECTION_SYSTEM
 
@@ -296,10 +296,10 @@ def test_personnel_table_fragment_filter_does_not_drop_full_scoring_obligation()
 
 
 def test_section_system_has_no_contradictory_every_section_table_instruction():
-    assert "表格不是每节必写" in SECTION_SYSTEM
-    assert "整章只由承接SLA矩阵" in SECTION_SYSTEM
+    assert "以清晰为准" in SECTION_SYSTEM
+    assert "标为“他节详述”的内容只用一句承接" in SECTION_SYSTEM
     assert "并按本节业务给出专属结构化 markdown 表格，列名必须贴合本节业务" not in SECTION_SYSTEM
-    assert "每章严格控制1～2张核心主表" in SECTION_SYSTEM
+    assert "不输出核心主表" not in SECTION_SYSTEM
 
 
 def _ledger_volume_fixture():
@@ -394,8 +394,8 @@ def test_blueprint_does_not_assign_mandatory_table_to_non_primary_leaf():
     normal = build_section_blueprint(
         {"title": "验收", "task_id": "t"}, [{"text": "验收"}], {"response_points": ["验收"]}, "normal", primary_table=False,
     )
-    assert "不输出核心主表" in normal["assigned_tables"]
-    assert "有序SOP" in normal["assigned_tables"]
+    assert "自然段论述为主" in normal["assigned_tables"]
+    assert "简短列表" in normal["assigned_tables"]
     assert "输出1张核心主表" not in normal["assigned_tables"]
     assert "必写表格" not in normal["assigned_tables"]
 
@@ -419,20 +419,18 @@ def test_blueprint_does_not_assign_mandatory_table_to_non_primary_leaf():
     }
     blueprints = build_volume_blueprints(leaves, rows, tasks)
     primary = [key for key, blueprint in blueprints.items() if blueprint.get("primary_table")]
-    assert 1 <= len(primary) <= 2
+    assert primary and all("自然段论述" in blueprints[key]["assigned_tables"] or "一张表呈现" in blueprints[key]["assigned_tables"] for key in primary)
     assert "sla" in primary
-    nonprimary = [key for key in blueprints if key not in primary][0]
     workflow = {"writing_blueprints": blueprints}
     prompt = _section_user(
         "验收闭环", [rows["r3"]], tasks["accept"], workflow, "",
     )
-    assert "非主责叶子节不输出核心主表" in prompt
-    assert "有序SOP" in prompt or "加粗要点列表" in prompt
+    assert "非主责叶子节不输出核心主表" not in prompt
     assert "输出1张核心主表" not in prompt
     assert "必写表格" not in prompt
     assert "优先结构化表格" not in prompt
-    assert "不得重复写作账本中前章已建专题表" in prompt
-    assert nonprimary in blueprints
+    assert "不得重复写作账本中前章已建专题表" not in prompt
+    assert "自然段论述" in prompt or "一张表呈现" in prompt
 
 
 def test_fact_sheet_update_replaces_stale_service_period_baseline_before_next_section():

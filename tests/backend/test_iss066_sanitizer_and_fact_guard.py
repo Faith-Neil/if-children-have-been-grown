@@ -190,7 +190,7 @@ def test_product_intro_is_suppressed_for_irrelevant_sections_and_prompt_has_redl
     assert audit.get("product_intro_suppressed") == 1
 
     assert "- **【机制/要点名】**：" not in SECTION_SYSTEM
-    for token in ("严禁输出 `---`", "全局项目事实表是全书最高事实基准", "严禁编造历史合同名称", "严禁编造未登记的软硬件技术栈"):
+    for token in ("不输出 --- 分隔线", "全局项目事实表是全书最高事实基准", "历史合同名称", "严禁编造未登记的软硬件技术栈"):
         assert token in SECTION_SYSTEM
 
 

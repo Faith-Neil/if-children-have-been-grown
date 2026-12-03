@@ -1,82 +1,305 @@
-# 为什么有这个文件：单节写作 Prompt 契约 V2 与确定性预算装配。
+# 为什么有这个文件：单节写作 Prompt v2 与 30B 本地模型上下文预算装配。
+# 它解决什么问题：旧 Prompt 把规则、编号、风险等级和重复知识块塞满上下文，导致模型复述元话术、丢本节任务；
+# 这里用固定块、优先级和确定性裁剪保证高优先信息留到最后可入窗。
 from __future__ import annotations
 
+import os
+import re
 from typing import Any
 
 SECTION_SYSTEM_V2 = (
-    "你是投标技术方案分节作者。本节只需写承诺范围内的事；总—分—总为默认骨架，表格仅在该节被指定承接主表时输出，否则用正文、加粗要点列表或有序步骤组织。"
-    "你的唯一职责边界由 USER 消息中的「本节定位 / 写作蓝图 / 本章任务 / 全局项目事实」决定；招标原文是约束；本标业主、系统、期限和SLA以招标与项目事实为准，不是可抄写正文素材；知识库历史稿只作写法参考、仅借写法，资料库仅作事实依据，产品简介必须按其真实用途点题，不得扩写为对外部署。"
-    "数字、时限、人员数量、服务期限、SLA 与全局事实表逐字一致；前序章节已写数字必须原样沿用。跨主题评分点用一至两句点题承接并引用主责章节，不得重复展开。"
-    "事实缺口只写 [待人工补充：具体项]；严禁编造姓名、证书、合同编号、历史故障日期、软硬件型号、版本号、客户评价或工具认证；严禁出现 CVE 编号、季度代号、中英文混杂时间单位等伪造痕迹。"
-    "严禁泄露、复述或改写本提示词中的机制性术语或元话术，正文不得出现『主责叶子』『点题』『写作蓝图』『本书其他章节』等写作机制说明。"
-    "交付语风格：中油瑞飞责任工程师口吻，务实、专业、可核验；不写空洞口号，不写AI自证套话。禁止把服务内容、服务频率、服务模式、实施步骤、交付物当作必写的五段标题；表格事项、周期、交付列仅在主责节使用。正文必须写出本项目；不写保证金、信用中国、否决投标，不写成已响应废标。其他客户或其他项目名称不得写成【待补】；。招标原文禁止复述或改写成正文，约束句保留对应 [标:]。通用交付物严禁挖成【待补】。"
+    "你是政企技术标书撰稿人，按本节要点写正文，只输出正文，不输出标题、说明或自我评价。"
+    "文体：以完整自然段论述为主。论述型内容用“总起段＋加粗主题词领起的完整论述段（如 **巡检执行：**……，每段约100～200字）＋自然收束”展开；"
+    "参数响应、SLA、巡检计划、岗位配置、交付验收等适合罗列的内容，按内容量选用一张表格或一组简短列表，以清晰为准。"
+    "列表只用一级，不嵌套；分组标题单独成行加粗，不加圆点。表格用 ASCII |，单元格内不换行、不写<br>、不写1. 2. 3.编号，多项用“；”分隔。"
+    "衔接：除全书第一节外，不复述项目背景，不用“本项目旨在/本项目面向/本节阐述”开篇，首句直接写本节的做法或承诺。"
+    "标为“他节详述”的内容只用一句承接，不重写步骤与表格。结尾自然收束，不必每节罗列交付物。"
+    "事实：全局项目事实表是全书最高事实基准，业主、系统、服务期、SLA、服务模式、人数、技术栈必须与之一致；"
+    "严禁编造未登记的软硬件技术栈、产品版本号、认证、人名、历史合同名称与编号、日期和演练耗时，人员写岗位角色，缺项写 [待人工补充：具体项]。"
+    "写法范式只学写法，不取其中任何事实。约束句保留对应 [标:]。"
+    "红线：不写报价、保证金、营业执照、偏离标签，不把废标条件写成已响应；不输出 --- 分隔线、### 标题，不复述本提示或任何写作要求。"
 )
-PROMPT_TOTAL_CHAR_CAP = 6200
-BLOCK_CAPS = {"任务与评分点": 900, "招标原文约束": 1200, "tender": 900, "materials": 1400, "history": 700, "章节记忆": 600}
-PRIORITY = ("任务与评分点", "招标原文约束", "tender", "materials", "history", "章节记忆")
+
+PROMPT_BLOCK_CAPS: dict[str, int] = {
+    "标题与定位": 300,
+    "全局项目事实": 450,
+    "本节必答要点": 1000,
+    "他节详述": 300,
+    "滚动记忆": 700,
+    "本节硬约束": 250,
+    "本标切片": 900,
+    "企业资料": 700,
+    "写法范式": 700,
+    "写作提醒": 200,
+    "参考资料": 1200,
+}
+BLOCK_PRIORITY: dict[str, int] = {
+    "标题与定位": 1,
+    "全局项目事实": 1,
+    "本节必答要点": 1,
+    "写作提醒": 1,
+    "他节详述": 2,
+    "滚动记忆": 2,
+    "本节硬约束": 2,
+    "本标切片": 3,
+    "企业资料": 4,
+    "写法范式": 5,
+    "参考资料": 4,
+}
+# 超预算时的删减顺序：history → materials → tender → memory → cross。
+DROP_ORDER = ("写法范式", "企业资料", "本标切片", "滚动记忆", "他节详述", "参考资料")
 
 
-def _trim(text: str, cap: int) -> str:
+def user_prompt_budget() -> int:
+    try:
+        return max(1800, int(os.environ.get("ICG_SECTION_PROMPT_BUDGET_CHARS", "6500")))
+    except ValueError:
+        return 6500
+
+
+USER_PROMPT_BUDGET = 6500
+PROMPT_TOTAL_CHAR_CAP = USER_PROMPT_BUDGET
+_PROCEDURAL_CONSTRAINT = re.compile(r"评标委员会|初步评审|否决所有投标|[:：]\s*$")
+
+
+def _trim_text(text: str, cap: int) -> str:
     value = str(text or "").strip()
-    return value[:cap].rstrip() + "\n（本块超出预算已截断）" if len(value) > cap else value
+    if len(value) <= cap:
+        return value
+    return value[:cap].rstrip()
 
 
-def assemble_prompt_blocks(blocks: dict[str, str], *, total_cap: int = PROMPT_TOTAL_CHAR_CAP) -> tuple[str, dict[str, Any]]:
-    ordered: list[tuple[str, str]] = []
-    audit = {"block_sizes": {}, "dropped_blocks": [], "total_chars": 0, "cap": total_cap}
-    for key in PRIORITY:
-        if key in blocks:
-            ordered.append((key, str(blocks[key] or "")))
-    for key, value in blocks.items():
-        if key not in PRIORITY:
-            ordered.append((key, str(value or "")))
-    rendered: list[str] = []
-    used = 0
-    for key, raw in ordered:
-        text = _trim(raw, BLOCK_CAPS.get(key, 900))
-        block = f"【{key}】\n{text}" if text else ""
-        audit["block_sizes"][key] = len(block)
-        if not block:
-            continue
-        if used + len(block) > total_cap:
-            if key in ("history", "章节记忆"):
-                audit["dropped_blocks"].append(key)
+def _normalize_blocks(blocks: dict[str, str] | list[tuple[str, str]]) -> list[tuple[str, str]]:
+    items = list(blocks.items()) if isinstance(blocks, dict) else list(blocks or [])
+    return [(str(name), str(text or "")) for name, text in items]
+
+
+def assemble_section_prompt(blocks: dict[str, str] | list[tuple[str, str]], *, total_cap: int | None = None) -> tuple[str, dict[str, Any]]:
+    """按块优先级和总预算装配 USER Prompt。返回 prompt 与可审计的裁剪明细。"""
+    cap = int(total_cap or user_prompt_budget())
+    items = _normalize_blocks(blocks)
+    rendered: list[tuple[str, str]] = []
+    sizes: dict[str, int] = {}
+    for name, raw in items:
+        text = _trim_text(raw, PROMPT_BLOCK_CAPS.get(name, 900))
+        block = f"【{name}】\n{text}" if text else ""
+        rendered.append((name, block))
+        sizes[name] = len(block)
+    total = sum(len(block) for _name, block in rendered if block) + 2 * max(0, sum(1 for _name, block in rendered if block) - 1)
+    trimmed: list[str] = []
+    if total > cap:
+        for drop_name in DROP_ORDER:
+            if total <= cap:
+                break
+            next_rendered: list[tuple[str, str]] = []
+            changed = False
+            for name, block in rendered:
+                if name == drop_name and block:
+                    total -= len(block)
+                    sizes[name] = 0
+                    changed = True
+                    continue
+                next_rendered.append((name, block))
+            if changed:
+                trimmed.append(drop_name)
+                rendered = next_rendered
+    if total > cap:
+        # 低优先级整块删完仍超限时，截断非关键块；标题、任务、事实与末尾写作提醒始终保留。
+        for index in range(len(rendered) - 1, -1, -1):
+            if total <= cap:
+                break
+            name, block = rendered[index]
+            if BLOCK_PRIORITY.get(name, 3) == 1 or not block:
                 continue
-            block = block[:max(0, total_cap - used)].rstrip()
-            audit["dropped_blocks"].append(key + ":truncated")
-        rendered.append(block)
-        used += len(block)
-    audit["total_chars"] = sum(len(x) for x in rendered)
-    return "\n\n".join(rendered), audit
-
-
-def build_section_prompt(*, title: str, path: str = "", rows: list[dict] | None = None, task: dict | None = None,
-                         fact_sheet: dict | None = None, knowledge_blocks: dict[str, str] | None = None,
-                         blueprint: dict | None = None, memory: str = "", tender_text: str = "") -> tuple[str, dict]:
-    import json
-    points = [str(x).strip() for x in ((task or {}).get("response_points") or []) if str(x).strip()]
-    for row in rows or []:
-        text = str(row.get("score_item") or row.get("extracted_summary") or row.get("text") or "").strip()
-        if text and text not in points:
-            points.append(text)
-    sheet = {key: val for key, val in (fact_sheet or {}).items() if val not in (None, "", [], {})}
-    blocks = {
-        "本节定位": "\n".join([
-            "角色：" + str((blueprint or {}).get("role") or "core_solution"),
-            "拥有主题：" + ("、".join((blueprint or {}).get("owned_themes") or []) or "（无）"),
-            "目标字数：" + str((blueprint or {}).get("word_target") or 700),
-        ]),
-        "任务与评分点": "\n".join(["标题：" + str(title), "章节路径：" + (path or str(title)), "评分/要求点："] + ["- " + x[:180] for x in points[:12]]),
-        "全局项目事实": json.dumps(sheet, ensure_ascii=False, indent=2) if sheet else "（无）",
-        "招标原文约束": tender_text or "（无）",
-        "章节记忆": "前序章节已确立口径：\n" + (memory or "（无）"),
+            excess = total - cap
+            keep = max(0, len(block) - excess)
+            rendered[index] = (name, block[:keep].rstrip())
+            total -= len(block) - len(rendered[index][1])
+            sizes[name] = len(rendered[index][1])
+            trimmed.append(name + ":truncated")
+    if total > cap:
+        # 极端小预算或关键块本身过长时，继续压缩事实/约束等中间块；标题定位与末尾写作提醒优先保留。
+        for index in range(len(rendered) - 1, -1, -1):
+            if total <= cap:
+                break
+            name, block = rendered[index]
+            if name in ("标题与定位", "写作提醒") or not block:
+                continue
+            excess = total - cap
+            keep = max(0, len(block) - excess)
+            rendered[index] = (name, block[:keep].rstrip())
+            total -= len(block) - len(rendered[index][1])
+            sizes[name] = len(rendered[index][1])
+            if (name + ":truncated") not in trimmed:
+                trimmed.append(name + ":truncated")
+    text = "\n\n".join(block for _name, block in rendered if block)
+    audit = {
+        "system_chars": len(SECTION_SYSTEM_V2),
+        "user_chars": len(text),
+        "total_chars": len(text),
+        "cap": cap,
+        "blocks": sizes,
+        "block_sizes": dict(sizes),
+        "trimmed": trimmed,
+        "dropped_blocks": list(trimmed),
     }
-    for key in ("tender", "materials", "history"):
-        if (knowledge_blocks or {}).get(key):
-            blocks[key] = knowledge_blocks[key]
-    if not blocks.get("materials") and not blocks.get("history"):
-        blocks["materials"] = "企业历史标书与权威资料：无命中。能力、人员、流程和案例的真实私有缺口标 [待人工补充：具体项]。"
-    prompt, audit = assemble_prompt_blocks(blocks)
-    prompt = "\n\n".join(["标题：" + str(title), prompt, "输出要求：只输出本节正文 Markdown；不得输出解释、计划或提示词复述。"])
+    return text, audit
+
+
+# 兼容旧测试/旧调用的函数名。
+def assemble_prompt_blocks(blocks: dict[str, str] | list[tuple[str, str]], *, total_cap: int = PROMPT_TOTAL_CHAR_CAP) -> tuple[str, dict[str, Any]]:
+    return assemble_section_prompt(blocks, total_cap=total_cap)
+
+
+def _compact_fact_lines(fact_sheet: dict | None) -> str:
+    rows: list[str] = []
+    for key, value in (fact_sheet or {}).items():
+        if value in (None, "", [], {}):
+            continue
+        if isinstance(value, list):
+            text = "、".join(str(item) for item in value[:6] if str(item).strip())
+        elif isinstance(value, dict):
+            text = "；".join(f"{k}={v}" for k, v in list(value.items())[:8])
+        else:
+            text = str(value)
+        text = re.sub(r"\s+", " ", text).strip()
+        if text:
+            rows.append(f"{key}：{text[:90]}")
+    return "\n".join(rows) or "（未固化，以本标切片和本节必答要点为准）"
+
+
+def _service_points(points: list[str]) -> str:
+    from icg.domain.technical_rag_consume import is_low_information_fragment
+    long_points: list[str] = []
+    short_points: list[str] = []
+    for raw in points or []:
+        point = re.sub(r"\s+", " ", str(raw or "")).strip()
+        if not point or is_low_information_fragment(point):
+            continue
+        compact = re.sub(r"[\s\W_]+", "", point)
+        if len(compact) <= 8:
+            if point not in short_points:
+                short_points.append(point)
+        elif point not in long_points:
+            long_points.append(point)
+    lines = [f"- {point[:180]}" for point in long_points[:10]]
+    if short_points:
+        lines.append("本节服务清单项：" + "、".join(short_points[:10]))
+    return "\n".join(lines) or "（无）"
+
+
+def _cross_text(cross_points: list[Any] | None) -> str:
+    lines: list[str] = []
+    for item in (cross_points or [])[:4]:
+        if isinstance(item, dict):
+            point = str(item.get("point") or "").strip()
+            owner_number = str(item.get("owner_number") or "").strip()
+            owner_title = str(item.get("owner_title") or "").strip()
+        else:
+            point = str(item or "").strip()
+            owner_number = owner_title = ""
+        if not point:
+            continue
+        owner = f"第{owner_number}节" if owner_number else (owner_title or "主责章节")
+        lines.append(f"- “{point[:90]}”由{owner}详述；本节只用一句承接，例如“按{owner}确立的口径执行，本节从本职责角度明确衔接动作。”")
+    return "\n".join(lines)
+
+
+def _constraint_lines(rows: list[dict] | None) -> str:
+    lines: list[str] = []
+    for row in rows or []:
+        text = str(row.get("extracted_summary") or row.get("text") or "").strip()
+        if not text or _PROCEDURAL_CONSTRAINT.search(text):
+            continue
+        if text not in lines:
+            lines.append(text)
+    return "\n".join(f"- {line[:110]}" for line in lines[:4])
+
+
+def _knowledge_map(knowledge_blocks: dict[str, str] | str | None) -> dict[str, str]:
+    if isinstance(knowledge_blocks, str):
+        return {"参考资料": knowledge_blocks.strip()} if knowledge_blocks.strip() else {}
+    raw = knowledge_blocks or {}
+    mapped: dict[str, str] = {}
+    aliases = {"tender": "本标切片", "materials": "企业资料", "history": "写法范式"}
+    for key, value in raw.items():
+        text = str(value or "").strip()
+        if text:
+            mapped[aliases.get(str(key), str(key))] = text
+    return mapped
+
+
+def build_section_prompt(
+    title: str,
+    rows: list[dict] | None = None,
+    task: dict | None = None,
+    workflow: dict | None = None,
+    knowledge_blocks: dict[str, str] | str | None = None,
+    *,
+    entry: dict | None = None,
+    memory_block: str = "",
+    path: str = "",
+    fact_sheet: dict | None = None,
+    blueprint: dict | None = None,
+    memory: str = "",
+    tender_text: str = "",
+) -> tuple[str, dict[str, Any]]:
+    """构建单节 USER Prompt。首行固定为 `标题：...`，写作提醒固定在最末尾。"""
+    entry = dict(entry or blueprint or {})
+    if fact_sheet is None:
+        try:
+            from icg.domain.technical_fact_sheet import prompt_fact_sheet_json
+            fact_sheet = prompt_fact_sheet_json(workflow)
+        except Exception:
+            fact_sheet = {}
+    task_points = [str(point).strip() for point in ((task or {}).get("response_points") or []) if str(point or "").strip()]
+    points = list(entry.get("own_points") or task_points)
+    if not points:
+        for row in rows or []:
+            text = str(row.get("score_item") or row.get("extracted_summary") or row.get("text") or "").strip()
+            if text and text not in points:
+                points.append(text)
+    role = str(entry.get("role") or "core_solution")
+    target_words = int(entry.get("target_words") or entry.get("word_target") or 1600)
+    table = entry.get("table") if isinstance(entry.get("table"), dict) else {}
+    if table.get("allowed"):
+        from icg.domain.technical_blueprint import THEMES
+        theme_label = THEMES.get(str(table.get("theme") or ""), {}).get("label") or "本节主题"
+        expression = f"本节涉及{theme_label}，条目较多时可用一张表呈现（列名贴合本节业务），表外用自然段论述。"
+    else:
+        expression = "本节以自然段论述为主，确需罗列时用一组简短列表。"
+    location_lines = [
+        f"章节路径：{path or title}",
+        f"本节角色：{role}",
+        "表达建议：" + expression,
+    ]
+    memory_text = str(memory_block or memory or "").strip()
+    constraints = str(tender_text or "").strip() or _constraint_lines(rows)
+    blocks: list[tuple[str, str]] = [
+        ("标题与定位", "\n".join(location_lines)),
+        ("全局项目事实", _compact_fact_lines(fact_sheet)),
+        ("本节必答要点", _service_points(points)),
+    ]
+    cross = _cross_text(entry.get("cross_points") or [])
+    if cross:
+        blocks.append(("他节详述", cross))
+    if memory_text:
+        blocks.append(("滚动记忆", memory_text))
+    if constraints:
+        blocks.append(("本节硬约束", constraints))
+    knowledge_map = _knowledge_map(knowledge_blocks)
+    for key in ("本标切片", "企业资料", "写法范式", "参考资料"):
+        if knowledge_map.get(key):
+            blocks.append((key, knowledge_map[key]))
+    reminder = "\n".join([
+        f"约 {target_words} 字，写完即止，不为凑字重复。",
+        "首句直接写本节做法或承诺；他节详述内容只用一句承接。",
+        "客观私有事实缺口写 [待人工补充：具体项]，不得编造。",
+    ])
+    blocks.append(("写作提醒", reminder))
+    prefix = f"标题：{title}\n"
+    body, audit = assemble_section_prompt(blocks, total_cap=max(200, user_prompt_budget() - len(prefix)))
+    prompt = prefix + body
+    audit["user_chars"] = len(prompt)
     audit["total_chars"] = len(prompt)
     return prompt, audit
