@@ -275,3 +275,59 @@ test('concurrent sections show the freshest patched stage, not fanout order', as
   state = applySectionEvent(state, { event: 'section.done', section_id: 't-a', text: '甲节正文' });
   assert.equal(activeStreamStage(state), 'deviate');
 });
+
+/* ---------- ISSUE-071：volume.circuit_open 失败态闭环 ---------- */
+
+test('circuit_open parses into a typed event with backend message', () => {
+  const parsed = parseSectionEvent({
+    event: 'volume.circuit_open',
+    message: '连续 3 节模型连接失败，判定模型服务中断或不可用；剩余章节不再重试，请检查模型服务状态后重新生成失败章节。',
+  });
+  assert.equal(parsed?.event, 'volume.circuit_open');
+  assert.match(parsed?.message ?? '', /模型服务/);
+  // 缺 message 时兜底为明确的模型中断提示，绝不为空串
+  const fallback = parseSectionEvent({ event: 'volume.circuit_open' });
+  assert.match(fallback?.message ?? '', /模型服务/);
+});
+
+test('circuit_open ends the streaming phase immediately with the honest reason', () => {
+  let state = applySectionEvent(emptyVolumeStream(), { event: 'sections.fanout', concurrency: 1, section_ids: ['t-inspect', 't-host'] });
+  state = applySectionEvent(state, { event: 'section.started', section_id: 't-inspect', title: '巡检' });
+  assert.equal(state.phase, 'streaming');
+  const reason = '连续 3 节模型连接失败，判定模型服务中断或不可用；剩余章节不再重试，请检查模型服务状态后重新生成失败章节。';
+  state = applySectionEvent(state, { event: 'volume.circuit_open', message: reason });
+  // 加载态必须立即终结：熔断后剩余章节必然全部跳过，继续显示“生成中”是欺骗
+  assert.equal(state.phase, 'failed');
+  assert.equal(state.message, reason);
+  // 后续 section.failed/volume.done 不再改写失败结论
+  state = applySectionEvent(state, { event: 'section.failed', section_id: 't-inspect', message: 'x' });
+  state = applySectionEvent(state, { event: 'volume.done', chapter_id: 'ch-1', revision: 3, failed: ['t-inspect'], replay: false });
+  assert.equal(state.phase, 'failed');
+  assert.equal(state.message, reason);
+});
+
+test('stream with circuit_open resolves failed and stops the loading state', async context => {
+  const bodies = [
+    frame({ event: 'session.started', job_id: 'job-9' }),
+    frame({ event: 'sections.fanout', concurrency: 1, section_ids: ['t-inspect', 't-host'] }),
+    frame({ event: 'session.live' }),
+    frame({ event: 'section.failed', section_id: 't-inspect', message: '模型服务连接中断或不可用，请检查模型服务状态后重试。' }),
+    frame({ event: 'volume.circuit_open', message: '连续 2 节模型连接失败，判定模型服务中断或不可用；剩余章节不再重试，请检查模型服务状态后重新生成失败章节。' }),
+    frame({ event: 'section.failed', section_id: 't-host', message: '模型服务连接中断或不可用，请检查模型服务状态后重试。' }),
+    frame({ event: 'volume.done', chapter_id: 'ch-1', revision: 4, failed: ['t-inspect', 't-host'], replay: false }),
+  ].join('');
+  context.mock.method(globalThis, 'fetch', async () => sseResponse(bodies));
+  const outcome = await runSectionVolumeStream({
+    projectId: 'proj',
+    token: 'synthetic-session',
+    revision: 4,
+    headings,
+    baseContent: base,
+    signal: new AbortController().signal,
+    schedule: () => {},
+    onText: () => {},
+  });
+  assert.equal(outcome.phase, 'failed');
+  assert.match(outcome.message, /模型服务中断或不可用/);
+  assert.match(outcome.message, /重新生成失败章节/);
+});

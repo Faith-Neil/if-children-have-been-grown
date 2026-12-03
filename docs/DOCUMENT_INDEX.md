@@ -24,6 +24,13 @@
 | D-1194 | 2026-12-04 | [BE-ISS069-T04 代码说明](code/BE-ISS069-T04.md) | 代码 | iss069-cq-mainchain-r1 | in-review | ISSUE-069 / BE-ISS069-T04 | 随 ISSUE-069 四卡实施 |
 | D-1195 | 2026-12-04 | [ISS069-CQ-MAINCHAIN-FIXES 任务卡](tasks/ISS069-CQ-MAINCHAIN-FIXES.md) | 任务 | iss069-cq-mainchain-r1 | in-review | ISSUE-069 / BE-ISS069-T01、BE-ISS069-T02、BE-ISS069-T03、BE-ISS069-T04 | 四张任务卡按 T01→T02→T03→T04 顺序执行 |
 | D-1196 | 2026-12-04 | [ISSUE-069 验证记录](testing/iss069-cq-mainchain-fixes-2026-12-04.md) | 验证 | iss069-cq-mainchain-r1 | in-review | ISSUE-069 | 定向+受影响套件、OpenAPI 与契约演进判定记录 |
+| D-1197 | 2026-12-04 | [ISSUE-071：熔断事件 SSE 白名单根治与前端失败态重试闭环](../issues/ISSUE-071.md) | Issue | circuit-sse-retry-r1 | in-review | ISSUE-071 / BE-ISS071-T01、FE-ISS071-T02 | 熔断事件未登记白名单致流 500、前端失败态感知核验；分支 feat/iss-071-circuit-open-sse-retry |
+| D-1198 | 2026-12-04 | [ISS071-CIRCUIT-SSE-RETRY 任务卡](tasks/ISS071-CIRCUIT-SSE-RETRY.md) | 任务 | circuit-sse-retry-r1 | in-review | ISSUE-071 / BE-ISS071-T01、FE-ISS071-T02 | 两张任务卡：后端白名单对齐回归、前端失败态重试闭环 |
+| D-1199 | 2026-12-04 | [BE-ISS071-T01 交付](delivery/BE-ISS071-T01.md) | 交付 | circuit-sse-retry-r1 | in-review | ISSUE-071 / BE-ISS071-T01 | SSE 白名单对齐与熔断回归 |
+| D-1200 | 2026-12-04 | [BE-ISS071-T01 代码说明](code/BE-ISS071-T01.md) | 代码 | circuit-sse-retry-r1 | in-review | ISSUE-071 / BE-ISS071-T01 | 格式化闸门单点设计 |
+| D-1201 | 2026-12-04 | [FE-ISS071-T02 交付](delivery/FE-ISS071-T02.md) | 交付 | circuit-sse-retry-r1 | in-review | ISSUE-071 / FE-ISS071-T02 | 熔断失败态与重试闭环 |
+| D-1202 | 2026-12-04 | [FE-ISS071-T02 代码说明](code/FE-ISS071-T02.md) | 代码 | circuit-sse-retry-r1 | in-review | ISSUE-071 / FE-ISS071-T02 | 事件层终结与回读设计 |
+| D-1203 | 2026-12-04 | [ISSUE-071 验证记录](testing/iss071-circuit-sse-retry-2026-12-04.md) | 验证 | circuit-sse-retry-r1 | in-review | ISSUE-071 | 定向门禁与红绿实证记录 |
 | D-1165 | 2026-11-30 | [ISSUE-066：导出清洗回归根治、全局事实防伪造红线与编辑台 Word 纸张升级](../issues/ISSUE-066.md) | Issue | sanitizer-word-editor-fact-guard-r3 | in-review | ISSUE-066 / BE-ISS066-T01～FE-ISS066-T03 | 编号污染、断表合并、双份拼接、事实防伪造、materials 边界与编辑器纸面升级登记 |
 | D-1166 | 2026-11-30 | [ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD 任务卡](tasks/ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD.md) | 任务 | sanitizer-word-editor-fact-guard-r3 | in-review | ISSUE-066 / BE-ISS066-T01～FE-ISS066-T03 | 三张任务卡覆盖后端清洗/事实红线与前端编辑器升级 |
 | D-1167 | 2026-11-30 | [BE-ISS066-T01 交付说明](delivery/BE-ISS066-T01.md) | 交付 | sanitizer-word-editor-fact-guard-r3 | in-review | ISSUE-066 / BE-ISS066-T01 | 编号污染、断表合并与同节双份拼接根治交付记录 |

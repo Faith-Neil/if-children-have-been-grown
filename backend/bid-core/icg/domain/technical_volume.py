@@ -108,6 +108,7 @@ _SECTION_EVENTS = (
     "volume.done",
     "volume.cancelled",
     "volume.failed",
+    "volume.circuit_open",
     "task.patched",
 )
 

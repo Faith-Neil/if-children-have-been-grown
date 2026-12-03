@@ -133,3 +133,9 @@ export function streamFailureNotice(message: string): string {
   const text = message.trim() || '生成请求失败';
   return text.startsWith('生成失败') ? text : `生成失败：${text}`;
 }
+
+/** 生成失败后回读服务端正文：生成前编辑区有未保存修改时保留本地修改，不能被已提交正文覆盖；读不到服务端退回底稿。 */
+export function failedStreamContent(input: { base: string; server: string | null; hadUnsavedEdits: boolean }): string {
+  if (input.server === null || input.hadUnsavedEdits) return input.base;
+  return input.server;
+}
