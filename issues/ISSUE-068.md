@@ -98,6 +98,8 @@
 
 | 2026-12-03 | volume-coherence-rag-docx-r1 / in-review | 二次 Devin Review 检出的评分细则挤占必答要点、Oracle19c 粘连版本漏识别已在同一分支修复并补回归；状态仍最高 in-review，不合并 PR | PR #64 second review；SWE-2.1 |
 
+| 2026-12-03 | volume-coherence-rag-docx-r1 / in-review | 三轮 Devin Review 检出的版本后缀吞噬、历史 span 净化、必答/评分组合与事实恢复问题已修复；状态仍最高 in-review，不合并 PR | PR #64 third review；SWE-2.1 |
+
 ## 本地验收与后续合入发布
 
 - 本地验收结论与日期：2026-12-03，离线门禁通过，状态 in-review。
