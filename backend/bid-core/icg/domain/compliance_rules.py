@@ -971,7 +971,11 @@ class ComplianceRulesEngine:
             resp = str(req.get("response", "") or req.get("confirmed_response", "") or "").strip()
             dev_type = str(req.get("deviation_type", "")).lower()
 
-            if not resp:
+            # ISSUE-069 T04：技术条款 awaiting_generation 态响应由本标正文生成后单向提炼负责，
+            # 服务期承诺的真源是正文中与事实表一致的服务期承诺（一致性核验另查），不重复阻断；
+            # 后续开放项：生成后逐行提炼回填 row.response 的机制在 ISSUE-069 交付中如实登记。
+            awaiting_distill = req.get("response_origin") == "awaiting_generation" and req.get("technical_clause")
+            if not resp and not awaiting_distill:
                 issues.append(
                     ComplianceRuleIssue(
                         id=new_id("issue"),
@@ -1487,7 +1491,10 @@ class ComplianceRulesEngine:
 
             # 3. 条款响应必须非空且不得含待补
             resp = str(req.get("response", "") or "").strip()
-            if not resp:
+            # ISSUE-069 T04：技术条款 awaiting_generation 态响应由正文生成后单向提炼，
+            # 不作为废标阻断；星号条款的偏离口径以生成后偏离表为准（SSOT）。
+            awaiting_distill = req.get("response_origin") == "awaiting_generation" and req.get("technical_clause")
+            if not resp and not awaiting_distill:
                 issues.append(
                     ComplianceRuleIssue(
                         id=new_id("issue"),

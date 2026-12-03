@@ -59191,7 +59191,9 @@
               "model",
               "retrieval_failed",
               "draft_failed",
-              "no_evidence"
+              "no_evidence",
+              "awaiting_generation",
+              "generation_distilled"
             ],
             "title": "Response Origin",
             "default": ""

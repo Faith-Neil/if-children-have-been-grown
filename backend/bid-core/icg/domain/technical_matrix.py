@@ -293,20 +293,18 @@ def fill_technical_responses(state: Any, workflow: dict, *, model: Any = None, s
                 except Exception:
                     judge_failed = True
             for row, clause, materials, _hit in pending:
-                if judgment is not None:
-                    _write_history(row, clause, filename, quote, judgment)
-                    row["material_sources"] = materials
-                    continue
-                if judge_failed:
-                    _fail(row, "draft_failed")
-                    row.update(history_filename=filename, history_quote=quote)
-                    row["material_sources"] = materials
+                # ISSUE-069 T04（裁决A）：矩阵停自动填充——历史标书命中只沉淀 material_sources
+                # 候选与相关性下限校验结果，response/response_type 留空标 awaiting_generation，
+                # 待本标正文生成后经 technical_deviation_llm 单向提炼偏离表，根除「历史做法中
+                # …正/负偏离」的编造对比（AGENTS.md 红线：严禁跨标串味与编造依据）。
+                if str(row.get("response") or "").strip() or row.get("response_type"):
+                    if materials and not row.get("material_sources"):
+                        row["material_sources"] = materials
                     continue
                 if materials:
-                    _fail(row, "no_evidence")
                     row["material_sources"] = materials
-                    continue
-                _fail(row, "no_evidence")
+                if not str(row.get("response_origin") or "").strip() or row.get("response_origin") == "history":
+                    row["response_origin"] = "awaiting_generation"
     finally:
         workflow["technical_retrieval"] = "done"
 
@@ -321,9 +319,12 @@ def guard_technical_confirm(workflow: dict, row: dict, *, batch: bool) -> None:
     if origin in ("retrieval_failed", "draft_failed", "no_evidence"):
         raise DomainError(409, "REQUIREMENT_NOT_READY", "没有检索依据、检索失败或拟写失败的条款不能标为已确认。",
                           {"requirement_ids": [row["id"]]})
-    if not str(row.get("response") or "").strip():
+    # ISSUE-069 T04 契约演进：awaiting_generation 行的响应本来就该在正文生成后单向提炼回填，
+    # 「标为已确认」确认的是条款分流归属而非响应内容，不再被空响应拦截；
+    # 人工清空已有响应（非 awaiting 态）仍按原门禁拦截。
+    if not str(row.get("response") or "").strip() and origin != "awaiting_generation":
         raise DomainError(409, "REQUIREMENT_NOT_READY", "清空的响应不能标为已确认。", {"requirement_ids": [row["id"]]})
     from icg.domain.matrix import response_type
-    if batch and (origin != "history" or response_type(row) != "comply"):
+    if batch and (origin not in ("history", "generation_distilled", "awaiting_generation") or response_type(row) not in ("comply", "")):
         raise DomainError(409, "REQUIREMENT_NOT_READY", "没有历史做法的条款，以及正偏离、偏离，须逐条核对后再标确认。",
                           {"requirement_ids": [row["id"]]})

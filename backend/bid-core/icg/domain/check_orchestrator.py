@@ -172,7 +172,11 @@ class CheckOrchestratorMixin(ComplianceRulesMixin):
                 chapter = state.chapters.get(row["chapter_id"] or "")
                 if chapter is None or chapter.project_id != project_id or chapter.volume != row["volume"]:
                     add("MATRIX_MAPPING_MISSING", "条款没有映射到本分册有效章节。", severity=crit_sev, **links)
-                if not row["response"].strip() or "待补" in row["response"]:
+                # ISSUE-069 T04 契约演进：技术条款行 awaiting_generation 态的响应由本标正文生成后
+                # 单向提炼负责（偏离表/追溯表真源是已生成正文，不再消费矩阵 response），不作导出阻断；
+                # 非技术行（商务/资格）与人工清空态仍按原门禁拦截。
+                awaiting_distill = row.get("response_origin") == "awaiting_generation" and row.get("technical_clause")
+                if (not row["response"].strip() or "待补" in row["response"]) and not awaiting_distill:
                     add("MATRIX_RESPONSE_MISSING", "条款响应为空或仍有待补。", severity=crit_sev, **links)
                 elif chapter is not None:
                     if not chapter.content.strip():

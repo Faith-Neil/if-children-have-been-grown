@@ -21,13 +21,18 @@ _GAP_MARKER = re.compile(r"待确认|待人工补充|待补")
 _FACT_METRICS: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("service_period", ("服务期限", "服务期", "维保期", "运维期", "工期"), "服务期限"),
     ("warranty_period", ("质保期", "免费维保期", "保修期"), "质保期"),
-    ("sla_response", ("响应时限", "故障响应", "SLA"), "SLA响应"),
+    # ISSUE-069 T04：补「严重故障」——重庆中烟实证 30 分钟 vs 15 分钟跨章冲突漏检，
+    # 旧关键词「故障响应」作为连续子串匹配不到「严重故障30分钟内响应」的分离形态。
+    ("sla_response", ("响应时限", "故障响应", "严重故障", "SLA"), "SLA响应"),
     ("on_site_staff", ("驻场人数", "驻场人员", "驻场"), "驻场人数"),
+    # 人员变更报备时限（5 工作日 vs 7 工作日类跨章冲突）与巡检频次（每年N次类）。
+    ("personnel_reporting", ("人员更换", "人员变更", "人员报备"), "人员变更报备"),
+    ("patrol_frequency", ("巡检频次", "巡检频率", "巡检"), "巡检频次"),
 )
 
 # 跨节数字冲突检查的指标词（事实表查不到时也横向互查）
 _CROSS_METRICS: tuple[tuple[str, str], ...] = tuple(
-    (kw, label) for _field, kws, label in _FACT_METRICS for kw in kws[:2]
+    (kw, label) for _field, kws, label in _FACT_METRICS for kw in kws[:3]
 )
 
 # 指标词的兼容单位：真机验收发现窗口内无关数字（驻场句里的30分钟、服务期句里的7×24小时）被误抓为承诺值，
@@ -38,6 +43,8 @@ _METRIC_FIELD_UNITS: dict[str, frozenset[str]] = {
     "warranty_period": _CALENDAR_UNITS,
     "sla_response": frozenset({"分钟", "小时"}),
     "on_site_staff": frozenset({"人", "名"}),
+    "personnel_reporting": frozenset({"个工作日", "工作日", "天", "自然日"}),
+    "patrol_frequency": frozenset({"次"}),
 }
 _KEYWORD_FIELD: dict[str, str] = {kw: field for field, kws, _label in _FACT_METRICS for kw in kws}
 
@@ -315,6 +322,65 @@ def _stack_warnings(body: str, workflow: dict) -> list[str]:
     return ["出现本标未登记技术栈：" + "、".join(unknown[:6])] if unknown else []
 
 
+# ---- ISSUE-069 T04：条款号引用双检测（虚构引用 + 真条号张冠李戴） ----
+_CLAUSE_REF = re.compile(r"(?:招标文件)?第?(\d{1,2}\.\d{1,2})条")
+_CLAUSE_NO_IN_TEXT = re.compile(r"(?<![\d.])(\d{1,2}\.\d{1,2})(?![\d.])")
+_CLAUSE_TOPICS: dict[str, tuple[str, ...]] = {
+    "保密": ("保密", "秘密", "外泄", "泄露"),
+    "巡检": ("巡检", "健康检查", "巡查"),
+    "知识产权": ("知识产权", "侵权", "著作权", "专利"),
+    "培训": ("培训", "知识转移"),
+    "故障": ("故障", "应急", "抢修"),
+    "备份": ("备份", "容灾"),
+}
+
+
+def _tender_clause_texts(workflow: dict | None) -> dict[str, str]:
+    """全书真实编号条款集合：条号 → 条款原文（从解析出的条款行 text/quote 提取）。"""
+    out: dict[str, str] = {}
+    for row in ((workflow or {}).get("requirements") or {}).values():
+        if not isinstance(row, dict):
+            continue
+        blob = f"{row.get('text') or ''} {(row.get('source') or {}).get('quote') or ''}"
+        for match in _CLAUSE_NO_IN_TEXT.finditer(blob):
+            no = match.group(1)
+            # 以行首/开头条号为准：条号出现在片段前 12 字内才认作该条原文
+            if match.start() <= 12 and no not in out:
+                out[no] = blob.strip()[:200]
+    return out
+
+
+def _topics_in(text: str) -> set[str]:
+    return {topic for topic, words in _CLAUSE_TOPICS.items() if any(word in text for word in words)}
+
+
+def _clause_reference_warnings(body: str, clause_texts: dict[str, str]) -> list[str]:
+    """正文引用招标条款号的双检测：
+    1) 条号在全书真实条款集合中不存在 → 疑似虚构引用；
+    2) 条号存在但引用句主题与条号原文主题冲突 → 疑似张冠李戴（错配）。
+    无编号条款语料时跳过存在性检查，绝不误报。
+    """
+    warnings: list[str] = []
+    if not body:
+        return warnings
+    sentences = re.split(r"(?<=[。；;])|\n+", str(body or ""))
+    for sentence in sentences:
+        for match in _CLAUSE_REF.finditer(sentence):
+            no = match.group(1)
+            if clause_texts and no not in clause_texts:
+                warnings.append(f"疑似虚构条款引用：招标文件{no}条在招标原文中不存在")
+                continue
+            original = clause_texts.get(no) or ""
+            if not original:
+                continue
+            ref_topics = _topics_in(sentence)
+            src_topics = _topics_in(original)
+            conflict = [topic for topic in ref_topics if topic not in src_topics]
+            if conflict and src_topics and not any(topic in src_topics for topic in ref_topics):
+                warnings.append(f"疑似条款引用错配：招标文件{no}条原文不涉及{'、'.join(sorted(conflict))}")
+    return warnings
+
+
 def verify_sections(workflow: dict | None, sections: list[dict]) -> dict[str, Any]:
     """对 sections=[{key,title,body,task,rows}] 做后置核验。
 
@@ -324,6 +390,7 @@ def verify_sections(workflow: dict | None, sections: list[dict]) -> dict[str, An
     from icg.domain.technical_fact_sheet import prompt_fact_sheet_json
 
     wf = workflow or {}
+    clause_texts = _tender_clause_texts(wf)
     sheet = prompt_fact_sheet_json(wf)
     allowed = allowed_identity_names(wf)
     per_section: dict[str, list[str]] = {}
@@ -350,6 +417,7 @@ def verify_sections(workflow: dict | None, sections: list[dict]) -> dict[str, An
         warnings.extend(_case_year_conflicts(body, sheet))
         warnings.extend(_stack_warnings(body, wf))
         warnings.extend(_scoring_gaps(body, sec.get("rows") or []))
+        warnings.extend(_clause_reference_warnings(body, clause_texts))
         per_section[key] = [w for w in warnings if not _SELF_NEGATED.search(w)]
 
     # 第二遍：跨节同一指标数字口径互查（SLA、服务期、质保等前后矛盾）
