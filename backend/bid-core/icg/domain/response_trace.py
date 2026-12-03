@@ -80,10 +80,17 @@ def build_trace_rows(state: Any, project: Any, workflow: dict, volumes: set[str]
     requirements = sorted((workflow.get("requirements") or {}).values(),
                           key=lambda r: (r.get("volume", ""), (r.get("source") or {}).get("page") or 0))
     from icg.domain.technical_constraint_context import row_is_non_tech
+    # ISSUE-069 T04：非技术文本排除只适用于技术册行（防错混进技术册的商务/资格条款进追溯）；
+    # 商务册 volume=business 行本身即合法追溯对象，不得按文本性质二次排除（实证：资质证明行消失）。
     eligible = (
         r for r in requirements
-        if r.get("volume") in volumes and r.get("status") != "rejected" and not row_is_non_tech(r)
+        if r.get("volume") in volumes and r.get("status") != "rejected"
+        and not (r.get("volume") == "technical" and row_is_non_tech(r))
     )
+    # 追溯表节正文定位同样以目录真实标题行作边界（Devin Review 终板修复2），
+    # 内嵌编号小标题（如 1.1.1 巡检步骤）不再把本节误切为空节。
+    from icg.domain.technical_volume import outline_heading_markers as _ohm
+    trace_markers = _ohm(workflow.get("technical_outline") or {})
     for number, req in enumerate(eligible, start=1):
         source = req.get("source") or {}
         file = files.get(source.get("file_id")) or {}
@@ -97,8 +104,14 @@ def build_trace_rows(state: Any, project: Any, workflow: dict, volumes: set[str]
                 chapter_content,
                 str(heading.get("number") or ""),
                 str(heading.get("title") or ""),
+                trace_markers,
             ) or chapter_content
         paragraph, text = best_paragraph(scoped_content, f"{req.get('text', '')}{req.get('response', '')}")
+        # Devin Review 二轮连带修复：manual 中性响应文本（无偏离。按本次招标文件要求响应。）
+        # 不含业务语义，拼入查询会稀释 token 密度导致正文段落失配——增强查询无命中时
+        # 回退裸条款查询，保住正文提炼真源。
+        if not str(text or "").strip() and str(req.get("response") or "").strip():
+            paragraph, text = best_paragraph(scoped_content, str(req.get("text", "")))
         evidence = []
         for eid in req.get("evidence_ids") or []:
             item = state.library.get(eid) or {}
@@ -112,7 +125,7 @@ def build_trace_rows(state: Any, project: Any, workflow: dict, volumes: set[str]
         # 响应列与偏离表同一套“单条条款→小节/句子”精准提炼，避免章首句批量复制。
         if chapter_content and heading:
             from icg.domain.technical_volume import _content_response
-            response_text = _content_response(chapter_content, heading, req)
+            response_text = _content_response(chapter_content, heading, req, trace_markers)
         elif text:
             first = re.split(r"[。；;\n]", normalize_markdown_noise(text.strip()))[0].strip()
             response_text = ("我司" + first if first and not first.startswith(("我", "本")) else first)[:160]

@@ -985,7 +985,7 @@ def outline_heading_markers(outline: dict) -> frozenset:
 
 def _boundary(line: str, markers: frozenset | None) -> bool:
     stripped = line.strip()
-    if markers is not None:
+    if markers:
         return stripped in markers
     return bool(HEADING.match(stripped))
 
@@ -1114,7 +1114,12 @@ def _chapter_running_summary(group: list[dict], patches: dict[str, dict]) -> str
         best = ""
         fallback = ""
         for line in body.splitlines():
-            text = line.strip().lstrip("|-*#> ").strip()
+            raw = line.strip()
+            # ISSUE-069 T03：先拦表格行——lstrip 字符集含 | 会把行首管道吃掉，
+            # 绕过 startswith("|") 跳过逻辑，表格碎片（含数字）反被优先选为章节摘要。
+            if raw.startswith("|"):
+                continue
+            text = raw.lstrip("-*#> ").strip()
             if len(text) < 8 or text.startswith(("|", "#", "（", "【")):
                 continue
             if re.match(r"^\d+(\.\d+)*\s*\S{0,10}$", text):
@@ -2045,11 +2050,25 @@ def _fallback_clause_response(clause: str) -> str:
     return f"我司已针对“{short}”制定专项响应措施，明确执行流程、责任分工、时限要求与交付记录，详见对应章节正文。"
 
 
-def _content_response_detail(content: str, heading: dict, row: dict) -> tuple[str, str]:
+def _content_response_detail(content: str, heading: dict, row: dict, markers: frozenset | None = None) -> tuple[str, str]:
     """返回（响应, matched/fallback/unavailable），供兜底池只收集真正未命中的条款。"""
     if not content:
         return "待生成后回填", "unavailable"
-    body = section_body(content, str(heading.get("number") or ""), str(heading.get("title") or ""))
+    number = str(heading.get("number") or "")
+    title = str(heading.get("title") or "")
+    body = section_body(content, number, title, markers)
+    flat_retreat = False
+    if not body.strip() or body.strip() == "待补":
+        # 区分两类形态（Devin Review 封板修复1）：
+        # a) 目标小节标题明确存在但正文为待补/空——真源未生成，禁止回退整章提炼，
+        #    直接保持 unavailable，避免拿别节内容冒充本节响应；
+        marker = f"{number} {title}".strip()
+        section_exists = bool(number) and any(line.strip() == marker for line in content.splitlines())
+        if section_exists:
+            return "待生成后回填", "unavailable"
+        # b) 无小节结构的扁平正文（编辑台直写/短章）：按整章正文提炼。
+        body = content
+        flat_retreat = True
     if not body.strip() or body.strip() == "待补":
         return "待生成后回填", "unavailable"
     clause = complete_clause_text(row)
@@ -2058,6 +2077,10 @@ def _content_response_detail(content: str, heading: dict, row: dict) -> tuple[st
         # 目录挂载偶发偏节时，先在整章正文找同一事实句；找不到再走条款兜底，避免错配成无关SLA。
         picked = _match_response_unit(clause, _response_units(content))
     if not picked:
+        if flat_retreat:
+            # 扁平整章回退也未命中实质内容：诚实 unavailable——严禁用
+            # 「已制定专项响应措施」兜底模板把未响应条款包装成已响应。
+            return "待生成后回填", "unavailable"
         return _fallback_clause_response(clause), "fallback"
     shaped = _shape_response_sentence(picked, clause)
     if shaped:
@@ -2065,11 +2088,11 @@ def _content_response_detail(content: str, heading: dict, row: dict) -> tuple[st
     return _fallback_clause_response(clause), "fallback"
 
 
-def _content_response(content: str, heading: dict, row: dict) -> str:
+def _content_response(content: str, heading: dict, row: dict, markers: frozenset | None = None) -> str:
     """响应列按“单条条款→本节正文最匹配句/表格行”精准提炼。"""
-    return _content_response_detail(content, heading, row)[0]
+    return _content_response_detail(content, heading, row, markers)[0]
 
-def _cell(header: str, heading: dict, row: dict, sample: dict, *, content: str = "", response_map: dict[str, str] | None = None) -> str:
+def _cell(header: str, heading: dict, row: dict, sample: dict, *, content: str = "", response_map: dict[str, str] | None = None, markers: frozenset | None = None) -> str:
     if sample.get("scope") == "technical" and "商务" in header and "技术" not in header:
         return ""
     if "页码" in header or ("章节" in header and ("号" in header or "对应" in header)):
@@ -2106,7 +2129,7 @@ def _cell(header: str, heading: dict, row: dict, sample: dict, *, content: str =
         rid = str(row.get("id") or "")
         if response_map and rid in response_map:
             return response_map[rid]
-        return _content_response(content, heading, row)
+        return _content_response(content, heading, row, markers)
     if "序号" in header:
         return str(heading.get("_table_ordinal") or heading.get("number") or "")
     return str(heading.get("title") or "")
@@ -2184,9 +2207,13 @@ def table_rows(sample: dict, workflow: dict, *, content: str = "", model: Any = 
     # 先跑确定性主干。只有落入通用兜底模板的条款进入 LLM 兜底池，高置信度命中不重复调用模型。
     deterministic: dict[str, str] = {}
     fallback_pool: list[dict] = []
+    # 偏离表节正文定位必须传目录真实标题行（Devin Review 终板修复2）：
+    # 否则 `1.1 巡检安排` 下紧接的内嵌编号小标题 `1.1.1 巡检步骤` 会被误切为节边界，
+    # 本节正文被判空并输出「待生成后回填」。
+    tr_markers = outline_heading_markers(workflow.get("technical_outline") or {})
     for heading, row, clause_text in entries:
         rid = str(row.get("id") or "")
-        response, source = _content_response_detail(content, heading, row)
+        response, source = _content_response_detail(content, heading, row, tr_markers)
         deterministic[rid] = response
         if source == "fallback":
             fallback_pool.append({
@@ -2195,7 +2222,7 @@ def table_rows(sample: dict, workflow: dict, *, content: str = "", model: Any = 
                 "section_key": _leaf_key(heading),
                 "section_number": str(heading.get("number") or ""),
                 "section_title": str(heading.get("title") or ""),
-                "body": section_body(content, str(heading.get("number") or ""), str(heading.get("title") or "")),
+                "body": section_body(content, str(heading.get("number") or ""), str(heading.get("title") or ""), tr_markers),
             })
 
     llm_responses: dict[str, str] = {}
@@ -2211,7 +2238,7 @@ def table_rows(sample: dict, workflow: dict, *, content: str = "", model: Any = 
     for heading, row, _clause_text in entries:
         row_heading = {**heading, "_table_ordinal": len(filled) + 1}
         cells = [
-            _cell(header, row_heading, row, sample, content=content, response_map=response_map).replace("|", "／").replace("\n", " ")
+            _cell(header, row_heading, row, sample, content=content, response_map=response_map, markers=tr_markers).replace("|", "／").replace("\n", " ")
             for header in sample["headers"]
         ]
         if foreign:

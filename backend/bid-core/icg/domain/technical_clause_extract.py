@@ -80,6 +80,9 @@ def _noise(text: str) -> bool:
     if len(compact) < 2:
         return True
     if text.count("|") >= 2 or re.fullmatch(r"[\d\s.、|★]+", text):
+        # ISSUE-069：含真实分值形态的表格行不是噪声（DeepDOC 线性化评分表全是管道行）。
+        if SCORE_VALUE.search(text) or SCORING_REVIEW_HINT.search(text):
+            return False
         return True
     return False
 
@@ -98,7 +101,11 @@ def _service_title(text: str) -> str:
 
 
 def _kept(text: str) -> bool:
-    if _noise(text) or DROP.search(text) or SKIP_TITLE.search(text):
+    if SKIP_TITLE.search(text):
+        return False
+    if _scoring_exempt(text):
+        return True
+    if _noise(text) or DROP.search(text):
         return False
     return SERVICE.search(text) is not None
 
@@ -196,6 +203,191 @@ def normalize_rejection_pair(text: str, quote: str) -> tuple[str, str]:
     return clean_text, clean_quote
 
 
+# ---- ISSUE-069 T01：确定性评分表抽取（表头状态机） ----
+# 抽取器版本：解析逻辑升级时递增，随 workflow 落盘供 parse_review 提示重解析。
+EXTRACTOR_VERSION = "tech-extract-2"
+
+_SCORE_PAREN = re.compile(r"[（(]\s*(\d+(?:\.\d+)?)\s*分\s*[）)]")
+_SCORE_RANGE = re.compile(r"(\d+(?:\.\d+)?)\s*[-~～—]\s*(\d+(?:\.\d+)?)\s*分")
+_SCORE_GAIN = re.compile(r"得\s*(\d+(?:\.\d+)?)\s*分")
+SCORE_VALUE = re.compile(
+    r"[（(]\s*\d+(?:\.\d+)?\s*分\s*[）)]"
+    r"|\d+(?:\.\d+)?\s*[-~～—]\s*\d+(?:\.\d+)?\s*分"
+    r"|得\s*\d+(?:\.\d+)?\s*分"
+)
+_SCORING_HINT = re.compile(r"评分|得分|分值|评分标准|评分因素|评审因素|细则")
+SCORING_REVIEW_HINT = re.compile(r"独立评审|横向对比|得\s*\d+(?:\.\d+)?\s*分")
+_SCORING_TABLE_HEAD = re.compile(r"评分因素|评审因素|评分标准|评审标准|评分表|评审表|评标办法前附表|前附表|详细评审|打分")
+_PART_CONTEXT = re.compile(r"(技术部分|商务部分|价格部分)")
+_PART_TOTAL = re.compile(r"^[\d.\s、．()（）]*(技术部分|商务部分|价格部分)[（(]?\s*\d+(?:\.\d+)?\s*分?\s*[）)]?$")
+_SUBJECTIVE_HINT = re.compile(r"详尽|合理|针对|完善|优劣|方案|保障|承诺|措施|理解|巡检|应急|服务")
+_OBJECTIVE_ONLY = re.compile(r"投标报价|价格分|报价得分|资质|业绩|证书|社保|纳税|财务")
+_REVIEW_METHOD_ONLY = re.compile(r"^(独立评审|横向对比|集体评审|比较评审)$")
+
+
+def _score_of(text: str) -> float | None:
+    """评分单元格/短句的分值：区间形态取上限（0-2分 → 2）。"""
+    matched = _SCORE_PAREN.search(text)
+    if matched:
+        return float(matched.group(1))
+    matched = _SCORE_RANGE.search(text)
+    if matched:
+        return float(matched.group(2))
+    matched = _SCORE_GAIN.search(text)
+    if matched:
+        return float(matched.group(1))
+    return None
+
+
+def _strip_score(text: str) -> str:
+    out = _SCORE_PAREN.sub("", text)
+    out = _SCORE_RANGE.sub("", out)
+    out = _SCORE_GAIN.sub("", out)
+    return out.strip(" ，,；;。()（）|")
+
+
+def _objective_row(line: str) -> bool:
+    return bool(_OBJECTIVE_ONLY.search(line)) and not _SUBJECTIVE_HINT.search(line)
+
+
+def extract_scoring_rows(pages: list[str]) -> list[TechnicalClause]:
+    """评分表头状态机：命中评分表头/评标办法评分区域后，数据行命中分值形态即抽出；
+    区域外单行兜底仍要求评分关键词。商务/价格部分不混入技术评分。
+
+    实证形态（ISSUE-069）：数据行只写 `（4分）/ 独立评审`、`横向对比…（0-2分）`、`得5分`，
+    评分关键词仅在表头行；父子层级（14分服务方案下辖 7 个 0-2 分子项）须还原。
+    单元格语义：部分总分格（技术部分（30分））与条款号格（2.2.4(1)）不是评分项，
+    评分项取该行第一个跳过分值格之后的分值承载格，其余长格并入评分标准。
+    """
+    found: list[TechnicalClause] = []
+    in_scoring = False
+    part_context = ""
+    idle = 0
+    parent_item = ""
+    parent_score: float | None = None
+
+    def part_total_cell(cell: str):
+        return _PART_TOTAL.match(re.sub(r"[\s|]+", "", cell))
+
+    for page_no, raw_page in enumerate(pages, start=1):
+        for raw in str(raw_page or "").splitlines():
+            line = raw.strip()
+            if not line:
+                continue
+            compact = re.sub(r"[\s|]+", "", line)
+            if len(compact) < 2:
+                continue
+            part_hit = _PART_CONTEXT.search(line)
+            if part_hit and len(compact) <= 24:
+                part_context = part_hit.group(1)
+                if _PART_TOTAL.match(compact):
+                    in_scoring = True
+                    idle = 0
+                    continue
+            if _SCORING_TABLE_HEAD.search(line) and ("|" in line or len(compact) <= 30):
+                in_scoring = True
+                idle = 0
+                continue
+            is_row = "|" in line or len(line) <= 120
+            if in_scoring:
+                hit_value = SCORE_VALUE.search(line)
+                hit_review = SCORING_REVIEW_HINT.search(line)
+                if hit_value or hit_review:
+                    idle = 0
+                else:
+                    idle += 1
+                    if idle >= 4:
+                        in_scoring = False
+                        parent_item = ""
+                        parent_score = None
+                if not hit_value:
+                    continue
+            else:
+                if not (_SCORING_HINT.search(line) and SCORE_VALUE.search(line)):
+                    continue
+            if not is_row or len(line) > 400:
+                continue
+            if _objective_row(line):
+                continue
+            if _PART_TOTAL.match(compact):
+                continue
+            cells = [cell.strip() for cell in line.strip().strip("|").split("|") if cell.strip()]
+            if not cells:
+                continue
+            # 行内部分总分格先更新上下文（技术部分（30分）/商务部分（20分）常与本部分首项同行）。
+            for cell in cells:
+                matched_part = part_total_cell(cell)
+                if matched_part:
+                    part_context = matched_part.group(1)
+            if part_context in ("商务部分", "价格部分"):
+                continue
+            # 单元格归类：跳过分值格/条款号格/部分总分格；首个分值承载格为评分项。
+            score_cells: list[tuple[str, float]] = []
+            rest: list[str] = []
+            for cell in cells:
+                if part_total_cell(cell):
+                    continue
+                if re.fullmatch(r"\d+(?:\.\d+)*(?:\(\d+\))?", cell):
+                    continue
+                if _REVIEW_METHOD_ONLY.fullmatch(cell):
+                    if len(cell) >= 2:
+                        rest.append(cell)
+                    continue
+                cell_score = _score_of(cell)
+                if cell_score is not None:
+                    score_cells.append((cell, cell_score))
+                elif len(cell) >= 4:
+                    rest.append(cell)
+            if not score_cells:
+                continue
+            label_cell, score = score_cells[0]
+            label = _strip_score(label_cell)
+            extra_rest = [cell for cell, _sc in score_cells[1:]]
+            for cell in extra_rest:
+                if len(cell) >= 4:
+                    rest.append(cell)
+            label = re.sub(r"^\d+(?:\.\d+)*[、.．\s]*", "", label).strip(" ，,；;。")
+            if not label and rest:
+                label = re.sub(r"^\d+(?:\.\d+)*[、.．\s]*", "", rest.pop(0)).strip(" ，,；;。")
+            if not label or len(label) < 2:
+                continue
+            if len(label) > 60:
+                label = label[:60]
+            criteria = "；".join(piece for piece in rest if piece)[:400]
+            if _objective_row(label):
+                continue
+            is_sub = bool(_SCORE_RANGE.search(line)) and score <= 4
+            if score >= 3 and len(label) <= 24 and not is_sub:
+                parent_item = label
+                parent_score = score
+                found.append(TechnicalClause(
+                    text=label, page=page_no, quote=line.strip()[:400], kind="scoring",
+                    extract_source="scoring_rule",
+                    extra={"score_item": label, "score": score, "criteria": criteria, "scoring_group": True},
+                ))
+                continue
+            if parent_item and (is_sub or score <= (parent_score or 0) / 2) and not label.startswith(parent_item):
+                score_item = f"{parent_item}-{label[:16]}"
+            else:
+                score_item = label[:30]
+                if score >= 3:
+                    parent_item = ""
+                    parent_score = None
+            found.append(TechnicalClause(
+                text=label, page=page_no, quote=line.strip()[:400], kind="scoring",
+                extract_source="scoring_rule",
+                extra={"score_item": score_item, "score": score, "criteria": criteria},
+            ))
+    return found
+
+
+def _scoring_exempt(line: str) -> bool:
+    """含真实分值形态且带服务语义的行，即使命中 DROP（评标委员会/评分标准字样）也不丢弃。"""
+    if not (SCORE_VALUE.search(line) or SCORING_REVIEW_HINT.search(line)):
+        return False
+    return SERVICE.search(line) is not None or _SUBJECTIVE_HINT.search(line) is not None
+
+
 def extract_technical_clauses(pages: list[str]) -> list[TechnicalClause]:
     lines: list[tuple[int, str]] = []
     for page_no, text in enumerate(pages, start=1):
@@ -231,11 +423,18 @@ def extract_technical_clauses(pages: list[str]) -> list[TechnicalClause]:
         skip_plain = False
         points = split_subjective(line)
         if points:
+            # ISSUE-069：拆分要点只在原文带评分信号时标 scoring，否则按 spec 技术事项处理。
+            point_kind = "scoring" if (_SCORING_HINT.search(line) or SCORE_VALUE.search(line)) else "spec"
             for point in points:
-                found.append(TechnicalClause(text=point, page=page, quote=line, kind="scoring"))
+                # ISSUE-069：枚举拆分要点（应包含A、B、C）是招标原文列举的独立响应事项，
+                # 标记 list_point 防止清洗合并链路把同类名词短语并入补全长句。
+                found.append(TechnicalClause(text=point, page=page, quote=line, kind=point_kind, extra={"list_point": True}))
             continue
         if _kept(line) and len(line) <= 80:
-            found.append(TechnicalClause(text=_service_title(line), page=page, quote=line, kind="scoring"))
+            # ISSUE-069：无评分信号的幸存行不再盲标 scoring（实证产生 55 行假评分行）；
+            # 命中 DROP 但含真实分值形态的行由 _scoring_exempt 豁免救回。
+            kind = "scoring" if (_SCORING_HINT.search(line) or SCORE_VALUE.search(line)) else "spec"
+            found.append(TechnicalClause(text=_service_title(line), page=page, quote=line, kind=kind))
     return _merge(found)
 
 
@@ -298,6 +497,17 @@ def apply_technical_extract(
     )
 
     regex_clauses = extract_technical_clauses(pages)
+    scoring_clauses = extract_scoring_rows(pages)
+    workflow["technical_extract_version"] = EXTRACTOR_VERSION
+    workflow["technical_scoring_rows_extracted"] = len(scoring_clauses)
+    # 完整性信号：页内同时出现评分表头字样与分值形态却一行评分都没抽出来时，
+    # 说明评分表抽取失败，解析完成消息必须按降质明示（ISSUE-069 实证：重庆中烟 22-28 页零抽取）。
+    marker_pages = sum(
+        1 for page in pages
+        if _SCORING_TABLE_HEAD.search(str(page or "")) and SCORE_VALUE.search(str(page or ""))
+    )
+    workflow["technical_scoring_marker_pages"] = marker_pages
+    workflow["scoring_extract_missing"] = bool(marker_pages and not scoring_clauses)
     fresh = capture_pre_drop_lines(pages)
     sidecar = workflow.setdefault("technical_sidecars", {"format_lines": [], "rejection_lines": []})
     for key in ("format_lines", "rejection_lines"):
@@ -332,6 +542,54 @@ def apply_technical_extract(
         clauses = mounts + miss_patch(regex_clauses, model_clauses)
     else:
         clauses = regex_clauses
+    # ISSUE-069：确定性评分表抽取与模型/正则结果按事项去重合并（已有优先，确定性补漏），
+    # 模型超时或正则误杀时评分项仍进入矩阵。
+    # Devin Review 修复3：评分行命中既有占位行时执行元数据合并补全（kind/score_item/score/criteria），
+    # 而不是跳过——否则先占位的普通行吞掉评分行后分值与评分标准全部丢失。
+    # 匹配纪律：评分项身份按 matter_key 精确相等；宽松包含只用于「无评分元数据的占位行」且
+    # 每行至多补全一个评分项，绝不把 14 分/7 分下的独立子项折叠吞并。
+    def _merge_scoring_metadata(target: TechnicalClause, source: TechnicalClause) -> None:
+        if source.kind == "scoring":
+            target.kind = "scoring"
+        for meta_key in ("score_item", "criteria", "star"):
+            value = source.extra.get(meta_key)
+            if value not in (None, "") and target.extra.get(meta_key) in (None, ""):
+                target.extra[meta_key] = value
+        if source.extra.get("score") is not None and target.extra.get("score") is None:
+            target.extra["score"] = source.extra["score"]
+
+    for clause in scoring_clauses:
+        key = _matter_key(clause.extra.get("score_item") or clause.text)
+        text_key = _matter_key(clause.text)
+
+        def _exact_hit(candidate) -> bool:
+            ekey = _matter_key(candidate.extra.get("score_item") or candidate.text)
+            etext = _matter_key(candidate.text)
+            return bool((key and key in (ekey, etext)) or (text_key and text_key in (ekey, etext)))
+
+        # Devin Review 二轮修复3：两阶段匹配——先遍历全集找精确身份匹配
+        # （优先已标 scoring 或 score_item 精确一致的行），防止宽松匹配抢先劫持他页普通条款。
+        exact_candidates = [c for c in clauses if _exact_hit(c)]
+        target = None
+        if exact_candidates:
+            target = next(
+                (c for c in exact_candidates if c.kind == "scoring" or c.extra.get("score_item")),
+                exact_candidates[0],
+            )
+        else:
+            # 宽松补全兜底：仅限同一评分表上下文（同页）且无评分身份的占位行，
+            # 禁止跨页劫持普通技术条款；每行至多补全一个评分项，独立子项不折叠。
+            for existing in clauses:
+                etext = _matter_key(existing.text)
+                placeholder = not existing.extra.get("score_item") and existing.extra.get("score") is None
+                same_table = existing.page is not None and clause.page is not None and existing.page == clause.page
+                if placeholder and same_table and key and len(key) >= 4 and key in etext:
+                    target = existing
+                    break
+        if target is not None:
+            _merge_scoring_metadata(target, clause)
+        else:
+            clauses.append(clause)
     index = {row.get("matter_key"): row for row in workflow["requirements"].values() if row.get("technical_clause")}
     for clause in clauses:
         key = _matter_key(clause.text)
@@ -342,7 +600,25 @@ def apply_technical_extract(
         }
         if clause.extract_source:
             source["extract_source"] = clause.extract_source
-        hit = next((row for matter, row in index.items() if _same(str(matter), key)), None)
+        # Devin Review 二轮修复3：落库去重同样按评分项身份严格匹配——matter_key 精确相等才命中；
+        # 宽松包含去重仅限同文件同页且双方均不涉及评分身份的行（正则/模型重复抽取同一条款的
+        # 截断差异场景），严禁跨页或用包含关系把评分行折叠进普通技术条款。
+        def _dedupe_hit() -> dict | None:
+            for matter, row in index.items():
+                if not matter or not key:
+                    continue
+                if str(matter) == key:
+                    return row
+                row_source = row.get("source") or {}
+                scoring_involved = (
+                    clause.kind == "scoring" or row.get("section_kind") == "scoring"
+                    or row.get("score") is not None or bool(row.get("score_item"))
+                )
+                same_context = row_source.get("file_id") == file_id and row_source.get("page") == clause.page
+                if not scoring_involved and same_context and _same(str(matter), key):
+                    return row
+            return None
+        hit = _dedupe_hit()
         if hit is not None:
             sources = hit.setdefault("sources", [])
             if source not in sources:
@@ -352,6 +628,8 @@ def apply_technical_extract(
                 hit["section_kind"] = "scoring"
             _remember_extract(hit, clause)
             _remember_scoring(hit, clause)
+            if clause.extra.get("list_point") and not hit.get("list_point"):
+                hit["list_point"] = True
             continue
         row = {
             "id": new_id("req"),
@@ -375,8 +653,26 @@ def apply_technical_extract(
         }
         _remember_extract(row, clause)
         _remember_scoring(row, clause)
+        if clause.extra.get("list_point") and not row.get("list_point"):
+            row["list_point"] = True
         workflow["requirements"][row["id"]] = row
         index[key] = row
         new_ids.add(row["id"])
+    # ISSUE-069 T02：整条豁免条款（「未要求驻场的标段不含本条」类）派生的条款行打标——
+    # 招标原文已声明该条对本标段不适用，目录挂载/偏离表随之排除，不得当成本项目承诺。
+    from icg.domain.technical_fact_prefill import exempted_conditional_segments
+    shim = {"files": {file_id: {"file_role": "tender", "pages": [{"text": page} for page in pages]}}}
+    exempted_segments = exempted_conditional_segments(shim)
+    if exempted_segments:
+        compact_segments = [re.sub(r"[\s，,、；;。()（）:：|]+", "", seg) for seg in exempted_segments]
+        for row in workflow["requirements"].values():
+            if not row.get("technical_clause") or row.get("service_conditional_exempted"):
+                continue
+            quote = str((row.get("source") or {}).get("quote") or row.get("text") or "")
+            needle = re.sub(r"[\s，,、；;。()（）:：|]+", "", quote)
+            if len(needle) < 6:
+                continue
+            if any(needle in seg for seg in compact_segments):
+                row["service_conditional_exempted"] = True
     return {"technical": True, "structured": True, "sections": 0, "extracted": len(clauses),
             "mandatory": 0, "by_section_kind": {}, "skipped_items": {}}

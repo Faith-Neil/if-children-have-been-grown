@@ -160,6 +160,23 @@ def build_global_fact_sheet(state: Any, project_id: str, workflow: dict) -> dict
             clean = {str(k)[:60]: str(val)[:160] for k, val in raw.items() if str(k).strip() and str(val).strip()}
             if clean:
                 sheet[field] = clean
+    # ISSUE-069：业务系统介绍自动并入资产画像（人工已填键优先），保证 overview 节稳定拿到
+    # 在途系统/跟踪平台等甲方真实系统概况；抽不到就留空，严禁编造。
+    try:
+        from icg.domain.technical_fact_prefill import extract_business_systems
+        biz = extract_business_systems(workflow)
+    except Exception:
+        biz = {}
+    auto_asset: dict[str, str] = {}
+    if biz.get("systems"):
+        auto_asset["业务系统"] = "、".join(str(x) for x in list(biz.get("systems") or [])[:8])[:160]
+    if biz.get("quantifiers"):
+        auto_asset["量化指标"] = "、".join(str(x) for x in list(biz.get("quantifiers") or [])[:8])[:160]
+    if auto_asset:
+        existing = dict(sheet.get("asset_profile") or {})
+        merged = dict(auto_asset)
+        merged.update(existing)  # 人工/已存键优先
+        sheet["asset_profile"] = merged
     for field in FACT_SHEET_LIST_FIELDS:
         rows = _clean_list_rows(stored.get(field))
         if rows:

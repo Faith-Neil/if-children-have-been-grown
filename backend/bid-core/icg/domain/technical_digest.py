@@ -22,6 +22,16 @@ def _rows(workflow: dict) -> list[dict]:
         if (not row.get("technical_clause") or row.get("status") == "rejected"
                 or row.get("merged_into") or row.get("section_kind") in NON_SERVICE_SECTION_KINDS):
             continue
+        # Devin Review 修复4：整条豁免（未要求驻场不含本条类）派生行不得获得 T/S 编号、
+        # 不得进入模型目录规划输入——与 _mountable_clauses 同一豁免口径；矩阵中保留行供审计。
+        if row.get("service_conditional_exempted"):
+            intercepted.append({
+                "requirement_id": row.get("id"),
+                "text": str(row.get("extracted_summary") or row.get("text") or "")[:120],
+                "reason": "service_conditional_exempted",
+                "category": "conditional_exemption",
+            })
+            continue
         scope = str(row.get("requirement_scope") or "")
         if scope in (SCOPE_NON_TECHNICAL, SCOPE_FRAGMENT):
             intercepted.append({

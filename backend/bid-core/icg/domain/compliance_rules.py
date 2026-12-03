@@ -971,7 +971,11 @@ class ComplianceRulesEngine:
             resp = str(req.get("response", "") or req.get("confirmed_response", "") or "").strip()
             dev_type = str(req.get("deviation_type", "")).lower()
 
-            if not resp:
+            # Devin Review 修复2：共享响应有效性判定——服务期承诺真源为已生成正文，
+            # 正文未生成有效内容时继续拦截。
+            from icg.domain.technical_matrix import effective_response_present
+            r09_chapter = state.chapters.get(req.get("chapter_id") or "") if req.get("chapter_id") else None
+            if not effective_response_present(req, r09_chapter.content if r09_chapter is not None else ""):
                 issues.append(
                     ComplianceRuleIssue(
                         id=new_id("issue"),
@@ -1487,7 +1491,10 @@ class ComplianceRulesEngine:
 
             # 3. 条款响应必须非空且不得含待补
             resp = str(req.get("response", "") or "").strip()
-            if not resp:
+            # Devin Review 修复2：共享响应有效性判定——awaiting 技术行须挂载章节正文已生成
+            # 有效内容才视为已响应；正文未生成继续按废标阻断，不放松关键条款把关。
+            from icg.domain.technical_matrix import effective_response_present
+            if not effective_response_present(req, chapter.content if chapter is not None else ""):
                 issues.append(
                     ComplianceRuleIssue(
                         id=new_id("issue"),
@@ -4723,6 +4730,64 @@ class ComplianceRulesEngine:
             details={"checked_count": checked_count, "local_branch_issues_count": len(issues)},
         )
 
+    _TIME_VERB_ACTIONS = {
+        "响应": "response", "受理": "response",
+        "到达现场": "onsite", "到场": "onsite",
+        "恢复": "recovery", "修复": "recovery", "解决": "recovery",
+    }
+
+    @classmethod
+    def _extract_time_commitments(cls, text: str) -> list[tuple[str, str, float, float, str]]:
+        """提取时限承诺为 (action, unit_family, value, minutes_factor, unit) 五元组。
+
+        action 归一：response（响应/受理）、onsite（到场/到达现场，兼容「之内到达现场」）、
+        recovery（恢复/修复/解决，兼容「内完成恢复」）；其余动词（如交付）按字面自身成组——
+        仅同 action 互比，绝不拿恢复时限与响应时限混比。
+        unit_family：workday（工作日）与 calendar_time（分钟/小时/自然日/天/日）分族，
+        跨族不直接换算等价。
+        """
+        pattern = re.compile(
+            r"(\d+(?:\.\d+)?)\s*(分钟|小时|个工作日|工作日|自然日|天|日)"
+            r"\s*(?:之内|以内|内)?\s*(?:完成)?(到达现场|到场|响应|受理|恢复|修复|解决|交付)"
+        )
+        offers: list[tuple[str, str, float, float, str]] = []
+        for num, unit, verb in pattern.findall(text or ""):
+            action = cls._TIME_VERB_ACTIONS.get(verb, verb)
+            if unit in ("工作日", "个工作日"):
+                family, minutes = "workday", 1440.0
+            else:
+                family = "calendar_time"
+                minutes = {"分钟": 1.0, "小时": 60.0, "自然日": 1440.0, "天": 1440.0, "日": 1440.0}[unit]
+            offers.append((action, family, float(num), minutes, unit))
+        return offers
+
+    @classmethod
+    def _time_bound_negative_deviation_impl(cls, clause: str, fragment: str) -> bool:
+        """时限类承诺的数值负偏离：条款与正文按同 action、同单位族比较，
+        正文给出更大数值（更慢）即构成实质性负偏离。
+        招标按自然日而正文写工作日且天数相同/更大时，实际时长必然更久，视为不满足。"""
+        if not clause or not fragment:
+            return False
+        clause_offers = cls._extract_time_commitments(clause)
+        fragment_offers = cls._extract_time_commitments(fragment)
+        for caction, cfamily, cnum, cfactor, cunit in clause_offers:
+            for faction, ffamily, fnum, ffactor, _funit in fragment_offers:
+                if caction != faction:
+                    continue
+                if cfamily == ffamily == "calendar_time":
+                    if fnum * ffactor > cnum * cfactor:
+                        return True
+                elif cfamily == ffamily == "workday":
+                    if fnum > cnum:
+                        return True
+                elif cfamily == "calendar_time" and ffamily == "workday" and cunit in ("自然日", "天", "日"):
+                    # 自然日要求 vs 工作日承诺：工作日实际日历时长更久，
+                    # 天数相同/更大即不满足，绝不按等价静默放行。
+                    if fnum >= cnum:
+                        return True
+                # 其余跨族组合不换算等价（既不放行也不误拦，留人工核对）。
+        return False
+
     @classmethod
     def _legacy_misaligned_r28(
         cls, state: DemoState, project: Any, workflow: dict[str, Any], volume: str = "all"
@@ -4772,7 +4837,13 @@ class ComplianceRulesEngine:
                 )
                 continue
 
-            if not resp:
+            # Devin Review 封板修复2：R28 筛出的全部条款（含未标星但带关键技术指标字样）
+            # 统一 force_substantive——必须可定位的逐条正文实质匹配，不得以整章非空放行；
+            # 无匹配时保留原缺失响应阻断。
+            from icg.domain.technical_matrix import effective_response_present, distilled_response_fragment
+            r28_chapter = state.chapters.get(req.get("chapter_id") or "") if req.get("chapter_id") else None
+            r28_content = r28_chapter.content if r28_chapter is not None else ""
+            if not effective_response_present(req, r28_content, force_substantive=True):
                 if is_critical or is_tech:
                     issues.append(
                         ComplianceRuleIssue(
@@ -4799,14 +4870,26 @@ class ComplianceRulesEngine:
                 )
                 continue
 
-            if any(t in resp for t in negative_deviation_triggers) or bool(re.search(r"(?<!无)(?<!不)负偏离", resp)):
+            # awaiting 态 row.response 本就为空：指标与负偏离校验作用在提炼出的实际正文
+            # 片段上（无匹配时上面已按缺失响应阻断，不会走到这里）。
+            scan_text = resp
+            if not scan_text and req.get("response_origin") == "awaiting_generation" and req.get("technical_clause"):
+                scan_text = distilled_response_fragment(req, r28_content)
+            time_conflict = cls._time_bound_negative_deviation_impl(text, scan_text)
+            # 局部否定保护：「无实质性负偏离」「不存在实质性负偏离」「无负偏离」等
+            # 明确否定表述不触发阻断；同句另有明确超时数值承诺仍由上方数值校验拦截。
+            scan_guarded = re.sub(r"(?:无|不存在|没有|未|并无|亦无)[^。；;，,]{0,8}?负偏离", "", scan_text)
+            if (any(t in scan_guarded for t in negative_deviation_triggers)
+                    or bool(re.search(r"(?<!无)(?<!不)负偏离", scan_guarded))
+                    or time_conflict):
+                evidence = scan_text[:60] if scan_text else text[:60]
                 issues.append(
                     ComplianceRuleIssue(
                         id=new_id("issue"),
                         rule_id="R28",
                         code="CRITICAL_TECH_SPEC_NEGATIVE_DEVIATION",
                         severity="blocker",
-                        message=f"关键技术指标存在实质性负偏离：{resp[:60]}",
+                        message=f"关键技术指标存在实质性负偏离：{evidence}",
                         requirement_id=req_id,
                     )
                 )

@@ -20,6 +20,17 @@ def _matrix(flow):
 
 def test_matrix_lists_response_type_risk_and_suggested_volume(client):
     flow = ProjectFlow(client).ready()
+    # ISSUE-069 T04 契约演进：矩阵停自动填充后，响应只能来自本标正文生成后的单向提炼回填
+    # （或人工核对填写），不再由解析期历史标书比对编造。这里显式模拟提炼回填后的状态。
+    for row in flow.state()["requirements"]:
+        flow.store_retrieved_response(row["id"], "无偏离。按本标生成正文口径响应。")
+        repository = client.app.state.service.repository
+
+        def _stamp(state, rid=row["id"]):
+            target = state.workflows[flow.id]["requirements"][rid]
+            target["response_type"] = "comply"
+            target["response_origin"] = "generation_distilled"
+        repository.transaction(_stamp)
     data = _matrix(flow)
     assert data["stats"]["total"] == len(flow.state()["requirements"]) and data["stats"]["coverage"] == 100
     star = next(i for i in data["items"] if i["critical"])

@@ -6,6 +6,12 @@
 
 维护日期：2026-12-03（UTC+8）。
 
+## ISSUE-069 重庆中烟主链路生成稿缺陷合并治理（2026-12-04，in-review）
+
+- 四卡 BE-ISS069-T01～T04 全部 in-review：解析层评分表/业务系统回收、条件驻场整条级豁免、蓝图/记忆机器记号与回声封死、矩阵停自动填充+跨章一致性/条款号错配收口。
+- 合并聚焦测试 162 项 0 failed；OpenAPI 重导出零漂移；治理检查通过。分支 feat/iss-069-cq-mainchain-fixes，未合并未发布。
+- 契约演进：矩阵响应真源改为本标已生成正文单向提炼（SSOT）；生成后逐行回填 row.response 机制登记为后续开放项；ISSUE-070（二级子标题）占位另立。
+
 ## ISSUE-068 整卷贯通写作、RAG 消费重构、事实表预填与 Word/格式根治（2026-12-03，已收口）
 
 [ISSUE-068](../issues/ISSUE-068.md) 已按用户/PM 合后收口指示关闭：范围为格式根治与双份封堵、编辑台 `<br>` 往返、事实表预填与技术栈核验、RAG 消费契约、全书蓝图与顺序滚动写作。PR #64 已合入 main（merge commit `ed7dcd3`）；任务卡 [BE-ISS068-T01](tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t01)、[FE-ISS068-T02](tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#fe-iss068-t02)、[BE-ISS068-T03](tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t03)、[BE-ISS068-T05](tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t05)、[BE-ISS068-T04](tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t04) 均为 done，Issue closed；未发布。

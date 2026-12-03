@@ -64,6 +64,28 @@ def _pages(workflow: dict | None) -> list[str]:
     return out
 
 
+def _file_blobs(workflow: dict | None) -> list[str]:
+    """按单文件把连续页文拼接成整段文本（页间补换行）。
+
+    Devin Review 修复6：编号条款常跨页——上一页结尾的 6.2 驻场条款与下一页的
+    「（未要求驻场的标段不含本条）」尾注必须落在同一分段，逐页切段会把尾注与主干拆开。
+    """
+    files = (workflow or {}).get("files") or {}
+    records = files.values() if isinstance(files, dict) else files
+    out: list[str] = []
+    for record in records:
+        if not isinstance(record, dict) or record.get("file_role") not in ("tender", "tech_spec"):
+            continue
+        pieces: list[str] = []
+        for page in record.get("pages") or []:
+            text = str(page.get("text") if isinstance(page, dict) else page or "")
+            if text.strip():
+                pieces.append(text.strip("\n"))
+        if pieces:
+            out.append("\n".join(pieces))
+    return out
+
+
 def _canonical_hit(alias: str, version: str) -> tuple[str, str]:
     canonical = next((canon for item, canon in _ALIASES if item.lower() == alias.lower()), alias)
     canonical = STACK_VOCAB.get(canonical, (canonical,))[0] if canonical in STACK_VOCAB else canonical
@@ -119,25 +141,225 @@ def _sentences(text: str) -> list[str]:
     return [piece.strip() for piece in pieces if piece.strip()]
 
 
+# ---- ISSUE-069 T01：业务系统介绍结构化抽取 ----
+# 系统介绍按标题边界读取（跨页表格不断章）；流量/接口等量化指标全技术需求章扫描。
+_INTRO_HEAD = re.compile(r"情况介绍|系统建设内容|运维项目.{0,6}介绍|项目.{0,4}介绍")
+_MAJOR_HEAD = re.compile(r"^(?:[一二三四五六七八九十]+[、.．]|\d+\s*[、.．]\s*\S|[（(][一二三四五六七八九十]+[）)])\s*\S")
+_SYSTEM_NAME = re.compile(r"[\u4e00-\u9fffA-Za-z0-9]{2,30}(?:系统|平台)")
+_GENERIC_SYSTEM_WORDS = frozenset({
+    "信息系统", "运维平台", "应用系统", "业务系统", "管理系统", "系统平台", "服务平台",
+    "技术平台", "云平台", "大平台", "新系统", "老系统", "本系统", "该系统", "各系统",
+})
+_TRAFFIC_RE = re.compile(r"\d+(?:\.\d+)?\s*(?:MB|GB|M|G)(?:\s*/\s*月)?")
+_INTERFACE_RE = re.compile(r"\d+\s*个(?:以内|以上|以下|左右|及以上|以下)?\s*接口")
+_INTRO_MAX_LINES = 150
+
+
+def _system_names_in(text: str) -> list[str]:
+    names: list[str] = []
+    for match in _SYSTEM_NAME.finditer(text):
+        name = match.group(0)
+        if name in _GENERIC_SYSTEM_WORDS or len(name) < 4:
+            continue
+        # 泛化后缀结尾但无专名前缀的不收（如"的信息系统"）
+        if name[:-2] in _GENERIC_SYSTEM_WORDS or len(name[:-2]) < 2:
+            continue
+        if name not in names:
+            names.append(name)
+    return names
+
+
+def extract_business_systems(workflow: dict | None) -> dict[str, object]:
+    """抽取业务系统介绍：系统名清单 + 量化指标（流量/接口），供事实表 asset_profile 与 overview 节使用。
+
+    实证（ISSUE-069 重庆中烟）：系统介绍表格横跨第 45-48 页，30MB/月在第 48 页运维任务、
+    每年度5个以内接口开发在第 49 页运维内容——量化指标必须全章扫描，不能只看介绍窗口。
+    抽不到就留空，严禁编造。
+    """
+    pages = _pages(workflow)
+    systems: list[str] = []
+    intro_summary = ""
+    quantifiers: list[str] = []
+    # 1. 标题边界读取介绍区：从「情况介绍」类标题到下一大标题，上限 150 行。
+    collecting = False
+    used = 0
+    intro_lines: list[str] = []
+    for page in pages:
+        for raw in page.splitlines():
+            line = raw.strip()
+            if not line:
+                continue
+            if not collecting and _INTRO_HEAD.search(line) and len(line) <= 40:
+                collecting = True
+                continue
+            if collecting:
+                if used > 0 and _MAJOR_HEAD.match(line) and not _INTRO_HEAD.search(line):
+                    collecting = False
+                    break
+                intro_lines.append(line)
+                used += 1
+                if used >= _INTRO_MAX_LINES:
+                    collecting = False
+                    break
+        if not collecting and intro_lines:
+            break
+    intro_text = "\n".join(intro_lines)
+    for name in _system_names_in(intro_text):
+        if name not in systems:
+            systems.append(name)
+    # 跨页表格中的系统名（介绍区截断时兜底）：全书含「系统|平台」专名且出现在运维语境行。
+    if len(systems) < 2:
+        for page in pages:
+            for raw in page.splitlines():
+                line = raw.strip()
+                if "运维" not in line and "监控" not in line and "采集" not in line:
+                    continue
+                for name in _system_names_in(line):
+                    if name not in systems:
+                        systems.append(name)
+    # 2. 量化指标全章扫描：流量与接口写法兼容中间修饰词（5个以内接口开发）。
+    for page in pages:
+        for raw in page.splitlines():
+            line = raw.strip()
+            if not line:
+                continue
+            for match in _TRAFFIC_RE.finditer(line):
+                token = match.group(0)
+                if "/" in token and token not in quantifiers:
+                    quantifiers.append(token)
+            for match in _INTERFACE_RE.finditer(line):
+                token = match.group(0)
+                if token not in quantifiers:
+                    quantifiers.append(token)
+            if len(quantifiers) >= 8:
+                break
+    if intro_lines:
+        intro_summary = "\n".join(intro_lines)[:400]
+    return {"systems": systems[:12], "intro": intro_summary, "quantifiers": quantifiers[:8]}
+
+
+# ---- ISSUE-069 T02：条件性驻场条款整条级豁免 ----
+# 实证（重庆中烟）：合同 6.2 条跨两段三句，「（未要求驻场的标段不含本条）」尾注在第二段
+# 末尾；按句号切分后主干句穿透进事实表。豁免判定必须按编号条款整条回溯，而非逐句。
+_WHOLE_CLAUSE_EXEMPTION = re.compile(r"不含本条|不适用本条|未要求驻场")
+_CLAUSE_ANCHOR = re.compile(r"(?m)^\s*(\d{1,2}\.\d{1,2})(?=[\s、.．，,])")
+# Devin Review 二轮修复1：结构大标题是编号条款的硬边界——跨页续句能力保留，
+# 但章/部分/附件/一级大标题出现时必须结束上一条编号条款，豁免作用域绝不延伸进下一章。
+_STRUCTURE_BOUNDARY = re.compile(
+    r"(?m)^\s*(?:第[一二三四五六七八九十百\d]+章|第[一二三四五六七八九十\d]+部分|附件[一二三四五六七八九十\d]*\s*$)"
+)
+_SENTENCE_MAX = 240
+
+
+def split_numbered_clauses(text: str) -> list[tuple[str, str]]:
+    """把页文按行首编号条款（6.2 / 10.1）切段，返回 (条号, 段文本) 清单。
+
+    无条号的前导文本归入空条号段；尾注与主干因此同属一条，整条豁免判定才能回溯覆盖
+    跨段条款（如 6.2 第一段现场值守 + 第二段末尾豁免尾注）。
+    """
+    body = str(text or "")
+    anchors = list(_CLAUSE_ANCHOR.finditer(body))
+    if not anchors:
+        return [("", body)] if body.strip() else []
+    boundaries = [hit.start() for hit in _STRUCTURE_BOUNDARY.finditer(body)]
+    segments: list[tuple[str, str]] = []
+    if anchors[0].start() > 0 and body[: anchors[0].start()].strip():
+        segments.append(("", body[: anchors[0].start()]))
+    for index, anchor in enumerate(anchors):
+        end = anchors[index + 1].start() if index + 1 < len(anchors) else len(body)
+        # 结构标题边界在段内出现时提前收束：边界及之后内容归入下一段处理。
+        cut = next((pos for pos in boundaries if anchor.start() < pos < end), None)
+        if cut is not None:
+            end = cut
+        segments.append((anchor.group(1), body[anchor.start():end]))
+        if cut is not None:
+            # 边界到下一个编号条款（或文末）之间的文本按无编号段独立处理，
+            # 使下一章内容既不并入上一条豁免范围，也不丢失扫描。
+            next_anchor = anchors[index + 1].start() if index + 1 < len(anchors) else len(body)
+            tail = body[cut:next_anchor]
+            if tail.strip():
+                segments.append(("", tail))
+    return segments
+
+
+_TRAILER_NOTE = re.compile(r"^[（(][^。；]{0,40}[）)]\s*$")
+
+
+def _exempted_in_segment(segment: str, numbered: bool) -> list[str]:
+    """段内豁免原文片段：编号条款段命中豁免标注即整段豁免；无编号段按尾注回溯——
+    括号尾注句（未要求驻场的标段不含本条类）只豁免其修饰的前一主干句，不整段连坐。"""
+    if not _WHOLE_CLAUSE_EXEMPTION.search(segment):
+        return []
+    if numbered:
+        return [segment]
+    exempted: list[str] = []
+    sentences = _sentences(segment)
+    for index, sentence in enumerate(sentences):
+        if not _WHOLE_CLAUSE_EXEMPTION.search(sentence):
+            continue
+        if _TRAILER_NOTE.match(sentence) and index > 0:
+            exempted.append(sentences[index - 1])
+        elif not _TRAILER_NOTE.match(sentence):
+            # 豁免标注写在主干句句内（…驻场（未要求驻场的标段不含本条）。）：豁免本句。
+            exempted.append(sentence)
+    return exempted
+
+
+def exempted_conditional_segments(workflow: dict | None) -> list[str]:
+    """返回全书中被豁免标注（不含本条/不适用本条/未要求驻场）覆盖的条款原文片段。
+
+    供解析层给命中这些片段的条款行打标，目录挂载与偏离表随之排除——招标原文已声明
+    该条对本标段不适用，绝不能当成本项目承诺写进技术方案。编号条款整段豁免；
+    无编号文本只回溯尾注修饰的单句，颗粒到句，不整页连坐。
+    """
+    out: list[str] = []
+    wf = workflow if isinstance(workflow, dict) else {}
+    for blob in _file_blobs(wf):
+        for clause_no, segment in split_numbered_clauses(blob):
+            out.extend(_exempted_in_segment(segment, numbered=bool(clause_no)))
+    return out
+
+
 def extract_service_profile(workflow: dict | None) -> dict[str, str]:
-    """抽取 SLA 与服务模式原文短句；合同模板里的条件排除句只进审计，绝不当承诺。"""
+    """抽取 SLA 与服务模式原文短句；合同模板里的条件排除句只进审计，绝不当承诺。
+
+    ISSUE-069 T02：先按编号条款切段——段内任何位置命中整条豁免标注（不含本条/
+    不适用本条/未要求驻场）即整段排除；不再按字符硬截断，收录的必须是完整句。
+    """
     wf = workflow if isinstance(workflow, dict) else {}
     audit = wf.setdefault("fact_prefill_audit", {}) if isinstance(wf, dict) else {}
     skipped = audit.setdefault("skipped_conditional", [])
     sla = ""
     modes: list[str] = []
-    for page in _pages(wf):
-        for sentence in _sentences(page):
-            if len(sentence) > 160:
-                sentence = sentence[:160]
-            if _CONDITIONAL_CLAUSE.search(sentence):
-                item = sentence[:60]
-                if item not in skipped and len(skipped) < 5:
+    for blob in _file_blobs(wf):
+        for clause_no, segment in split_numbered_clauses(blob):
+            if clause_no and _WHOLE_CLAUSE_EXEMPTION.search(segment):
+                # 整条豁免：从条号开头到下一条号前全部排除，审计保留条号与主干片段。
+                head = re.sub(r"\s+", "", segment)[:60]
+                item = f"{clause_no} {head}" if clause_no else head
+                if item not in skipped and len(skipped) < 8:
                     skipped.append(item)
                 continue
-            if not sla and _SLA_RE.search(sentence):
-                sla = sentence[:60]
-            mode = ("7×24" in sentence and "远程" in sentence) or "临时现场" in sentence or "驻场" in sentence
-            if mode and sentence not in modes and len(modes) < 3:
-                modes.append(sentence[:80])
+            sentences = _sentences(segment)
+            # 无编号段逐句判定：句内条件豁免本句；括号尾注句回溯豁免其修饰的前一主干句。
+            exempted_idx: set[int] = set()
+            for index, sentence in enumerate(sentences):
+                if _CONDITIONAL_CLAUSE.search(sentence) or _WHOLE_CLAUSE_EXEMPTION.search(sentence):
+                    exempted_idx.add(index)
+                    if _TRAILER_NOTE.match(sentence) and index > 0:
+                        exempted_idx.add(index - 1)
+            for index, sentence in enumerate(sentences):
+                if index in exempted_idx:
+                    item = sentence[:60]
+                    if item not in skipped and len(skipped) < 8 and not _TRAILER_NOTE.match(sentence):
+                        skipped.append(item)
+                    continue
+                if len(sentence) > _SENTENCE_MAX:
+                    # 宁缺毋滥：超过上限的长句整体放弃，严禁截出半句注入事实表。
+                    continue
+                if not sla and _SLA_RE.search(sentence):
+                    sla = sentence
+                mode = ("7×24" in sentence and "远程" in sentence) or "临时现场" in sentence or "驻场" in sentence
+                if mode and sentence not in modes and len(modes) < 3:
+                    modes.append(sentence)
     return {"sla_response": sla, "service_mode_snippets": "；".join(modes[:3])}

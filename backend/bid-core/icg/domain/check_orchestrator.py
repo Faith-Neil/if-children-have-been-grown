@@ -172,7 +172,10 @@ class CheckOrchestratorMixin(ComplianceRulesMixin):
                 chapter = state.chapters.get(row["chapter_id"] or "")
                 if chapter is None or chapter.project_id != project_id or chapter.volume != row["volume"]:
                     add("MATRIX_MAPPING_MISSING", "条款没有映射到本分册有效章节。", severity=crit_sev, **links)
-                if not row["response"].strip() or "待补" in row["response"]:
+                # Devin Review 修复2：共享响应有效性判定——awaiting_generation 技术行仅当挂载章节
+                # 正文已生成有效内容（可提炼真源存在）才放行；正文未生成或无 SSOT 路径的行继续拦截。
+                from icg.domain.technical_matrix import effective_response_present
+                if not effective_response_present(row, chapter.content if chapter is not None else ""):
                     add("MATRIX_RESPONSE_MISSING", "条款响应为空或仍有待补。", severity=crit_sev, **links)
                 elif chapter is not None:
                     if not chapter.content.strip():

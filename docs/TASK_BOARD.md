@@ -764,6 +764,10 @@
 | [BE-ISS068-T03](tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t03) | 事实表预填与技术栈核验 | done | [FE-ISS068-T02](tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#fe-iss068-t02) | [ISSUE-068](../issues/ISSUE-068.md) | [docs/delivery/BE-ISS068-T03.md](delivery/BE-ISS068-T03.md) |
 | [BE-ISS068-T05](tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t05) | RAG 消费契约 | done | [BE-ISS068-T03](tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t03) | [ISSUE-068](../issues/ISSUE-068.md) | [docs/delivery/BE-ISS068-T05.md](delivery/BE-ISS068-T05.md) |
 | [BE-ISS068-T04](tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t04) | 全书蓝图、顺序滚动写作、Prompt v2、质检提示与骨架 MECE | done | [BE-ISS068-T05](tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t05) | [ISSUE-068](../issues/ISSUE-068.md) | [docs/delivery/BE-ISS068-T04.md](delivery/BE-ISS068-T04.md) |
+| [BE-ISS069-T01](tasks/ISS069-CQ-MAINCHAIN-FIXES.md#be-iss069-t01) | 解析层评分表确定性抽取、完整性门禁与业务系统介绍结构化 | in-review | 无 | [ISSUE-069](../issues/ISSUE-069.md) | 待补 |
+| [BE-ISS069-T02](tasks/ISS069-CQ-MAINCHAIN-FIXES.md#be-iss069-t02) | 条件性驻场条款整条级豁免堵漏与挂载联动 | in-review | 无 | [ISSUE-069](../issues/ISSUE-069.md) | 待补 |
+| [BE-ISS069-T03](tasks/ISS069-CQ-MAINCHAIN-FIXES.md#be-iss069-t03) | 蓝图/滚动记忆机器记号与指令回声泄漏封死 | in-review | 无 | [ISSUE-069](../issues/ISSUE-069.md) | 待补 |
+| [BE-ISS069-T04](tasks/ISS069-CQ-MAINCHAIN-FIXES.md#be-iss069-t04) | 矩阵历史做法根除与跨章一致性/条款号错配收口 | in-review | 无 | [ISSUE-069](../issues/ISSUE-069.md) | 待补 |
 <!-- task-board:end -->
 
 ## 每次推进的同步顺序

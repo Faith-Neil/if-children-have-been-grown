@@ -257,6 +257,79 @@ def _best_task_quote(pending: list[tuple[dict, str, list[dict], dict | None]]) -
     return chosen[1], chosen[2], chosen[3]
 
 
+def effective_response_present(row: dict, chapter_content: str | None = None, *, force_substantive: bool = False) -> bool:
+    """响应有效性单一口径（Devin Review 修复2）：合规检查、实时定稿、导出门禁共享。
+
+    1. 矩阵 response 非空且无待补占位 → 有效；
+    2. awaiting_generation 且属 technical_clause 的行：响应由本标正文单向提炼（SSOT），
+       仅当其挂载章节的正文已生成有效内容（非空、非占位、长度达标）才视为有效——
+       正文未生成时没有可提炼的真源，必须继续拦截；
+    3. 其余空响应一律无效。
+    """
+    resp = str(row.get("response") or "").strip()
+    if resp and "待补" not in resp:
+        return True
+    if row.get("response_origin") == "awaiting_generation" and row.get("technical_clause"):
+        body = str(chapter_content or "").strip()
+        # 有效性口径按「非空、非占位」：正文即便简短，只要是真实承诺内容即视为可提炼真源。
+        if not body or "待补" in body or "待人工补充" in body or "待确认" in body:
+            return False
+        # Devin Review 二轮修复4：星号/关键条款还须实质匹配——章节正文中必须存在与
+        # 当前条款匹配的承诺单元（复用偏离提炼的命中判定）；仅章节非空或兜底文本不算。
+        # 此处只读核验，不回写 row.response（提炼回填由导出链SSOT负责）。
+        # Devin Review 封板修复2：R28 等规则对未标星关键技术指标行同样要求逐条实质匹配，
+        # 由调用方以 force_substantive 强制开启，不得以整章非空放行。
+        if force_substantive or _is_critical_row(row):
+            return _chapter_content_matches_clause(row, body)
+        return True
+    return False
+
+
+def distilled_response_fragment(row: dict, chapter_content: str | None) -> str:
+    """提炼条款在章节正文中的实质响应片段（复用偏离提炼命中判定）；无匹配返回空串。
+
+    Devin Review 封板修复2：R28 的指标/负偏离校验必须作用在该片段上，
+    而不是读 awaiting 态下本就为空的 row.response。
+    """
+    body = str(chapter_content or "").strip()
+    if not body or "待补" in body or "待人工补充" in body or "待确认" in body:
+        return ""
+    try:
+        from icg.domain.technical_volume import _match_response_unit, _response_units, complete_clause_text
+    except ImportError:
+        return ""
+    clause = complete_clause_text(row)
+    if not clause.strip():
+        return ""
+    return _match_response_unit(clause, _response_units(body)) or ""
+
+
+def _is_critical_row(row: dict) -> bool:
+    """星号/关键条款判定——与 check_orchestrator / 定稿门禁同一口径。"""
+    try:
+        from icg.domain.check_orchestrator import CheckOrchestratorMixin
+        if CheckOrchestratorMixin._is_critical_requirement(row):
+            return True
+    except ImportError:
+        pass
+    return str(row.get("importance") or "").lower() in ("star", "disqualification") or bool(row.get("star"))
+
+
+def _chapter_content_matches_clause(row: dict, body: str) -> bool:
+    """复用 technical_volume 的正文提炼命中判定：条款在章节正文中有实质响应单元才算有效。"""
+    try:
+        from icg.domain.technical_volume import _match_response_unit, _response_units, complete_clause_text
+    except ImportError:  # 防御：模块重构期导入失败时按未匹配从严处理
+        return False
+    clause = complete_clause_text(row)
+    if not clause.strip():
+        return False
+    units = _response_units(body)
+    if not units:
+        return False
+    return bool(_match_response_unit(clause, units))
+
+
 def fill_technical_responses(state: Any, workflow: dict, *, model: Any = None, search: Callable[[str], list[dict]] | None = None) -> None:
     """抽出条款后用知识库检索填写响应。没有命中就留空，不写成无偏离。"""
     rows = [row for row in workflow.get("requirements", {}).values() if not row.get("merged_into")]
@@ -293,20 +366,24 @@ def fill_technical_responses(state: Any, workflow: dict, *, model: Any = None, s
                 except Exception:
                     judge_failed = True
             for row, clause, materials, _hit in pending:
-                if judgment is not None:
-                    _write_history(row, clause, filename, quote, judgment)
-                    row["material_sources"] = materials
-                    continue
-                if judge_failed:
-                    _fail(row, "draft_failed")
-                    row.update(history_filename=filename, history_quote=quote)
-                    row["material_sources"] = materials
+                # ISSUE-069 T04（裁决A）：矩阵停自动填充——历史标书命中只沉淀 material_sources
+                # 候选与相关性下限校验结果，response/response_type 留空标 awaiting_generation，
+                # 待本标正文生成后经 technical_deviation_llm 单向提炼偏离表，根除「历史做法中
+                # …正/负偏离」的编造对比（AGENTS.md 红线：严禁跨标串味与编造依据）。
+                if str(row.get("response") or "").strip() or row.get("response_type"):
+                    if materials and not row.get("material_sources"):
+                        row["material_sources"] = materials
                     continue
                 if materials:
-                    _fail(row, "no_evidence")
                     row["material_sources"] = materials
-                    continue
-                _fail(row, "no_evidence")
+                # Devin Review 修复1：awaiting_generation 仅限 technical_clause 行——只有它们有
+                # 技术正文 SSOT 提炼路径；双分册普通/资格行（无 technical_clause）若同置空 awaiting
+                # 将无处可去（编辑接口拒手写响应、合规仍拦截），形成死锁。非技术行走人工选择
+                # 响应方式 + 系统中性生成（patch_requirement），不编造历史做法。
+                if row.get("technical_clause") and (
+                    not str(row.get("response_origin") or "").strip() or row.get("response_origin") == "history"
+                ):
+                    row["response_origin"] = "awaiting_generation"
     finally:
         workflow["technical_retrieval"] = "done"
 
@@ -321,9 +398,12 @@ def guard_technical_confirm(workflow: dict, row: dict, *, batch: bool) -> None:
     if origin in ("retrieval_failed", "draft_failed", "no_evidence"):
         raise DomainError(409, "REQUIREMENT_NOT_READY", "没有检索依据、检索失败或拟写失败的条款不能标为已确认。",
                           {"requirement_ids": [row["id"]]})
-    if not str(row.get("response") or "").strip():
+    # ISSUE-069 T04 契约演进：awaiting_generation 行的响应本来就该在正文生成后单向提炼回填，
+    # 「标为已确认」确认的是条款分流归属而非响应内容，不再被空响应拦截；
+    # 人工清空已有响应（非 awaiting 态）仍按原门禁拦截。
+    if not str(row.get("response") or "").strip() and origin != "awaiting_generation":
         raise DomainError(409, "REQUIREMENT_NOT_READY", "清空的响应不能标为已确认。", {"requirement_ids": [row["id"]]})
     from icg.domain.matrix import response_type
-    if batch and (origin != "history" or response_type(row) != "comply"):
+    if batch and (origin not in ("history", "generation_distilled", "awaiting_generation") or response_type(row) not in ("comply", "")):
         raise DomainError(409, "REQUIREMENT_NOT_READY", "没有历史做法的条款，以及正偏离、偏离，须逐条核对后再标确认。",
                           {"requirement_ids": [row["id"]]})
