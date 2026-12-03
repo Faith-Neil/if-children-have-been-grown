@@ -4730,23 +4730,62 @@ class ComplianceRulesEngine:
             details={"checked_count": checked_count, "local_branch_issues_count": len(issues)},
         )
 
-    @staticmethod
-    def _time_bound_negative_deviation_impl(clause: str, fragment: str) -> bool:
-        """时限类承诺的数值负偏离：条款要求 N<单位>内恢复/响应/到场/修复/解决，
-        正文片段同族单位给出更大数值（更慢）即构成实质性负偏离。
-        单位归一到分钟比较（小时=60、工作日/天/日=1440），仅同族可比。"""
+    _TIME_VERB_ACTIONS = {
+        "响应": "response", "受理": "response",
+        "到达现场": "onsite", "到场": "onsite",
+        "恢复": "recovery", "修复": "recovery", "解决": "recovery",
+    }
+
+    @classmethod
+    def _extract_time_commitments(cls, text: str) -> list[tuple[str, str, float, float, str]]:
+        """提取时限承诺为 (action, unit_family, value, minutes_factor, unit) 五元组。
+
+        action 归一：response（响应/受理）、onsite（到场/到达现场，兼容「之内到达现场」）、
+        recovery（恢复/修复/解决，兼容「内完成恢复」）；其余动词（如交付）按字面自身成组——
+        仅同 action 互比，绝不拿恢复时限与响应时限混比。
+        unit_family：workday（工作日）与 calendar_time（分钟/小时/自然日/天/日）分族，
+        跨族不直接换算等价。
+        """
+        pattern = re.compile(
+            r"(\d+(?:\.\d+)?)\s*(分钟|小时|个工作日|工作日|自然日|天|日)"
+            r"\s*(?:之内|以内|内)?\s*(?:完成)?(到达现场|到场|响应|受理|恢复|修复|解决|交付)"
+        )
+        offers: list[tuple[str, str, float, float, str]] = []
+        for num, unit, verb in pattern.findall(text or ""):
+            action = cls._TIME_VERB_ACTIONS.get(verb, verb)
+            if unit in ("工作日", "个工作日"):
+                family, minutes = "workday", 1440.0
+            else:
+                family = "calendar_time"
+                minutes = {"分钟": 1.0, "小时": 60.0, "自然日": 1440.0, "天": 1440.0, "日": 1440.0}[unit]
+            offers.append((action, family, float(num), minutes, unit))
+        return offers
+
+    @classmethod
+    def _time_bound_negative_deviation_impl(cls, clause: str, fragment: str) -> bool:
+        """时限类承诺的数值负偏离：条款与正文按同 action、同单位族比较，
+        正文给出更大数值（更慢）即构成实质性负偏离。
+        招标按自然日而正文写工作日且天数相同/更大时，实际时长必然更久，视为不满足。"""
         if not clause or not fragment:
             return False
-        pattern = re.compile(r"(\d+(?:\.\d+)?)\s*(分钟|小时|个工作日|工作日|自然日|天|日)\s*内?\s*(?:恢复|响应|到场|修复|解决|交付)")
-        family = {"分钟": 1, "小时": 60, "个工作日": 1440, "工作日": 1440, "自然日": 1440, "天": 1440, "日": 1440}
-        clause_offers = [(float(num), family[unit]) for num, unit in pattern.findall(clause)]
-        fragment_offers = [(float(num), family[unit]) for num, unit in pattern.findall(fragment)]
-        for cnum, cfactor in clause_offers:
-            for fnum, ffactor in fragment_offers:
-                # 同族单位（日历族/时分族）才可比较：分钟小时同族，日历单位同族。
-                same_family = (cfactor < 1440 and ffactor < 1440) or (cfactor >= 1440 and ffactor >= 1440)
-                if same_family and fnum * ffactor > cnum * cfactor:
-                    return True
+        clause_offers = cls._extract_time_commitments(clause)
+        fragment_offers = cls._extract_time_commitments(fragment)
+        for caction, cfamily, cnum, cfactor, cunit in clause_offers:
+            for faction, ffamily, fnum, ffactor, _funit in fragment_offers:
+                if caction != faction:
+                    continue
+                if cfamily == ffamily == "calendar_time":
+                    if fnum * ffactor > cnum * cfactor:
+                        return True
+                elif cfamily == ffamily == "workday":
+                    if fnum > cnum:
+                        return True
+                elif cfamily == "calendar_time" and ffamily == "workday" and cunit in ("自然日", "天", "日"):
+                    # 自然日要求 vs 工作日承诺：工作日实际日历时长更久，
+                    # 天数相同/更大即不满足，绝不按等价静默放行。
+                    if fnum >= cnum:
+                        return True
+                # 其余跨族组合不换算等价（既不放行也不误拦，留人工核对）。
         return False
 
     @classmethod
@@ -4837,8 +4876,11 @@ class ComplianceRulesEngine:
             if not scan_text and req.get("response_origin") == "awaiting_generation" and req.get("technical_clause"):
                 scan_text = distilled_response_fragment(req, r28_content)
             time_conflict = cls._time_bound_negative_deviation_impl(text, scan_text)
-            if (any(t in scan_text for t in negative_deviation_triggers)
-                    or bool(re.search(r"(?<!无)(?<!不)负偏离", scan_text))
+            # 局部否定保护：「无实质性负偏离」「不存在实质性负偏离」「无负偏离」等
+            # 明确否定表述不触发阻断；同句另有明确超时数值承诺仍由上方数值校验拦截。
+            scan_guarded = re.sub(r"(?:无|不存在|没有|未|并无|亦无)[^。；;，,]{0,8}?负偏离", "", scan_text)
+            if (any(t in scan_guarded for t in negative_deviation_triggers)
+                    or bool(re.search(r"(?<!无)(?<!不)负偏离", scan_guarded))
                     or time_conflict):
                 evidence = scan_text[:60] if scan_text else text[:60]
                 issues.append(

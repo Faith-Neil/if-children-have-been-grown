@@ -985,7 +985,7 @@ def outline_heading_markers(outline: dict) -> frozenset:
 
 def _boundary(line: str, markers: frozenset | None) -> bool:
     stripped = line.strip()
-    if markers is not None:
+    if markers:
         return stripped in markers
     return bool(HEADING.match(stripped))
 
@@ -2050,13 +2050,13 @@ def _fallback_clause_response(clause: str) -> str:
     return f"我司已针对“{short}”制定专项响应措施，明确执行流程、责任分工、时限要求与交付记录，详见对应章节正文。"
 
 
-def _content_response_detail(content: str, heading: dict, row: dict) -> tuple[str, str]:
+def _content_response_detail(content: str, heading: dict, row: dict, markers: frozenset | None = None) -> tuple[str, str]:
     """返回（响应, matched/fallback/unavailable），供兜底池只收集真正未命中的条款。"""
     if not content:
         return "待生成后回填", "unavailable"
     number = str(heading.get("number") or "")
     title = str(heading.get("title") or "")
-    body = section_body(content, number, title)
+    body = section_body(content, number, title, markers)
     flat_retreat = False
     if not body.strip() or body.strip() == "待补":
         # 区分两类形态（Devin Review 封板修复1）：
@@ -2088,11 +2088,11 @@ def _content_response_detail(content: str, heading: dict, row: dict) -> tuple[st
     return _fallback_clause_response(clause), "fallback"
 
 
-def _content_response(content: str, heading: dict, row: dict) -> str:
+def _content_response(content: str, heading: dict, row: dict, markers: frozenset | None = None) -> str:
     """响应列按“单条条款→本节正文最匹配句/表格行”精准提炼。"""
-    return _content_response_detail(content, heading, row)[0]
+    return _content_response_detail(content, heading, row, markers)[0]
 
-def _cell(header: str, heading: dict, row: dict, sample: dict, *, content: str = "", response_map: dict[str, str] | None = None) -> str:
+def _cell(header: str, heading: dict, row: dict, sample: dict, *, content: str = "", response_map: dict[str, str] | None = None, markers: frozenset | None = None) -> str:
     if sample.get("scope") == "technical" and "商务" in header and "技术" not in header:
         return ""
     if "页码" in header or ("章节" in header and ("号" in header or "对应" in header)):
@@ -2129,7 +2129,7 @@ def _cell(header: str, heading: dict, row: dict, sample: dict, *, content: str =
         rid = str(row.get("id") or "")
         if response_map and rid in response_map:
             return response_map[rid]
-        return _content_response(content, heading, row)
+        return _content_response(content, heading, row, markers)
     if "序号" in header:
         return str(heading.get("_table_ordinal") or heading.get("number") or "")
     return str(heading.get("title") or "")
@@ -2207,9 +2207,13 @@ def table_rows(sample: dict, workflow: dict, *, content: str = "", model: Any = 
     # 先跑确定性主干。只有落入通用兜底模板的条款进入 LLM 兜底池，高置信度命中不重复调用模型。
     deterministic: dict[str, str] = {}
     fallback_pool: list[dict] = []
+    # 偏离表节正文定位必须传目录真实标题行（Devin Review 终板修复2）：
+    # 否则 `1.1 巡检安排` 下紧接的内嵌编号小标题 `1.1.1 巡检步骤` 会被误切为节边界，
+    # 本节正文被判空并输出「待生成后回填」。
+    tr_markers = outline_heading_markers(workflow.get("technical_outline") or {})
     for heading, row, clause_text in entries:
         rid = str(row.get("id") or "")
-        response, source = _content_response_detail(content, heading, row)
+        response, source = _content_response_detail(content, heading, row, tr_markers)
         deterministic[rid] = response
         if source == "fallback":
             fallback_pool.append({
@@ -2218,7 +2222,7 @@ def table_rows(sample: dict, workflow: dict, *, content: str = "", model: Any = 
                 "section_key": _leaf_key(heading),
                 "section_number": str(heading.get("number") or ""),
                 "section_title": str(heading.get("title") or ""),
-                "body": section_body(content, str(heading.get("number") or ""), str(heading.get("title") or "")),
+                "body": section_body(content, str(heading.get("number") or ""), str(heading.get("title") or ""), tr_markers),
             })
 
     llm_responses: dict[str, str] = {}
@@ -2234,7 +2238,7 @@ def table_rows(sample: dict, workflow: dict, *, content: str = "", model: Any = 
     for heading, row, _clause_text in entries:
         row_heading = {**heading, "_table_ordinal": len(filled) + 1}
         cells = [
-            _cell(header, row_heading, row, sample, content=content, response_map=response_map).replace("|", "／").replace("\n", " ")
+            _cell(header, row_heading, row, sample, content=content, response_map=response_map, markers=tr_markers).replace("|", "／").replace("\n", " ")
             for header in sample["headers"]
         ]
         if foreign:

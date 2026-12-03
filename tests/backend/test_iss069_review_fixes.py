@@ -437,3 +437,143 @@ def test_r3_fix3_embedded_enumeration_not_structure_boundary():
     workflow2 = {"files": {"f1": {"file_role": "tender", "pages": [{"text": cross, "page": 37}]}}}
     joined2 = "\n".join(exempted_conditional_segments(workflow2))
     assert "驻场值守" in joined2 and "远程运维" not in joined2
+
+
+# ---------- 终板修复1：R28 时限 action 分桶 + 单位族 + 否定保护 ----------
+
+def test_r4_fix1_time_actions_not_cross_compared():
+    """时限比较严格按 action 分桶：响应/到场/恢复互不混比。"""
+    from icg.domain.compliance_rules import ComplianceRulesEngine as E
+    clause = "一级故障须在30分钟内响应，2小时内恢复服务"
+    # 双方同写 30分钟响应 + 2小时恢复：通过（无负偏离）
+    assert not E._time_bound_negative_deviation_impl(clause, "我司承诺一级故障30分钟内响应，2小时内恢复服务")
+    # 恢复改为 4 小时：同 action（recovery）更慢——负偏离
+    assert E._time_bound_negative_deviation_impl(clause, "我司承诺一级故障30分钟内响应，4小时内恢复服务")
+    # 反方向的响应 4 小时不得拿去和恢复 2 小时混比（响应慢于恢复要求属另一 action，本函数不误报）
+    assert not E._time_bound_negative_deviation_impl("须在2小时内恢复服务", "我司承诺4小时内响应，1小时内恢复服务")
+    # 正文更快（2小时恢复对4小时要求）不构成负偏离
+    assert not E._time_bound_negative_deviation_impl("须在4小时内恢复服务", "我司承诺2小时内恢复服务")
+
+
+def test_r4_fix1_onsite_within_arrive_compatible():
+    """「之内到达现场」兼容识别，到场 action 同族比较。"""
+    from icg.domain.compliance_rules import ComplianceRulesEngine as E
+    assert E._time_bound_negative_deviation_impl("须在2小时内到场", "我司承诺4小时之内到达现场")
+    assert not E._time_bound_negative_deviation_impl("须在2小时内到场", "我司承诺1小时之内到达现场")
+    # 「内完成恢复」兼容识别
+    assert E._time_bound_negative_deviation_impl("须在2小时内恢复", "我司承诺4小时内完成恢复")
+
+
+def test_r4_fix1_workday_not_silently_equivalent():
+    """招标自然日 vs 正文工作日：天数相同/更大视为不满足，绝不静默放行。"""
+    from icg.domain.compliance_rules import ComplianceRulesEngine as E
+    assert E._time_bound_negative_deviation_impl("须在2自然日内交付", "我司承诺2个工作日内交付")
+    assert E._time_bound_negative_deviation_impl("须在2自然日内交付", "我司承诺3个工作日内交付")
+    # 同族自然日正常可比
+    assert not E._time_bound_negative_deviation_impl("须在2自然日内交付", "我司承诺2自然日内交付")
+    assert E._time_bound_negative_deviation_impl("须在2自然日内交付", "我司承诺3自然日内交付")
+    # 双方同为工作日：同族可比
+    assert not E._time_bound_negative_deviation_impl("须在5个工作日内交付", "我司承诺5个工作日内交付")
+    assert E._time_bound_negative_deviation_impl("须在5个工作日内交付", "我司承诺7个工作日内交付")
+
+
+def test_r4_fix1_negated_deviation_not_blocked():
+    """「不存在实质性负偏离」等明确否定表述不触发阻断；数值承诺仍由数值校验把关。"""
+    from icg.domain.compliance_rules import ComplianceRulesEngine
+    state, workflow = _r28_state("我司承诺数据库故障后2小时内恢复服务，不存在实质性负偏离。")
+    result = ComplianceRulesEngine._legacy_misaligned_r28(state, None, workflow)
+    assert result.passed, f"否定表述不得误阻断：{result.issues}"
+    # 同句另有明确超时数值承诺：仍由数值校验拦截
+    state2, workflow2 = _r28_state("我司承诺数据库故障后4小时内恢复服务，不存在实质性负偏离。")
+    result2 = ComplianceRulesEngine._legacy_misaligned_r28(state2, None, workflow2)
+    assert not result2.passed, "超时数值承诺必须仍被拦截"
+    # 「无实质性负偏离」「无负偏离」形态同样不触发
+    for text in ("我司承诺数据库故障后2小时内恢复服务，无实质性负偏离。",
+                 "我司承诺数据库故障后2小时内恢复服务，无负偏离。"):
+        st, wf = _r28_state(text)
+        assert ComplianceRulesEngine._legacy_misaligned_r28(st, None, wf).passed, text
+
+
+def test_r4_fix1_r28_integration_same_action_pass_and_block():
+    """R28 集成三态：同写 30分钟响应+2小时恢复通过；恢复改 4 小时阻断；到场 4 小时对 2 小时要求阻断。"""
+    from icg.domain.compliance_rules import ComplianceRulesEngine
+    state, workflow = _r28_state("我司承诺数据库故障后30分钟内响应，2小时内恢复服务。")
+    # 条款为「2小时内恢复服务」：正文同 action 同时限——通过
+    assert ComplianceRulesEngine._legacy_misaligned_r28(state, None, workflow).passed
+    state2, workflow2 = _r28_state("我司承诺数据库故障后30分钟内响应，4小时内恢复服务。")
+    result2 = ComplianceRulesEngine._legacy_misaligned_r28(state2, None, workflow2)
+    assert not result2.passed and any("负偏离" in i["message"] for i in result2.issues), result2.issues
+    # 到场场景：条款换写到场要求
+    st3, wf3 = _r28_state("我司承诺故障发生后4小时之内到达现场，并每月巡检。")
+    wf3["requirements"]["req-r28"]["text"] = "关键技术指标：故障发生后须在2小时内到场"
+    result3 = ComplianceRulesEngine._legacy_misaligned_r28(st3, None, wf3)
+    assert not result3.passed and any("负偏离" in i["message"] for i in result3.issues), result3.issues
+
+
+# ---------- 终板修复2：outline_heading_markers 透传，内嵌编号标题不误切空节 ----------
+
+def test_r4_fix2_embedded_subheading_section_distills():
+    """`1.1 巡检安排` 下首行即内嵌 `1.1.1 巡检步骤`：节正文不得被判空，正常提炼响应。"""
+    from icg.domain.technical_volume import _content_response_detail, outline_heading_markers, section_body
+    outline = {"headings": [
+        {"number": "1", "title": "运维服务方案"},
+        {"number": "1.1", "title": "巡检安排", "requirement_id": "r1"},
+        {"number": "1.2", "title": "培训方案", "requirement_id": "r2"},
+    ]}
+    content = """1 运维服务方案
+1.1 巡检安排
+1.1.1 巡检步骤
+我司承诺每月提交巡检报告，覆盖全部在用系统。
+1.2 培训方案
+我司提供完整操作培训服务。
+"""
+    markers = outline_heading_markers(outline)
+    # 节正文定位：内嵌 1.1.1 不作边界，1.2 目录标题仍是边界
+    body = section_body(content, "1.1", "巡检安排", markers)
+    assert "每月提交巡检报告" in body, f"节正文不得为空或被误切：{body!r}"
+    assert "培训" not in body, "下一目录标题仍须正确截断"
+    heading = {"number": "1.1", "title": "巡检安排", "requirement_id": "r1"}
+    row = {"id": "r1", "text": "每月提交巡检报告", "volume": "technical", "response_type": "comply", "status": "confirmed"}
+    response, source = _content_response_detail(content, heading, row, markers)
+    assert source == "matched", f"内嵌标题节必须实质命中而非待回填：{source}/{response}"
+    assert "巡检报告" in response and "待生成后回填" not in response
+
+
+def test_r4_fix2_table_rows_wiring_uses_outline_markers():
+    """接线验证：偏离表 table_rows 全链路使用目录 markers，内嵌编号标题节不再显示待生成后回填。"""
+    from icg.domain.technical_volume import table_rows
+    workflow = {
+        "technical_outline": {"headings": [
+            {"number": "1", "title": "运维服务方案"},
+            {"number": "1.1", "title": "巡检安排", "requirement_id": "r1"},
+            {"number": "1.2", "title": "培训方案", "requirement_id": "r2"},
+        ]},
+        "requirements": {
+            "r1": {"id": "r1", "text": "每月提交巡检报告", "volume": "technical", "technical_clause": True, "response_type": "comply", "status": "confirmed"},
+            "r2": {"id": "r2", "text": "提供操作培训", "volume": "technical", "technical_clause": True, "response_type": "comply", "status": "confirmed"},
+        },
+    }
+    content = """1 运维服务方案
+1.1 巡检安排
+1.1.1 巡检步骤
+我司承诺每月提交巡检报告，覆盖全部在用系统。
+1.2 培训方案
+我司提供完整操作培训服务。
+"""
+    sample = {"headers": ["序号", "招标文件条款", "偏离", "响应"], "scope": "technical"}
+    rows = table_rows(sample, workflow, content=content)
+    assert rows, "偏离表必须产出条款行"
+    inspection = next(r for r in rows if "巡检报告" in r[1])
+    response_cell = inspection[3]
+    assert "待生成后回填" not in response_cell, f"巡检行不得显示待生成后回填：{response_cell}"
+    assert "巡检报告" in response_cell
+    # 既有红线保留：真正待补的小节仍保持 unavailable（不借用他节响应）
+    content_pending = """1 运维服务方案
+1.1 巡检安排
+待补
+1.2 培训方案
+我司提供完整操作培训服务。
+"""
+    rows2 = table_rows(sample, workflow, content=content_pending)
+    inspection2 = next(r for r in rows2 if "巡检报告" in r[1])
+    assert "待生成后回填" in inspection2[3], f"真待补小节仍须待回填，不得借用培训节：{inspection2[3]}"
