@@ -491,7 +491,9 @@ def test_fact_sheet_update_uses_fresh_baseline_through_real_stream_commit_and_re
         )
         assert response.status_code == 200, response.text
         events = [json.loads(block.split("data: ", 1)[1]) for block in response.text.split("\n\n") if "data: " in block]
-        assert events and events[-1]["event"] == "volume.done", events[-3:]
+        assert events, "stream produced no events"
+        terminal = next((event for event in reversed(events) if event["event"] != "session.live"), None)
+        assert terminal and terminal["event"] == "volume.done", events[-3:]
 
     task_ids = list(dict.fromkeys(row["task_id"] for row in workspace["coverage_rows"] if row.get("task_id")))
     assert len(task_ids) >= 2
