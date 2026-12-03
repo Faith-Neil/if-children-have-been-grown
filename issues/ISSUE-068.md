@@ -9,14 +9,14 @@
 | Issue ID | ISSUE-068 |
 | 类型 | change |
 | 优先级 | P0 |
-| 状态 | in-review |
+| 状态 | closed |
 | 登记日期 | 2026-12-02 |
 | 最后更新日期 | 2026-12-03 |
 | revision | volume-coherence-rag-docx-r1 |
 | 关联 Task | [BE-ISS068-T01](../docs/tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t01)、[FE-ISS068-T02](../docs/tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#fe-iss068-t02)、[BE-ISS068-T03](../docs/tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t03)、[BE-ISS068-T05](../docs/tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t05)、[BE-ISS068-T04](../docs/tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t04) |
-| 关联 PR | 未创建 |
-| 本地验收 | in-review：专项与受影响套件 167 passed；后端全量与 main 对照 0 新增失败 |
-| 合入 | 未合入 |
+| 关联 PR | [PR #64](https://github.com/Faith-Neil/if-children-have-been-grown/pull/64)（已合并） |
+| 本地验收 | 通过；最终封板受影响套件 168 passed，合前后端全量与 main 对照 0 新增失败 |
+| 合入 | 已合入 main：`ed7dcd3`（2026-12-03） |
 | 发布 | 未发布 |
 | 交付说明 | [T01](../docs/delivery/BE-ISS068-T01.md)、[T02](../docs/delivery/FE-ISS068-T02.md)、[T03](../docs/delivery/BE-ISS068-T03.md)、[T05](../docs/delivery/BE-ISS068-T05.md)、[T04](../docs/delivery/BE-ISS068-T04.md) |
 | 代码 / 流程解释 | [T01](../docs/code/BE-ISS068-T01.md)、[T02](../docs/code/FE-ISS068-T02.md)、[T03](../docs/code/BE-ISS068-T03.md)、[T05](../docs/code/BE-ISS068-T05.md)、[T04](../docs/code/BE-ISS068-T04.md) |
@@ -44,11 +44,11 @@
 
 | Task ID | 输入与目标 | 涉及路径 | 验收 | 当前状态 |
 |---|---|---|---|---|
-| [BE-ISS068-T01](../docs/tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t01) | 格式根治与双份封堵 | 后端导出清洗、docx 样式、续写合并、后端测试 | AC-01～AC-04 | in-review |
-| [FE-ISS068-T02](../docs/tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#fe-iss068-t02) | 编辑台 `<br>` 往返与目录撞车告警展示 | 前端编辑器、覆盖视图、前端测试 | AC-05～AC-07 | in-review |
-| [BE-ISS068-T03](../docs/tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t03) | 事实表预填与技术栈核验 | 事实抽取、事实表、verifier、质量规则、后端测试 | AC-08～AC-11 | in-review |
-| [BE-ISS068-T05](../docs/tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t05) | RAG 消费契约 | 查询规划、三路选材、去事实化、用量账本、后端测试 | AC-12～AC-15 | in-review |
-| [BE-ISS068-T04](../docs/tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t04) | 全书蓝图、顺序滚动写作、Prompt v2、质检提示与骨架 MECE | 写作编排、Prompt、目录告警、质量规则、后端测试 | AC-16～AC-21 | in-review |
+| [BE-ISS068-T01](../docs/tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t01) | 格式根治与双份封堵 | 后端导出清洗、docx 样式、续写合并、后端测试 | AC-01～AC-04 | done |
+| [FE-ISS068-T02](../docs/tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#fe-iss068-t02) | 编辑台 `<br>` 往返与目录撞车告警展示 | 前端编辑器、覆盖视图、前端测试 | AC-05～AC-07 | done |
+| [BE-ISS068-T03](../docs/tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t03) | 事实表预填与技术栈核验 | 事实抽取、事实表、verifier、质量规则、后端测试 | AC-08～AC-11 | done |
+| [BE-ISS068-T05](../docs/tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t05) | RAG 消费契约 | 查询规划、三路选材、去事实化、用量账本、后端测试 | AC-12～AC-15 | done |
+| [BE-ISS068-T04](../docs/tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t04) | 全书蓝图、顺序滚动写作、Prompt v2、质检提示与骨架 MECE | 写作编排、Prompt、目录告警、质量规则、后端测试 | AC-16～AC-21 | done |
 
 ## 验收条目
 
@@ -83,8 +83,8 @@
 | PRD | 无影响；实现既有 PRD 主链路与不编造红线，不新增业务需求 | `docs/PRD.md` 不改，理由已写入各交付说明 | volume-coherence-rag-docx-r1 / ISSUE-068 / 2026-12-03 | 已核对 |
 | ROADMAP | 无影响；不改变里程碑、优先级或发布顺序 | `docs/ROADMAP.md` 不改，理由已写入各交付说明 | 同上 | 已核对 |
 | ARCHITECTURE | 有影响；已补“写作编排：顺序滚动 + 蓝图 + RAG 消费契约” | `docs/ARCHITECTURE.md` | 同上 | 已同步 |
-| TASK_BOARD | 有影响；五张 ISS068 卡已全部推至 in-review | `docs/TASK_BOARD.md` | 同上 | 已同步 |
-| PROJECT_STATUS | 有影响；已登记 ISSUE-068 当前 in-review 状态 | `docs/PROJECT_STATUS.md` | 同上 | 已同步 |
+| TASK_BOARD | 有影响；五张 ISS068 卡已全部随 PR #64 收口为 done | `docs/TASK_BOARD.md` | 同上 | 已同步 |
+| PROJECT_STATUS | 有影响；已登记 ISSUE-068 合后 closed 状态 | `docs/PROJECT_STATUS.md` | 同上 | 已同步 |
 | DOCUMENT_INDEX | 有影响；Issue、任务卡、交付、代码与验证记录均已登记 | `docs/DOCUMENT_INDEX.md` | 同上 | 已同步 |
 
 ## 处理与复核记录
@@ -102,11 +102,13 @@
 
 | 2026-12-03 | volume-coherence-rag-docx-r1 / in-review | 封板补丁修复历史参考净化跨行吞掉下一行编号；4 条长评分细则下事实恢复旧 review 项复核为已闭环；状态仍最高 in-review，不合并 PR | PR #64 final patch；SWE-2.1 |
 
+| 2026-12-03 | volume-coherence-rag-docx-r1 / closed | PR #64 已合入 main（merge commit `ed7dcd3`）；按用户/PM 本轮明确指示将 BE-ISS068-T01、FE-ISS068-T02、BE-ISS068-T03、BE-ISS068-T05、BE-ISS068-T04 标为 done 并关闭 Issue；未发布 | 用户本轮合后收口指令 / PR #64 merge commit |
+
 ## 本地验收与后续合入发布
 
-- 本地验收结论与日期：2026-12-03，离线门禁通过，状态 in-review。
-- 验证方式、通过及失败项、未覆盖范围：二次 review 修复后 ISSUE-068 + 受影响存量 163 passed；后端全量 82 failed / 1682 passed，82 个失败均为 main 存量且 0 新增；OpenAPI 0 漂移；前端 tsc/build/test 通过。最终以 `docs/testing/iss068-volume-coherence-rag-docx-2026-12-03.md` 为准。
+- 本地验收结论与日期：2026-12-03，离线门禁通过；PR 合入后按用户/PM 指示收口，状态 closed。
+- 验证方式、通过及失败项、未覆盖范围：封板补丁后 ISSUE-068 + 受影响存量 168 passed；合前最后一次后端全量 82 failed / 1686 passed，82 个失败均为 main 存量且 0 新增；OpenAPI 0 漂移；前端 tsc/build/test 通过。最终以 `docs/testing/iss068-volume-coherence-rag-docx-2026-12-03.md` 为准。
 - 六份基线同步与互链复核：已核对，DOCUMENT_INDEX/TASK_BOARD/PROJECT_STATUS/ARCHITECTURE 均已同步。
-- PR 状态：#64 已创建，未合并；Devin Review 合前问题已在同一分支修复并完成回归对照。
-- 合入提交与日期：未合入。
+- PR 状态：[PR #64](https://github.com/Faith-Neil/if-children-have-been-grown/pull/64) 已合并；Devin Review 合前问题已在同一分支修复并完成回归对照。
+- 合入提交与日期：`ed7dcd3`，2026-12-03。
 - 发布版本与日期：未发布。

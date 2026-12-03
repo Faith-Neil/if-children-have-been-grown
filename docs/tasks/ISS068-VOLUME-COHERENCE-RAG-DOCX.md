@@ -4,9 +4,9 @@
 
 # ISS068-VOLUME-COHERENCE-RAG-DOCX：整卷贯通写作、RAG 消费、事实预填与格式根治
 
-日期：2026-12-02。关联 [ISSUE-068](../../issues/ISSUE-068.md)。分支 `feat/iss-068-volume-coherence-rag-docx`；关联 PR 待创建。PR #63（ISSUE-067）已合入 main（merge commit `a46128d`），本任务组基于该 main。
+日期：2026-12-02。关联 [ISSUE-068](../../issues/ISSUE-068.md)。分支 `feat/iss-068-volume-coherence-rag-docx`；关联 [PR #64](https://github.com/Faith-Neil/if-children-have-been-grown/pull/64) 已合入 main（merge commit `ed7dcd3`）。PR #63（ISSUE-067）已合入 main（merge commit `a46128d`），本任务组基于该 main。
 
-执行顺序固定为 **T01 → T02 → T03 → T05 → T04**。每张卡完成后先跑定向测试并要求 0 failed，再逐文件暂存形成干净本地 commit；严禁触碰或提交 `.audit/`，严禁裸 `git add -A`，严禁提交 `nul` / `probe_state.json`，不自动合并 PR。所有卡最高只能到 in-review；QA 签署、PD 产品验收、主 Agent 确认与人类 PM 核准未完成前严禁标 done。
+执行顺序固定为 **T01 → T02 → T03 → T05 → T04**。每张卡完成后先跑定向测试并要求 0 failed，再逐文件暂存形成干净本地 commit；严禁触碰或提交 `.audit/`，严禁裸 `git add -A`，严禁提交 `nul` / `probe_state.json`。实施期间不自动合并 PR，所有卡最高只到 in-review；PR #64 合入后，用户/PM 于 2026-12-03 明确指示合后收口，五张卡均已标 done。
 
 <a id="be-iss068-t01"></a>
 
@@ -14,7 +14,7 @@
 
 | 字段 | 内容 |
 |---|---|
-| 状态 | in-review |
+| 状态 | done |
 | 估算 | 6 小时 |
 | 关联 Issue | [ISSUE-068](../../issues/ISSUE-068.md) |
 | 依赖 | PR #63 已合入 main；本卡为后续后端卡共同格式与续写基线 |
@@ -42,7 +42,7 @@
 
 | 字段 | 内容 |
 |---|---|
-| 状态 | in-review |
+| 状态 | done |
 | 估算 | 4 小时 |
 | 关联 Issue | [ISSUE-068](../../issues/ISSUE-068.md) |
 | 依赖 | [BE-ISS068-T01](ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t01) 完成后开工；PR #60/63 编辑器映射与覆盖视图基线 |
@@ -67,7 +67,7 @@
 
 | 字段 | 内容 |
 |---|---|
-| 状态 | in-review |
+| 状态 | done |
 | 估算 | 5 小时 |
 | 关联 Issue | [ISSUE-068](../../issues/ISSUE-068.md) |
 | 依赖 | [FE-ISS068-T02](ISS068-VOLUME-COHERENCE-RAG-DOCX.md#fe-iss068-t02) 完成后开工；既有事实表、ledger、verifier 基线 |
@@ -95,7 +95,7 @@
 
 | 字段 | 内容 |
 |---|---|
-| 状态 | in-review |
+| 状态 | done |
 | 估算 | 6 小时 |
 | 关联 Issue | [ISSUE-068](../../issues/ISSUE-068.md) |
 | 依赖 | [BE-ISS068-T03](ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t03) 完成后开工；PR #63 检索来源展示兼容基线 |
@@ -121,7 +121,7 @@
 
 | 字段 | 内容 |
 |---|---|
-| 状态 | in-review |
+| 状态 | done |
 | 估算 | 8 小时 |
 | 关联 Issue | [ISSUE-068](../../issues/ISSUE-068.md) |
 | 依赖 | [BE-ISS068-T05](ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t05) 完成后开工；T01/T03/T05 的格式、事实与 RAG 消费基线 |
@@ -162,3 +162,7 @@
 
 - [x] 历史片段 `巡检对象：Linux\n1. 检查系统日志` 净化后保留换行与编号，仅替换 `Linux` 原文 span。
 - [x] 4 条长评分细则触发紧缩预算时，项目事实完整字段行恢复、审计 `blocks/trimmed` 同步且总长不超 1800。
+
+### 合后收口记录
+
+- 2026-12-03：PR #64 已合入 main（merge commit `ed7dcd3`）；按用户/PM 本轮明确指示，T01～T05 均为 done，ISSUE-068 closed；未发布。

@@ -4,10 +4,19 @@
 
 | 项目 | 内容 |
 |---|---|
-| 状态 | in-review（建议 PM 标 done 前待 QA/PD 验收） |
+| 状态 | done；PR #64 已合入 main（`ed7dcd3`），按用户/PM 本轮明确指示收口；未发布 |
 | 关联 Issue | [ISSUE-068](../../issues/ISSUE-068.md) |
 | 任务卡 | [ISS068-VOLUME-COHERENCE-RAG-DOCX](../tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md) |
 | 验证记录 | [iss068-volume-coherence-rag-docx-2026-12-03](../testing/iss068-volume-coherence-rag-docx-2026-12-03.md) |
+
+<!-- task-delivery:start -->
+| 项目 | 记录 |
+|---|---|
+| 任务ID | BE-ISS068-T03 |
+| 代码解释 | [代码说明](../code/BE-ISS068-T03.md) |
+| 验收 | 事实表预填、SLA 占位回落、技术栈边界与 verifier 联动回归通过；最终封板受影响套件 168 passed, 0 failed。 |
+| 项目进度 | done。PR #64 已合入 main（merge commit `ed7dcd3`），按用户/PM 本轮明确指示收口；未发布。 |
+<!-- task-delivery:end -->
 
 ## 实际修改
 
