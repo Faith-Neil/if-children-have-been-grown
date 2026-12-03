@@ -340,3 +340,100 @@ def test_r2_fix4_critical_clause_requires_substantive_match(client):
     flow.cross_reviewed("technical")
     result = finalize_status()
     assert result.status_code == 200, f"实质承诺正文必须放行：{result.status_code} {result.text}"
+
+
+# ---------- 三轮封板：三项收口修复 ----------
+
+def test_r3_fix1_pending_section_stays_unavailable():
+    """目标小节明确存在但正文为待补：禁止回退整章提炼，保持 unavailable/待生成后回填。"""
+    from icg.domain.technical_volume import _content_response_detail
+    content = (
+        "1.1 巡检方案\n"
+        "待补\n"
+        "\n"
+        "1.2 培训方案\n"
+        "我司提供完整培训服务，覆盖操作与运维人员。\n"
+    )
+    row = {"text": "★技术要求：每月完成巡检并提交报告。", "extracted_summary": "", "source": {}}
+    text, kind = _content_response_detail(content, {"number": "1.1", "title": "巡检方案"}, row)
+    assert kind == "unavailable", f"待补小节不得回退整章冒充已响应：{kind} {text}"
+    assert text == "待生成后回填"
+    assert "专项响应措施" not in text
+
+
+def test_r3_fix1_flat_content_unmatched_is_unavailable_not_fallback():
+    """扁平正文整章回退也未命中实质内容：必须 unavailable，严禁兜底模板。"""
+    from icg.domain.technical_volume import _content_response_detail
+    content = "我司提供7×24小时远程故障响应服务，故障发生后2小时内到场处置。"
+    row = {"text": "★技术要求：每月完成巡检并提交报告。", "extracted_summary": "", "source": {}}
+    text, kind = _content_response_detail(content, {}, row)
+    assert kind == "unavailable", f"扁平正文未命中必须 unavailable：{kind} {text}"
+    assert "专项响应措施" not in text
+    # 对照：扁平正文命中时仍正常提炼
+    matched_text, matched_kind = _content_response_detail(
+        "我司每月完成系统巡检并提交巡检报告，报告由负责人复核。", {},
+        {"text": "★技术要求：每月完成巡检并提交报告。", "extracted_summary": "", "source": {}},
+    )
+    assert matched_kind == "matched" and "巡检" in matched_text
+
+
+def _r28_state(chapter_content):
+    from types import SimpleNamespace
+    chapter = SimpleNamespace(id="ch1", project_id="p1", volume="technical", content=chapter_content)
+    state = SimpleNamespace(chapters={"ch1": chapter})
+    row = {
+        "id": "req-r28", "text": "关键技术指标：数据库故障后须在2小时内恢复服务",
+        "volume": "technical", "category": "technical", "technical_clause": True,
+        "response": "", "response_origin": "awaiting_generation", "chapter_id": "ch1",
+        "status": "confirmed", "source": {},
+    }
+    workflow = {"requirements": {"req-r28": row}}
+    return state, workflow
+
+
+def test_r3_fix2_r28_unstarred_indicator_requires_substantive_match():
+    """未标星关键技术指标条款：无关正文（培训）不得放行——R28 缺失响应阻断。"""
+    from icg.domain.compliance_rules import ComplianceRulesEngine
+    state, workflow = _r28_state("我司提供完整培训服务，覆盖操作与运维人员，培训每年两次。")
+    result = ComplianceRulesEngine._legacy_misaligned_r28(state, None, workflow)
+    assert not result.passed, "无关正文必须阻断"
+    assert any("未填写具体响应参数" in i["message"] for i in result.issues), result.issues
+
+
+def test_r3_fix2_r28_fragment_negative_deviation_detected():
+    """正文写「4小时内恢复」对条款「2小时内恢复」构成负偏离——作用在提炼片段上。"""
+    from icg.domain.compliance_rules import ComplianceRulesEngine
+    state, workflow = _r28_state("我司承诺数据库故障后4小时内恢复服务，并提供完整巡检。")
+    result = ComplianceRulesEngine._legacy_misaligned_r28(state, None, workflow)
+    assert not result.passed, "4小时对2小时必须检出负偏离"
+    assert any("负偏离" in i["message"] for i in result.issues), result.issues
+    # 正文写「2小时内恢复」：满足条款，通过
+    state2, workflow2 = _r28_state("我司承诺数据库故障后2小时内恢复服务，并提供完整巡检。")
+    result2 = ComplianceRulesEngine._legacy_misaligned_r28(state2, None, workflow2)
+    assert result2.passed, f"2小时内恢复必须通过：{result2.issues}"
+
+
+def test_r3_fix3_embedded_enumeration_not_structure_boundary():
+    """编号条款内嵌「一、人员安排」不切断条款：整条（含首句）仍被豁免。"""
+    text = (
+        "6.1 乙方应遵守甲方现场管理制度。\n"
+        "6.2 乙方应安排驻场工程师负责现场值守。\n"
+        "一、人员安排\n"
+        "值守人员须具备相应技能与经验。\n"
+        "（未要求驻场的标段不含本条）\n"
+        "6.3 乙方应对服务过程中知悉的甲方商业秘密保密。\n"
+    )
+    workflow = {"files": {"f1": {"file_role": "tender", "pages": [{"text": text, "page": 37}]}}}
+    exempted = exempted_conditional_segments(workflow)
+    joined = "\n".join(exempted)
+    assert "驻场工程师" in joined, f"内嵌一、不得切断豁免回溯，首句仍须豁免：{joined}"
+    assert "人员安排" in joined
+    # 跨章不连坐回归保持：下一章内容不得进入豁免段
+    cross = (
+        "6.2 乙方须驻场值守。\n（未要求驻场的标段不含本条）\n"
+        "第三章 运维服务要求\n"
+        "乙方提供7×24小时远程运维服务。\n"
+    )
+    workflow2 = {"files": {"f1": {"file_role": "tender", "pages": [{"text": cross, "page": 37}]}}}
+    joined2 = "\n".join(exempted_conditional_segments(workflow2))
+    assert "驻场值守" in joined2 and "远程运维" not in joined2

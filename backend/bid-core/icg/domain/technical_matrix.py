@@ -257,7 +257,7 @@ def _best_task_quote(pending: list[tuple[dict, str, list[dict], dict | None]]) -
     return chosen[1], chosen[2], chosen[3]
 
 
-def effective_response_present(row: dict, chapter_content: str | None = None) -> bool:
+def effective_response_present(row: dict, chapter_content: str | None = None, *, force_substantive: bool = False) -> bool:
     """响应有效性单一口径（Devin Review 修复2）：合规检查、实时定稿、导出门禁共享。
 
     1. 矩阵 response 非空且无待补占位 → 有效；
@@ -277,10 +277,31 @@ def effective_response_present(row: dict, chapter_content: str | None = None) ->
         # Devin Review 二轮修复4：星号/关键条款还须实质匹配——章节正文中必须存在与
         # 当前条款匹配的承诺单元（复用偏离提炼的命中判定）；仅章节非空或兜底文本不算。
         # 此处只读核验，不回写 row.response（提炼回填由导出链SSOT负责）。
-        if _is_critical_row(row):
+        # Devin Review 封板修复2：R28 等规则对未标星关键技术指标行同样要求逐条实质匹配，
+        # 由调用方以 force_substantive 强制开启，不得以整章非空放行。
+        if force_substantive or _is_critical_row(row):
             return _chapter_content_matches_clause(row, body)
         return True
     return False
+
+
+def distilled_response_fragment(row: dict, chapter_content: str | None) -> str:
+    """提炼条款在章节正文中的实质响应片段（复用偏离提炼命中判定）；无匹配返回空串。
+
+    Devin Review 封板修复2：R28 的指标/负偏离校验必须作用在该片段上，
+    而不是读 awaiting 态下本就为空的 row.response。
+    """
+    body = str(chapter_content or "").strip()
+    if not body or "待补" in body or "待人工补充" in body or "待确认" in body:
+        return ""
+    try:
+        from icg.domain.technical_volume import _match_response_unit, _response_units, complete_clause_text
+    except ImportError:
+        return ""
+    clause = complete_clause_text(row)
+    if not clause.strip():
+        return ""
+    return _match_response_unit(clause, _response_units(body)) or ""
 
 
 def _is_critical_row(row: dict) -> bool:

@@ -4730,6 +4730,25 @@ class ComplianceRulesEngine:
             details={"checked_count": checked_count, "local_branch_issues_count": len(issues)},
         )
 
+    @staticmethod
+    def _time_bound_negative_deviation_impl(clause: str, fragment: str) -> bool:
+        """时限类承诺的数值负偏离：条款要求 N<单位>内恢复/响应/到场/修复/解决，
+        正文片段同族单位给出更大数值（更慢）即构成实质性负偏离。
+        单位归一到分钟比较（小时=60、工作日/天/日=1440），仅同族可比。"""
+        if not clause or not fragment:
+            return False
+        pattern = re.compile(r"(\d+(?:\.\d+)?)\s*(分钟|小时|个工作日|工作日|自然日|天|日)\s*内?\s*(?:恢复|响应|到场|修复|解决|交付)")
+        family = {"分钟": 1, "小时": 60, "个工作日": 1440, "工作日": 1440, "自然日": 1440, "天": 1440, "日": 1440}
+        clause_offers = [(float(num), family[unit]) for num, unit in pattern.findall(clause)]
+        fragment_offers = [(float(num), family[unit]) for num, unit in pattern.findall(fragment)]
+        for cnum, cfactor in clause_offers:
+            for fnum, ffactor in fragment_offers:
+                # 同族单位（日历族/时分族）才可比较：分钟小时同族，日历单位同族。
+                same_family = (cfactor < 1440 and ffactor < 1440) or (cfactor >= 1440 and ffactor >= 1440)
+                if same_family and fnum * ffactor > cnum * cfactor:
+                    return True
+        return False
+
     @classmethod
     def _legacy_misaligned_r28(
         cls, state: DemoState, project: Any, workflow: dict[str, Any], volume: str = "all"
@@ -4779,12 +4798,13 @@ class ComplianceRulesEngine:
                 )
                 continue
 
-            # Devin Review 二轮修复4：R28 与定稿/导出共用同一响应有效性判定——
-            # awaiting_generation 技术行核验挂载章节正文实质命中当前条款（非仅非空），
-            # 命中即视为已响应；正文未生成或无实质承诺继续按 blocker 拦截。
-            from icg.domain.technical_matrix import effective_response_present
+            # Devin Review 封板修复2：R28 筛出的全部条款（含未标星但带关键技术指标字样）
+            # 统一 force_substantive——必须可定位的逐条正文实质匹配，不得以整章非空放行；
+            # 无匹配时保留原缺失响应阻断。
+            from icg.domain.technical_matrix import effective_response_present, distilled_response_fragment
             r28_chapter = state.chapters.get(req.get("chapter_id") or "") if req.get("chapter_id") else None
-            if not effective_response_present(req, r28_chapter.content if r28_chapter is not None else ""):
+            r28_content = r28_chapter.content if r28_chapter is not None else ""
+            if not effective_response_present(req, r28_content, force_substantive=True):
                 if is_critical or is_tech:
                     issues.append(
                         ComplianceRuleIssue(
@@ -4811,14 +4831,23 @@ class ComplianceRulesEngine:
                 )
                 continue
 
-            if any(t in resp for t in negative_deviation_triggers) or bool(re.search(r"(?<!无)(?<!不)负偏离", resp)):
+            # awaiting 态 row.response 本就为空：指标与负偏离校验作用在提炼出的实际正文
+            # 片段上（无匹配时上面已按缺失响应阻断，不会走到这里）。
+            scan_text = resp
+            if not scan_text and req.get("response_origin") == "awaiting_generation" and req.get("technical_clause"):
+                scan_text = distilled_response_fragment(req, r28_content)
+            time_conflict = cls._time_bound_negative_deviation_impl(text, scan_text)
+            if (any(t in scan_text for t in negative_deviation_triggers)
+                    or bool(re.search(r"(?<!无)(?<!不)负偏离", scan_text))
+                    or time_conflict):
+                evidence = scan_text[:60] if scan_text else text[:60]
                 issues.append(
                     ComplianceRuleIssue(
                         id=new_id("issue"),
                         rule_id="R28",
                         code="CRITICAL_TECH_SPEC_NEGATIVE_DEVIATION",
                         severity="blocker",
-                        message=f"关键技术指标存在实质性负偏离：{resp[:60]}",
+                        message=f"关键技术指标存在实质性负偏离：{evidence}",
                         requirement_id=req_id,
                     )
                 )

@@ -2054,11 +2054,21 @@ def _content_response_detail(content: str, heading: dict, row: dict) -> tuple[st
     """返回（响应, matched/fallback/unavailable），供兜底池只收集真正未命中的条款。"""
     if not content:
         return "待生成后回填", "unavailable"
-    body = section_body(content, str(heading.get("number") or ""), str(heading.get("title") or ""))
+    number = str(heading.get("number") or "")
+    title = str(heading.get("title") or "")
+    body = section_body(content, number, title)
+    flat_retreat = False
     if not body.strip() or body.strip() == "待补":
-        # 无小节结构的扁平正文（编辑台直写/短章）：按整章正文提炼，
-        # 内容非空即存在可提炼真源，不得直接判 unavailable 输出误导性「待生成后回填」。
+        # 区分两类形态（Devin Review 封板修复1）：
+        # a) 目标小节标题明确存在但正文为待补/空——真源未生成，禁止回退整章提炼，
+        #    直接保持 unavailable，避免拿别节内容冒充本节响应；
+        marker = f"{number} {title}".strip()
+        section_exists = bool(number) and any(line.strip() == marker for line in content.splitlines())
+        if section_exists:
+            return "待生成后回填", "unavailable"
+        # b) 无小节结构的扁平正文（编辑台直写/短章）：按整章正文提炼。
         body = content
+        flat_retreat = True
     if not body.strip() or body.strip() == "待补":
         return "待生成后回填", "unavailable"
     clause = complete_clause_text(row)
@@ -2067,6 +2077,10 @@ def _content_response_detail(content: str, heading: dict, row: dict) -> tuple[st
         # 目录挂载偶发偏节时，先在整章正文找同一事实句；找不到再走条款兜底，避免错配成无关SLA。
         picked = _match_response_unit(clause, _response_units(content))
     if not picked:
+        if flat_retreat:
+            # 扁平整章回退也未命中实质内容：诚实 unavailable——严禁用
+            # 「已制定专项响应措施」兜底模板把未响应条款包装成已响应。
+            return "待生成后回填", "unavailable"
         return _fallback_clause_response(clause), "fallback"
     shaped = _shape_response_sentence(picked, clause)
     if shaped:
