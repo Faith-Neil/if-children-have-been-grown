@@ -1198,6 +1198,18 @@
 | D-994 | 2026-11-05 | [TV-M0-T16 交付](delivery/TV-M0-T16.md) | 任务交付 | req-task | in-review | ISSUE-051 / TV-M0-T16 | 覆盖视图五列与紧凑壳 |
 | D-995 | 2026-11-05 | [TV-M0-T16 代码说明](code/TV-M0-T16.md) | 代码说明 | req-task | 当前 | ISSUE-051 / TV-M0-T16 | CoverageView |
 
+| D-1185 | 2026-12-03 | [BE-ISS068-T01](delivery/BE-ISS068-T01.md) | 交付 | volume-coherence-rag-docx | in-review | ISSUE-068 / BE-ISS068-T01 | ISSUE-068 交付记录 |
+| D-1186 | 2026-12-03 | [BE-ISS068-T01](code/BE-ISS068-T01.md) | 代码说明 | volume-coherence-rag-docx | in-review | ISSUE-068 / BE-ISS068-T01 | ISSUE-068 代码说明 |
+| D-1187 | 2026-12-03 | [FE-ISS068-T02](delivery/FE-ISS068-T02.md) | 交付 | volume-coherence-rag-docx | in-review | ISSUE-068 / FE-ISS068-T02 | ISSUE-068 交付记录 |
+| D-1188 | 2026-12-03 | [FE-ISS068-T02](code/FE-ISS068-T02.md) | 代码说明 | volume-coherence-rag-docx | in-review | ISSUE-068 / FE-ISS068-T02 | ISSUE-068 代码说明 |
+| D-1189 | 2026-12-03 | [BE-ISS068-T03](delivery/BE-ISS068-T03.md) | 交付 | volume-coherence-rag-docx | in-review | ISSUE-068 / BE-ISS068-T03 | ISSUE-068 交付记录 |
+| D-1190 | 2026-12-03 | [BE-ISS068-T03](code/BE-ISS068-T03.md) | 代码说明 | volume-coherence-rag-docx | in-review | ISSUE-068 / BE-ISS068-T03 | ISSUE-068 代码说明 |
+| D-1191 | 2026-12-03 | [BE-ISS068-T04](delivery/BE-ISS068-T04.md) | 交付 | volume-coherence-rag-docx | in-review | ISSUE-068 / BE-ISS068-T04 | ISSUE-068 交付记录 |
+| D-1192 | 2026-12-03 | [BE-ISS068-T04](code/BE-ISS068-T04.md) | 代码说明 | volume-coherence-rag-docx | in-review | ISSUE-068 / BE-ISS068-T04 | ISSUE-068 代码说明 |
+| D-1193 | 2026-12-03 | [BE-ISS068-T05](delivery/BE-ISS068-T05.md) | 交付 | volume-coherence-rag-docx | in-review | ISSUE-068 / BE-ISS068-T05 | ISSUE-068 交付记录 |
+| D-1194 | 2026-12-03 | [BE-ISS068-T05](code/BE-ISS068-T05.md) | 代码说明 | volume-coherence-rag-docx | in-review | ISSUE-068 / BE-ISS068-T05 | ISSUE-068 代码说明 |
+| D-1195 | 2026-12-03 | [iss068-volume-coherence-rag-docx-2026-12-03](testing/iss068-volume-coherence-rag-docx-2026-12-03.md) | 验证 | volume-coherence-rag-docx | in-review | ISSUE-068 / T01~T05 | ISSUE-068 验证记录 |
+
 ## 更新记录
 
 | 日期 | 关联 | 更新 |
@@ -1523,3 +1535,9 @@
 ## 缺失输入
 
 技术方案v1.4.2、设计规范v1.2与完整高保真原型包尚未取得；历史产品稿和真实投标原件未入库。缺件和适用性按 [基线差异](decisions/baseline-gaps.md)追踪，不能以索引登记代替取得或验收。
+
+
+| 2026-12-03 | ISSUE-068 | 登记 docs/delivery/FE-ISS068-T02.md 与 docs/code/FE-ISS068-T02.md，状态 in-review |
+
+
+
