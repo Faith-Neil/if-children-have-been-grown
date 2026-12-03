@@ -159,6 +159,19 @@ class ParseReviewMixin:
         result = review(workflow, facts, parse_confidence_threshold(state, self.demo._project(state, principal, project_id).company_id))
         result["can_confirm"] = all(g["ok"] for g in result["gates"] if g["blocking"])
         result["parse_confirmed"] = bool(workflow.get("parse_confirmed"))
+        # ISSUE-069：抽取器版本与降质信号透出。版本落后只提示建议重新解析，绝不自动清数据。
+        from icg.domain.technical_clause_extract import EXTRACTOR_VERSION
+        version = str(workflow.get("technical_extract_version") or "")
+        result["technical_extract_version"] = version or None
+        result["current_extractor_version"] = EXTRACTOR_VERSION
+        result["scoring_extract_missing"] = bool(workflow.get("scoring_extract_missing"))
+        hints: list[str] = []
+        if version and version != EXTRACTOR_VERSION:
+            hints.append("解析逻辑已升级，建议重新解析以获得更完整的条款与评分抽取。")
+        if result["scoring_extract_missing"]:
+            hints.append("原文含评分表但评分项疑似未抽出，建议重新解析。")
+        if hints:
+            result["reparse_hints"] = hints
         return result
 
     def batch_confirm_requirements(self, principal: Principal, project_id: str, payload: dict,

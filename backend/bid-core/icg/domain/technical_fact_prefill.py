@@ -119,6 +119,103 @@ def _sentences(text: str) -> list[str]:
     return [piece.strip() for piece in pieces if piece.strip()]
 
 
+# ---- ISSUE-069 T01：业务系统介绍结构化抽取 ----
+# 系统介绍按标题边界读取（跨页表格不断章）；流量/接口等量化指标全技术需求章扫描。
+_INTRO_HEAD = re.compile(r"情况介绍|系统建设内容|运维项目.{0,6}介绍|项目.{0,4}介绍")
+_MAJOR_HEAD = re.compile(r"^(?:[一二三四五六七八九十]+[、.．]|\d+\s*[、.．]\s*\S|[（(][一二三四五六七八九十]+[）)])\s*\S")
+_SYSTEM_NAME = re.compile(r"[\u4e00-\u9fffA-Za-z0-9]{2,30}(?:系统|平台)")
+_GENERIC_SYSTEM_WORDS = frozenset({
+    "信息系统", "运维平台", "应用系统", "业务系统", "管理系统", "系统平台", "服务平台",
+    "技术平台", "云平台", "大平台", "新系统", "老系统", "本系统", "该系统", "各系统",
+})
+_TRAFFIC_RE = re.compile(r"\d+(?:\.\d+)?\s*(?:MB|GB|M|G)(?:\s*/\s*月)?")
+_INTERFACE_RE = re.compile(r"\d+\s*个(?:以内|以上|以下|左右|及以上|以下)?\s*接口")
+_INTRO_MAX_LINES = 150
+
+
+def _system_names_in(text: str) -> list[str]:
+    names: list[str] = []
+    for match in _SYSTEM_NAME.finditer(text):
+        name = match.group(0)
+        if name in _GENERIC_SYSTEM_WORDS or len(name) < 4:
+            continue
+        # 泛化后缀结尾但无专名前缀的不收（如"的信息系统"）
+        if name[:-2] in _GENERIC_SYSTEM_WORDS or len(name[:-2]) < 2:
+            continue
+        if name not in names:
+            names.append(name)
+    return names
+
+
+def extract_business_systems(workflow: dict | None) -> dict[str, object]:
+    """抽取业务系统介绍：系统名清单 + 量化指标（流量/接口），供事实表 asset_profile 与 overview 节使用。
+
+    实证（ISSUE-069 重庆中烟）：系统介绍表格横跨第 45-48 页，30MB/月在第 48 页运维任务、
+    每年度5个以内接口开发在第 49 页运维内容——量化指标必须全章扫描，不能只看介绍窗口。
+    抽不到就留空，严禁编造。
+    """
+    pages = _pages(workflow)
+    systems: list[str] = []
+    intro_summary = ""
+    quantifiers: list[str] = []
+    # 1. 标题边界读取介绍区：从「情况介绍」类标题到下一大标题，上限 150 行。
+    collecting = False
+    used = 0
+    intro_lines: list[str] = []
+    for page in pages:
+        for raw in page.splitlines():
+            line = raw.strip()
+            if not line:
+                continue
+            if not collecting and _INTRO_HEAD.search(line) and len(line) <= 40:
+                collecting = True
+                continue
+            if collecting:
+                if used > 0 and _MAJOR_HEAD.match(line) and not _INTRO_HEAD.search(line):
+                    collecting = False
+                    break
+                intro_lines.append(line)
+                used += 1
+                if used >= _INTRO_MAX_LINES:
+                    collecting = False
+                    break
+        if not collecting and intro_lines:
+            break
+    intro_text = "\n".join(intro_lines)
+    for name in _system_names_in(intro_text):
+        if name not in systems:
+            systems.append(name)
+    # 跨页表格中的系统名（介绍区截断时兜底）：全书含「系统|平台」专名且出现在运维语境行。
+    if len(systems) < 2:
+        for page in pages:
+            for raw in page.splitlines():
+                line = raw.strip()
+                if "运维" not in line and "监控" not in line and "采集" not in line:
+                    continue
+                for name in _system_names_in(line):
+                    if name not in systems:
+                        systems.append(name)
+    # 2. 量化指标全章扫描：流量与接口写法兼容中间修饰词（5个以内接口开发）。
+    for page in pages:
+        for raw in page.splitlines():
+            line = raw.strip()
+            if not line:
+                continue
+            for match in _TRAFFIC_RE.finditer(line):
+                token = match.group(0)
+                if "/" in token and token not in quantifiers:
+                    quantifiers.append(token)
+            for match in _INTERFACE_RE.finditer(line):
+                token = match.group(0)
+                if token not in quantifiers:
+                    quantifiers.append(token)
+            if len(quantifiers) >= 8:
+                break
+    if intro_lines:
+        intro_summary = "\n".join(intro_lines)[:400]
+    return {"systems": systems[:12], "intro": intro_summary, "quantifiers": quantifiers[:8]}
+
+
 def extract_service_profile(workflow: dict | None) -> dict[str, str]:
     """抽取 SLA 与服务模式原文短句；合同模板里的条件排除句只进审计，绝不当承诺。"""
     wf = workflow if isinstance(workflow, dict) else {}

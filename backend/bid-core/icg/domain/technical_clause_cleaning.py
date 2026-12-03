@@ -658,6 +658,10 @@ def clean_requirement_row(row: dict, page_text: str = "") -> dict[str, Any]:
         # 评分点采用独立完整性判定：名词短语（如「项目组织」）是合法得分要点，
         # 只有断 punctuation/括号/表格噪声等硬碎片信号才允许进入补全或过滤。
         signals = [signal for signal in signals if signal in _SCORING_POINT_HARD_SIGNALS]
+    if row.get("list_point"):
+        # ISSUE-069：枚举拆分要点（应包含A、B、C列举项）本身是完整独立响应事项，
+        # 名词短语形态合法，同样只按硬碎片信号判定，不做跨句补全扩张。
+        signals = [signal for signal in signals if signal in _SCORING_POINT_HARD_SIGNALS]
     if category and not signals:
         patch["requirement_scope"] = SCOPE_NON_TECHNICAL
         patch["non_tech_category"] = category
@@ -721,6 +725,8 @@ def _row_independent_scoring_or_redline(row: dict) -> bool:
     """带独立评分属性或红线属性的条款：即使文本近乎包含，也不许并入其他条款——
     它们的评分点/废标约束必须独立挂载与核验，合并会让评分点或红线凭空消失。"""
     if row.get("score_item") or row.get("section_kind") == "scoring" or isinstance(row.get("score"), (int, float)):
+        return True
+    if row.get("list_point"):
         return True
     return bool(
         row.get("clause_role") == "rejection_constraint"
