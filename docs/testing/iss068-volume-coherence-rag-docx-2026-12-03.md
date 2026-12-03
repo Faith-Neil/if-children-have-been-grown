@@ -2,7 +2,11 @@
 
 | 门禁 | 结果 |
 |---|---|
-| ISSUE-068 专项 + 受影响存量 | 144 passed, 0 failed |
+| ISSUE-068 专项 + 受影响存量 | 167 passed, 0 failed |
+| 后端全量 pytest | 82 failed / 1,667 passed / 58 skipped；与 main 基线逐项对照 0 个新增失败 |
+| OpenAPI `--check` | 0，契约 100% 一致 |
+| 前端 `tsc` / build / test | 0 / 0 / 0（795 passed） |
+| 治理检查与 `git diff --check` | 0 / 无输出 |
 | `test_iss068_volume_blueprint_prompt.py` | 6 passed |
 | `test_section_stream.py` | 9 passed |
 

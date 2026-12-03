@@ -15,7 +15,7 @@
 | revision | volume-coherence-rag-docx-r1 |
 | 关联 Task | [BE-ISS068-T01](../docs/tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t01)、[FE-ISS068-T02](../docs/tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#fe-iss068-t02)、[BE-ISS068-T03](../docs/tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t03)、[BE-ISS068-T05](../docs/tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t05)、[BE-ISS068-T04](../docs/tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t04) |
 | 关联 PR | 未创建 |
-| 本地验收 | in-review：专项与受影响套件 106 passed；全量对照进行中 |
+| 本地验收 | in-review：专项与受影响套件 167 passed；后端全量与 main 对照 0 新增失败 |
 | 合入 | 未合入 |
 | 发布 | 未发布 |
 | 交付说明 | [T01](../docs/delivery/BE-ISS068-T01.md)、[T02](../docs/delivery/FE-ISS068-T02.md)、[T03](../docs/delivery/BE-ISS068-T03.md)、[T05](../docs/delivery/BE-ISS068-T05.md)、[T04](../docs/delivery/BE-ISS068-T04.md) |
@@ -96,8 +96,8 @@
 
 ## 本地验收与后续合入发布
 
-- 本地验收结论与日期：待执行。
-- 验证方式、通过及失败项、未覆盖范围：待填写；最终以 `docs/testing/iss068-volume-coherence-rag-docx-2026-12-03.md` 为准。
+- 本地验收结论与日期：2026-12-03，离线门禁通过，状态 in-review。
+- 验证方式、通过及失败项、未覆盖范围：后端专项 167 passed；后端全量 82 failed 均为 main 存量且 0 新增；OpenAPI 0 漂移；前端 tsc/build/test 通过。最终以 `docs/testing/iss068-volume-coherence-rag-docx-2026-12-03.md` 为准。
 - 六份基线同步与互链复核：待执行。
 - PR 状态：未创建。
 - 合入提交与日期：未合入。
