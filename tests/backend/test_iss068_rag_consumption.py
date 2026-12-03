@@ -39,9 +39,10 @@ def test_history_neutralization_rendering_and_fragments():
     hist = chunk("h1", "history", out, "历史方案")
     selected, injected = select_for_prompt([hist], section_key="s", entry={"owned_themes": ["incident"]}, usage={"version": 1, "chunks": {}}, workflow={})
     assert injected[0]["decision"] in ("used", "low_value")
-    blocks = render_knowledge_blocks(selected, {})
-    if blocks:
-        assert "chunk_id" not in blocks.get("history", "") and "写法范式参考" in blocks.get("history", "")
+    blocks = render_knowledge_blocks({"history": [hist]}, {})
+    assert "chunk_id" not in blocks.get("history", "")
+    assert "公司过往同类服务响应参考" in blocks.get("history", "")
+    assert "写法范式" not in blocks.get("history", "")
     assert rag_summary({"history_hits": 1, "material_hits": 2, "injected_counts": {"history": 1}})["injected_counts"] == {"history": 1}
 
 

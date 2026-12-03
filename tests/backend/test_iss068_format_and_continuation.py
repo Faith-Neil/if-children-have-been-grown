@@ -158,3 +158,28 @@ def test_docx_heading_has_outline_without_numbering_and_bold_survives():
     assert all("**" not in text for text in texts)
     refs = [node.text or "" for node in document.iter(W + "instrText")]
     assert sum("PAGEREF" in item for item in refs) == 3
+
+
+def test_table_cell_cleaning_preserves_negative_values_and_decimals():
+    from icg.domain.export_sanitizer import normalize_table_cell_breaks
+    body = "\n".join([
+        "| 指标 | 值 |",
+        "| --- | --- |",
+        "| 温度 | -10℃ |",
+        "| 范围 | -20~60℃ |",
+        "| 耗时 | 1.5s |",
+        "| 条目 | 1) 正常条目 |",
+        "| 项目 | - 列表项 |",
+    ])
+    out = normalize_table_cell_breaks(body)
+    assert "-10℃" in out and "-20~60℃" in out and "1.5s" in out
+    assert "正常条目" in out and "列表项" in out
+
+
+def test_complementary_service_commitment_survives_but_chapter_meta_is_removed():
+    legal = "远程支持与驻场服务形成互补，重大故障由驻场工程师在30分钟内响应。"
+    meta = "本节与第3章形成互补，主表不在本节展开。"
+    assert strip_model_meta_commentary(legal) == legal
+    assert "形成互补" not in strip_model_meta_commentary(meta)
+    assert not find_format_defects(legal)
+    assert find_format_defects(meta)

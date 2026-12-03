@@ -82,11 +82,30 @@ def _rows_iter(rows: Any) -> list[dict]:
     return [row for row in rows or [] if isinstance(row, dict)]
 
 
-def _leaf_task_and_points(leaf: dict, rows: Any, tasks: dict | None) -> tuple[dict, list[str]]:
+def _scoring_prompt_line(row: dict) -> str:
+    """把当前节挂载评分行还原成「评分项＋分值＋完整得分条件」的确定性提示文本。"""
+    item = str(row.get("score_item") or "").strip()
+    if not item:
+        return ""
+    score = row.get("score")
+    score_text = ""
+    if isinstance(score, (int, float)) and score > 0:
+        score_text = f"{score:g}分"
+    else:
+        raw_score = str(score or "").strip()
+        if raw_score:
+            score_text = raw_score if raw_score.endswith("分") else raw_score + "分"
+    criteria = re.sub(r"\s+", " ", str(row.get("criteria") or "")).strip()
+    head = item + (f"（{score_text}）" if score_text else "")
+    return head + (f"：{criteria}" if criteria else "")
+
+
+def _leaf_task_and_points(leaf: dict, rows: Any, tasks: dict | None) -> tuple[dict, list[str], list[str]]:
     task = (tasks or {}).get(str(leaf.get("task_id") or "")) if leaf.get("task_id") else None
     if not isinstance(task, dict):
         task = {}
     points = [str(point).strip() for point in task.get("response_points") or [] if str(point or "").strip()]
+    scoring_lines: list[str] = []
     req_ids = list(task.get("requirement_ids") or leaf.get("requirement_ids") or [])
     if not req_ids and leaf.get("requirement_id"):
         req_ids = [leaf.get("requirement_id")]
@@ -96,7 +115,10 @@ def _leaf_task_and_points(leaf: dict, rows: Any, tasks: dict | None) -> tuple[di
         text = str(row.get("score_item") or "").strip()
         if text and text not in points:
             points.append(text)
-    return task, points
+        scoring_line = _scoring_prompt_line(row)
+        if scoring_line and scoring_line not in scoring_lines:
+            scoring_lines.append(scoring_line)
+    return task, points, scoring_lines
 
 
 def build_document_blueprint(leaves: list[dict], rows: Any, tasks: dict | None) -> dict[str, Any]:
@@ -108,7 +130,7 @@ def build_document_blueprint(leaves: list[dict], rows: Any, tasks: dict | None) 
         key = leaf_key(leaf)
         title = str(leaf.get("title") or "")
         number = str(leaf.get("number") or "")
-        _task, points = _leaf_task_and_points(leaf, rows, tasks)
+        _task, points, scoring_lines = _leaf_task_and_points(leaf, rows, tasks)
         per_theme: dict[str, int] = {}
         for theme in THEMES:
             title_hits = _theme_count(title, theme)
@@ -119,6 +141,7 @@ def build_document_blueprint(leaves: list[dict], rows: Any, tasks: dict | None) 
         scores[key] = per_theme
         infos.append({
             "key": key, "leaf": leaf, "number": number, "title": title, "points": points,
+            "scoring_lines": scoring_lines,
             "role": classify_section_role(title, str(leaf.get("path") or ""), index),
             "order_index": index,
         })
@@ -168,7 +191,8 @@ def build_document_blueprint(leaves: list[dict], rows: Any, tasks: dict | None) 
                 break
         sections[key] = {
             "number": info["number"], "title": info["title"], "role": info["role"],
-            "owned_themes": owned, "own_points": own_points[:8], "cross_points": cross_points[:8],
+            "owned_themes": owned, "own_points": list(own_points), "cross_points": list(cross_points),
+            "scoring_lines": list(info.get("scoring_lines") or []),
             "table": {"allowed": table_allowed, "theme": table_theme},
             "prev": infos[index - 1]["key"] if index else "",
             "next": infos[index + 1]["key"] if index + 1 < len(infos) else "",
@@ -181,16 +205,29 @@ def build_document_blueprint(leaves: list[dict], rows: Any, tasks: dict | None) 
             continue
         imported = list(entry.get("own_points") or [])
         for other_key, other in sections.items():
-            if other_key == key:
+            if other_key == key or len(imported) >= 6:
                 continue
             for cross in other.get("cross_points") or []:
-                if cross.get("theme") in owned and cross.get("point") and cross["point"] not in imported:
-                    imported.append(cross["point"])
                 if len(imported) >= 6:
                     break
-            if len(imported) >= 6:
-                break
-        entry["own_points"] = imported[:6]
+                if cross.get("theme") in owned and cross.get("point") and cross["point"] not in imported:
+                    imported.append(cross["point"])
+        # 只限制“跨节导入”的数量；本节直接挂载的原始要点不因 6 条导入上限被截丢。
+        entry["own_points"] = imported
+
+    # 确认式移交不变量：只有负责节最终必答列表真实保留该要点，原节才改为承接；
+    # 负责节满员或被截断时，要点回到原节必答，绝不出现“两头落空”。
+    for source_key, source in sections.items():
+        confirmed_cross: list[dict[str, str]] = []
+        for cross in source.get("cross_points") or []:
+            point = str(cross.get("point") or "").strip()
+            owner_entry = sections.get(str(cross.get("owner_key") or "")) or {}
+            owner_points = [str(item or "").strip() for item in owner_entry.get("own_points") or []]
+            if point and point in owner_points:
+                confirmed_cross.append(cross)
+            elif point and point not in [str(item or "").strip() for item in source.get("own_points") or []]:
+                source.setdefault("own_points", []).append(point)
+        source["cross_points"] = confirmed_cross
 
     return {
         "version": 1,

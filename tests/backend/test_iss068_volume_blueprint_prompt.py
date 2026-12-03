@@ -55,6 +55,7 @@ def test_document_blueprint_owner_imports_cross_points_and_table_scope():
     assert document["themes"]["inspection"]["owner"] == "t1"
     assert document["themes"]["sla"]["owner"] == "t2"
     assert "2小时内到达现场" in document["sections"]["t2"]["own_points"]
+    assert document["sections"]["t2"]["own_points"].count("2小时内到达现场") == 1
     assert document["sections"]["t1"]["cross_points"][0]["owner_key"] == "t2"
     assert document["sections"]["t1"]["table"]["allowed"] is True
 
@@ -65,7 +66,8 @@ def test_prompt_v2_system_budget_and_structure():
     assert "[medium]" not in SECTION_SYSTEM_V2
     blocks, audit = assemble_prompt_blocks({"本节必答要点": "任务", "本节硬约束": "原文", "写法范式": "史" * 1000, "滚动记忆": "记" * 900}, total_cap=1200)
     assert audit["total_chars"] <= 1200
-    assert "写法范式" in audit["dropped_blocks"] or "滚动记忆" in audit["dropped_blocks"] or any(":truncated" in x for x in audit["dropped_blocks"])
+    assert "公司过往同类服务响应参考:floor" in audit["dropped_blocks"]
+    assert "写法范式" not in blocks
     prompt, paudit = build_section_prompt(
         title="数据库巡检", rows=[{"text": "每月巡检"}], task={"response_points": ["每月巡检"]},
         fact_sheet={"service_period": "3年"}, knowledge_blocks={"materials": "资料"},
@@ -202,3 +204,115 @@ def test_history_floor_before_other_drops_and_priority_one_is_never_trimmed():
     assert "不得违反的技术废标" in prompt
     history_block = prompt.split("【公司过往同类服务响应参考】\n", 1)[1].split("\n\n", 1)[0]
     assert len(history_block) <= 500
+
+
+def test_constraints_keep_section_rejection_complete_before_project_rules():
+    section_rule = "未提供恢复演练记录则否决投标"
+    project_rules = ["项目级约束" + "x" * 90, "项目级约束" + "y" * 90, "项目级约束" + "z" * 90]
+    prompt, _audit = build_section_prompt(
+        title="灾备恢复", rows=[], task={"response_points": ["恢复演练"]}, fact_sheet={},
+        entry={"own_points": ["恢复演练"], "target_words": 700},
+        constraint_groups={"section": [section_rule], "project": project_rules},
+    )
+    assert section_rule in prompt
+    constraint_block = prompt.split("【本节硬约束】\n", 1)[1].split("\n\n", 1)[0]
+    assert not any(line.endswith(("x", "y", "z")) and "项目级约束" not in line for line in constraint_block.splitlines())
+    for line in constraint_block.splitlines():
+        if line.startswith("- 项目级约束"):
+            assert len(line) > 90  # 项目级条款只能整条取舍，不能截成半句
+
+
+def test_mounted_scoring_score_and_criteria_are_in_prompt():
+    leaves = [{"task_id": "t1", "title": "应急预案", "number": "1", "requirement_ids": ["r1"]}]
+    rows = {"r1": {"id": "r1", "score_item": "应急预案", "score": 10, "criteria": "方案完整得10分", "section_kind": "scoring"}}
+    document = build_document_blueprint(leaves, rows, {})
+    entry = document["sections"]["t1"]
+    assert any("应急预案（10分）：方案完整得10分" in line for line in entry["scoring_lines"])
+    prompt, _audit = build_section_prompt(
+        title="应急预案", rows=list(rows.values()), task={}, fact_sheet={}, entry=entry,
+    )
+    assert "评分细则：应急预案（10分）：方案完整得10分" in prompt
+
+
+def test_cross_point_returns_to_source_when_owner_is_full():
+    leaves = [
+        {"task_id": "t1", "title": "巡检服务方案", "number": "1"},
+        {"task_id": "t2", "title": "交付验收方案", "number": "2"},
+    ]
+    owner_points = [f"巡检执行要求{i}" for i in range(1, 7)]
+    handoff = "巡检前须书面报备"
+    tasks = {"t1": {"response_points": owner_points}, "t2": {"response_points": [handoff]}}
+    document = build_document_blueprint(leaves, {}, tasks)
+    assert len(document["sections"]["t1"]["own_points"]) == 6
+    assert handoff not in document["sections"]["t1"]["own_points"]
+    assert handoff in document["sections"]["t2"]["own_points"]
+    assert not document["sections"]["t2"]["cross_points"]
+    all_points = [point for entry in document["sections"].values() for point in entry["own_points"]]
+    assert handoff in all_points and all(point in all_points for point in owner_points)
+
+
+def test_mounted_mid_length_requirement_is_not_filtered_as_fragment():
+    point = "每天至少巡检数据库两次"
+    prompt, _audit = build_section_prompt(
+        title="数据库巡检", rows=[], task={"response_points": [point]}, fact_sheet={},
+        entry={"own_points": [point], "target_words": 700},
+    )
+    assert point in prompt
+
+
+def test_history_alias_floor_runs_before_tender_drop_through_build_prompt(monkeypatch):
+    monkeypatch.setenv("ICG_SECTION_PROMPT_BUDGET_CHARS", "1800")
+    points = [f"必须完整响应的服务要求{i}" + "x" * 80 for i in range(4)]
+    prompt, audit = build_section_prompt(
+        title="巡检服务", rows=[], task={"response_points": points}, fact_sheet={"service_period": "3年"},
+        knowledge_blocks={"history": "h" * 900, "tender": "t" * 400},
+        entry={"own_points": points, "target_words": 700},
+    )
+    assert len(prompt) <= 1800
+    assert "公司过往同类服务响应参考:floor" in audit["dropped_blocks"]
+    assert "【本标切片】" in prompt
+    assert "写法范式" not in prompt
+
+
+def test_minimum_budget_never_returns_overlong_prompt(monkeypatch):
+    monkeypatch.setenv("ICG_SECTION_PROMPT_BUDGET_CHARS", "1800")
+    points = [f"服务要求{i}" + "x" * 180 for i in range(6)]
+    facts = {f"fact{i}": "f" * 90 for i in range(5)}
+    prompt, audit = build_section_prompt(
+        title="巡检服务", rows=[], task={"response_points": points}, fact_sheet=facts,
+        entry={"own_points": points, "target_words": 1600},
+        constraint_groups={"section": ["未提供恢复演练记录则否决投标"], "project": []},
+    )
+    assert len(prompt) <= 1800
+    assert audit["total_chars"] == len(prompt)
+    assert "未提供恢复演练记录则否决投标" in prompt
+
+
+def test_production_section_prompt_prioritizes_section_rejection_over_project_rules():
+    from icg.domain.technical_volume import produce_section
+    section_rule = "未提供恢复演练记录则否决投标"
+    project_rules = ["项目级硬约束" + "x" * 90, "项目级硬约束" + "y" * 90, "项目级硬约束" + "z" * 90]
+    rows = [{
+        "id": "r-hard", "extracted_summary": section_rule, "text": section_rule,
+        "is_rejection_criterion": True, "requirement_type": "technical", "technical_clause": True,
+    }]
+    workflow = {"technical_sidecars": {"rejection_lines": project_rules}}
+
+    class Model:
+        is_real_model = True
+        is_local = True
+        user = ""
+
+        def suggest(self, _system, user):
+            self.user = user
+            return "灾备恢复按招标要求执行，恢复演练记录按月归档并供验收核对。" + "运维团队按预案执行恢复、复核和归档，每一步保留记录。" * 8 + "本节完成。"
+
+    model = Model()
+    produce_section(
+        "灾备恢复", rows[0], model, knowledge="", task={"task_id": "t-hard", "response_points": ["恢复演练"]},
+        requirements=rows, workflow=workflow,
+    )
+    assert section_rule in model.user
+    constraint_block = model.user.split("【本节硬约束】\n", 1)[1].split("\n\n", 1)[0]
+    assert constraint_block.index(section_rule) < constraint_block.find("项目级硬约束") if "项目级硬约束" in constraint_block else True
+    assert all(not line.startswith("- 项目级硬约束") or line.endswith(("x" * 10, "y" * 10, "z" * 10)) for line in constraint_block.splitlines())

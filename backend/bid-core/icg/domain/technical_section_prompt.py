@@ -46,12 +46,20 @@ BLOCK_PRIORITY: dict[str, int] = {
     "公司过往同类服务响应参考": 4,
     "参考资料": 4,
 }
-# history 先降到 500 字机制保底；其他可裁块清完后才允许取消 history。优先级 1 块永不裁剪。
+# history 先降到 500 字机制保底；其他可裁块清完后才允许取消 history。
+# 常规裁剪不碰优先级 1 块；只有总预算与必保内容冲突时，才压缩提示/事实类必保块或明确拒绝。
 DROP_STAGES = (
     ("公司过往同类服务响应参考", 500),
     ("本标切片", 0), ("滚动记忆", 0), ("他节详述", 0), ("参考资料", 0), ("企业资料", 0),
     ("公司过往同类服务响应参考", 0),
 )
+
+BLOCK_ALIASES = {"写法范式": "公司过往同类服务响应参考"}
+
+
+def canonical_block_name(name: str) -> str:
+    """历史资料展示名只保留一个规范名；兼容旧测试和旧调用里的“写法范式”。"""
+    return BLOCK_ALIASES.get(str(name or ""), str(name or ""))
 
 
 def user_prompt_budget() -> int:
@@ -75,21 +83,76 @@ def _trim_text(text: str, cap: int) -> str:
 
 def _normalize_blocks(blocks: dict[str, str] | list[tuple[str, str]]) -> list[tuple[str, str]]:
     items = list(blocks.items()) if isinstance(blocks, dict) else list(blocks or [])
-    return [(str(name), str(text or "")) for name, text in items]
+    normalized: list[tuple[str, str]] = []
+    positions: dict[str, int] = {}
+    for raw_name, raw_text in items:
+        name = canonical_block_name(raw_name)
+        text = str(raw_text or "")
+        if not text:
+            continue
+        if name in positions:
+            index = positions[name]
+            merged = normalized[index][1]
+            if text not in merged:
+                merged = (merged + "\n" + text) if merged else text
+            normalized[index] = (name, merged)
+        else:
+            positions[name] = len(normalized)
+            normalized.append((name, text))
+    return normalized
 
 
-def assemble_section_prompt(blocks: dict[str, str] | list[tuple[str, str]], *, total_cap: int | None = None) -> tuple[str, dict[str, Any]]:
+def _trim_complete_lines(text: str, cap: int) -> str:
+    """按完整条款/要点裁剪：条款宁可整条保留或整条舍弃，不能从条件和结果中间切开。"""
+    lines = [line.rstrip() for line in str(text or "").splitlines() if line.strip()]
+    if not lines:
+        return ""
+    if len(str(text or "").strip()) <= cap:
+        return str(text or "").strip()
+    kept: list[str] = []
+    total = 0
+    for line in lines:
+        extra = len(line) + (1 if kept else 0)
+        if kept and total + extra > cap:
+            break
+        kept.append(line)
+        total += extra
+        if total >= cap:
+            break
+    if not kept:
+        return lines[0].strip()
+    return "\n".join(kept).strip()
+
+
+def _rendered_total(rendered: list[tuple[str, str]]) -> int:
+    count = sum(1 for _name, block in rendered if block)
+    return sum(len(block) for _name, block in rendered if block) + 2 * max(0, count - 1)
+
+
+def assemble_section_prompt(
+    blocks: dict[str, str] | list[tuple[str, str]],
+    *,
+    total_cap: int | None = None,
+    uncapped_blocks: set[str] | None = None,
+) -> tuple[str, dict[str, Any]]:
     """按块优先级和总预算装配 USER Prompt。返回 prompt 与可审计的裁剪明细。"""
     cap = int(total_cap or user_prompt_budget())
+    uncapped = {canonical_block_name(name) for name in (uncapped_blocks or set())}
     items = _normalize_blocks(blocks)
     rendered: list[tuple[str, str]] = []
     sizes: dict[str, int] = {}
     for name, raw in items:
-        text = _trim_text(raw, PROMPT_BLOCK_CAPS.get(name, 900))
+        cap_for_block = PROMPT_BLOCK_CAPS.get(name, 900)
+        if name in uncapped:
+            text = str(raw or "").strip()
+        elif name in ("本节必答要点", "本节硬约束"):
+            text = _trim_complete_lines(raw, cap_for_block)
+        else:
+            text = _trim_text(raw, cap_for_block)
         block = f"【{name}】\n{text}" if text else ""
         rendered.append((name, block))
         sizes[name] = len(block)
-    total = sum(len(block) for _name, block in rendered if block) + 2 * max(0, sum(1 for _name, block in rendered if block) - 1)
+    total = _rendered_total(rendered)
     trimmed: list[str] = []
     if total > cap:
         for drop_name, floor in DROP_STAGES:
@@ -117,6 +180,7 @@ def assemble_section_prompt(blocks: dict[str, str] | list[tuple[str, str]], *, t
             if changed:
                 trimmed.append(drop_name if not floor else drop_name + ":floor")
                 rendered = next_rendered
+                total = _rendered_total(rendered)
     if total > cap:
         # 低优先级整块删完仍超限时，截断非关键块；标题、任务、事实与末尾写作提醒始终保留。
         for index in range(len(rendered) - 1, -1, -1):
@@ -131,6 +195,47 @@ def assemble_section_prompt(blocks: dict[str, str] | list[tuple[str, str]], *, t
             total -= len(block) - len(rendered[index][1])
             sizes[name] = len(rendered[index][1])
             trimmed.append(name + ":truncated")
+    if total > cap:
+        # 必保块与低预算冲突时，压缩提示性/事实性内容的实际渲染长度；硬约束块不按字符硬截。
+        compress_caps = (
+            ("写作提醒", 90), ("标题与定位", 140), ("全局项目事实", 280), ("本节必答要点", 700),
+            ("写作提醒", 45), ("标题与定位", 90), ("全局项目事实", 180), ("本节必答要点", 420),
+        )
+        for compress_name, floor_cap in compress_caps:
+            if total <= cap:
+                break
+            for index, (name, block) in enumerate(rendered):
+                if name != compress_name or not block or len(block) <= floor_cap:
+                    continue
+                header = f"【{name}】\n"
+                body = block[len(header):] if block.startswith(header) else block
+                budget = max(0, floor_cap - len(header))
+                compressed_body = _trim_complete_lines(body, budget) if name == "本节必答要点" else body[:budget].rstrip()
+                if len(compressed_body) >= len(body) and body:
+                    compressed_body = body[:budget].rstrip()
+                compressed = header + compressed_body if compressed_body else ""
+                rendered[index] = (name, compressed)
+                total -= len(block) - len(compressed)
+                sizes[name] = len(compressed)
+                trimmed.append(name + ":budget-compressed")
+            total = _rendered_total(rendered)
+    if total > cap:
+        # 函数契约是不返回超限请求；最后只削减非硬约束块。若硬约束自身已超过预算，明确拒绝。
+        for index in range(len(rendered) - 1, -1, -1):
+            if total <= cap:
+                break
+            name, block = rendered[index]
+            if name == "本节硬约束" or not block:
+                continue
+            excess = total - cap
+            keep = max(0, len(block) - excess)
+            rendered[index] = (name, block[:keep].rstrip())
+            total -= len(block) - len(rendered[index][1])
+            sizes[name] = len(rendered[index][1])
+            trimmed.append(name + ":budget-compressed")
+    total = _rendered_total(rendered)
+    if total > cap:
+        raise ValueError("section prompt budget is too small for mandatory hard constraints")
     text = "\n\n".join(block for _name, block in rendered if block)
     audit = {
         "system_chars": len(SECTION_SYSTEM_V2),
@@ -167,8 +272,8 @@ def _compact_fact_lines(fact_sheet: dict | None) -> str:
     return "\n".join(rows) or "（未固化，以本标切片和本节必答要点为准）"
 
 
-def _service_points(points: list[str]) -> str:
-    from icg.domain.technical_rag_consume import is_low_information_fragment
+def _service_points(points: list[str], scoring_lines: list[str] | None = None) -> str:
+    # 这里的 points 已来自目录挂载/蓝图，不是 RAG 检索碎片；不得套用最短 12 字碎片门槛。
     long_points: list[str] = []
     short_points: list[str] = []
     for raw in points or []:
@@ -179,11 +284,16 @@ def _service_points(points: list[str]) -> str:
         if len(compact) <= 8:
             if point not in short_points:
                 short_points.append(point)
-        elif not is_low_information_fragment(point) and point not in long_points:
+        elif point not in long_points:
             long_points.append(point)
-    lines = [f"- {point[:180]}" for point in long_points[:10]]
+    lines: list[str] = []
+    for line in scoring_lines or []:
+        rendered = re.sub(r"\s+", " ", str(line or "")).strip()
+        if rendered and rendered not in lines:
+            lines.append("- 评分细则：" + rendered)
+    lines.extend(f"- {point}" for point in long_points)
     if short_points:
-        lines.append("本节服务清单项：" + "、".join(short_points[:10]))
+        lines.append("本节服务清单项：" + "、".join(short_points))
     return "\n".join(lines) or "（无）"
 
 
@@ -212,7 +322,40 @@ def _constraint_lines(rows: list[dict] | None) -> str:
             continue
         if text not in lines:
             lines.append(text)
-    return "\n".join(f"- {line[:110]}" for line in lines[:4])
+    return "\n".join(f"- {line}" for line in lines[:4])
+
+
+def _constraint_group_text(groups: dict[str, list[str] | tuple[str, ...]]) -> str:
+    """本节硬约束优先完整入场；项目级约束只用剩余空间按整条补齐。"""
+    def clean(items: list[str] | tuple[str, ...]) -> list[str]:
+        out: list[str] = []
+        for item in items or []:
+            text = re.sub(r"\s+", " ", str(item or "")).strip()
+            if text and text not in out:
+                out.append(text)
+        return out
+
+    section = clean(groups.get("section") or [])
+    project = clean(groups.get("project") or [])
+    parts: list[str] = []
+    if section:
+        parts.append("本节专属硬约束：")
+        parts.extend(f"- {text}" for text in section)
+    cap = PROMPT_BLOCK_CAPS.get("本节硬约束", 250)
+    used = len("\n".join(parts))
+    project_lines: list[str] = []
+    for text in project[:8]:
+        line = "- " + text
+        heading_extra = len("项目级硬约束：") + 1 if not project_lines else 0
+        extra = len(line) + (1 if parts or project_lines else 0) + heading_extra
+        if used + extra > cap:
+            continue
+        project_lines.append(line)
+        used += extra
+    if project_lines:
+        parts.append("项目级硬约束：")
+        parts.extend(project_lines)
+    return "\n".join(parts)
 
 
 def _knowledge_map(knowledge_blocks: dict[str, str] | str | None) -> dict[str, str]:
@@ -220,7 +363,7 @@ def _knowledge_map(knowledge_blocks: dict[str, str] | str | None) -> dict[str, s
         return {"参考资料": knowledge_blocks.strip()} if knowledge_blocks.strip() else {}
     raw = knowledge_blocks or {}
     mapped: dict[str, str] = {}
-    aliases = {"tender": "本标切片", "materials": "企业资料", "history": "写法范式"}
+    aliases = {"tender": "本标切片", "materials": "企业资料", "history": "公司过往同类服务响应参考"}
     for key, value in raw.items():
         text = str(value or "").strip()
         if text:
@@ -242,6 +385,7 @@ def build_section_prompt(
     blueprint: dict | None = None,
     memory: str = "",
     tender_text: str = "",
+    constraint_groups: dict[str, list[str] | tuple[str, ...]] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """构建单节 USER Prompt。首行固定为 `标题：...`，写作提醒固定在最末尾。"""
     entry = dict(entry or blueprint or {})
@@ -279,11 +423,14 @@ def build_section_prompt(
         "表达建议：" + expression,
     ]
     memory_text = str(memory_block or memory or "").strip()
-    constraints = str(tender_text or "").strip() or _constraint_lines(rows)
+    if constraint_groups:
+        constraints = _constraint_group_text(constraint_groups) or "（无）"
+    else:
+        constraints = str(tender_text or "").strip() or _constraint_lines(rows) or "（无）"
     blocks: list[tuple[str, str]] = [
         ("标题与定位", "\n".join(location_lines)),
         ("全局项目事实", _compact_fact_lines(fact_sheet)),
-        ("本节必答要点", _service_points(points)),
+        ("本节必答要点", _service_points(points, list(entry.get("scoring_lines") or []))),
     ]
     cross = _cross_text(entry.get("cross_points") or [])
     if cross:
@@ -293,7 +440,7 @@ def build_section_prompt(
     if constraints:
         blocks.append(("本节硬约束", constraints))
     knowledge_map = _knowledge_map(knowledge_blocks)
-    for key in ("本标切片", "企业资料", "写法范式", "参考资料"):
+    for key in ("本标切片", "企业资料", "公司过往同类服务响应参考", "参考资料"):
         if knowledge_map.get(key):
             blocks.append((key, knowledge_map[key]))
     reminder = "\n".join([
@@ -303,7 +450,11 @@ def build_section_prompt(
     ])
     blocks.append(("写作提醒", reminder))
     prefix = f"标题：{title}\n"
-    body, audit = assemble_section_prompt(blocks, total_cap=max(200, user_prompt_budget() - len(prefix)))
+    body, audit = assemble_section_prompt(
+        blocks,
+        total_cap=max(200, user_prompt_budget() - len(prefix)),
+        uncapped_blocks={"本节硬约束"} if constraint_groups else None,
+    )
     prompt = prefix + body
     audit["user_chars"] = len(prompt)
     audit["total_chars"] = len(prompt)

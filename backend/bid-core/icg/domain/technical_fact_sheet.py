@@ -103,6 +103,14 @@ def build_global_fact_sheet(state: Any, project_id: str, workflow: dict) -> dict
 
     from icg.domain.technical_fact_prefill import extract_service_profile, extract_tech_stack
     from icg.domain.technical_model_extract import _meaningful
+
+    def _first_meaningful_nonempty(*values: Any) -> str:
+        for value in values:
+            text = str(value or "").strip()
+            if text and _meaningful(text):
+                return text
+        return ""
+
     prefill = extract_service_profile(workflow)
     auto_values = {
         "project_name": _first_nonempty(
@@ -122,7 +130,7 @@ def build_global_fact_sheet(state: Any, project_id: str, workflow: dict) -> dict
             tech_facts.get("质保期"),
             _fact_lookup(workflow, ("质保期", "免费维保期", "保修期")),
         ),
-        "sla_response": _first_nonempty(
+        "sla_response": _first_meaningful_nonempty(
             tech_facts.get("响应时限"),
             promises.get("响应时限"),
             _fact_lookup(workflow, ("响应时限", "故障响应", "服务响应")),

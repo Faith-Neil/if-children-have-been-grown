@@ -2,7 +2,7 @@
 import sys
 sys.path.insert(0, __file__.replace("tests\backend\test_iss068_fact_prefill.py", "backend\bid-core").replace("tests/backend/test_iss068_fact_prefill.py", "backend/bid-core"))
 
-from icg.domain.technical_fact_prefill import extract_service_profile, extract_tech_stack
+from icg.domain.technical_fact_prefill import extract_service_profile, extract_tech_stack, find_stack_terms
 from icg.domain.technical_fact_sheet import build_global_fact_sheet, prompt_fact_sheet_json
 from icg.domain.technical_model_extract import absorb_model_facts
 from icg.domain.technical_verifier import verify_sections
@@ -54,3 +54,19 @@ def test_verifier_warns_only_out_of_scope_stack():
     warnings = result["sections"]["s1"]
     assert any("MySQL 5.7" in item and "未登记技术栈" in item for item in warnings)
     assert not any("AIX" in item and "未登记技术栈" in item for item in warnings)
+
+
+def test_dmz_is_not_detected_as_dameng_but_glued_versions_still_work():
+    assert not any(token.startswith("达梦") for token in find_stack_terms("运维访问通过 DMZ 隔离区"))
+    assert "达梦 8" in find_stack_terms("数据库采用DM8")
+    assert "DB2 10.1" in find_stack_terms("DB210.1")
+    assert "Oracle 11g" in find_stack_terms("Oracle11G")
+
+
+def test_legacy_placeholder_auto_sla_does_not_block_real_prefill_or_snapshot_fallback():
+    wf = {"files": {"f": {"file_role": "tender", "pages": ["发生故障后30分钟内响应。"]}}, "technical_facts": {"响应时限": "无明确故障响应原文"}, "technical_promises": {}}
+    sheet = build_global_fact_sheet(None, "p", wf)
+    assert sheet["sla_response"] == "发生故障后30分钟内响应。"
+    wf["global_fact_sheet_snapshot"] = {"sla_response": "无明确故障响应原文"}
+    prompt = prompt_fact_sheet_json(wf)
+    assert prompt["sla_response"] == "发生故障后30分钟内响应。"

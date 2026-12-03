@@ -540,8 +540,20 @@ def dedupe_exact_duplicate_paragraphs(text: str) -> str:
     return "\n".join(out)
 
 
-_META_STRONG = re.compile(r"写作规划卡|规划卡要求|主责(?:叶子)?节|非主责|主责输出|核心主表|不设表|不输出.{0,6}主表|不重复描述|形成互补")
+_META_STRONG = re.compile(r"写作规划卡|规划卡要求|主责(?:叶子)?节|非主责|主责输出|核心主表|不设表|不输出.{0,6}主表|不重复描述")
+_META_AMBIGUOUS = re.compile(r"形成互补")
+_META_DOC_CONTEXT = re.compile(r"本节|本表|本章|章节|第[一二三四五六七八九十\d]+章|前文|后文|他节|其他章节|分工|详述|展开|规划|主表")
 _META_CONDITIONAL = re.compile(r"本节|本表|不输出|不设|不展开|不另行|不重复|主表")
+
+
+def is_meta_commentary_sentence(sentence: str) -> bool:
+    """判断一句话是不是写作规划元说明；歧义短语必须有章节分工上下文。"""
+    if _META_STRONG.search(sentence):
+        return True
+    if _META_AMBIGUOUS.search(sentence) and _META_DOC_CONTEXT.search(sentence):
+        return True
+    return "因招标文件未明确" in sentence and bool(_META_CONDITIONAL.search(sentence))
+
 _FORMAT_PLACEHOLDER = re.compile(r"〔(?:指标|日期|本标对应平台)〕")
 _PSEUDO_CITATION = re.compile(r"\[标[:：][a-z]*_[a-z_]+\]")
 
@@ -577,7 +589,7 @@ def normalize_table_cell_breaks(text: str) -> str:
         value = _BR.sub("；", str(cell or ""))
         pieces = []
         for piece in value.split("；"):
-            piece = re.sub(r"^\s*(?:\d{1,2}(?:\.(?!\d)|[、)）])|[•·●]|[-*])\s*", "", piece).strip()
+            piece = re.sub(r"^\s*(?:\d{1,2}(?:\.(?!\d)|[、)）])\s*|[•·●]\s*|[-*]\s+)", "", piece).strip()
             if piece: pieces.append(piece)
         return "；".join(pieces)
 
@@ -608,9 +620,7 @@ def _delete_meta_sentences(line: str) -> str:
         clause = parts[pos]
         end = parts[pos + 1] if pos + 1 < len(parts) else ""
         sentence = clause + end
-        if _META_STRONG.search(sentence):
-            continue
-        if "因招标文件未明确" in sentence and _META_CONDITIONAL.search(sentence):
+        if is_meta_commentary_sentence(sentence):
             continue
         kept.append(sentence)
     return "".join(kept).strip()
@@ -690,7 +700,7 @@ def find_format_defects(body: str) -> list[str]:
         parts = re.split(r"([。！？；;])", line)
         for pos in range(0, len(parts), 2):
             sentence = parts[pos] + (parts[pos + 1] if pos + 1 < len(parts) else "")
-            if _META_STRONG.search(sentence) or ("因招标文件未明确" in sentence and _META_CONDITIONAL.search(sentence)):
+            if is_meta_commentary_sentence(sentence):
                 defects.append("正文残留写作规划/主责表格等元说明")
                 break
         if line.count("**") % 2:
@@ -700,7 +710,7 @@ def find_format_defects(body: str) -> list[str]:
     if any(signatures.count(signature) >= 2 for signature in set(signatures)):
         defects.append("同一节出现重复表头，疑似两份正文拼接")
     if _FORMAT_PLACEHOLDER.search(text):
-        defects.append("正文照抄了写法范式占位符，请按全局项目事实改写或标[待人工补充]")
+        defects.append("正文照抄了历史参考占位符，请按全局项目事实改写或标[待人工补充]")
     return list(dict.fromkeys(defects))
 
 

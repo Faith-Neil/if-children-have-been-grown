@@ -377,6 +377,7 @@ def build_volume_blueprints(leaves: list[dict], rows: dict[str, dict], tasks: di
             "owned_themes": list(entry.get("owned_themes") or []),
             "own_points": list(entry.get("own_points") or card.get("must_cover") or []),
             "cross_points": list(entry.get("cross_points") or []),
+            "scoring_lines": list(entry.get("scoring_lines") or []),
             "table": dict(entry.get("table") or {"allowed": False, "theme": ""}),
             "prev": entry.get("prev") or "",
             "next": entry.get("next") or "",
@@ -851,8 +852,6 @@ def _section_user(title: str, rows: list[dict], task: dict | None, workflow: dic
     if not entry:
         entry = dict((wf.get("writing_blueprints") or {}).get(key) or {})
     graded = build_constraint_context(rows, workflow, task)
-    hard_constraints = [*graded.project, *graded.section]
-    constraints = "\n".join(f"- {str(item)[:120]}" for item in hard_constraints[:8]) or "（无）"
     memory = str(memory_block or "").strip()
     ledger_memory = volume_ledger_prompt(workflow)
     if ledger_memory != "（无）" and ledger_memory not in memory:
@@ -862,7 +861,8 @@ def _section_user(title: str, rows: list[dict], task: dict | None, workflow: dic
     blocks = knowledge_blocks if knowledge_blocks is not None else ({"参考资料": knowledge} if str(knowledge or "").strip() else {})
     prompt, audit = build_section_prompt(
         title, rows, task, workflow, blocks,
-        entry=entry, memory_block=memory, path=path, tender_text=constraints,
+        entry=entry, memory_block=memory, path=path,
+        constraint_groups={"project": list(graded.project), "section": list(graded.section)},
     )
     if isinstance(workflow, dict):
         workflow.setdefault("_prompt_budgets", {})[key or title] = audit
