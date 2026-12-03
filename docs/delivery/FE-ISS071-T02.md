@@ -26,6 +26,7 @@
    - `section-stream.ts`：`volume.circuit_open` 入 `SectionEvent` 联合类型、`parseSectionEvent`（缺 message 兜底为明确模型中断提示）、reducer——收到即终结加载态（phase=failed）并以后端明确原因为失败提示，后续 section.failed/volume.done 不改写结论（熔断后剩余章节必然全部跳过，继续显示"生成中"是欺骗）；
    - `EditorPage.tsx` 失败路径：回读章节服务端真相（熔断前已写入的节不丢）+ reload workspace——「重试失败章节（N）」按钮按真实失败计数闭合重试入口；读不到章节退回生成前底稿，绝不把内存态当真源。
 3. **单测**：`section-stream.test.mjs` 新增 3 项（解析含兜底/reducer 终结/端到端流 outcome）。
+4. **Devin Review 修复（PR #66）**：失败回读不再覆盖生成前未保存的正文修改——`failedStreamContent` 在生成前 `dirty` 时保留底稿并提示「生成前未保存的修改已保留在编辑区」；`text-reveal.test.mjs` 新增 1 项。前端 `tsc` 通过，`node --test` 799/799。
 
 ## 验收证据与限制
 

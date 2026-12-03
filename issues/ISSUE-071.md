@@ -47,5 +47,5 @@
 
 - AC-01：`volume.circuit_open` 及全部已发射 `volume.*`/`section.*`/`session.*` 事件 100% 登记于 `_SECTION_EVENTS`；防漂移断言（发射集 ⊆ 白名单）入回归。
 - AC-02：连续 3 节传输失败触发熔断场景下，`format_section_sse` 正常下发 `volume.circuit_open` 不抛 `ValueError`；积压重放不崩溃。
-- AC-03：前端 SSE 消费端收到 `volume.circuit_open` 后结束加载态、展示后端明确错误提示并保留重试入口；目录 `tree_model_failed` 展示「模型生成目录失败，当前为规则兜底骨架」提示与重试按钮，不静默呈现成功。
+- AC-03：前端 SSE 消费端收到 `volume.circuit_open` 后结束加载态、展示后端明确错误提示并保留重试入口；失败回读服务端正文时不得覆盖生成前未保存的正文修改（PR #66 Devin Review）；目录 `tree_model_failed` 展示「模型生成目录失败，当前为规则兜底骨架」提示与重试按钮，不静默呈现成功。
 - AC-04：定向后端测试与受影响前端 tsc/test/build 全绿；治理检查与 `git diff --check` 通过。

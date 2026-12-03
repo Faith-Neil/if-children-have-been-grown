@@ -1,7 +1,7 @@
 // 为什么有这个文件：大块增量仍应在纸面上逐字长出，停止后不再往下写。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createTextReveal, streamFailureNotice, volumeStreamChrome } from '../../src/editor/text-reveal.ts';
+import { createTextReveal, failedStreamContent, streamFailureNotice, volumeStreamChrome } from '../../src/editor/text-reveal.ts';
 
 const CHAPTER = '巡'.repeat(200);
 
@@ -98,4 +98,11 @@ test('jump shows the backlog at once and later pushes drip from there', async ()
   assert.equal(paints.at(-1), CHAPTER);
   clock.advance(50);
   assert.equal(paints.at(-1), `${CHAPTER}新`);
+});
+test('failed stream keeps unsaved local edits instead of the server content', () => {
+  const base = '巡检说明（本地未保存修改）';
+  const server = '巡检说明\n\n## 1.1 已生成节';
+  assert.equal(failedStreamContent({ base, server, hadUnsavedEdits: true }), base);
+  assert.equal(failedStreamContent({ base, server, hadUnsavedEdits: false }), server);
+  assert.equal(failedStreamContent({ base, server: null, hadUnsavedEdits: false }), base);
 });

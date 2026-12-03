@@ -58,7 +58,7 @@ import { activeStreamStage, hasVisibleStreamText, runSectionVolumeStream, stream
 import { activeVolumeSession } from '../status/generation-session.ts';
 import { isLockConflict, resolveTakeoverPlan, SAME_ACCOUNT_REASON } from './lock-takeover.ts';
 import { LOCK_LOST_NOTICE, planResumeSync, RESUME_ACTION_LABEL, shouldAutoAcquireLock } from './lock-recovery.ts';
-import { createTextReveal, streamFailureNotice, volumeStreamChrome, type TextReveal } from './text-reveal.ts';
+import { createTextReveal, failedStreamContent, streamFailureNotice, volumeStreamChrome, type TextReveal } from './text-reveal.ts';
 import { EditorDiffDrawer, type ChapterVersionItem } from './EditorDiffDrawer.tsx';
 import { extractCitationIds, type CiteKind, type CitationMeta } from './cite-capsule';
 import { useEditorLock, type Lease } from './useEditorLock.ts';
@@ -870,6 +870,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
     const section = source.section;
     const target = technicalOutline.chapter_id;
     const base = !source.jobId && outlineChapter.id === chapterId ? content : (outlineChapter.content || '');
+    const hadUnsavedEdits = !source.jobId && outlineChapter.id === chapterId && dirty;
     const runId = ++streamRun.current;
     const controller = new AbortController();
     streamAbort.current = controller;
@@ -967,18 +968,24 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
           setNotice('已停止。这次生成没有写入章节。');
         } else {
           setStreamFailed(true);
-          setNotice(streamFailureNotice(outcome?.message || '生成没有完成，章节保持原样。'));
+          const failure = streamFailureNotice(outcome?.message || '生成没有完成，章节保持原样。');
+          setNotice(failure);
           // 失败也要回到服务端真相（ISSUE-071）：熔断/中断前已写入的节与失败任务记录都在服务端，
           // 重读章节与 workspace 后「重试失败章节」按钮才能按真实失败计数闭合重试入口；
-          // 读不到章节时退回生成前底稿，绝不把内存态当真源。
+          // 生成前有未保存修改时保留在编辑区（生成请求不携带底稿，覆盖即丢失）；读不到章节时退回底稿。
+          let server: Chapter | null = null;
           try {
-            const updated = await request<Chapter>(`/api/chapters/${target}`, token);
-            if (streamRun.current !== runId) return;
-            setChapter(updated);
-            setContent(updated.content);
+            server = await request<Chapter>(`/api/chapters/${target}`, token);
           } catch {
-            setContent(base);
+            server = null;
           }
+          if (streamRun.current !== runId) return;
+          if (server) {
+            setChapter(server);
+            sequence.current = server.draft?.sequence ?? sequence.current;
+          }
+          setContent(failedStreamContent({ base, server: server?.content ?? null, hadUnsavedEdits }));
+          if (server && hadUnsavedEdits) setNotice(`${failure} 生成前未保存的修改已保留在编辑区。`);
           const fresh = await reload().catch(() => undefined);
           if (streamRun.current !== runId) return;
           if (fresh?.input_fingerprint) setEditFingerprint(fresh.input_fingerprint);
