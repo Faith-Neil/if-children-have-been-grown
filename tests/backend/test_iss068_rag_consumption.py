@@ -76,3 +76,11 @@ def test_history_neutralization_replaces_stack_raw_spans_across_case_and_spacing
     for raw in ("Oracle 19C", "Oracle19C", "Oracle 11G", "Oracle  19c"):
         assert raw not in out
     assert out.count("〔本标对应平台〕") == 4
+
+
+def test_history_neutralization_does_not_swallow_next_line_numbering():
+    text = "巡检对象：Linux\n1. 检查系统日志"
+    out = neutralize_history_excerpt(text)
+    assert "〔本标对应平台〕\n1. 检查系统日志" in out
+    assert "Linux" not in out
+    assert "1. 检查系统日志" in out

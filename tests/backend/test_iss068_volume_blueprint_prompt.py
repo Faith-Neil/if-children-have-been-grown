@@ -386,7 +386,7 @@ def test_compress_service_points_prefers_feasible_required_scoring_pair():
 def test_service_compression_releases_budget_to_restore_complete_fact_lines():
     from icg.domain.technical_section_prompt import assemble_section_prompt
     facts = "service_period：" + ("3年" * 180) + "\nowner：业主单位\ntech_route：Oracle 19c、Linux"
-    scoring = "".join(f"- 评分细则：评分项{i}（10分）：" + "细" * 330 + "\n" for i in range(3))
+    scoring = "".join(f"- 评分细则：评分项{i}（10分）：" + "细" * 330 + "\n" for i in range(4))
     points = "".join(f"- 必答要点{i}" + "要" * 250 + "\n" for i in range(4))
     prompt, audit = assemble_section_prompt({
         "标题与定位": "章节路径：巡检",

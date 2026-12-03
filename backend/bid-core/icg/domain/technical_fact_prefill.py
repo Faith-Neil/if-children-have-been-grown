@@ -35,7 +35,7 @@ def _alias_stack_pattern(alias: str, canonical: str) -> re.Pattern:
     if canonical in _LETTER_SUFFIX_PRODUCTS:
         version += r"(?:[cCgGiI])?"
     return re.compile(
-        r"(?<![A-Za-z0-9])" + re.escape(alias) + r"(\s*)(" + version + r")?(?![A-Za-z0-9])",
+        r"(?<![A-Za-z0-9])" + re.escape(alias) + r"([ \t]*" + version + r")?(?![A-Za-z0-9])",
         re.IGNORECASE,
     )
 
@@ -86,7 +86,7 @@ def find_stack_term_matches(text: str) -> list[tuple[str, str, int, int]]:
             start, end = match.span()
             if any(start < used_end and end > used_start for used_start, used_end in occupied):
                 continue
-            canonical, version = _canonical_hit(alias, match.group(2) or "")
+            canonical, version = _canonical_hit(alias, match.group(1) or "")
             token = canonical + (" " + version if version else "")
             accepted.append((token, match.group(0), start, end))
             occupied.append((start, end))
