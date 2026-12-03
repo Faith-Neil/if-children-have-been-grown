@@ -11,3 +11,18 @@
 | `test_section_stream.py` | 9 passed |
 
 覆盖 T01 边界三项、T02 `<br>` 与告警、T03 事实预填、T04 蓝图/记忆/预算/质检/白名单、T05 RAG 消费；history 已调整为“公司过往同类服务响应参考”，materials 未用额度可动态让渡且 prompt 保留 500 字机制参考底线。限制：本文件随门禁复跑更新，状态不代表 PM done。
+
+## PR #64 合前 review 修复复跑（2026-12-03）
+
+| 门禁 | 结果 |
+|---|---|
+| ISSUE-068 专项 | 33 passed, 0 failed |
+| ISSUE-068 + 受影响存量合并套件 | 149 passed, 0 failed |
+| OpenAPI `--check` | 通过，契约 100% 一致 |
+| 前端 `tsc` / test / build | 通过 / 795 passed, 0 failed / 通过 |
+| 治理检查 | 通过，981 Markdown / 549 tasks / 68 issues |
+| `git diff --check` | 无输出 |
+
+新增回归覆盖：表格负值/小数、上下文化“形成互补”、生产路径本节废标约束优先级、完整评分细则、跨节移交溢出/去重、9～11 字挂载条款、SLA 占位回落、DMZ 边界、history 别名保底顺序、最小预算不超限。本地服务已重启，`/health` 返回 `healthy: true`、`persistent: true`、`repository: mysql`。
+
+最终后端全量：`82 failed, 1679 passed, 58 skipped`。与 `main` 基线 `83 failed, 1645 passed, 58 skipped` 逐项按 nodeid 对照，`new_on_branch=0`；分支少 1 个基线失败 `tests/backend/test_technical_coverage_view.py::test_rag_summary_status_follows_hits_and_errors`。82 个失败均为 main 存量失败，不构成本次 review 修复新增回归。

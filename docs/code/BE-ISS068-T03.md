@@ -19,3 +19,8 @@
 - 前端权威：`pnpm --dir frontend/web test`
 
 状态最高 in-review，详细验收见 `docs/testing/iss068-volume-coherence-rag-docx-2026-12-03.md`。
+
+## PR #64 review 修复入口
+
+- `_STACK_RE` 对别名及可选版本整体要求 ASCII 右边界，防止在更长英文词中间命中短别名。
+- `build_global_fact_sheet` 的 SLA 自动候选使用 `_first_meaningful_nonempty` 逐个过滤占位句；人工保存值仍优先，不被自动值覆盖。

@@ -19,3 +19,11 @@
 - 前端权威：`pnpm --dir frontend/web test`
 
 状态最高 in-review，详细验收见 `docs/testing/iss068-volume-coherence-rag-docx-2026-12-03.md`。
+
+## PR #64 review 修复入口
+
+- `constraint_groups` 区分 section/project 两类硬约束；section 先完整入场，project 只按整条填充剩余空间。生产路径由 `_section_user` 直接传入，不再先拼成单一字符串。
+- `scoring_lines` 从当前 leaf 挂载行的 `score_item/score/criteria` 确定性生成，并随 `document_blueprint` 与 `writing_blueprints` 进入 Prompt。
+- 蓝图导入只限制跨节导入数量，不截断本节原始挂载；导入完成后回读负责节最终 `own_points`，未确认的移交点回到原节。
+- `canonical_block_name` 将旧“写法范式”统一归一到“公司过往同类服务响应参考”，使块级上限、优先级、500 字保底和最终取消阶段都作用于同一个内部键。
+- `assemble_section_prompt` 以 `_rendered_total` 重新计算真实渲染长度；最小预算冲突时压缩可压缩必保块，硬约束永不按字符切片，无法满足则抛出明确错误而不是发出超限请求。

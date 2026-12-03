@@ -19,3 +19,8 @@
 - 前端权威：`pnpm --dir frontend/web test`
 
 状态最高 in-review，详细验收见 `docs/testing/iss068-volume-coherence-rag-docx-2026-12-03.md`。
+
+## PR #64 review 修复入口
+
+- `normalize_table_cell_breaks` 的列表前缀正则只在 `-`/`*` 后存在空白时剥离，数字序号点号后不得紧跟数字，避免把负值和小数当列表符号。
+- `is_meta_commentary_sentence` 是清洗与 `find_format_defects` 的共用判定；歧义短语“形成互补”必须伴随章节分工/写作规划上下文才算元说明。

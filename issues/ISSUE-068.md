@@ -94,11 +94,13 @@
 | 2026-12-02 | volume-coherence-rag-docx-r1 / in-progress | 已按批准蓝图登记 Issue、五张任务卡与看板；下一步实施 T01 | 用户批准实施蓝图；SWE-2.1 |
 | 2026-12-03 | volume-coherence-rag-docx-r1 / in-review | T01→T02→T03→T05→T04 已实现并本地提交；专项与受影响套件 106 passed；治理文档补齐，等待最终全量对照与 PR | 验证记录；SWE-2.1 |
 
+| 2026-12-03 | volume-coherence-rag-docx-r1 / in-review | PR #64 Devin Review 检出的表格负值、互补句误删、约束挤压、评分细则、跨节移交、9～11 字过滤、SLA 占位、DMZ 误识别、最小预算与 history 别名问题已在同一分支修复并补回归；状态仍最高 in-review，不合并 PR | PR #64 review；SWE-2.1 |
+
 ## 本地验收与后续合入发布
 
 - 本地验收结论与日期：2026-12-03，离线门禁通过，状态 in-review。
-- 验证方式、通过及失败项、未覆盖范围：后端专项 167 passed；后端全量 82 failed 均为 main 存量且 0 新增；OpenAPI 0 漂移；前端 tsc/build/test 通过。最终以 `docs/testing/iss068-volume-coherence-rag-docx-2026-12-03.md` 为准。
-- 六份基线同步与互链复核：待执行。
-- PR 状态：未创建。
+- 验证方式、通过及失败项、未覆盖范围：review 修复后 ISSUE-068 + 受影响存量 149 passed；后端全量 82 failed / 1679 passed，82 个失败均为 main 存量且 0 新增；OpenAPI 0 漂移；前端 tsc/build/test 通过。最终以 `docs/testing/iss068-volume-coherence-rag-docx-2026-12-03.md` 为准。
+- 六份基线同步与互链复核：已核对，DOCUMENT_INDEX/TASK_BOARD/PROJECT_STATUS/ARCHITECTURE 均已同步。
+- PR 状态：#64 已创建，未合并；Devin Review 合前问题已在同一分支修复并完成回归对照。
 - 合入提交与日期：未合入。
 - 发布版本与日期：未发布。
