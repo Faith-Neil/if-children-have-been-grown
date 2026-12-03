@@ -297,9 +297,17 @@ def extract_section_memory(heading: dict, body: str) -> dict[str, Any]:
             if signature and all(item.get("signature") != signature for item in tables):
                 tables.append({"signature": signature, "theme": _table_theme(signature)})
     themes: list[str] = []
-    detect_text = str(heading.get("title") or "") + "。" + text
+    title = str(heading.get("title") or "")
+    detect_text = title + "。" + text
+    # ISSUE-069 T03：概述/总体架构节只是全书导引，正文词频≥2 不代表已详述该主题——
+    # 否则记忆块会告诉后续主责节「前文已详述：巡检」导致其不再展开（重庆中烟实证）。
+    overview = bool(re.search(r"概述|总体|项目理解|服务架构|背景综述|总体架构", title))
     for key in THEMES:
-        if _theme_count(detect_text, key) >= 2 or any(item.get("theme") == key for item in tables):
+        if overview:
+            hit = _theme_count(title, key) >= 1 or any(item.get("theme") == key for item in tables)
+        else:
+            hit = _theme_count(detect_text, key) >= 2 or any(item.get("theme") == key for item in tables)
+        if hit:
             themes.append(key)
     commitments: dict[str, str] = {}
     for key, pattern in _COMMITMENT_PATTERNS:
@@ -352,19 +360,23 @@ def render_memory_block(memories: dict[str, dict[str, Any]] | list[dict[str, Any
     lines: list[str] = []
     if previous.get("tail"):
         lines.append(f"上一节衔接：{previous.get('number')} {previous.get('title')}——{previous.get('tail')}")
-    theme_items: list[str] = []
+    # ISSUE-069 T03：严禁输出「巡检（1）」类 label（编号）机器记号——该记号会被模型逐字誊抄
+    # 进正文（重庆中烟实证）；同主题跨节只列一次；表格只作定性提示，管道签名不进 prompt。
+    theme_labels: list[str] = []
+    table_themes: set[str] = set()
     for _key, memory in before:
         for theme in memory.get("themes_written") or []:
             label = THEMES.get(theme, {}).get("label") or theme
-            note = f"{label}（{memory.get('number')}"
-            table = next((item for item in memory.get("tables") or [] if item.get("theme") == theme), None)
-            if table and table.get("signature"):
-                note += f"，已有表「{str(table.get('signature')).replace('|', '/')[:60]}」"
-            note += "）"
-            if note not in theme_items:
-                theme_items.append(note)
-    if theme_items:
-        lines.append("前文已详述（本节不再重写步骤和表格，需要时一句承接）：" + "；".join(theme_items[:8]))
+            if label not in theme_labels:
+                theme_labels.append(label)
+            if any(item.get("theme") == theme and item.get("signature") for item in memory.get("tables") or []):
+                table_themes.add(label)
+    if theme_labels:
+        note = "前文已详述的主题：" + "、".join(theme_labels[:8]) + "。"
+        if table_themes:
+            note += "其中 " + "、".join(sorted(table_themes)) + " 的表格前文已给出。"
+        note += "这些主题的步骤与表格本节不重复展开，需要时一句承接即可。"
+        lines.append(note)
     commitments: list[str] = []
     seen_values: set[str] = set()
     for _key, memory in before:

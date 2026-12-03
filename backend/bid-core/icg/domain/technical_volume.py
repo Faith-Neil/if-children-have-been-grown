@@ -1114,7 +1114,12 @@ def _chapter_running_summary(group: list[dict], patches: dict[str, dict]) -> str
         best = ""
         fallback = ""
         for line in body.splitlines():
-            text = line.strip().lstrip("|-*#> ").strip()
+            raw = line.strip()
+            # ISSUE-069 T03：先拦表格行——lstrip 字符集含 | 会把行首管道吃掉，
+            # 绕过 startswith("|") 跳过逻辑，表格碎片（含数字）反被优先选为章节摘要。
+            if raw.startswith("|"):
+                continue
+            text = raw.lstrip("-*#> ").strip()
             if len(text) < 8 or text.startswith(("|", "#", "（", "【")):
                 continue
             if re.match(r"^\d+(\.\d+)*\s*\S{0,10}$", text):

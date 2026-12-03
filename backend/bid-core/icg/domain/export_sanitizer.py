@@ -540,7 +540,12 @@ def dedupe_exact_duplicate_paragraphs(text: str) -> str:
     return "\n".join(out)
 
 
-_META_STRONG = re.compile(r"写作规划卡|规划卡要求|主责(?:叶子)?节|非主责|主责输出|核心主表|不设表|不输出.{0,6}主表|不重复描述")
+# ISSUE-069 T03：补「主责章节」字面量与防守型 prompt 回声（不额外承诺/已在前文详述类）——
+# 重庆中烟实证这些回声在编辑台与导出稿中真实出现，且「主责章节」不匹配旧的 主责(?:叶子)?节。
+_META_STRONG = re.compile(
+    r"写作规划卡|规划卡要求|主责(?:叶子)?章节?|非主责|主责输出|核心主表|不设表|不输出.{0,6}主表|不重复描述"
+    r"|不额外承诺|不新增资源承诺|杜绝.{0,6}超额承诺|已在前文详述|本节不再重复"
+)
 _META_AMBIGUOUS = re.compile(r"形成互补")
 _META_DOC_CONTEXT = re.compile(r"本节|本表|本章|章节|第[一二三四五六七八九十\d]+章|前文|后文|他节|其他章节|分工|详述|展开|规划|主表")
 _META_CONDITIONAL = re.compile(r"本节|本表|不输出|不设|不展开|不另行|不重复|主表")

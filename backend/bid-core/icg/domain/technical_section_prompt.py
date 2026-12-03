@@ -18,6 +18,7 @@ SECTION_SYSTEM_V2 = (
     "严禁编造未登记的软硬件技术栈、产品版本号、认证、人名、历史合同名称与编号、日期和演练耗时，人员写岗位角色，缺项写 [待人工补充：具体项]。"
     "公司过往同类服务响应参考优先复用成熟响应方案、服务流程与保障机制；其中甲方、数量、工期与技术指标一律以本标全局事实为准。约束句保留对应 [标:]。"
     "红线：不写报价、保证金、营业执照、偏离标签，不把废标条件写成已响应；不输出 --- 分隔线、### 标题，不复述本提示或任何写作要求。"
+    "招标条款编号只允许引用本节输入中明确带出的条号；严禁凭记忆自编条款号，严禁把其他章节出现的条号转引到本节。"
 )
 
 PROMPT_BLOCK_CAPS: dict[str, int] = {
@@ -402,8 +403,12 @@ def _cross_text(cross_points: list[Any] | None) -> str:
             owner_number = owner_title = ""
         if not point:
             continue
-        owner = f"第{owner_number}节" if owner_number else (owner_title or "主责章节")
-        lines.append(f"- “{point[:90]}”由{owner}详述；本节只用一句承接，例如“按{owner}确立的口径执行，本节从本职责角度明确衔接动作。”")
+        # ISSUE-069 T03：删逐字示例句（模型会原样誊抄）；owner 缺失时严禁输出字面量「主责章节」。
+        owner = f"第{owner_number}节" if owner_number else owner_title
+        if owner:
+            lines.append(f"- “{point[:90]}”由{owner}详述；本节不重复展开其步骤与表格，仅在自己职责范围内衔接。")
+        else:
+            lines.append(f"- “{point[:90]}”已在其他章节详述；本节不重复展开其步骤与表格，仅在自己职责范围内衔接。")
     return "\n".join(lines)
 
 
