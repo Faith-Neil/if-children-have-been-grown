@@ -746,6 +746,7 @@ _TABLE_TOPICS = (
 def build_volume_writing_ledger(workflow: dict | None) -> dict:
     """初始化跨章写作账本：统一基准口径、已确立承诺与已建专题表。"""
     from icg.domain.technical_fact_sheet import prompt_fact_sheet_json
+    from icg.domain.technical_blueprint import THEMES
 
     existing = dict((workflow or {}).get("volume_writing_ledger") or {})
     facts = prompt_fact_sheet_json(workflow or {})
@@ -1225,10 +1226,16 @@ def _retrieve_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: 
     retrieval_workflow = dict(workflow or {})
     if isinstance(retrieval_workflow.get("fact_prefill_audit"), dict):
         retrieval_workflow["fact_prefill_audit"] = copy.deepcopy(retrieval_workflow["fact_prefill_audit"])
+    from icg.domain.technical_fact_sheet import prompt_fact_sheet_json
+    from icg.domain.technical_blueprint import THEMES
+    sheet = prompt_fact_sheet_json(retrieval_workflow)
+    tech_stack = [part.strip() for part in re.split(r"[,，、;；/]+", str(sheet.get("tech_route") or "")) if part.strip()][:2]
+    blueprint_entry = (((workflow or {}).get("writing_blueprints") or {}).get(key) or ((workflow or {}).get("document_blueprint") or {}).get("sections", {}).get(key) or {})
+    theme_labels = [str((THEMES.get(theme) or {}).get("label") or theme) for theme in blueprint_entry.get("owned_themes") or []]
     chunks, rag_audit = retrieve_raw_for_section(
         knowledge_base, company_id, query, retrieval_workflow,
         breadcrumb=ctx.get("path") or "", points=section_points, model=model,
-        section_key=key,
+        section_key=key, tech_stack=tech_stack, themes=theme_labels,
     )
     rag_audit["section"] = title
     rag_audit["task_id"] = heading.get("task_id")

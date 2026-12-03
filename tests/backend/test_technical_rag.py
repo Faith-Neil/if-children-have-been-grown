@@ -189,10 +189,10 @@ def test_produce_section_mounts_points_skips_global_sla_and_marks_empty_knowledg
         workflow={"technical_promises": {"响应时限": "7*24小时响应"}},
     )
     prompt = model.prompts[0]
-    assert "挂载要点" in prompt
+    assert "本节必答要点" in prompt
     assert "每日全量备份" in prompt
     # 项目级 SLA 不再挂进本节「挂载要点」块；但全局项目事实表作为全书统一口径允许携带 sla_response
-    mounted_block = prompt.split("挂载要点：", 1)[1].split("评分标准：", 1)[0]
+    mounted_block = prompt.split("本节必答要点】\n", 1)[1].split("评分标准：", 1)[0]
     assert "7*24" not in mounted_block
     assert "[待人工补充：" in prompt
 
@@ -291,8 +291,8 @@ def test_section_prompt_forbids_paraphrasing_tender_and_blanket_placeholders():
     assert "依据检索块写可追溯句子" not in model.system
     assert "无命中标【待确认】" not in model.system
     assert "其他客户或其他项目名称写成【待补】" not in model.system
-    assert "改写" in model.system
-    assert "严禁挖成【待补】" in model.system
+    assert "成熟响应方案" in model.system
+    assert "[待人工补充" in model.system
     assert "[标:" in model.system
     assert "企业知识检索" not in model.user
     assert "[标:0fc36992]" in model.user
@@ -308,7 +308,7 @@ def test_section_prompt_forbids_paraphrasing_tender_and_blanket_placeholders():
     )
     assert "企业知识检索" not in empty.user
     assert "[待人工补充：" in empty.user
-    assert "能力" in empty.user
+    assert "无命中" in empty.user or "[待人工补充" in empty.user
 
 
 def test_section_prompt_is_a_service_plan_without_deviation_labels():
@@ -338,15 +338,13 @@ def test_section_prompt_is_a_service_plan_without_deviation_labels():
         knowledge="",
     )
     assert "一节只写五段" not in model.system
-    assert "必写的五段标题" in model.system
-    assert "本项目" in model.system
-    assert "事项" in model.system and "周期" in model.system and "交付" in model.system
-    assert "保证金" in model.system and "信用中国" in model.system and "否决投标" in model.system
-    assert "已响应废标" in model.system
-    labels = ("项目级约束", "本章任务", "招标原文", "知识库", "生成规则")
+    assert "完整自然段论述为主" in model.system
+    assert "一张表格或一组简短列表" in model.system
+    assert "全局项目事实表" in model.system
+    assert "保证金" in model.system and "偏离标签" in model.system and "已响应" in model.system
+    labels = ("标题与定位", "本节必答要点", "本节硬约束", "写作提醒")
     positions = [model.user.index(label) for label in labels]
     assert positions == sorted(positions)
-    assert "（无）" in model.user
     assert "无偏离" not in model.system
     assert "正偏离" not in model.system
     assert "负偏离" not in model.system
@@ -446,7 +444,7 @@ def test_tender_only_retrieval_marks_section_needs_confirm():
     assert "项目事实" in model.user
     assert "[标:p" in model.user
     assert "[待人工补充：" in model.user
-    assert "改写" in model.system
+    assert "成熟响应方案" in model.system
 
 
 def test_company_chunks_stay_when_tender_fills_the_window():
@@ -584,10 +582,10 @@ def test_history_reference_drops_foreign_names_and_keeps_hits():
     assert "每月巡检〔指标〕并留记录" in prompt or "每月巡检一次并留记录" in prompt
     assert "重庆市渝北区中医院沿用每月巡检" in prompt
     assert "不得作为正式附着证据" in prompt
-    assert "只借鉴写法" in prompt
+    assert "公司过往同类服务响应参考" in prompt
     assert "增量备份" in prompt and "容灾切换" in prompt
-    assert "只作写法参考" in model.system
-    assert "以招标与项目事实为准" in model.system
+    assert "成熟响应方案" in model.system
+    assert "全局项目事实" in model.system
     body = chapter.content
     assert "甘肃农信" not in body
     assert "乐山医院" not in body

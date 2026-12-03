@@ -2,36 +2,41 @@
 
 它解决什么问题：交付可追溯，状态最高 in-review，建议 PM 复核后标 done。
 
-# BE-ISS068-T01 交付：续写边界与导出格式根治
+# BE-ISS068-T01 交付：格式根治与双份封堵
 
 | 项目 | 内容 |
 |---|---|
 | 状态 | in-review（建议 PM 标 done 前待 QA/PD 验收） |
 | 关联 Issue | [ISSUE-068](../../issues/ISSUE-068.md) |
-| 任务卡 | [../tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md](../tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md) |
-| 验证记录 | [../testing/iss068-volume-coherence-rag-docx-2026-12-03.md](../testing/iss068-volume-coherence-rag-docx-2026-12-03.md) |
+| 任务卡 | [ISS068-VOLUME-COHERENCE-RAG-DOCX](../tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md) |
+| 验证记录 | [iss068-volume-coherence-rag-docx-2026-12-03](../testing/iss068-volume-coherence-rag-docx-2026-12-03.md) |
 
 ## 实际修改
 
-finish_reason 续写门控、末尾闭合、元说明/占位符/表格格式缺陷检测、DOCX Heading 去自动编号。
-
-## 验收证据
-
-定向与受影响套件 105 passed；ISSUE-068 专项全部通过。详细输出见验证记录。
-
-## 基线同步结论
-
-PRD/ROADMAP 无需更新：本次是既有写作主链路质量收口，不改变产品范围与阶段顺序。ARCHITECTURE 已补写作编排说明。
-
-## 限制
-
-状态仅 in-review；未宣称生产上线。
+1. `technical_volume.py`：只有 `finish_reason=length` 才续写；`stop` 信任完整收尾；续写改用专用 `_CONTINUE_SYSTEM`；末尾闭合判断先剥孤立 Markdown 符号并识别 `》` 结尾；整节重写检测必须命中结构信号，纯长度不再作为独立丢弃条件。
+2. `export_sanitizer.py`：统一处理表格单元格 `<br>`、引用块表格、嵌套列表、重复表头、元说明、孤立加粗与格式占位符；`find_format_defects` 只报告硬缺陷，不在导出层编造替代事实。
+3. `docx_style.py`：Heading 不再引用自动编号但保留 `outlineLvl`，消除正文编号与 Word 自动编号双序号。
+4. `export_service.py`：删除遗留本地 debug 写盘；评分卡注入改为通用幂等判断，去掉单项目硬编码。
 
 ## 有意修改的存量断言对照
 
 | 旧断言 | 新断言 | 理由 |
 |---|---|---|
-| Heading 带 w:numPr 自动编号 | Heading 无自动编号但保留 outlineLvl | 编号由正文标题文本控制，避免 Word 双重编号 |
-| 成对/孤立 `**` 一并清除 | 成对加粗保留，孤立 `**` 清洗 | 保留合法强调，清除破损 Markdown |
-| 每节强制表格/主表文案 | 正向表达“可用一张表/自然段为主” | 消除模型复述元话术与每节必写矛盾 |
-| 旧元说明词可通过 | 元说明与〔指标〕/〔日期〕/〔本标对应平台〕为 rule 5 硬缺陷 | 防止模板残留进入 Word |
+| Heading 样式带 `w:numPr` 自动编号 | Heading 无 `w:numPr`、保留 `outlineLvl` | 编号由确认目录正文控制，避免 Word 双序号 |
+| 成对与孤立 `**` 都被导出清洗删除 | 成对加粗保留，孤立 `**` 清洗 | 合法强调应进入 Word，破损 Markdown 才清除 |
+| 表格 `<br>` 转真实换行 | 表格单元格 `<br>` 转“；” | 真换行会切断 Markdown 表格行并破坏 Word 表格结构 |
+| 旧元说明词可通过 | 元说明、`〔指标〕`、`〔日期〕`、`〔本标对应平台〕` 属 rule 5 硬缺陷 | 模板/写法范式残留不得进入正式正文，也不得静默替换事实 |
+| 续写长度足够长即可丢弃 | 只有重复表头/序号重开等结构信号可判重写；新开篇句式还必须结合长度 | 防止误杀 `length` 截断后的合法续写 |
+
+## 验收证据
+
+- `tests/backend/test_iss068_format_and_continuation.py` 通过，覆盖 stop/length、`》` 结尾、孤立/成对 `**`、表格 `<br>`、引用块表格、元说明与占位符。
+- ISSUE-068 专项与 T04 受影响存量最终合并回归：106 passed, 0 failed。
+
+## 基线同步结论
+
+PRD/ROADMAP 无影响：本卡实现既有导出门禁与不编造红线，不新增产品范围。ARCHITECTURE 已在 ISSUE-068 总体设计中补写作编排说明。
+
+## 限制
+
+离线单测证明确定性清洗与续写分支；真实 30B 的成稿效果仍需真机验收，不在本卡声称完成。

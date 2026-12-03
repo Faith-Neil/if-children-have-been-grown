@@ -1,7 +1,21 @@
-为什么有这个文件：说明 BE-ISS068-T01 代码结构。
+为什么有这个文件：解释 BE-ISS068-T01 的代码改动与排障入口。
 
 # BE-ISS068-T01 代码说明
 
-finish_reason 续写门控、末尾闭合、元说明/占位符/表格格式缺陷检测、DOCX Heading 去自动编号。
+## 结构
 
-核心实现位于 `backend/bid-core/icg/domain/` 或 `frontend/web/src/`（按任务边界），测试见 `tests/backend/test_iss068_*` 与前端权威套件。状态最高 in-review。
+`technical_volume.py` 续写状态机与 `_continuation_is_fresh_section`；`export_sanitizer.py` 表格/列表/元说明/占位符确定性清洗；`docx_style.py` Heading outline 保留但去掉自动编号。
+
+## 关键设计
+
+- 确定性规则优先，不把结构判断、事实口径或预算裁剪交给模型自由发挥。
+- 检索预取只读workflow浅拷贝；注入决策、用量账本、foreign entity 收集和事件全部在主线程执行，避免后台线程形成第二真相源。
+- history 只作写法范式；事实以全局项目事实表和本标切片为最高优先级。
+
+## 排障入口
+
+- 后端定向：`python -m pytest tests/backend/test_iss068_*.py -q`
+- 写卷联动：`python -m pytest tests/backend/test_section_stream.py tests/backend/test_iss065_writing_quality_and_sanitizer.py -q`
+- 前端权威：`pnpm --dir frontend/web test`
+
+状态最高 in-review，详细验收见 `docs/testing/iss068-volume-coherence-rag-docx-2026-12-03.md`。

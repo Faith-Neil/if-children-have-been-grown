@@ -746,6 +746,26 @@ def retrieve_raw_for_section(*args, **kwargs) -> tuple[list[dict], dict]:
     return retrieve_for_section(*args, **kwargs)
 
 
+def _summary_top_entries(entries: list[dict], *, limit: int = 3) -> list[dict]:
+    """摘要前 3 条优先保 tender 与 history：四族命中时不能把公司经验挤出浮层。"""
+    items = list(entries or [])
+    picked: list[dict] = []
+    used_indexes: set[int] = set()
+    for preferred in ("tender", "history"):
+        for index, item in enumerate(items):
+            if index not in used_indexes and str(item.get("dataset_kind") or "") == preferred:
+                picked.append(item)
+                used_indexes.add(index)
+                break
+    for index, item in enumerate(items):
+        if index not in used_indexes:
+            picked.append(item)
+            used_indexes.add(index)
+        if len(picked) >= limit:
+            break
+    return picked[:limit]
+
+
 def rag_summary(audit: dict | None, *, searched_at: str = "") -> dict[str, Any]:
     """覆盖视图用的单节检索摘要：历史库与资料三子库命中数、前 3 条来源、状态与原因。"""
     audit = audit or {}
@@ -767,7 +787,7 @@ def rag_summary(audit: dict | None, *, searched_at: str = "") -> dict[str, Any]:
         "injected_counts": dict(audit.get("injected_counts") or {}),
         "top": [
             {"name": item.get("name"), "dataset_kind": item.get("dataset_kind"), "score": item.get("score")}
-            for item in _balanced_top_entries(audit.get("top") or [], limit=3)
+            for item in _summary_top_entries(audit.get("top") or [], limit=3)
         ],
         "searched_at": searched_at,
     }

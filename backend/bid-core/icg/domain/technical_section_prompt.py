@@ -16,7 +16,7 @@ SECTION_SYSTEM_V2 = (
     "标为“他节详述”的内容只用一句承接，不重写步骤与表格。结尾自然收束，不必每节罗列交付物。"
     "事实：全局项目事实表是全书最高事实基准，业主、系统、服务期、SLA、服务模式、人数、技术栈必须与之一致；"
     "严禁编造未登记的软硬件技术栈、产品版本号、认证、人名、历史合同名称与编号、日期和演练耗时，人员写岗位角色，缺项写 [待人工补充：具体项]。"
-    "写法范式只学写法，不取其中任何事实。约束句保留对应 [标:]。"
+    "公司过往同类服务响应参考优先复用成熟响应方案、服务流程与保障机制；其中甲方、数量、工期与技术指标一律以本标全局事实为准。约束句保留对应 [标:]。"
     "红线：不写报价、保证金、营业执照、偏离标签，不把废标条件写成已响应；不输出 --- 分隔线、### 标题，不复述本提示或任何写作要求。"
 )
 
@@ -29,7 +29,7 @@ PROMPT_BLOCK_CAPS: dict[str, int] = {
     "本节硬约束": 250,
     "本标切片": 900,
     "企业资料": 700,
-    "写法范式": 700,
+    "公司过往同类服务响应参考": 1200,
     "写作提醒": 200,
     "参考资料": 1200,
 }
@@ -43,11 +43,12 @@ BLOCK_PRIORITY: dict[str, int] = {
     "本节硬约束": 2,
     "本标切片": 3,
     "企业资料": 4,
-    "写法范式": 5,
+    "公司过往同类服务响应参考": 4,
     "参考资料": 4,
 }
-# 超预算时的删减顺序：history → materials → tender → memory → cross。
-DROP_ORDER = ("写法范式", "企业资料", "本标切片", "滚动记忆", "他节详述", "参考资料")
+# 超预算时先压信息重叠度更高的 tender 与 memory，再收 cross/materials；history 保留 500 字机制参考底线。
+DROP_ORDER = ("本标切片", "滚动记忆", "他节详述", "参考资料", "企业资料", "公司过往同类服务响应参考")
+DROP_FLOORS = {"公司过往同类服务响应参考": 500}
 
 
 def user_prompt_budget() -> int:
@@ -95,6 +96,17 @@ def assemble_section_prompt(blocks: dict[str, str] | list[tuple[str, str]], *, t
             changed = False
             for name, block in rendered:
                 if name == drop_name and block:
+                    floor = DROP_FLOORS.get(name, 0)
+                    if floor and len(block) > floor + 3:
+                        kept = block[:floor].rstrip()
+                        total -= len(block) - len(kept)
+                        sizes[name] = len(kept)
+                        next_rendered.append((name, kept))
+                        changed = True
+                        continue
+                    if floor:
+                        next_rendered.append((name, block))
+                        continue
                     total -= len(block)
                     sizes[name] = 0
                     changed = True

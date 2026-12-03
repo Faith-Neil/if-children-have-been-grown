@@ -4,7 +4,7 @@
 
 # ISS068-VOLUME-COHERENCE-RAG-DOCX：整卷贯通写作、RAG 消费、事实预填与格式根治
 
-日期：2026-12-02。关联 [ISSUE-068](../../issues/ISSUE-068.md)。分支 `feat/iss-068-volume-coherence-rag-docx`；关联 PR 未创建。PR #63（ISSUE-067）已合入 main（merge commit `a46128d`），本任务组基于该 main。
+日期：2026-12-02。关联 [ISSUE-068](../../issues/ISSUE-068.md)。分支 `feat/iss-068-volume-coherence-rag-docx`；关联 PR 待创建。PR #63（ISSUE-067）已合入 main（merge commit `a46128d`），本任务组基于该 main。
 
 执行顺序固定为 **T01 → T02 → T03 → T05 → T04**。每张卡完成后先跑定向测试并要求 0 failed，再逐文件暂存形成干净本地 commit；严禁触碰或提交 `.audit/`，严禁裸 `git add -A`，严禁提交 `nul` / `probe_state.json`，不自动合并 PR。所有卡最高只能到 in-review；QA 签署、PD 产品验收、主 Agent 确认与人类 PM 核准未完成前严禁标 done。
 
@@ -14,13 +14,13 @@
 
 | 字段 | 内容 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | in-review |
 | 估算 | 6 小时 |
 | 关联 Issue | [ISSUE-068](../../issues/ISSUE-068.md) |
 | 依赖 | PR #63 已合入 main；本卡为后续后端卡共同格式与续写基线 |
 | PRD / 架构出处 | 主路径「分节生成 → 编辑锁定 → 检查拦截 → 两卷导出」；导出前确定性净化与不编造红线 |
-| 完成时交付 | 待补：`docs/delivery/BE-ISS068-T01.md` |
-| 代码解释 | 待补：`docs/code/BE-ISS068-T01.md` |
+| 完成时交付 | [../delivery/BE-ISS068-T01.md](../delivery/BE-ISS068-T01.md) |
+| 代码解释 | [../code/BE-ISS068-T01.md](../code/BE-ISS068-T01.md) |
 
 范围：删除 Word Heading 自动编号；修正 `_CLOSE_END` 与 stop/length/未知 finish_reason 的续写分支；续写改用 `_CONTINUE_SYSTEM`；新增结构信号驱动的 `_continuation_is_fresh_section` 且长度不得单独作为丢弃条件；新增 `unwrap_quoted_tables`、`normalize_table_cell_breaks`、`strip_model_meta_commentary`、`normalize_list_structure`、`find_format_defects`；`normalize_markdown_noise` 支持表格内 `<br>` 转“；”与 `keep_bold`；`sanitize_markdown` 前置表格修复；移除评分卡硬编码与 export_service 调试日志。
 
@@ -28,11 +28,11 @@
 
 可验证验收：
 
-- [ ] stop 且以 `**` 或 `》` 收尾不续写；length 才续写且 system 为 `_CONTINUE_SYSTEM`。
-- [ ] 正常 length 截断后续写保留；结构重写信号（重复表头/序号重开/新开篇且足够长）才丢弃续写。
-- [ ] 表格 `<br>`、引用块表格、嵌套分组、元说明与伪引用按规则清洗；`因招标文件未明确巡检频次，我司按每月一次执行` 保留。
-- [ ] `find_format_defects` 检出 `〔指标〕` / `〔日期〕` / `〔本标对应平台〕` 残留但不静默改写。
-- [ ] OOXML 中 Heading 无 `w:numPr`、保留 outlineLvl；docx 有 `<w:b/>` 加粗 run 且无 `**` 文本。
+- [x] stop 且以 `**` 或 `》` 收尾不续写；length 才续写且 system 为 `_CONTINUE_SYSTEM`。
+- [x] 正常 length 截断后续写保留；结构重写信号（重复表头/序号重开/新开篇且足够长）才丢弃续写。
+- [x] 表格 `<br>`、引用块表格、嵌套分组、元说明与伪引用按规则清洗；`因招标文件未明确巡检频次，我司按每月一次执行` 保留。
+- [x] `find_format_defects` 检出 `〔指标〕` / `〔日期〕` / `〔本标对应平台〕` 残留但不静默改写。
+- [x] OOXML 中 Heading 无 `w:numPr`、保留 outlineLvl；docx 有 `<w:b/>` 加粗 run 且无 `**` 文本。
 
 <a id="fe-iss068-t02"></a>
 
@@ -40,13 +40,13 @@
 
 | 字段 | 内容 |
 |---|---|
-| 状态 | ready |
+| 状态 | in-review |
 | 估算 | 4 小时 |
 | 关联 Issue | [ISSUE-068](../../issues/ISSUE-068.md) |
 | 依赖 | [BE-ISS068-T01](ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t01) 完成后开工；PR #60/63 编辑器映射与覆盖视图基线 |
 | PRD / 架构出处 | 编辑台所见即所得单向数据真相源；覆盖视图告警如实展示 |
-| 完成时交付 | 待补：`docs/delivery/FE-ISS068-T02.md` |
-| 代码解释 | 待补：`docs/code/FE-ISS068-T02.md` |
+| 完成时交付 | [../delivery/FE-ISS068-T02.md](../delivery/FE-ISS068-T02.md) |
+| 代码解释 | [../code/FE-ISS068-T02.md](../code/FE-ISS068-T02.md) |
 
 范围：`paper-markdown.ts` 只把字面量 `<br>` 映射为 hardBreak 并保证 Markdown/doc/offset 往返；`shared/types.ts` 的 plan validation 增加 `warnings?: string[]`；`CoverageView.tsx` 以 `data-testid="plan-theme-warning"` 的 info Alert 展示目录主题提示，不改变 passed 语义。
 
@@ -54,10 +54,10 @@
 
 可验证验收：
 
-- [ ] 单元格 `a<br>b` 解析为 hardBreak，`docToMarkdown(markdownToDoc(x)) === x`。
-- [ ] `<br>` 后 ProseMirror 位置映射到 `<br>` 后偏移；`<br/>` 等变体不被误改。
-- [ ] warnings 用 info Alert 展示且不进错误/阻断语义。
-- [ ] `pnpm --dir frontend/web test`、`pnpm --dir frontend/web exec tsc -b --noEmit`、`pnpm --dir frontend/web build` 全部通过。
+- [x] 单元格 `a<br>b` 解析为 hardBreak，`docToMarkdown(markdownToDoc(x)) === x`。
+- [x] `<br>` 后 ProseMirror 位置映射到 `<br>` 后偏移；`<br/>` 等变体不被误改。
+- [x] warnings 用 info Alert 展示且不进错误/阻断语义。
+- [x] `pnpm --dir frontend/web test`、`pnpm --dir frontend/web exec tsc -b --noEmit`、`pnpm --dir frontend/web build` 全部通过。
 
 <a id="be-iss068-t03"></a>
 
@@ -65,13 +65,13 @@
 
 | 字段 | 内容 |
 |---|---|
-| 状态 | ready |
+| 状态 | in-review |
 | 估算 | 5 小时 |
 | 关联 Issue | [ISSUE-068](../../issues/ISSUE-068.md) |
 | 依赖 | [FE-ISS068-T02](ISS068-VOLUME-COHERENCE-RAG-DOCX.md#fe-iss068-t02) 完成后开工；既有事实表、ledger、verifier 基线 |
 | PRD / 架构出处 | 全局项目事实表为全书最高事实基准；不编造与越界技术栈核验 |
-| 完成时交付 | 待补：`docs/delivery/BE-ISS068-T03.md` |
-| 代码解释 | 待补：`docs/code/BE-ISS068-T03.md` |
+| 完成时交付 | [../delivery/BE-ISS068-T03.md](../delivery/BE-ISS068-T03.md) |
+| 代码解释 | [../code/BE-ISS068-T03.md](../code/BE-ISS068-T03.md) |
 
 范围：`absorb_model_facts` 拒绝占位句锁死真实值；新增 `technical_fact_prefill.py`（通用 STACK_VOCAB、技术栈抽取、SLA/服务模式抽取、条件条款排除审计）；事实表 `tech_route`、`sla_response`、`on_site_staff` 预填与空人工值回落；verifier 越界技术栈告警；ledger 新增 team_size/service_mode 口径；质量规则补日期季度与耗时 token。
 
@@ -79,11 +79,11 @@
 
 可验证验收：
 
-- [ ] 粘连写法 `DB210.1`、`Oracle11G` 等能规范化抽取，最多 12 个且按首次出现顺序。
-- [ ] 先占位后真实 SLA 时最终取真实值；人工非空值不被覆盖；空人工值回落自动值。
-- [ ] 含“未要求驻场”“不含本条”等条件排除标注的合同模板句不进 `on_site_staff`，并记入 `fact_prefill_audit.skipped_conditional`。
-- [ ] verifier 对未登记 MySQL 报警，对已登记 AIX 不报。
-- [ ] team_size/service_mode 进入账本与跨章一致性检查。
+- [x] 粘连写法 `DB210.1`、`Oracle11G` 等能规范化抽取，最多 12 个且按首次出现顺序。
+- [x] 先占位后真实 SLA 时最终取真实值；人工非空值不被覆盖；空人工值回落自动值。
+- [x] 含“未要求驻场”“不含本条”等条件排除标注的合同模板句不进 `on_site_staff`，并记入 `fact_prefill_audit.skipped_conditional`。
+- [x] verifier 对未登记 MySQL 报警，对已登记 AIX 不报。
+- [x] team_size/service_mode 进入账本与跨章一致性检查。
 
 <a id="be-iss068-t05"></a>
 
@@ -91,13 +91,13 @@
 
 | 字段 | 内容 |
 |---|---|
-| 状态 | ready |
+| 状态 | in-review |
 | 估算 | 6 小时 |
 | 关联 Issue | [ISSUE-068](../../issues/ISSUE-068.md) |
 | 依赖 | [BE-ISS068-T03](ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t03) 完成后开工；PR #63 检索来源展示兼容基线 |
 | PRD / 架构出处 | 知识库依据可追溯、多租户隔离、不编造；历史标书仅作写法范式 |
-| 完成时交付 | 待补：`docs/delivery/BE-ISS068-T05.md` |
-| 代码解释 | 待补：`docs/code/BE-ISS068-T05.md` |
+| 完成时交付 | [../delivery/BE-ISS068-T05.md](../delivery/BE-ISS068-T05.md) |
+| 代码解释 | [../code/BE-ISS068-T05.md](../code/BE-ISS068-T05.md) |
 
 范围：查询拆解默认确定性规则；新增 `retrieve_raw_for_section` 与 `technical_rag_consume.py`，实现三路选材、碎片过滤、门控、冷却、故障案例一次性配额、history 去事实化、预算与 injected 决策审计；`writing_knowledge_prompt.neutralize_history_excerpt`；`rag_summary.injected_counts`；检索预取保持纯函数不写 workflow。
 
@@ -105,11 +105,11 @@
 
 可验证验收：
 
-- [ ] 同一产品简介连续 5 节最多注入 2 节，其余记 cooldown；无关节记 gated。
-- [ ] history 中 MySQL 5.7、30分钟、2024年3月等字面量去事实化后消失；低价值切片记 low_value。
-- [ ] 格式表残片与短标题碎片被过滤且记录 fragment。
-- [ ] `rag_audit.top` 三路均衡兼容 PR #63 语义；`injected_counts` 为纯增量 key。
-- [ ] 单节重生成时 usage 排除本节自己的记录。
+- [x] 同一产品简介连续 5 节最多注入 2 节，其余记 cooldown；无关节记 gated。
+- [x] history 中 MySQL 5.7、30分钟、2024年3月等字面量去事实化后消失；低价值切片记 low_value。
+- [x] 格式表残片与短标题碎片被过滤且记录 fragment。
+- [x] `rag_audit.top` 三路均衡兼容 PR #63 语义；`injected_counts` 为纯增量 key。
+- [x] 单节重生成时 usage 排除本节自己的记录。
 
 <a id="be-iss068-t04"></a>
 
@@ -117,13 +117,13 @@
 
 | 字段 | 内容 |
 |---|---|
-| 状态 | ready |
+| 状态 | in-review |
 | 估算 | 8 小时 |
 | 关联 Issue | [ISSUE-068](../../issues/ISSUE-068.md) |
 | 依赖 | [BE-ISS068-T05](ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t05) 完成后开工；T01/T03/T05 的格式、事实与 RAG 消费基线 |
 | PRD / 架构出处 | 端到端主业务路径「矩阵响应 → 分节生成 → 检查拦截 → 两卷导出」；跨节一致性与不重复但允许精准承接 |
-| 完成时交付 | 待补：`docs/delivery/BE-ISS068-T04.md` |
-| 代码解释 | 待补：`docs/code/BE-ISS068-T04.md` |
+| 完成时交付 | [../delivery/BE-ISS068-T04.md](../delivery/BE-ISS068-T04.md) |
+| 代码解释 | [../code/BE-ISS068-T04.md](../code/BE-ISS068-T04.md) |
 
 范围：新增 `technical_blueprint.py` 与 `technical_section_prompt.py`；`write_volume` 默认 sequential，下一节后台纯预取，主线程选材/记账/写作；单节/多节重生成重建记忆与 usage；`document_blueprint`、`writing_blueprints`、`rag_usage_ledger` 纳入草稿白名单；SECTION_SYSTEM v2 与预算裁剪；目录骨架 MECE 提示与撞车 warnings；rule 5 硬格式缺陷、rule 6 温和提示。
 
@@ -131,8 +131,8 @@
 
 可验证验收：
 
-- [ ] sequential 峰值并发为 1；第 2 节 prompt 含第 1 节 tail 和“前文已详述”承接；parallel 开关保留旧路径。
-- [ ] 跨节主题要点进“他节详述”，主题拥有者导入同主题要点且不改动挂载覆盖事实。
-- [ ] Prompt 不含主责/非主责/规划卡/主表/要求编号/[medium]，首行保留 `标题：`，预算审计 user_chars 不超过 6500；超长先裁 history。
-- [ ] `rag_usage_ledger`、`document_blueprint`、`writing_blueprints` 经 `_apply_technical_volume` 落盘。
-- [ ] 撞车告警进 warnings 不进 issues；rule 5 硬缺陷失败，rule 6 温和提示不改变 passed。
+- [x] sequential 峰值并发为 1；第 2 节 prompt 含第 1 节 tail 和“前文已详述”承接；parallel 开关保留旧路径。
+- [x] 跨节主题要点进“他节详述”，主题拥有者导入同主题要点且不改动挂载覆盖事实。
+- [x] Prompt 不含主责/非主责/规划卡/主表/要求编号/[medium]，首行保留 `标题：`，预算审计 user_chars 不超过 6500；超长先裁 history。
+- [x] `rag_usage_ledger`、`document_blueprint`、`writing_blueprints` 经 `_apply_technical_volume` 落盘。
+- [x] 撞车告警进 warnings 不进 issues；rule 5 硬缺陷失败，rule 6 温和提示不改变 passed。

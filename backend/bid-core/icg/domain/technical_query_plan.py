@@ -164,10 +164,13 @@ def _rule_plan(
         return " ".join(part for part in [model_prefix, query] if part).strip()[:80]
 
     theme_prefix = " ".join(str(x) for x in (themes or [])[:2] if str(x).strip())
-    history_q = " ".join(part for part in [theme_prefix, core] if part).strip()[:80]
+    title_keywords = extract_search_keywords(str(title or ""), max_terms=6)
+    title_core = " ".join(title_keywords)[:60].strip() or str(title or "").strip() or base_q
+    history_q = " ".join(part for part in [theme_prefix, title_core] if part).strip()[:80]
     stack_prefix = " ".join(str(x) for x in (tech_stack or [])[:2] if str(x).strip()) or model_prefix
-    product_q = " ".join(part for part in [stack_prefix, core] if part).strip()[:80]
-    manual_q = prefixed(core)
+    theme_core = " ".join(part for part in [theme_prefix, core] if part).strip()[:60] or core
+    product_q = " ".join(part for part in [stack_prefix, theme_core] if part).strip()[:80]
+    manual_q = " ".join(part for part in [stack_prefix, theme_core] if part).strip()[:80] or prefixed(core)
     fault_terms = extract_search_keywords("\n".join([title or "", pts[0] if pts else "", "故障 案例 处置"]), max_terms=6)
     fault_q = prefixed(" ".join(fault_terms)[:60].strip() or core)
     tender_q = base_q

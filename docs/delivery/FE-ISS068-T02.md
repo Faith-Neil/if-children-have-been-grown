@@ -1,28 +1,29 @@
 为什么有这个文件：记录 FE-ISS068-T02 实际完成内容、验收证据与限制。
 
-它解决什么问题：交付可追溯，状态最高 in-review，建议 PM 复核后标 done。
-
-# FE-ISS068-T02 交付：编辑器 hard break 与目录主题告警
+# FE-ISS068-T02 交付：编辑台 `<br>` 往返与目录撞车告警展示
 
 | 项目 | 内容 |
 |---|---|
 | 状态 | in-review（建议 PM 标 done 前待 QA/PD 验收） |
 | 关联 Issue | [ISSUE-068](../../issues/ISSUE-068.md) |
-| 任务卡 | [../tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md](../tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md) |
-| 验证记录 | [../testing/iss068-volume-coherence-rag-docx-2026-12-03.md](../testing/iss068-volume-coherence-rag-docx-2026-12-03.md) |
+| 任务卡 | [ISS068-VOLUME-COHERENCE-RAG-DOCX](../tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md) |
+| 验证记录 | [iss068-volume-coherence-rag-docx-2026-12-03](../testing/iss068-volume-coherence-rag-docx-2026-12-03.md) |
 
 ## 实际修改
 
-编辑器 <br> 往返映射、目录主题撞车非阻断 info 告警消费。
+1. `paper-markdown.ts`：字面量 `<br>` 在表格单元格中解析为 ProseMirror hardBreak，Markdown/doc/offset 映射保持往返；`<br/>` 等变体不误改。
+2. `shared/types.ts`：`plan_validation` 增加可选 `warnings`。
+3. `CoverageView.tsx`：目录主题撞车提示以独立 info Alert 展示，`data-testid="plan-theme-warning"`；不改变 validation passed、不进入阻断错误。
 
 ## 验收证据
 
-定向与受影响套件 105 passed；ISSUE-068 专项全部通过。详细输出见验证记录。
+- paper-markdown 定向 21/21 通过；新增 `<br>` 往返和偏移映射断言。
+- 前端最终门禁：`tsc -b --noEmit` 通过、production build 通过、权威单测 795/795 passed。
 
 ## 基线同步结论
 
-PRD/ROADMAP 无需更新：本次是既有写作主链路质量收口，不改变产品范围与阶段顺序。ARCHITECTURE 已补写作编排说明。
+PRD/ROADMAP 无影响：本卡是对既有编辑台所见即所得与覆盖视图告警能力的缺陷修复，不调整产品范围。OpenAPI 未漂移，`warnings` 位于既有 `dict[str, Any]` 内部。
 
 ## 限制
 
-状态仅 in-review；未宣称生产上线。
+告警只提示合并建议，不自动重排或合并目录；`confirm_directory` 409 门禁语义不变。

@@ -43,3 +43,27 @@ def test_history_neutralization_rendering_and_fragments():
     if blocks:
         assert "chunk_id" not in blocks.get("history", "") and "写法范式参考" in blocks.get("history", "")
     assert rag_summary({"history_hits": 1, "material_hits": 2, "injected_counts": {"history": 1}})["injected_counts"] == {"history": 1}
+
+
+def test_tender_cooldown_exempts_overview_and_point_overlap():
+    from icg.domain.technical_rag_consume import select_for_prompt
+    chunk = {"chunk_id": "tender-1", "dataset_kind": "tender", "name": "本标切片", "content": "每月开展数据库巡检并保留运行记录，巡检结果供验收核对。"}
+    usage = {"version": 1, "chunks": {"tender-1": {"kind": "tender", "document_id": "d", "name": "本标切片", "sections": ["s1", "s2"]}}}
+    selected, decisions = select_for_prompt([chunk], section_key="s3", entry={"role": "core_solution", "own_points": ["每月开展数据库巡检并保留运行记录"]}, usage=usage, workflow={})
+    assert decisions[0]["decision"] == "used" and selected["tender"]
+    selected, decisions = select_for_prompt([chunk], section_key="s3", entry={"role": "core_solution", "own_points": ["完全无关的培训服务"]}, usage=usage, workflow={})
+    assert decisions[0]["decision"] == "cooldown" and not selected["tender"]
+
+
+def test_rule_query_plan_separates_history_style_from_stack_queries():
+    from icg.domain.technical_query_plan import plan_section_queries
+    plan = plan_section_queries(
+        "数据库巡检服务", breadcrumb="运维方案", points=["每月巡检 Oracle 数据库"],
+        tech_stack=["Oracle", "Linux", "Redis"], themes=["巡检"], use_llm=False,
+    )
+    assert plan.source == "rule"
+    assert plan.history_queries[0].startswith("巡检")
+    assert "Oracle" not in plan.history_queries[0]
+    assert plan.product_queries[0].startswith("Oracle Linux")
+    assert "Redis" not in plan.product_queries[0]
+    assert plan.manual_queries[0].startswith("Oracle Linux")

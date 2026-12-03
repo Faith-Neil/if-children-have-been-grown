@@ -9,10 +9,12 @@ from typing import Any
 from icg.domain.text_normalization import collapse_cjk_spaces
 from icg.domain.writing_knowledge_prompt import HISTORY_HEADING, MATERIALS_HEADING, TENDER_HEADING, foreign_entity_names, mask_foreign_names, retrieved_chunk_dataset_kind
 
-HISTORY_CONSUME_HEADING = "写法范式参考（已去除原项目事实）：只借鉴段落组织、论述深度和措辞节奏；〔指标〕〔日期〕〔本标对应平台〕不得照填，一律以本节要点和全局项目事实为准；不得作为正式附着证据。"
+HISTORY_CONSUME_HEADING = "公司过往同类服务响应参考：优先复用其中成熟的响应方案、服务流程与保障机制；〔指标〕〔日期〕〔本标对应平台〕不得照填，具体甲方名称、数量、工期与技术指标一律以本标全局项目事实为准；不得作为正式附着证据。"
 TENDER_CONSUME_HEADING = TENDER_HEADING
 MATERIALS_CONSUME_HEADING = MATERIALS_HEADING
-GROUP_CAPS = {"tender": (2, 450, 900), "materials": (2, 700, 700), "history": (2, 350, 700)}
+GROUP_CAPS = {"tender": (2, 450, 900), "materials": (2, 700, 700), "history": (2, 600, 1200)}
+HISTORY_BASE_CAP = 700
+HISTORY_FLOOR_CAP = 500
 _THEME_TERMS = {
     "inspection": ("巡检", "健康检查"), "incident": ("故障", "应急", "抢修", "演练", "恢复"),
     "sla": ("响应", "到场", "到达", "时限", "SLA", "7×24", "服务级别"),
@@ -42,6 +44,23 @@ def _usage_sections(usage: dict | None, chunk: dict) -> list[str]:
     return list((((usage or {}).get("chunks") or {}).get(cid) or {}).get("sections") or [])
 
 
+def _bigrams(text: str) -> set[str]:
+    compact = re.sub(r"[\s\W_]+", "", str(text or "")).lower()
+    return {compact[index:index + 2] for index in range(max(0, len(compact) - 1))}
+
+
+def _bigram_overlap(left: str, right: str) -> float:
+    a, b = _bigrams(left), _bigrams(right)
+    return len(a & b) / len(a | b) if a and b else 0.0
+
+
+def _tender_cooldown_exempt(content: str, entry: dict | None) -> bool:
+    if str((entry or {}).get("role") or "") == "overview":
+        return True
+    points = "\n".join(str(point or "") for point in (entry or {}).get("own_points") or [])
+    return bool(points) and _bigram_overlap(content, points) >= 0.25
+
+
 def _theme_match(text: str, entry: dict | None) -> bool:
     themes = list((entry or {}).get("owned_themes") or (entry or {}).get("themes") or [])
     if not themes:
@@ -67,6 +86,7 @@ def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | Non
     selected: dict[str, list[dict]] = {"tender": [], "materials": [], "history": []}
     injected: list[dict] = []
     group_chars = {"tender": 0, "materials": 0, "history": 0}
+    history_pending: list[tuple[dict, str, str, str]] = []
     for original in chunks or []:
         if not isinstance(original, dict):
             original = {
@@ -99,7 +119,8 @@ def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | Non
             if doc_id and str(item.get("document_id") or "") == doc_id:
                 doc_sections.extend(item.get("sections") or [])
         if decision == "used" and section_key not in sections:
-            if len(sections) >= 2 or (kind == "materials" and len(doc_sections) >= 3):
+            tender_exempt = kind == "tender" and _tender_cooldown_exempt(content, entry)
+            if not tender_exempt and (len(sections) >= 2 or (kind == "materials" and len(doc_sections) >= 3)):
                 decision = "cooldown"
         if decision == "used" and raw_kind == "fault_cases" and sections:
             decision = "cooldown"
@@ -115,6 +136,10 @@ def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | Non
             placeholders = len(re.findall(r"〔(?:指标|日期|本标对应平台)〕", content))
             if placeholders and placeholders * 6 / max(1, len(content)) > 0.3:
                 decision = "low_value"
+        if decision == "used" and kind == "history":
+            # materials 的未用额度在主线程消费阶段动态让渡给 history，先把候选保住再统一配比。
+            history_pending.append((chunk, name, cid, content))
+            continue
         if decision == "used":
             count_cap, block_cap, group_cap = GROUP_CAPS[kind]
             content = _trim(content, block_cap)
@@ -125,6 +150,23 @@ def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | Non
             selected[kind].append(chunk)
             group_chars[kind] += len(str(chunk.get("content") or ""))
         injected.append({"kind": kind, "name": name, "chunk_id": cid[:8], "chars": len(content), "decision": decision})
+
+    role = str((entry or {}).get("role") or "")
+    service_like = role in {"core_solution", "governance", "delivery_acceptance"} or bool((entry or {}).get("owned_themes"))
+    history_cap = HISTORY_BASE_CAP
+    if service_like:
+        history_cap = min(GROUP_CAPS["history"][2], HISTORY_BASE_CAP + max(0, GROUP_CAPS["materials"][2] - group_chars["materials"]))
+    history_cap = max(HISTORY_FLOOR_CAP, history_cap)
+    for chunk, name, cid, content in history_pending:
+        decision = "used"
+        content = _trim(content, GROUP_CAPS["history"][1])
+        chunk["content"] = content
+        if len(selected["history"]) >= GROUP_CAPS["history"][0] or group_chars["history"] + len(content) > history_cap:
+            decision = "budget"
+        else:
+            selected["history"].append(chunk)
+            group_chars["history"] += len(content)
+        injected.append({"kind": "history", "name": name, "chunk_id": cid[:8], "chars": len(content), "decision": decision})
     return selected, injected
 
 

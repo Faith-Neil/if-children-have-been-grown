@@ -616,4 +616,4 @@ ISSUE-034 / REV-M0-T27修复八项已有约束的缺陷：迟到错误核对来�
 
 ## 写作编排：顺序滚动 + 蓝图 + RAG 消费契约
 
-技术卷默认 sequential：全书蓝图先分配主题 owner 与表格资格，逐节注入滚动记忆、事实表、硬约束和 RAG 三路消费块；RAG 使用持久化 `rag_usage_ledger` 防重复，Prompt 按 6500 字预算审计裁剪。目录主题撞车只写 `plan_validation.warnings` 非阻断提示。
+技术卷默认 sequential：全书蓝图先分配主题 owner 与表格资格，逐节注入滚动记忆、事实表、硬约束和 RAG 三路消费块（history 作为公司成熟服务机制参考）；下一节只允许后台纯检索预取，选材、注入、记账、事件和写作全部留在主线程。RAG 使用持久化 `rag_usage_ledger` 防重复，Prompt 按 6500 字预算审计裁剪。目录主题撞车只写 `plan_validation.warnings` 非阻断提示。
