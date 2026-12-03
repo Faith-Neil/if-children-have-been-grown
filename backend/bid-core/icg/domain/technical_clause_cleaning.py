@@ -291,6 +291,9 @@ def row_excluded_from_technical(row: dict) -> bool:
         return True
     if row.get("clause_fragment"):
         return True
+    # ISSUE-069 T02：整条豁免（未要求驻场不含本条类）派生条款不参与技术挂载与偏离。
+    if row.get("service_conditional_exempted"):
+        return True
     return bool(row_non_tech_category(row))
 
 

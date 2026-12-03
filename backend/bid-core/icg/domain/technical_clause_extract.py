@@ -603,5 +603,21 @@ def apply_technical_extract(
         workflow["requirements"][row["id"]] = row
         index[key] = row
         new_ids.add(row["id"])
+    # ISSUE-069 T02：整条豁免条款（「未要求驻场的标段不含本条」类）派生的条款行打标——
+    # 招标原文已声明该条对本标段不适用，目录挂载/偏离表随之排除，不得当成本项目承诺。
+    from icg.domain.technical_fact_prefill import exempted_conditional_segments
+    shim = {"files": {file_id: {"file_role": "tender", "pages": [{"text": page} for page in pages]}}}
+    exempted_segments = exempted_conditional_segments(shim)
+    if exempted_segments:
+        compact_segments = [re.sub(r"[\s，,、；;。()（）:：|]+", "", seg) for seg in exempted_segments]
+        for row in workflow["requirements"].values():
+            if not row.get("technical_clause") or row.get("service_conditional_exempted"):
+                continue
+            quote = str((row.get("source") or {}).get("quote") or row.get("text") or "")
+            needle = re.sub(r"[\s，,、；;。()（）:：|]+", "", quote)
+            if len(needle) < 6:
+                continue
+            if any(needle in seg for seg in compact_segments):
+                row["service_conditional_exempted"] = True
     return {"technical": True, "structured": True, "sections": 0, "extracted": len(clauses),
             "mandatory": 0, "by_section_kind": {}, "skipped_items": {}}

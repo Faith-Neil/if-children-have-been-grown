@@ -216,25 +216,110 @@ def extract_business_systems(workflow: dict | None) -> dict[str, object]:
     return {"systems": systems[:12], "intro": intro_summary, "quantifiers": quantifiers[:8]}
 
 
+# ---- ISSUE-069 T02：条件性驻场条款整条级豁免 ----
+# 实证（重庆中烟）：合同 6.2 条跨两段三句，「（未要求驻场的标段不含本条）」尾注在第二段
+# 末尾；按句号切分后主干句穿透进事实表。豁免判定必须按编号条款整条回溯，而非逐句。
+_WHOLE_CLAUSE_EXEMPTION = re.compile(r"不含本条|不适用本条|未要求驻场")
+_CLAUSE_ANCHOR = re.compile(r"(?m)^\s*(\d{1,2}\.\d{1,2})(?=[\s、.．，,])")
+_SENTENCE_MAX = 240
+
+
+def split_numbered_clauses(text: str) -> list[tuple[str, str]]:
+    """把页文按行首编号条款（6.2 / 10.1）切段，返回 (条号, 段文本) 清单。
+
+    无条号的前导文本归入空条号段；尾注与主干因此同属一条，整条豁免判定才能回溯覆盖
+    跨段条款（如 6.2 第一段现场值守 + 第二段末尾豁免尾注）。
+    """
+    body = str(text or "")
+    anchors = list(_CLAUSE_ANCHOR.finditer(body))
+    if not anchors:
+        return [("", body)] if body.strip() else []
+    segments: list[tuple[str, str]] = []
+    if anchors[0].start() > 0 and body[: anchors[0].start()].strip():
+        segments.append(("", body[: anchors[0].start()]))
+    for index, anchor in enumerate(anchors):
+        end = anchors[index + 1].start() if index + 1 < len(anchors) else len(body)
+        segments.append((anchor.group(1), body[anchor.start():end]))
+    return segments
+
+
+_TRAILER_NOTE = re.compile(r"^[（(][^。；]{0,40}[）)]\s*$")
+
+
+def _exempted_in_segment(segment: str, numbered: bool) -> list[str]:
+    """段内豁免原文片段：编号条款段命中豁免标注即整段豁免；无编号段按尾注回溯——
+    括号尾注句（未要求驻场的标段不含本条类）只豁免其修饰的前一主干句，不整段连坐。"""
+    if not _WHOLE_CLAUSE_EXEMPTION.search(segment):
+        return []
+    if numbered:
+        return [segment]
+    exempted: list[str] = []
+    sentences = _sentences(segment)
+    for index, sentence in enumerate(sentences):
+        if not _WHOLE_CLAUSE_EXEMPTION.search(sentence):
+            continue
+        if _TRAILER_NOTE.match(sentence) and index > 0:
+            exempted.append(sentences[index - 1])
+        elif not _TRAILER_NOTE.match(sentence):
+            # 豁免标注写在主干句句内（…驻场（未要求驻场的标段不含本条）。）：豁免本句。
+            exempted.append(sentence)
+    return exempted
+
+
+def exempted_conditional_segments(workflow: dict | None) -> list[str]:
+    """返回全书中被豁免标注（不含本条/不适用本条/未要求驻场）覆盖的条款原文片段。
+
+    供解析层给命中这些片段的条款行打标，目录挂载与偏离表随之排除——招标原文已声明
+    该条对本标段不适用，绝不能当成本项目承诺写进技术方案。编号条款整段豁免；
+    无编号文本只回溯尾注修饰的单句，颗粒到句，不整页连坐。
+    """
+    out: list[str] = []
+    for page in _pages(workflow if isinstance(workflow, dict) else {}):
+        for clause_no, segment in split_numbered_clauses(page):
+            out.extend(_exempted_in_segment(segment, numbered=bool(clause_no)))
+    return out
+
+
 def extract_service_profile(workflow: dict | None) -> dict[str, str]:
-    """抽取 SLA 与服务模式原文短句；合同模板里的条件排除句只进审计，绝不当承诺。"""
+    """抽取 SLA 与服务模式原文短句；合同模板里的条件排除句只进审计，绝不当承诺。
+
+    ISSUE-069 T02：先按编号条款切段——段内任何位置命中整条豁免标注（不含本条/
+    不适用本条/未要求驻场）即整段排除；不再按字符硬截断，收录的必须是完整句。
+    """
     wf = workflow if isinstance(workflow, dict) else {}
     audit = wf.setdefault("fact_prefill_audit", {}) if isinstance(wf, dict) else {}
     skipped = audit.setdefault("skipped_conditional", [])
     sla = ""
     modes: list[str] = []
     for page in _pages(wf):
-        for sentence in _sentences(page):
-            if len(sentence) > 160:
-                sentence = sentence[:160]
-            if _CONDITIONAL_CLAUSE.search(sentence):
-                item = sentence[:60]
-                if item not in skipped and len(skipped) < 5:
+        for clause_no, segment in split_numbered_clauses(page):
+            if clause_no and _WHOLE_CLAUSE_EXEMPTION.search(segment):
+                # 整条豁免：从条号开头到下一条号前全部排除，审计保留条号与主干片段。
+                head = re.sub(r"\s+", "", segment)[:60]
+                item = f"{clause_no} {head}" if clause_no else head
+                if item not in skipped and len(skipped) < 8:
                     skipped.append(item)
                 continue
-            if not sla and _SLA_RE.search(sentence):
-                sla = sentence[:60]
-            mode = ("7×24" in sentence and "远程" in sentence) or "临时现场" in sentence or "驻场" in sentence
-            if mode and sentence not in modes and len(modes) < 3:
-                modes.append(sentence[:80])
+            sentences = _sentences(segment)
+            # 无编号段逐句判定：句内条件豁免本句；括号尾注句回溯豁免其修饰的前一主干句。
+            exempted_idx: set[int] = set()
+            for index, sentence in enumerate(sentences):
+                if _CONDITIONAL_CLAUSE.search(sentence) or _WHOLE_CLAUSE_EXEMPTION.search(sentence):
+                    exempted_idx.add(index)
+                    if _TRAILER_NOTE.match(sentence) and index > 0:
+                        exempted_idx.add(index - 1)
+            for index, sentence in enumerate(sentences):
+                if index in exempted_idx:
+                    item = sentence[:60]
+                    if item not in skipped and len(skipped) < 8 and not _TRAILER_NOTE.match(sentence):
+                        skipped.append(item)
+                    continue
+                if len(sentence) > _SENTENCE_MAX:
+                    # 宁缺毋滥：超过上限的长句整体放弃，严禁截出半句注入事实表。
+                    continue
+                if not sla and _SLA_RE.search(sentence):
+                    sla = sentence
+                mode = ("7×24" in sentence and "远程" in sentence) or "临时现场" in sentence or "驻场" in sentence
+                if mode and sentence not in modes and len(modes) < 3:
+                    modes.append(sentence)
     return {"sla_response": sla, "service_mode_snippets": "；".join(modes[:3])}
