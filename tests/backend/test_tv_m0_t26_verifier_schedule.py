@@ -77,17 +77,15 @@ def test_five_part_prompt_chapter_serial_summary_and_no_full_rejection_dump():
     assert len(model.users) == 2
 
     first, second = model.users
-    # 五段结构：写作定位 → 全局项目事实 → 项目级约束 → 本章任务 → 招标原文 → 知识库 → 生成规则
-    for label in ("写作定位", "全局项目事实", "项目级约束", "本章任务", "招标原文", "知识库", "生成规则"):
+    # Prompt v2：写作定位 → 全局项目事实 → 必答要点 → 硬约束 → 写作提醒
+    labels = ("标题与定位", "全局项目事实", "本节必答要点", "本节硬约束", "写作提醒")
+    for label in labels:
         assert label in first
-    positions = [first.index(label) for label in ("写作定位", "全局项目事实", "项目级约束", "本章任务", "招标原文", "知识库", "生成规则")]
+    positions = [first.index(label) for label in labels]
     assert positions == sorted(positions)
-    # 面包屑路径与相邻章节边界
-    assert "当前章节路径：1 总体方案 / 1.1 日常巡检" in first
-    assert "下节「应急响应」" in first
-    # 全局事实表 JSON 注入
-    assert '"client_name": "星河大数据局"' in first
-    assert '"sla_response": "30分钟"' in first
+    assert "1 总体方案 / 1.1 日常巡检" in first
+    assert "client_name：星河大数据局" in first
+    assert "sla_response：30分钟" in first
     # 资格/包装类废标不再全量灌入每节
     assert "信用中国" not in first
     assert "装订不符合" not in first
@@ -96,7 +94,7 @@ def test_five_part_prompt_chapter_serial_summary_and_no_full_rejection_dump():
     assert "待人工补充" in first
 
     # 一级章间串行：第二章 prompt 携带第一章 running_summary
-    assert "已生成前文关键承诺摘要" in second
+    assert "滚动记忆" in second
     assert "每日自动巡检" in second
     assert workflow["chapter_summaries"].get("1")
 

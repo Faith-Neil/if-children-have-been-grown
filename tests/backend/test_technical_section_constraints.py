@@ -70,15 +70,15 @@ def test_sidecar_rejection_lines_are_prompt_hard_constraints():
             "废标条件：未提交巡检记录则否决其投标",
         ]}},
     )
-    project = _slice(user, "项目级约束", "本章任务")
-    section = _slice(user, "本章硬约束：", "招标原文")
+    project = _slice(user, "【本节硬约束】", "【写作提醒】")
+    section = _slice(user, "【本节硬约束】", "【写作提醒】")
     assert "一般故障未在2小时内恢复的，作废标处理" in project
     assert "技术方案缺项的投标无效" in project
     assert user.count("未提交巡检记录则否决其投标") == 1
     assert "关键设备故障超过4小时未恢复作废标处理" in section
     assert "未覆盖监控点位的否决其投标" in section
-    assert "废标硬约束必须遵守" in model.system
-    assert "不得改写成能力表述" in model.system
+    assert "[标:]" in model.system
+    assert "缺项写 [待人工补充" in model.system
 
 
 def test_packaging_rows_are_risk_tips_not_must_cover():
@@ -106,9 +106,9 @@ def test_packaging_rows_are_risk_tips_not_must_cover():
             "未按装订要求编制的投标文件将被否决",
         ]}},
     )
-    cover = _slice(user, "招标原文", "知识库")
-    project = _slice(user, "项目级约束", "本章任务")
-    section = _slice(user, "本章硬约束：", "招标原文")
+    cover = _slice(user, "【本节必答要点】", "【本节硬约束】")
+    project = _slice(user, "【本节硬约束】", "【写作提醒】")
+    section = _slice(user, "【本节硬约束】", "【写作提醒】")
     assert "每月巡检数据库并出具报告" in cover
     assert "装订" not in cover
     assert "失信" not in cover
@@ -144,8 +144,8 @@ def test_empty_sidecar_states_no_section_rejection():
         ],
         workflow={"technical_sidecars": {"format_lines": [], "rejection_lines": []}},
     )
-    cover = _slice(user, "招标原文", "知识库")
-    section = _slice(user, "本章硬约束：", "招标原文")
+    cover = _slice(user, "【本节必答要点】", "【本节硬约束】")
+    section = _slice(user, "【本节硬约束】", "【写作提醒】")
     assert "每月巡检数据库并出具报告" in cover
     assert "具备信息系统集成资质" not in cover
     assert "具备信息系统集成资质" not in user
@@ -167,7 +167,7 @@ def test_project_rejection_lines_are_deduped_then_capped():
         }],
         workflow={"technical_sidecars": {"rejection_lines": lines}},
     )
-    project = _slice(user, "项目级约束", "本章任务")
+    project = _slice(user, "【本节硬约束】", "【写作提醒】")
     assert project.count("条款1不满足则作废标处理") == 1
     assert "条款8不满足则作废标处理" in project
     assert "条款9不满足则作废标处理" not in project
@@ -186,7 +186,7 @@ def test_unclear_line_stays_out_of_the_body_prompt():
         workflow={"technical_sidecars": {"rejection_lines": [vague]}},
     )
     assert vague not in user
-    project = _slice(user, "项目级约束", "本章任务")
+    project = _slice(user, "【本节硬约束】", "【写作提醒】")
     assert "（无）" in project
 
 
@@ -215,8 +215,8 @@ def _credit_line(batch: int) -> str:
 
 
 def _rejection_block(user: str) -> str:
-    project = _slice(user, "项目级约束", "本章任务")
-    section = _slice(user, "本章硬约束：", "招标原文")
+    project = _slice(user, "【本节硬约束】", "【写作提醒】")
+    section = _slice(user, "【本节硬约束】", "【写作提醒】")
     return f"{project}\n{section}"
 
 
@@ -256,9 +256,9 @@ def test_chongqing_credit_duplicates_stay_out_of_rejection_block():
         ],
         workflow={"technical_sidecars": {"rejection_lines": sidecar}},
     )
-    project = _slice(user, "项目级约束", "本章任务")
-    section = _slice(user, "本章硬约束：", "招标原文")
-    cover = _slice(user, "招标原文", "知识库")
+    project = _slice(user, "【本节硬约束】", "【写作提醒】")
+    section = _slice(user, "【本节硬约束】", "【写作提醒】")
+    cover = _slice(user, "【本节必答要点】", "【本节硬约束】")
     block = _rejection_block(user)
     assert len(block) <= 1500, f"废标块 {len(block)} 字符，朴素全文 {len(naive)}，user {len(user)}"
     assert len(block) * 5 <= len(naive) * 2, f"废标块 {len(block)} 未比朴素全文 {len(naive)} 短 60%"
@@ -276,7 +276,7 @@ def test_chongqing_credit_duplicates_stay_out_of_rejection_block():
     assert "每月巡检数据库并出具报告" in cover
     assert "具备信息系统集成资质否则否决" not in cover
     assert "资质" not in project
-    assert model.system.count("废标硬约束必须遵守") == 1
+    assert "[标:]" in model.system
 
 
 def test_task_linkage_prefers_relevant_project_rejection():
@@ -305,7 +305,7 @@ def test_task_linkage_prefers_relevant_project_rejection():
             "technical_sidecars": {"rejection_lines": [*unrelated, linked]},
         },
     )
-    project = _slice(user, "项目级约束", "本章任务")
+    project = _slice(user, "【本节硬约束】", "【写作提醒】")
     assert linked in project
     assert "机房指标1不满足则作废标处理" not in project
     assert "机房指标8不满足则作废标处理" not in project

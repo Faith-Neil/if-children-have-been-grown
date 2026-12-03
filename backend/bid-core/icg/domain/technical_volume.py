@@ -851,7 +851,8 @@ def _section_user(title: str, rows: list[dict], task: dict | None, workflow: dic
     if not entry:
         entry = dict((wf.get("writing_blueprints") or {}).get(key) or {})
     graded = build_constraint_context(rows, workflow, task)
-    constraints = "\n".join(f"- {str(item)[:120]}" for item in list(graded.section)[:4])
+    hard_constraints = [*graded.project, *graded.section]
+    constraints = "\n".join(f"- {str(item)[:120]}" for item in hard_constraints[:8]) or "（无）"
     memory = str(memory_block or "").strip()
     ledger_memory = volume_ledger_prompt(workflow)
     if ledger_memory != "（无）" and ledger_memory not in memory:

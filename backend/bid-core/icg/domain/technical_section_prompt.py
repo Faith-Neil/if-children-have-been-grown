@@ -186,13 +186,13 @@ def _service_points(points: list[str]) -> str:
     short_points: list[str] = []
     for raw in points or []:
         point = re.sub(r"\s+", " ", str(raw or "")).strip()
-        if not point or is_low_information_fragment(point):
-            continue
         compact = re.sub(r"[\s\W_]+", "", point)
+        if not point:
+            continue
         if len(compact) <= 8:
             if point not in short_points:
                 short_points.append(point)
-        elif point not in long_points:
+        elif not is_low_information_fragment(point) and point not in long_points:
             long_points.append(point)
     lines = [f"- {point[:180]}" for point in long_points[:10]]
     if short_points:
@@ -265,9 +265,15 @@ def build_section_prompt(
         except Exception:
             fact_sheet = {}
     task_points = [str(point).strip() for point in ((task or {}).get("response_points") or []) if str(point or "").strip()]
+    fact_values = {re.sub(r"[\s\W_*xX×]+", "", str(value or "")).lower() for value in (fact_sheet or {}).values()}
+    task_points = [point for point in task_points if re.sub(r"[\s\W_*xX×]+", "", point).lower() not in fact_values]
     points = list(entry.get("own_points") or task_points)
     if not points:
+        from icg.domain.technical_clause_role import is_section_constraint_row
+        from icg.domain.technical_constraint_context import row_is_non_tech
         for row in rows or []:
+            if is_section_constraint_row(row) or row_is_non_tech(row):
+                continue
             text = str(row.get("score_item") or row.get("extracted_summary") or row.get("text") or "").strip()
             if text and text not in points:
                 points.append(text)
