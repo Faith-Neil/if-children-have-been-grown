@@ -27,7 +27,7 @@ _ALIASES: list[tuple[str, str]] = sorted(
 # 中文/字母边界不能用 \b；这里显式排除前导 ASCII 字母数字，允许产品名与版本粘连（DB210.1）。
 # 右侧同样要求 ASCII 边界，避免把 DMZ、OracleLinux 这类更长英文词切成技术栈别名。
 _STACK_RE = re.compile(
-    r"(?<![A-Za-z0-9])(" + "|".join(re.escape(alias) for alias, _ in _ALIASES) + r")(\s*)(\d+(?:\.\d+)*(?:\s*[gG])?)?(?![A-Za-z0-9])",
+    r"(?<![A-Za-z0-9])(" + "|".join(re.escape(alias) for alias, _ in _ALIASES) + r")(\s*)(\d+(?:\.\d+)*(?:\s*[cCgGiI])?)?(?![A-Za-z0-9])",
     re.IGNORECASE,
 )
 _CONDITIONAL_CLAUSE = re.compile(r"未要求驻场|不含本条|(?:如|若)(?:需|要求)驻场|(?:适用于|仅限)[^。；]{0,12}标段|视(?:情况|需要)")
@@ -59,8 +59,8 @@ def _canonical_hit(alias: str, version: str) -> tuple[str, str]:
             canonical = canon
             break
     clean_version = re.sub(r"\s+", "", version or "")
-    if clean_version.lower().endswith("g"):
-        clean_version = clean_version[:-1] + "g"
+    if clean_version.lower().endswith(("c", "g", "i")):
+        clean_version = clean_version[:-1] + clean_version[-1].lower()
     return canonical, clean_version
 
 

@@ -70,3 +70,22 @@ def test_legacy_placeholder_auto_sla_does_not_block_real_prefill_or_snapshot_fal
     wf["global_fact_sheet_snapshot"] = {"sla_response": "无明确故障响应原文"}
     prompt = prompt_fact_sheet_json(wf)
     assert prompt["sla_response"] == "发生故障后30分钟内响应。"
+
+
+def test_oracle_glued_version_suffixes_prefill_and_verify_without_oraclelinux_false_positive():
+    positive = "数据库采用Oracle19c、Oracle 12c与Oracle11G，不使用OracleLinux作为数据库产品。"
+    tokens = find_stack_terms(positive)
+    assert "Oracle 19c" in tokens
+    assert "Oracle 12c" in tokens
+    assert "Oracle 11g" in tokens
+    assert "Oracle" not in tokens
+    wf = {"files": {"f": {"file_role": "tender", "pages": ["数据库采用Oracle19c。"]}}, "technical_facts": {}, "technical_promises": {}}
+    sheet = build_global_fact_sheet(None, "p", wf)
+    assert "Oracle 19c" in sheet["tech_route"]
+    result = verify_sections(wf, [{"key": "s1", "title": "数据库运维", "body": "Oracle19c数据库按招标要求巡检。", "rows": []}])
+    assert not any("Oracle 19c" in item and "未登记技术栈" in item for item in result["sections"]["s1"])
+    unregistered = verify_sections({"files": {}}, [{"key": "s2", "title": "数据库运维", "body": "Oracle19c数据库按招标要求巡检。", "rows": []}])
+    assert any("Oracle 19c" in item and "未登记技术栈" in item for item in unregistered["sections"]["s2"])
+    spaced = find_stack_terms("Oracle 19c Oracle12c OracleLinux")
+    assert "Oracle 19c" in spaced and "Oracle 12c" in spaced
+    assert not any(token == "Oracle" for token in spaced)

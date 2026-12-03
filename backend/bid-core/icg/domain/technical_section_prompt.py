@@ -23,7 +23,6 @@ SECTION_SYSTEM_V2 = (
 PROMPT_BLOCK_CAPS: dict[str, int] = {
     "标题与定位": 300,
     "全局项目事实": 450,
-    "本节必答要点": 1000,
     "他节详述": 300,
     "滚动记忆": 700,
     "本节硬约束": 250,
@@ -124,6 +123,55 @@ def _trim_complete_lines(text: str, cap: int) -> str:
     return "\n".join(kept).strip()
 
 
+def _compress_service_points(body: str, budget: int) -> str:
+    """在必答块紧缩预算内选择完整评分/必答条目。
+
+    评分细则和挂载要点都只能整条取舍。先保留至少一条非评分类必答点，
+    再在评分细则与其余必答点之间轮流填充，避免长评分细则把必答点全部挤空。
+    """
+    lines = [line.strip() for line in str(body or "").splitlines() if line.strip()]
+    if not lines:
+        return ""
+    if len("\n".join(lines)) <= budget:
+        return "\n".join(lines)
+
+    scoring = [(index, line) for index, line in enumerate(lines) if line.startswith("- 评分细则：")]
+    required = [(index, line) for index, line in enumerate(lines) if not line.startswith("- 评分细则：")]
+
+    def selected_size(selected: list[tuple[int, str]]) -> int:
+        return len("\n".join(line for _index, line in selected))
+
+    def first_fit(queue: list[tuple[int, str]], selected: list[tuple[int, str]]) -> int:
+        for position, item in enumerate(queue):
+            if selected_size(selected + [item]) <= budget:
+                return position
+        return -1
+
+    selected: list[tuple[int, str]] = []
+    if required:
+        seed = first_fit(required, selected)
+        if seed < 0:
+            raise ValueError("section prompt budget is too small for any mounted required point")
+        selected.append(required.pop(seed))
+    elif scoring:
+        seed = first_fit(scoring, selected)
+        if seed < 0:
+            raise ValueError("section prompt budget is too small for any scoring criterion")
+        selected.append(scoring.pop(seed))
+
+    while True:
+        added = False
+        for queue in (scoring, required):
+            position = first_fit(queue, selected)
+            if position >= 0:
+                selected.append(queue.pop(position))
+                added = True
+        if not added:
+            break
+    selected.sort(key=lambda item: item[0])
+    return "\n".join(line for _index, line in selected)
+
+
 def _rendered_total(rendered: list[tuple[str, str]]) -> int:
     count = sum(1 for _name, block in rendered if block)
     return sum(len(block) for _name, block in rendered if block) + 2 * max(0, count - 1)
@@ -145,8 +193,11 @@ def assemble_section_prompt(
         cap_for_block = PROMPT_BLOCK_CAPS.get(name, 900)
         if name in uncapped:
             text = str(raw or "").strip()
-        elif name in ("本节必答要点", "本节硬约束"):
+        elif name == "本节硬约束":
             text = _trim_complete_lines(raw, cap_for_block)
+        elif name == "本节必答要点":
+            # 挂载要点和评分细则是 P1 输入，不能先于总预算被固定 1000 字块上限截掉。
+            text = str(raw or "").strip()
         else:
             text = _trim_text(raw, cap_for_block)
         block = f"【{name}】\n{text}" if text else ""
@@ -196,10 +247,10 @@ def assemble_section_prompt(
             sizes[name] = len(rendered[index][1])
             trimmed.append(name + ":truncated")
     if total > cap:
-        # 必保块与低预算冲突时，压缩提示性/事实性内容的实际渲染长度；硬约束块不按字符硬截。
+        # 非 P1 块清空后，先压缩提示性/事实性必保块；硬约束块不按字符硬截。
         compress_caps = (
-            ("写作提醒", 90), ("标题与定位", 140), ("全局项目事实", 280), ("本节必答要点", 700),
-            ("写作提醒", 45), ("标题与定位", 90), ("全局项目事实", 180), ("本节必答要点", 420),
+            ("写作提醒", 90), ("标题与定位", 140), ("全局项目事实", 280),
+            ("写作提醒", 45), ("标题与定位", 90), ("全局项目事实", 180),
         )
         for compress_name, floor_cap in compress_caps:
             if total <= cap:
@@ -210,9 +261,7 @@ def assemble_section_prompt(
                 header = f"【{name}】\n"
                 body = block[len(header):] if block.startswith(header) else block
                 budget = max(0, floor_cap - len(header))
-                compressed_body = _trim_complete_lines(body, budget) if name == "本节必答要点" else body[:budget].rstrip()
-                if len(compressed_body) >= len(body) and body:
-                    compressed_body = body[:budget].rstrip()
+                compressed_body = body[:budget].rstrip()
                 compressed = header + compressed_body if compressed_body else ""
                 rendered[index] = (name, compressed)
                 total -= len(block) - len(compressed)
@@ -220,19 +269,21 @@ def assemble_section_prompt(
                 trimmed.append(name + ":budget-compressed")
             total = _rendered_total(rendered)
     if total > cap:
-        # 函数契约是不返回超限请求；最后只削减非硬约束块。若硬约束自身已超过预算，明确拒绝。
-        for index in range(len(rendered) - 1, -1, -1):
-            if total <= cap:
-                break
-            name, block = rendered[index]
-            if name == "本节硬约束" or not block:
+        # 最后才对评分细则/必答点做结构化整条取舍；至少保留一条核心必答点。
+        for index, (name, block) in enumerate(rendered):
+            if name != "本节必答要点" or not block or total <= cap:
                 continue
-            excess = total - cap
-            keep = max(0, len(block) - excess)
-            rendered[index] = (name, block[:keep].rstrip())
-            total -= len(block) - len(rendered[index][1])
-            sizes[name] = len(rendered[index][1])
-            trimmed.append(name + ":budget-compressed")
+            header = f"【{name}】\n"
+            body = block[len(header):] if block.startswith(header) else block
+            target_block_len = max(0, len(block) - (total - cap))
+            body_budget = max(0, target_block_len - len(header))
+            compressed_body = _compress_service_points(body, body_budget)
+            compressed = header + compressed_body if compressed_body else ""
+            rendered[index] = (name, compressed)
+            total -= len(block) - len(compressed)
+            sizes[name] = len(compressed)
+            trimmed.append(name + ":structured-compressed")
+            total = _rendered_total(rendered)
     total = _rendered_total(rendered)
     if total > cap:
         raise ValueError("section prompt budget is too small for mandatory hard constraints")

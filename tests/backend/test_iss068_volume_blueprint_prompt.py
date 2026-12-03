@@ -286,6 +286,7 @@ def test_minimum_budget_never_returns_overlong_prompt(monkeypatch):
     assert len(prompt) <= 1800
     assert audit["total_chars"] == len(prompt)
     assert "未提供恢复演练记录则否决投标" in prompt
+    assert points[0] in prompt  # 紧缩预算也不能把核心必答要点整体裁空
 
 
 def test_production_section_prompt_prioritizes_section_rejection_over_project_rules():
@@ -316,3 +317,54 @@ def test_production_section_prompt_prioritizes_section_rejection_over_project_ru
     constraint_block = model.user.split("【本节硬约束】\n", 1)[1].split("\n\n", 1)[0]
     assert constraint_block.index(section_rule) < constraint_block.find("项目级硬约束") if "项目级硬约束" in constraint_block else True
     assert all(not line.startswith("- 项目级硬约束") or line.endswith(("x" * 10, "y" * 10, "z" * 10)) for line in constraint_block.splitlines())
+
+
+def test_long_scoring_lines_do_not_crowd_out_required_or_cross_points_at_default_budget():
+    handoff = "每月提交数据库配置核查记录"
+    leaves = [
+        {"task_id": "t1", "title": "变更升级方案", "number": "1"},
+        {"task_id": "t2", "title": "交付验收方案", "number": "2"},
+    ]
+    rows = {}
+    for index in range(1, 4):
+        rows[f"r{index}"] = {
+            "id": f"r{index}", "score_item": f"变更服务能力{index}", "score": 10,
+            "criteria": ("方案完整、流程闭环、职责明确、风险可控并具备可验证记录" * 12) + f"，第{index}项满足得10分",
+        }
+    tasks = {
+        "t1": {"requirement_ids": ["r1", "r2", "r3"], "response_points": ["变更审批后执行配置复核"]},
+        "t2": {"response_points": [handoff]},
+    }
+    document = build_document_blueprint(leaves, rows, tasks)
+    owner_entry = document["sections"]["t1"]
+    assert handoff in owner_entry["own_points"]
+    assert len(owner_entry["scoring_lines"]) == 3
+    prompt, audit = build_section_prompt(
+        title="变更升级方案", rows=list(rows.values()), task=tasks["t1"], fact_sheet={}, entry=owner_entry,
+    )
+    assert audit["total_chars"] <= 6500
+    for line in owner_entry["scoring_lines"]:
+        assert "评分细则：" + line in prompt
+    assert handoff in prompt
+    assert "变更审批后执行配置复核" in prompt
+
+
+def test_structured_compression_keeps_scoring_and_required_lines_as_whole_entries():
+    from icg.domain.technical_section_prompt import assemble_section_prompt
+    scoring = "".join(f"- 评分细则：评分项{i}（10分）：" + "细" * 330 + "\n" for i in range(3))
+    points = [f"- 必答要点{i}" + "要" * 260 for i in range(6)]
+    prompt, audit = assemble_section_prompt({
+        "标题与定位": "章节路径：巡检服务",
+        "全局项目事实": "service_period：3年",
+        "本节必答要点": scoring + "\n".join(points),
+        "本节硬约束": "- 未提供恢复演练记录则否决投标",
+        "写作提醒": "约 1600 字，写完即止",
+    }, total_cap=1800)
+    assert len(prompt) <= 1800
+    assert "本节必答要点:structured-compressed" in audit["dropped_blocks"]
+    assert "未提供恢复演练记录则否决投标" in prompt
+    assert "评分细则：" in prompt
+    assert "必答要点0" in prompt
+    must_block = prompt.split("【本节必答要点】\n", 1)[1].split("\n\n", 1)[0]
+    source_lines = (scoring + "\n".join(points)).splitlines()
+    assert all(line in source_lines for line in must_block.splitlines())  # 只整条取舍，无半条截断
