@@ -561,23 +561,34 @@ def apply_technical_extract(
     for clause in scoring_clauses:
         key = _matter_key(clause.extra.get("score_item") or clause.text)
         text_key = _matter_key(clause.text)
-        merged = False
-        for existing in clauses:
-            ekey = _matter_key(existing.extra.get("score_item") or existing.text)
-            etext = _matter_key(existing.text)
-            exact = bool((key and key in (ekey, etext)) or (text_key and text_key in (ekey, etext)))
-            if exact:
-                _merge_scoring_metadata(existing, clause)
-                merged = True
-                break
-            # 宽松补全仅针对尚无评分身份的占位行：长文本条款先占位、评分行事项是其局部。
-            # 该行一旦补全过一个评分项，后续独立子项不得再折叠进来。
-            placeholder = not existing.extra.get("score_item") and existing.extra.get("score") is None
-            if placeholder and key and len(key) >= 4 and key in etext:
-                _merge_scoring_metadata(existing, clause)
-                merged = True
-                break
-        if not merged:
+
+        def _exact_hit(candidate) -> bool:
+            ekey = _matter_key(candidate.extra.get("score_item") or candidate.text)
+            etext = _matter_key(candidate.text)
+            return bool((key and key in (ekey, etext)) or (text_key and text_key in (ekey, etext)))
+
+        # Devin Review 二轮修复3：两阶段匹配——先遍历全集找精确身份匹配
+        # （优先已标 scoring 或 score_item 精确一致的行），防止宽松匹配抢先劫持他页普通条款。
+        exact_candidates = [c for c in clauses if _exact_hit(c)]
+        target = None
+        if exact_candidates:
+            target = next(
+                (c for c in exact_candidates if c.kind == "scoring" or c.extra.get("score_item")),
+                exact_candidates[0],
+            )
+        else:
+            # 宽松补全兜底：仅限同一评分表上下文（同页）且无评分身份的占位行，
+            # 禁止跨页劫持普通技术条款；每行至多补全一个评分项，独立子项不折叠。
+            for existing in clauses:
+                etext = _matter_key(existing.text)
+                placeholder = not existing.extra.get("score_item") and existing.extra.get("score") is None
+                same_table = existing.page is not None and clause.page is not None and existing.page == clause.page
+                if placeholder and same_table and key and len(key) >= 4 and key in etext:
+                    target = existing
+                    break
+        if target is not None:
+            _merge_scoring_metadata(target, clause)
+        else:
             clauses.append(clause)
     index = {row.get("matter_key"): row for row in workflow["requirements"].values() if row.get("technical_clause")}
     for clause in clauses:
@@ -589,7 +600,25 @@ def apply_technical_extract(
         }
         if clause.extract_source:
             source["extract_source"] = clause.extract_source
-        hit = next((row for matter, row in index.items() if _same(str(matter), key)), None)
+        # Devin Review 二轮修复3：落库去重同样按评分项身份严格匹配——matter_key 精确相等才命中；
+        # 宽松包含去重仅限同文件同页且双方均不涉及评分身份的行（正则/模型重复抽取同一条款的
+        # 截断差异场景），严禁跨页或用包含关系把评分行折叠进普通技术条款。
+        def _dedupe_hit() -> dict | None:
+            for matter, row in index.items():
+                if not matter or not key:
+                    continue
+                if str(matter) == key:
+                    return row
+                row_source = row.get("source") or {}
+                scoring_involved = (
+                    clause.kind == "scoring" or row.get("section_kind") == "scoring"
+                    or row.get("score") is not None or bool(row.get("score_item"))
+                )
+                same_context = row_source.get("file_id") == file_id and row_source.get("page") == clause.page
+                if not scoring_involved and same_context and _same(str(matter), key):
+                    return row
+            return None
+        hit = _dedupe_hit()
         if hit is not None:
             sources = hit.setdefault("sources", [])
             if source not in sources:

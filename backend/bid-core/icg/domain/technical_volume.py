@@ -2056,6 +2056,10 @@ def _content_response_detail(content: str, heading: dict, row: dict) -> tuple[st
         return "待生成后回填", "unavailable"
     body = section_body(content, str(heading.get("number") or ""), str(heading.get("title") or ""))
     if not body.strip() or body.strip() == "待补":
+        # 无小节结构的扁平正文（编辑台直写/短章）：按整章正文提炼，
+        # 内容非空即存在可提炼真源，不得直接判 unavailable 输出误导性「待生成后回填」。
+        body = content
+    if not body.strip() or body.strip() == "待补":
         return "待生成后回填", "unavailable"
     clause = complete_clause_text(row)
     picked = _match_response_unit(clause, _response_units(body))

@@ -243,6 +243,11 @@ def extract_business_systems(workflow: dict | None) -> dict[str, object]:
 # 末尾；按句号切分后主干句穿透进事实表。豁免判定必须按编号条款整条回溯，而非逐句。
 _WHOLE_CLAUSE_EXEMPTION = re.compile(r"不含本条|不适用本条|未要求驻场")
 _CLAUSE_ANCHOR = re.compile(r"(?m)^\s*(\d{1,2}\.\d{1,2})(?=[\s、.．，,])")
+# Devin Review 二轮修复1：结构大标题是编号条款的硬边界——跨页续句能力保留，
+# 但章/部分/附件/一级大标题出现时必须结束上一条编号条款，豁免作用域绝不延伸进下一章。
+_STRUCTURE_BOUNDARY = re.compile(
+    r"(?m)^\s*(?:第[一二三四五六七八九十百\d]+章|第[一二三四五六七八九十\d]+部分|附件[一二三四五六七八九十\d]*\s*$|[一二三四五六七八九十]+[、.．])"
+)
 _SENTENCE_MAX = 240
 
 
@@ -256,12 +261,24 @@ def split_numbered_clauses(text: str) -> list[tuple[str, str]]:
     anchors = list(_CLAUSE_ANCHOR.finditer(body))
     if not anchors:
         return [("", body)] if body.strip() else []
+    boundaries = [hit.start() for hit in _STRUCTURE_BOUNDARY.finditer(body)]
     segments: list[tuple[str, str]] = []
     if anchors[0].start() > 0 and body[: anchors[0].start()].strip():
         segments.append(("", body[: anchors[0].start()]))
     for index, anchor in enumerate(anchors):
         end = anchors[index + 1].start() if index + 1 < len(anchors) else len(body)
+        # 结构标题边界在段内出现时提前收束：边界及之后内容归入下一段处理。
+        cut = next((pos for pos in boundaries if anchor.start() < pos < end), None)
+        if cut is not None:
+            end = cut
         segments.append((anchor.group(1), body[anchor.start():end]))
+        if cut is not None:
+            # 边界到下一个编号条款（或文末）之间的文本按无编号段独立处理，
+            # 使下一章内容既不并入上一条豁免范围，也不丢失扫描。
+            next_anchor = anchors[index + 1].start() if index + 1 < len(anchors) else len(body)
+            tail = body[cut:next_anchor]
+            if tail.strip():
+                segments.append(("", tail))
     return segments
 
 

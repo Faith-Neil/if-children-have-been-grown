@@ -4779,7 +4779,12 @@ class ComplianceRulesEngine:
                 )
                 continue
 
-            if not resp:
+            # Devin Review 二轮修复4：R28 与定稿/导出共用同一响应有效性判定——
+            # awaiting_generation 技术行核验挂载章节正文实质命中当前条款（非仅非空），
+            # 命中即视为已响应；正文未生成或无实质承诺继续按 blocker 拦截。
+            from icg.domain.technical_matrix import effective_response_present
+            r28_chapter = state.chapters.get(req.get("chapter_id") or "") if req.get("chapter_id") else None
+            if not effective_response_present(req, r28_chapter.content if r28_chapter is not None else ""):
                 if is_critical or is_tech:
                     issues.append(
                         ComplianceRuleIssue(

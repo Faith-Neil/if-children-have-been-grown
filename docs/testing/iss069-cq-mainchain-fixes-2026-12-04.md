@@ -33,3 +33,18 @@ PR #65 Review 检出 6 处真实缺陷（4 个 P0），全部修复并补定向�
 - `response_origin` 枚举新增 `"manual"`（人工确认口径中性生成），OpenAPI 已重导出零漂移。
 - 探针实证：双分册普通解析路径的行 `technical_clause` 全为 False——awaiting/SSOT 路径仅存于 technical_only 项目；双分册行的合法响应路径即人工响应方式确认 + 中性生成，与 Review 要求的「响应确认流程」一致。
 - 状态仍保持 in-review：重庆中烟真实样板总验收（清缓存重解析 + 重生成）待内网模型环境执行。
+
+## Devin Review 二轮封板修复验证（2026-12-04 第三轮）
+
+二次 Review 检出上轮修复引入的 4 处边界缺陷，全部修复并补定向回归（`test_iss069_review_fixes.py` 增至 14 项）：
+
+1. **跨页分段结构边界收束**：`_STRUCTURE_BOUNDARY` 识别 `第X章/第X部分/附件/一级大标题`，编号条款段遇边界即收束，豁免作用域不延伸进下一章；普通续段与 `(1)`/`①` 子项跨页归属保留。回归：跨章场景下一章未编号 7×24 远程运维正常进事实表不被连坐，跨页子项续段豁免不受影响。
+2. **manual 响应同步刷新**：`explicit_response` 扩至 `response_type/deviation_reason/reason` 任一显式变更；空响应或 `response_origin == "manual"` 的行按最新方式+说明重新生成；非 manual 独立来源文本保护策略不变。回归：偏离+说明 → 改满足后文本刷新、旧偏离口径清除；仅改说明也同步。
+3. **评分合并两阶段严格化**：合并循环全集精确匹配优先（优先已标 scoring/score_item 行），宽松兜底加同页约束；**真正劫持点在落库去重循环**——`_same` 宽松包含会把评分行折叠进先写入的他页普通行并覆盖其文本/页码，已修为 matter_key 精确相等命中、宽松去重仅限同文件同页且双方不涉及评分身份。回归：第 2 页普通条款不被第 1 页评分项劫持，评分点页码来源保持第 1 页。
+4. **星号关键条款实质匹配核验**：`effective_response_present` 对 critical 行复用 `_match_response_unit`/`_response_units` 实质命中判定（technical_volume 偏离提炼同一逻辑），仅章节非空或兜底文本不算有效；不回写 row.response。`_is_critical_row` 对齐 check_orchestrator 既有口径。**补漏**：R28（关键技术指标未填写具体响应参数）是一轮修复漏网的同类规则，同步接入共享判定。回归：无关非空正文定稿 409 → 实质承诺正文 200。
+
+### 诚实边界（第三轮）
+
+- technical_only 萃取链路会剥离行首 ★（SPEC_LINE 正则 `^(?:★\s*)?(\d+...)` 不捕获星号且无 importance 落库），属存量行为；fix4 集成测试经仓储接缝补标 importance=star（与 store_retrieved_response 同一测试授权模式），星号萃取保真建议另立 Issue。
+- 存量陈旧认证用例 `test_volume_finalize_in_non_demo_eight_roles_environment`（401 at 建项）在不含本分支改动的 HEAD 上同样失败，与本轮无关。
+- 状态仍保持 in-review。

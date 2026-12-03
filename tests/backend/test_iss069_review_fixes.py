@@ -229,3 +229,114 @@ def test_fix2_effective_response_unit():
     # 非技术行无 SSOT 路径：即便 awaiting 字样也不放行（防御性）
     non_tech = {"response": "", "response_origin": "awaiting_generation", "technical_clause": False}
     assert not effective_response_present(non_tech, "任意正文")
+
+# ---------- 二轮封板：四项边界修复 ----------
+
+def test_r2_fix1_cross_chapter_boundary_not_exempted():
+    """跨页续句保留，但结构大标题硬收束：下一章未编号远程运维要求不得被 6.2 豁免连坐。"""
+    workflow = {"files": {"f1": {"file_role": "tender", "pages": [
+        {"text": "6.1 乙方应遵守甲方现场管理制度。\n6.2 乙方须驻场值守，在甲方指定现场安排驻点运维人员。\n（未要求驻场的标段不含本条）", "page": 37},
+        {"text": "第三章 运维服务要求\n乙方提供7×24小时远程运维服务，一般故障2小时内响应并解决。", "page": 38},
+    ]}}}
+    profile = extract_service_profile(workflow)
+    blob = str(profile.get("service_mode_snippets") or "") + str(profile.get("sla_response") or "")
+    assert "驻场值守" not in blob, "豁免的 6.2 驻场条款不得进事实表"
+    assert "远程运维" in blob, f"下一章远程运维要求不得被豁免连坐：{blob}"
+    exempted = exempted_conditional_segments(workflow)
+    joined = "\n".join(exempted)
+    assert "驻场值守" in joined, "6.2 豁免段仍须检出"
+    assert "远程运维" not in joined, "第三章内容不得进入豁免段"
+
+
+def test_r2_fix1_subitem_continuation_still_crosses_page():
+    """普通续段与 (1)/① 子项跨页继续归属当前编号条款（跨页能力不因边界收束丢失）。"""
+    workflow = {"files": {"f1": {"file_role": "tender", "pages": [
+        {"text": "6.2 乙方提供现场值守服务，在甲方指定现场安排驻点运维人员。", "page": 37},
+        {"text": "（1）值守人员须具备相应技能。\n（未要求驻场的标段不含本条）\n6.3 乙方应保密。", "page": 38},
+    ]}}}
+    exempted = exempted_conditional_segments(workflow)
+    joined = "\n".join(exempted)
+    assert "驻点运维人员" in joined, "跨页续段+子项仍归属 6.2，整条豁免须覆盖首段"
+
+
+def test_r2_fix2_manual_response_regenerated_on_edit(client):
+    """响应方式/说明变更后 manual 文本同步刷新：偏离→满足后不再按旧偏离阻断。"""
+    flow = ProjectFlow(client)
+    flow.reviewed()
+    row = flow.state()["requirements"][0]
+    # 先存「偏离」+说明
+    result = flow.write("/requirements/" + row["id"], {"response_type": "deviate", "deviation_reason": "无法按期交付"}, "PATCH")
+    first = result["requirement"]
+    assert "偏离" in first["response"] and "无法按期交付" in first["response"], first
+    assert first.get("response_origin") == "manual"
+    # 改为「满足」：manual 文本必须被重新生成，旧偏离口径不得残留
+    result = flow.write("/requirements/" + row["id"], {"response_type": "comply"}, "PATCH")
+    second = result["requirement"]
+    assert "无法按期交付" not in second["response"], f"旧偏离说明必须清除：{second['response']}"
+    assert "无偏离" in second["response"], second["response"]
+    assert second.get("deviation_type") in (None, "", "none", "comply") or "偏" not in str(second.get("deviation_type")), second
+    # 仅改说明也刷新：满足→偏离新说明
+    flow.write("/requirements/" + row["id"], {"response_type": "deviate", "deviation_reason": "人员不足"}, "PATCH")
+    result = flow.write("/requirements/" + row["id"], {"deviation_reason": "资源排期冲突"}, "PATCH")
+    assert "资源排期冲突" in result["requirement"]["response"]
+    assert "人员不足" not in result["requirement"]["response"]
+
+
+def test_r2_fix3_exact_match_prevents_cross_page_hijack():
+    """第2页普通条款先占位、第1页精确评分项后出：仅第1页为评分点，第2页不被劫持。"""
+    page1 = "评分表\n| 技术部分 | 日常巡检方案（4分） | 方案详尽合理得0-4分 |"
+    page2 = "3.1 乙方须在日常巡检方案中提供每月巡检报告，报告须加盖公章。"
+    workflow = _extract_workflow([page1, page2])
+    rows = list(workflow["requirements"].values())
+    scoring_rows = [r for r in rows if r.get("score") is not None or r.get("score_item")]
+    assert scoring_rows, "评分项必须落库"
+    for r in scoring_rows:
+        page = (r.get("source") or {}).get("page")
+        assert page == 1, f"评分点页码来源必须为第1页，实际 {page}：{str(r.get('text'))[:30]}"
+    page2_rows = [r for r in rows if (r.get("source") or {}).get("page") == 2]
+    assert page2_rows, "第2页普通条款必须存在"
+    for r in page2_rows:
+        assert r.get("score") is None and not r.get("score_item"), \
+            f"第2页普通条款不得被误标为评分项：{r.get('score')}/{r.get('score_item')}"
+        assert r.get("section_kind") != "scoring", \
+            f"第2页普通条款不得被改为评分类：{r.get('section_kind')}"
+
+
+def test_r2_fix4_critical_clause_requires_substantive_match(client):
+    """星号关键条款：章节仅写无关非空正文 → 定稿 409；补写实质承诺后 → 200。"""
+    from test_technical_only import TechFlow
+    from conftest import release_releasable_check_issues
+
+    flow = TechFlow(client).ready()
+    technical = next(c for c in flow.state()["chapters"] if c["volume"] == "technical")
+    # 诚实边界：technical_only 萃取链路会剥离行首 ★（SPEC_LINE 不捕获），存量行为。
+    # 本测试聚焦定稿门禁对星号行的实质匹配判定，故经仓储接缝为巡检行补标 star——
+    # 与 test_reference_flow.store_retrieved_response 同一测试授权模式。
+    patrol = next(r for r in flow.state()["requirements"] if "巡检" in str(r.get("text") or ""))
+    repo = client.app.state.service.repository
+
+    def mark_star(state):
+        row = state.workflows[flow.id]["requirements"][patrol["id"]]
+        row["importance"] = "star"
+        state.projects[flow.id].revision += 1
+    repo.transaction(mark_star)
+    critical = [r for r in flow.state()["requirements"]
+                if r.get("technical_clause") and (r.get("importance") == "star" or "★" in str(r.get("text") or "") or r.get("star"))]
+    assert critical, "星号关键行必须存在"
+
+    def finalize_status():
+        check = flow.write("/checks", {"volume": "all"})["check"]
+        if not check["passed"]:
+            check = release_releasable_check_issues(client, flow.id, check, flow.headers)
+        result = client.post(f"{flow.path}/volumes/technical/finalize", json={"check_id": check["id"]}, headers=_headers(flow))
+        return result
+
+    # 非空、非占位但与星号条款（每月巡检报告）无关的正文：必须 409
+    flow.commit(technical["id"], "我司提供7×24小时远程故障响应服务，故障发生后2小时内到场处置，全年无休。")
+    result = finalize_status()
+    assert result.status_code == 409, f"无关正文必须拦截：{result.status_code} {result.text}"
+    # 补写针对每月巡检报告的实质承诺：放行
+    flow.commit(technical["id"], "我司每月完成系统巡检并提交巡检报告，报告由项目负责人复核后按期交付甲方。")
+    flow.cross_reviewed("technical")
+    result = finalize_status()
+    assert result.status_code == 200, f"实质承诺正文必须放行：{result.status_code} {result.text}"

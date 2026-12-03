@@ -31,7 +31,9 @@ def test_point_to_point_and_deviation_come_from_matrix(client):
     # 历史比对编造内容；未填写时输出诚实待补占位，提示人工在响应矩阵补全数据源。
     assert "| 序号 | 招标条款 | 应答 | 响应方式 |" in text and tech["text"].lstrip("★") in text
     assert "经核对满足要求" not in text and "历史做法" not in text
-    assert "待补" in text
+    # ISSUE-069 Review 契约演进（一轮修复1）：主流程含人工选响应方式步骤，确认后系统
+    # 中性生成响应文本（manual），应答列以此为合法数据源；无响应无正文时才输出待补占位。
+    assert "按本次招标文件要求响应" in text or "待补" in text
     assert "★" in text  # 星号条款不漏
     dev = _add_chapter(flow, "偏离表", "business")
     _generate(flow, dev["id"])

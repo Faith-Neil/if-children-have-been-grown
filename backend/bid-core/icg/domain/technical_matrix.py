@@ -272,9 +272,41 @@ def effective_response_present(row: dict, chapter_content: str | None = None) ->
     if row.get("response_origin") == "awaiting_generation" and row.get("technical_clause"):
         body = str(chapter_content or "").strip()
         # 有效性口径按「非空、非占位」：正文即便简短，只要是真实承诺内容即视为可提炼真源。
-        if body and "待补" not in body and "待人工补充" not in body and "待确认" not in body:
-            return True
+        if not body or "待补" in body or "待人工补充" in body or "待确认" in body:
+            return False
+        # Devin Review 二轮修复4：星号/关键条款还须实质匹配——章节正文中必须存在与
+        # 当前条款匹配的承诺单元（复用偏离提炼的命中判定）；仅章节非空或兜底文本不算。
+        # 此处只读核验，不回写 row.response（提炼回填由导出链SSOT负责）。
+        if _is_critical_row(row):
+            return _chapter_content_matches_clause(row, body)
+        return True
     return False
+
+
+def _is_critical_row(row: dict) -> bool:
+    """星号/关键条款判定——与 check_orchestrator / 定稿门禁同一口径。"""
+    try:
+        from icg.domain.check_orchestrator import CheckOrchestratorMixin
+        if CheckOrchestratorMixin._is_critical_requirement(row):
+            return True
+    except ImportError:
+        pass
+    return str(row.get("importance") or "").lower() in ("star", "disqualification") or bool(row.get("star"))
+
+
+def _chapter_content_matches_clause(row: dict, body: str) -> bool:
+    """复用 technical_volume 的正文提炼命中判定：条款在章节正文中有实质响应单元才算有效。"""
+    try:
+        from icg.domain.technical_volume import _match_response_unit, _response_units, complete_clause_text
+    except ImportError:  # 防御：模块重构期导入失败时按未匹配从严处理
+        return False
+    clause = complete_clause_text(row)
+    if not clause.strip():
+        return False
+    units = _response_units(body)
+    if not units:
+        return False
+    return bool(_match_response_unit(clause, units))
 
 
 def fill_technical_responses(state: Any, workflow: dict, *, model: Any = None, search: Callable[[str], list[dict]] | None = None) -> None:

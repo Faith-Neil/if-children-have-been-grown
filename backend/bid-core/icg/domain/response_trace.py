@@ -102,6 +102,11 @@ def build_trace_rows(state: Any, project: Any, workflow: dict, volumes: set[str]
                 str(heading.get("title") or ""),
             ) or chapter_content
         paragraph, text = best_paragraph(scoped_content, f"{req.get('text', '')}{req.get('response', '')}")
+        # Devin Review 二轮连带修复：manual 中性响应文本（无偏离。按本次招标文件要求响应。）
+        # 不含业务语义，拼入查询会稀释 token 密度导致正文段落失配——增强查询无命中时
+        # 回退裸条款查询，保住正文提炼真源。
+        if not str(text or "").strip() and str(req.get("response") or "").strip():
+            paragraph, text = best_paragraph(scoped_content, str(req.get("text", "")))
         evidence = []
         for eid in req.get("evidence_ids") or []:
             item = state.library.get(eid) or {}
