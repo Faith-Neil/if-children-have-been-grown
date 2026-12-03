@@ -101,6 +101,17 @@ def build_global_fact_sheet(state: Any, project_id: str, workflow: dict) -> dict
         str(m).strip() for m in (stored.get("target_models") if has_custom_models else auto_models) if str(m).strip()
     ]
 
+    from icg.domain.technical_fact_prefill import extract_service_profile, extract_tech_stack
+    from icg.domain.technical_model_extract import _meaningful
+
+    def _first_meaningful_nonempty(*values: Any) -> str:
+        for value in values:
+            text = str(value or "").strip()
+            if text and _meaningful(text):
+                return text
+        return ""
+
+    prefill = extract_service_profile(workflow)
     auto_values = {
         "project_name": _first_nonempty(
             _fact_lookup(workflow, ("项目名称", "采购项目名称", "招标项目名称", "project_name")),
@@ -119,28 +130,29 @@ def build_global_fact_sheet(state: Any, project_id: str, workflow: dict) -> dict
             tech_facts.get("质保期"),
             _fact_lookup(workflow, ("质保期", "免费维保期", "保修期")),
         ),
-        "sla_response": _first_nonempty(
+        "sla_response": _first_meaningful_nonempty(
             tech_facts.get("响应时限"),
             promises.get("响应时限"),
             _fact_lookup(workflow, ("响应时限", "故障响应", "服务响应")),
+            prefill.get("sla_response"),
         ),
         "on_site_staff": _first_nonempty(
             tech_facts.get("驻场要求"),
             _fact_lookup(workflow, ("驻场人数", "驻场要求", "驻场服务")),
+            prefill.get("service_mode_snippets"),
         ),
         "project_manager": _first_nonempty(
             _staff_manager(state, workflow),
             tech_facts.get("团队要求"),
         ),
-        "tech_route": "",
+        "tech_route": "、".join(extract_tech_stack(workflow)),
     }
 
     sheet: dict[str, Any] = {}
     for key in FACT_SHEET_FIELDS:
-        if key in stored and stored[key] is not None:
-            sheet[key] = str(stored[key]).strip()
-        else:
-            sheet[key] = auto_values[key]
+        manual = str(stored.get(key) or "").strip() if key in stored and stored[key] is not None else ""
+        auto = auto_values[key] if _meaningful(auto_values[key]) else ""
+        sheet[key] = manual or auto
     sheet["target_models"] = target_models
     for field in FACT_SHEET_DICT_FIELDS:
         raw = stored.get(field)
@@ -206,8 +218,15 @@ def prompt_fact_sheet_json(workflow: dict | None, *, state: Any = None, project_
     if not isinstance(raw, dict):
         raw = build_global_fact_sheet(state, project_id, wf)
     out: dict[str, Any] = {}
+    live: dict[str, Any] = {}
     for key in FACT_SHEET_FIELDS:
         val = str(raw.get(key) or "").strip()
+        if key in ("tech_route", "sla_response", "on_site_staff"):
+            from icg.domain.technical_model_extract import _meaningful
+            if not _meaningful(val):
+                if not live:
+                    live = build_global_fact_sheet(state, project_id, wf)
+                val = str(live.get(key) or "").strip()
         if val:
             out[key] = val
     models = [str(m).strip() for m in (raw.get("target_models") or []) if str(m).strip()]

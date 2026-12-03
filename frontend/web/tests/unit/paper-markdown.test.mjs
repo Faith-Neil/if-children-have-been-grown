@@ -67,3 +67,13 @@ test('Word A4 纸张样式使用指定工作区、卡片、正文、表格与引
     'border-left: 3px solid #3b82f6',
   ]) assert.ok(css.includes(token), token);
 });
+
+test('字面量 <br> 在单元格中解析为 hardBreak 并原样往返', () => {
+  const md = '| 场景 | 动作 |\n| --- | --- |\n| 宕机 | a<br>b |';
+  const doc = markdownToDoc(md);
+  const cell = doc.content?.[0]?.content?.[1]?.content?.[1]?.content?.[0];
+  assert.deepEqual(cell?.content?.map(node => node.type), ['text', 'hardBreak', 'text']);
+  assert.equal(docToMarkdown(doc), md);
+  assert.equal(docToMarkdown(markdownToDoc('a<br>b')), 'a<br>b');
+  assert.equal(docToMarkdown(markdownToDoc('a<br/>b')), 'a<br/>b');
+});

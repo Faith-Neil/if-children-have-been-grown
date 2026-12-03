@@ -740,6 +740,32 @@ def _balanced_top_entries(entries: list, *, limit: int = 6) -> list:
     return picked
 
 
+def retrieve_raw_for_section(*args, **kwargs) -> tuple[list[dict], dict]:
+    """超额召回入口；消费层负责最终进 Prompt 的配额与冷却。"""
+    kwargs.setdefault("limit", 12)
+    return retrieve_for_section(*args, **kwargs)
+
+
+def _summary_top_entries(entries: list[dict], *, limit: int = 3) -> list[dict]:
+    """摘要前 3 条优先保 tender 与 history：四族命中时不能把公司经验挤出浮层。"""
+    items = list(entries or [])
+    picked: list[dict] = []
+    used_indexes: set[int] = set()
+    for preferred in ("tender", "history"):
+        for index, item in enumerate(items):
+            if index not in used_indexes and str(item.get("dataset_kind") or "") == preferred:
+                picked.append(item)
+                used_indexes.add(index)
+                break
+    for index, item in enumerate(items):
+        if index not in used_indexes:
+            picked.append(item)
+            used_indexes.add(index)
+        if len(picked) >= limit:
+            break
+    return picked[:limit]
+
+
 def rag_summary(audit: dict | None, *, searched_at: str = "") -> dict[str, Any]:
     """覆盖视图用的单节检索摘要：历史库与资料三子库命中数、前 3 条来源、状态与原因。"""
     audit = audit or {}
@@ -758,9 +784,10 @@ def rag_summary(audit: dict | None, *, searched_at: str = "") -> dict[str, Any]:
     summary: dict[str, Any] = {
         "status": status, "query": str(audit.get("query") or ""), "history_hits": history,
         "material_hits": material, "tender_hits": int(audit.get("tender_hits") or 0), "error": error,
+        "injected_counts": dict(audit.get("injected_counts") or {}),
         "top": [
             {"name": item.get("name"), "dataset_kind": item.get("dataset_kind"), "score": item.get("score")}
-            for item in _balanced_top_entries(audit.get("top") or [])
+            for item in _summary_top_entries(audit.get("top") or [], limit=3)
         ],
         "searched_at": searched_at,
     }
@@ -781,6 +808,9 @@ def retrieve_for_section(
     points: list[str] | None = None,
     model: Any = None,
     section_key: str = "",
+    tech_stack: list[str] | None = None,
+    themes: list[str] | None = None,
+    use_llm: bool | None = None,
 ) -> tuple[list[dict], dict]:
     """意图拆解 → 并发检索本标补充切片与企业四库 → 按配额合并（资料库优先于历史标书，本标不占满窗口）。"""
     from icg.domain.technical_fact_sheet import prompt_fact_sheet_json
@@ -788,10 +818,13 @@ def retrieve_for_section(
 
     sheet = prompt_fact_sheet_json(workflow)
     target_models = list(sheet.get("target_models") or [])
+    import os
+    if use_llm is None and os.environ.get("ICG_SECTION_QUERY_PLAN", "rule") != "model":
+        use_llm = False
     q_plan = None
     if breadcrumb or points or target_models or model is not None:
         q_plan = plan_section_queries(
-            query, breadcrumb=breadcrumb, points=points, target_models=target_models, model=model,
+            query, breadcrumb=breadcrumb, points=points, target_models=target_models, tech_stack=tech_stack, themes=themes, model=model, use_llm=use_llm,
         )
 
     tender_q = q_plan.tender_query if q_plan else query
@@ -820,22 +853,6 @@ def retrieve_for_section(
             company_audit["product_intro_suppressed"] = int(company_audit.get("product_intro_suppressed") or 0) + suppressed
     if not allow_fault:
         company_audit["fault_case_quota"] = "skipped_non_emergency_section"
-    # 故障案例全书一次性配额：已在前序章节用过的案例 chunk 不再注入，消灭跨章复读
-    if allow_fault and isinstance(workflow, dict):
-        used = workflow.setdefault("fault_cases_used", [])
-        used_set = set(used)
-        kept: list[dict] = []
-        for chunk in company_hits:
-            kind = str(chunk.get("dataset_kind") or chunk.get("kind") or "")
-            cid = str(chunk.get("chunk_id") or chunk.get("id") or "")
-            if kind == "fault_cases" and cid:
-                if cid in used_set:
-                    company_audit["fault_case_deduped"] = int(company_audit.get("fault_case_deduped") or 0) + 1
-                    continue
-                used.append(cid)
-                used_set.add(cid)
-            kept.append(chunk)
-        company_hits = kept
     company_hits = _demote_foreign_history(
         company_hits, tender_hits, workflow, foreign=company_audit.get("foreign_names") or None,
     )

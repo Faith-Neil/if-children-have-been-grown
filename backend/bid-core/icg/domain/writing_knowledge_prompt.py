@@ -9,8 +9,8 @@ from typing import Any
 
 TENDER_HEADING = "本标项目事实：业主、系统、期限、SLA 与约束。只用于认清本项目，禁止复述或改写成投标正文。写入约束时保留对应 [标:]。"
 HISTORY_HEADING = (
-    "历史技术方案参考：只借鉴写法、步骤和结构。"
-    "业主、系统、SLA 与期限以本标招标和项目事实为准。"
+    "公司过往同类服务响应参考：优先复用成熟响应方案、服务流程与保障机制。"
+    "具体甲方名称、数量、工期与技术指标一律以本标全局项目事实为准。"
     "外项目专名省略，或概括为“相关机构/同类项目”。来源已脱敏，仅供参考。"
 )
 MATERIALS_HEADING = (
@@ -226,3 +226,41 @@ def format_retrieved_knowledge_prompt_lines(
     if not history and not materials:
         lines.append(CAPABILITY_GAP_LINE)
     return lines
+
+
+
+COMPANY_REUSABLE_TERMS = {
+    "分级响应", "应急预案", "应急演练", "备件库", "服务台", "巡检体系", "健康检查",
+    "运维知识库", "知识沉淀", "自动化巡检", "监控告警", "值守响应", "SOP",
+}
+
+
+def neutralize_history_excerpt(text: str, allowed_terms: list[str] | None = None, *, workflow: dict | None = None) -> str:
+    """历史标书剥离旧项目专属实体与指标，但保留公司可复用的服务机制、SOP 与交付方法论。"""
+    value = str(text or "")
+    value = re.sub(r"\d+(?:\.\d+)?\s*(?:分钟|小时|个工作日|工作日|天|日|周|个月|月|年|人|名|次|台|套|%|％|GB|TB|MB|万元|元)", "〔指标〕", value)
+    value = re.sub(r"(?:19|20)\d{2}\s*年(?:\s*\d{1,2}\s*月)?(?:\s*\d{1,2}\s*日)?|\d{4}\s*-?\s*Q[1-4]|\d{4}[-/.]\d{1,2}(?:[-/.]\d{1,2})?", "〔日期〕", value)
+    allowed = set(allowed_terms or [])
+    if workflow is not None:
+        try:
+            from icg.domain.technical_fact_sheet import prompt_fact_sheet_json
+            allowed.update(str((prompt_fact_sheet_json(workflow) or {}).get("tech_route") or "").split("、"))
+            from icg.domain.technical_fact_prefill import extract_tech_stack
+            allowed.update(extract_tech_stack(workflow))
+        except Exception:
+            pass
+    try:
+        from icg.domain.technical_fact_prefill import find_stack_term_matches
+        allowed_canon = {str(x).split()[0] for x in allowed if str(x).strip()}
+        replacements: list[tuple[int, int]] = []
+        for token, _raw, start, end in find_stack_term_matches(value):
+            reusable_hit = any(term in token or token in term for term in COMPANY_REUSABLE_TERMS)
+            if not reusable_hit and token not in allowed and token.split()[0] not in allowed_canon:
+                replacements.append((start, end))
+        for start, end in sorted(replacements, reverse=True):
+            value = value[:start] + "〔本标对应平台〕" + value[end:]
+    except Exception:
+        pass
+    value = re.sub(r"[一-鿿]{2,10}农信", "相关机构", value)
+    value = re.sub(r"(?:〔本标对应平台〕\s*){2,}", "〔本标对应平台〕", value)
+    return value

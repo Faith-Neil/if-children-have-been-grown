@@ -29,12 +29,21 @@ function cells(line: string) {
   return inner.split('|').map(cell => cell.trim());
 }
 
+function pushTextWithBreaks(nodes: PaperNode[], text: string, marks: PaperMark[] = []) {
+  // 只识别字面量 <br>；<br/>、<BR> 等变体保持文本原样，确保保存后往返一致。
+  const parts = text.split('<br>');
+  parts.forEach((part, index) => {
+    if (part) nodes.push({ type: 'text', text: part, ...(marks.length ? { marks } : {}) });
+    if (index < parts.length - 1) nodes.push({ type: 'hardBreak' });
+  });
+}
+
 function inlines(source: string): PaperNode[] {
   const nodes: PaperNode[] = [];
   let last = 0;
   for (const match of source.matchAll(INLINE)) {
     const index = match.index ?? 0;
-    if (index > last) nodes.push({ type: 'text', text: source.slice(last, index) });
+    if (index > last) pushTextWithBreaks(nodes, source.slice(last, index));
     if (match[1] !== undefined) {
       const inner = inlines(match[1]);
       const underlined = (inner.length ? inner : [{ type: 'text', text: match[1] }]).map(node => ({
@@ -43,12 +52,12 @@ function inlines(source: string): PaperNode[] {
       }));
       nodes.push(...underlined);
     } else if (match[2]) {
-      nodes.push({ type: 'text', text: match[2], marks: [{ type: 'bold' }] });
+      pushTextWithBreaks(nodes, match[2], [{ type: 'bold' }]);
     }
     last = index + match[0].length;
   }
-  if (last < source.length) nodes.push({ type: 'text', text: source.slice(last) });
-  return nodes.filter(node => node.text);
+  if (last < source.length) pushTextWithBreaks(nodes, source.slice(last));
+  return nodes.filter(node => node.type !== 'text' || Boolean(node.text));
 }
 
 function paragraph(text: string): PaperNode {
@@ -183,6 +192,7 @@ export function markdownToDoc(markdown: string): PaperNode {
 
 function inlineText(nodes: PaperNode[] | undefined) {
   return (nodes ?? []).map(node => {
+    if (node.type === 'hardBreak') return '<br>';
     if (node.type !== 'text') return '';
     let text = node.text ?? '';
     const marks = new Set((node.marks ?? []).map(mark => mark.type));
@@ -283,6 +293,11 @@ function emitTextRun(em: Emitter, text: string) {
 function emitInline(em: Emitter, nodes: PaperNode[] | undefined, pmStart: number) {
   let pos = pmStart;
   for (const node of nodes ?? []) {
+    if (node.type === 'hardBreak') {
+      emitTextRun(em, '<br>');
+      pos += 1;
+      continue;
+    }
     if (node.type !== 'text') {
       pos += nodeSize(node);
       continue;

@@ -188,6 +188,7 @@ def test_write_volume_streams_each_section_and_keeps_suggest_for_the_whole_chapt
     from icg.domain.technical_volume import write_volume
 
     monkeypatch.setenv("ICG_SECTION_CONCURRENCY", "3")
+    monkeypatch.setenv("ICG_VOLUME_WRITE_MODE", "parallel")
     state, workflow, chapter = _volume(["总体说明", "巡检方案"])
     events = []
     model = _local()
@@ -265,6 +266,7 @@ def test_parallel_sections_stay_within_the_concurrency_cap(monkeypatch):
     from icg.domain.technical_volume import write_volume
 
     monkeypatch.setenv("ICG_SECTION_CONCURRENCY", "3")
+    monkeypatch.setenv("ICG_VOLUME_WRITE_MODE", "parallel")
     titles = ["总体说明", "巡检方案", "故障处理", "备份恢复"]
     state, workflow, chapter = _volume(titles)
     # 一级章间串行、章内并发：四节挂到同一个一级章下才会并发推进

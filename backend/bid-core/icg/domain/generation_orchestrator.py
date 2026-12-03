@@ -709,6 +709,10 @@ class GenerationOrchestratorMixin:
                     "chapter_summaries": workflow.get("chapter_summaries"),
                     "volume_writing_ledger": workflow.get("volume_writing_ledger"),
                     "technical_verify": workflow.get("technical_verify"),
+                    "writing_blueprints": workflow.get("writing_blueprints"),
+                    "document_blueprint": workflow.get("document_blueprint"),
+                    "rag_usage_ledger": workflow.get("rag_usage_ledger"),
+                    "chapter_memory": workflow.get("chapter_memory"),
                 }
                 def live_revision() -> str:
                     return str(self.repository.read().projects[project_id].revision)
@@ -782,6 +786,10 @@ class GenerationOrchestratorMixin:
             "chapter_summaries": workflow.get("chapter_summaries"),
             "volume_writing_ledger": workflow.get("volume_writing_ledger"),
             "technical_verify": workflow.get("technical_verify"),
+            "writing_blueprints": workflow.get("writing_blueprints"),
+            "document_blueprint": workflow.get("document_blueprint"),
+            "rag_usage_ledger": workflow.get("rag_usage_ledger"),
+            "chapter_memory": workflow.get("chapter_memory"),
         }
 
     def _apply_technical_volume(self, state, actual, principal: Principal, drafted: dict) -> dict:
@@ -795,7 +803,7 @@ class GenerationOrchestratorMixin:
         # 编辑台乐观锁与导出留痕全部失真。必须以数据库当前实时版本单调递增。
         chapter.revision = int(getattr(chapter, "revision", 0) or 0) + 1
         live_tasks = dict(actual.get("response_tasks") or {})
-        for key in ("response_tasks", "technical_rag_audit", "technical_quality", "writer_model", "needs_regeneration", "constraint_check", "chapter_summaries", "volume_writing_ledger", "technical_verify"):
+        for key in VOLUME_DRAFT_KEYS:
             if drafted.get(key) is not None:
                 actual[key] = drafted[key]
         touched = result.get("task_ids")
@@ -809,6 +817,13 @@ class GenerationOrchestratorMixin:
         message = completion_message(message, result.get("constraint_check"))
         job = self._job(state, chapter.project_id, "generate", message)
         return {"job": job, "chapters": [self._chapter_summary(state, actual, chapter, principal.user.id)]}
+
+
+VOLUME_DRAFT_KEYS = (
+    "response_tasks", "technical_rag_audit", "technical_quality", "writer_model",
+    "needs_regeneration", "constraint_check", "chapter_summaries", "volume_writing_ledger",
+    "technical_verify", "writing_blueprints", "document_blueprint", "rag_usage_ledger", "chapter_memory",
+)
 
 
 class GenerationOrchestrator(GenerationOrchestratorMixin):

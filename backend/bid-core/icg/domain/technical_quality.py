@@ -195,6 +195,70 @@ def _unverified_contract_or_case_tokens(body: str) -> list[str]:
     return tokens
 
 
+def _norm_text(text: str) -> str:
+    return re.sub(r"[^\u4e00-\u9fffA-Za-z0-9]+", "", str(text or "")).lower()
+
+
+def _bigrams(text: str) -> set[str]:
+    value = _norm_text(text)
+    return {value[index:index + 2] for index in range(max(0, len(value) - 1))}
+
+
+def _jaccard(left: set[str], right: set[str]) -> float:
+    return len(left & right) / len(left | right) if left and right else 0.0
+
+
+def _quality_paragraphs(body: str, *, min_chars: int = 80) -> list[str]:
+    parts: list[str] = []
+    current: list[str] = []
+    def flush() -> None:
+        if current:
+            text = "".join(current).strip()
+            if len(_norm_text(text)) >= min_chars:
+                parts.append(text)
+        current.clear()
+    for raw in str(body or "").splitlines():
+        line = raw.strip()
+        structural = line.startswith(("|", "#", ">")) or bool(re.match(r"^(?:[-*+•]|\d+[.)、])\s+", line))
+        if not line or structural:
+            flush()
+        else:
+            current.append(line)
+    flush()
+    return parts
+
+
+def _quality_table_signatures(body: str) -> list[str]:
+    lines = [line.strip() for line in str(body or "").splitlines() if line.strip()]
+    signatures: list[str] = []
+    for index, line in enumerate(lines):
+        if line.startswith("|") and index + 1 < len(lines) and re.match(r"^\|?\s*:?-{2,}", lines[index + 1]):
+            cells = [re.sub(r"\s+", "", cell) for cell in line.strip("|").split("|") if cell.strip()]
+            signature = "|".join(sorted(cells))
+            if signature and signature not in signatures:
+                signatures.append(signature)
+    return signatures
+
+
+def _same_section_duplicate(body: str) -> bool:
+    paragraphs = _quality_paragraphs(body, min_chars=60)
+    if len(paragraphs) < 2:
+        return False
+    first = _bigrams(paragraphs[0])
+    text = str(body or "")
+    tail = text[int(len(text) * 0.4):]
+    return bool(tail.strip()) and _jaccard(first, _bigrams(tail)) >= 0.5
+
+
+def _list_pileup(body: str) -> bool:
+    lines = [line.strip() for line in str(body or "").splitlines() if line.strip()]
+    non_table = [line for line in lines if not line.startswith("|")]
+    if len(_norm_text(body)) < 600 or len(non_table) < 5:
+        return False
+    listed = sum(1 for line in non_table if re.match(r"^(?:[-*+•]|\d+[.)、])\s+", line))
+    return listed / max(1, len(non_table)) >= 0.85 and len(_quality_paragraphs(body, min_chars=60)) <= 1
+
+
 def evaluate_quality(workflow: dict, content: str) -> dict[str, Any]:
     """返回八条抽检结果；failed 的规则会把相关节标需核对。"""
     outline = workflow.get("technical_outline") or {}
@@ -228,6 +292,10 @@ def evaluate_quality(workflow: dict, content: str) -> dict[str, Any]:
     metric_mentions_by_leaf: list[tuple[dict, dict[str, str]]] = []
     person_name_sections: dict[str, list[dict]] = {}
     source_corpus = _workflow_source_corpus(workflow)
+    section_bodies: list[tuple[dict, str]] = []
+    if not outline_only:
+        for leaf in leaves:
+            section_bodies.append((leaf, _section_body(content, leaf.get("number") or "", leaf.get("title") or "", markers)))
     if not outline_only:
         for leaf in leaves:
             row = rows.get(leaf.get("requirement_id") or "")
@@ -254,6 +322,15 @@ def evaluate_quality(workflow: dict, content: str) -> dict[str, Any]:
             if numbering:
                 numbering_titles.append(title)
                 hits_by_rule[5].append(_hit(workflow, leaf, numbering[0], "按章内出现顺序重排为连续 N.1/N.2 子标题，保留目录确认标题与普通步骤列表。"))
+            from icg.domain.export_sanitizer import find_format_defects
+            defects = find_format_defects(body)
+            if _same_section_duplicate(body):
+                defects.append("疑似同节两份正文：后段与首段高度重复")
+            if defects:
+                if title not in format_titles:
+                    format_titles.append(title)
+                for defect in defects[:3]:
+                    hits_by_rule[5].append(_hit(workflow, leaf, defect, "按导出格式红线修复正文；占位符不得静默替换，须按事实改写或标[待人工补充]。"))
             fake_names = _fake_name_hits(body)
             if fake_names:
                 fake_name_titles.append(title)
@@ -335,6 +412,53 @@ def evaluate_quality(workflow: dict, content: str) -> dict[str, Any]:
             hits_by_rule[3].append(dict(hit))
             hits_by_rule[6].append(dict(hit))
             hits_by_rule[8].append(dict(hit))
+    gentle_hits: list[dict] = []
+    if not outline_only:
+        signature_leaves: dict[str, list[dict]] = {}
+        for leaf, body in section_bodies:
+            if _list_pileup(body):
+                hit = _hit(workflow, leaf, "列表堆砌：自然段论述不足，可能不像完整投标章节", "把并列清单改写为总起、执行论述和自然收束；列表只保留确需枚举的内容。")
+                hit["severity"] = "hint"
+                gentle_hits.append(hit)
+            for signature in _quality_table_signatures(body):
+                cells = set(signature.split("|"))
+                matched = None
+                for existing in signature_leaves:
+                    existing_cells = set(existing.split("|"))
+                    if _jaccard(cells, existing_cells) >= 0.8:
+                        matched = existing
+                        break
+                signature_leaves.setdefault(matched or signature, []).append(leaf)
+        for _signature, owners in signature_leaves.items():
+            unique: list[dict] = []
+            for leaf in owners:
+                if leaf not in unique:
+                    unique.append(leaf)
+            for leaf in unique[2:8]:
+                hit = _hit(workflow, leaf, "同质表结构已在多个小节复用，建议核查是否重复造表", "保留主题主责章节的表格，其余章节用一句承接并改写为本节执行动作。")
+                hit["severity"] = "hint"
+                gentle_hits.append(hit)
+        paragraphs: list[tuple[dict, str, set[str]]] = []
+        for leaf, body in section_bodies:
+            for paragraph in _quality_paragraphs(body, min_chars=80)[:20]:
+                paragraphs.append((leaf, paragraph, _bigrams(paragraph)))
+        flagged: set[tuple[str, str]] = set()
+        for left_index in range(len(paragraphs)):
+            left_leaf, left_text, left_grams = paragraphs[left_index]
+            for right_index in range(left_index + 1, len(paragraphs)):
+                right_leaf, right_text, right_grams = paragraphs[right_index]
+                if left_leaf is right_leaf or _leaf_key(workflow, left_leaf) == _leaf_key(workflow, right_leaf):
+                    continue
+                if _jaccard(left_grams, right_grams) >= 0.7:
+                    marker = (_leaf_key(workflow, right_leaf), _norm_text(right_text)[:40])
+                    if marker not in flagged:
+                        flagged.add(marker)
+                        hit = _hit(workflow, right_leaf, "跨节高相似段落：与他节表述重复度高", "保留主题主责章节论述，本节改为一句承接并补写本职责独有的执行细节。")
+                        hit["severity"] = "hint"
+                        gentle_hits.append(hit)
+                    break
+    hits_by_rule[6].extend(gentle_hits)
+
     defer = "待生成正文后再检"
     rules = [
         {
@@ -370,9 +494,11 @@ def evaluate_quality(workflow: dict, content: str) -> dict[str, Any]:
             "id": 6, "name": "措施可落到招标场景",
             "passed": True if outline_only else not (project_touch or verifier_titles or slogan_titles or metric_titles),
             "detail": defer if outline_only else (
-                ("偏套话：" + "、".join(project_touch[:5])) if project_touch else (
-                    ("口号/指标/核验警示：" + "、".join((slogan_titles + metric_titles + verifier_titles)[:5]))
-                    if (slogan_titles or metric_titles or verifier_titles) else "可落地")),
+                ("偏套话：" + "、".join(project_touch[:5])) if project_touch else
+                (("口号/指标/核验警示：" + "、".join((slogan_titles + metric_titles + verifier_titles)[:5]))
+                 if (slogan_titles or metric_titles or verifier_titles) else
+                 ("可落地；温和提示 " + str(len(gentle_hits)) + " 条" if gentle_hits else "可落地"))
+            ),
         },
         {
             "id": 7, "name": "规范书条款体现",

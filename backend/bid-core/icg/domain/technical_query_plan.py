@@ -147,6 +147,8 @@ def _rule_plan(
     breadcrumb: str = "",
     points: list[str] | None = None,
     target_models: list[str] | None = None,
+    tech_stack: list[str] | None = None,
+    themes: list[str] | None = None,
 ) -> SectionQueryPlan:
     from icg.domain.technical_rag import extract_search_keywords, section_query
 
@@ -161,9 +163,14 @@ def _rule_plan(
     def prefixed(query: str) -> str:
         return " ".join(part for part in [model_prefix, query] if part).strip()[:80]
 
-    history_q = core
-    product_q = prefixed(core)
-    manual_q = prefixed(core)
+    theme_prefix = " ".join(str(x) for x in (themes or [])[:2] if str(x).strip())
+    title_keywords = extract_search_keywords(str(title or ""), max_terms=6)
+    title_core = " ".join(title_keywords)[:60].strip() or str(title or "").strip() or base_q
+    history_q = " ".join(part for part in [theme_prefix, title_core] if part).strip()[:80]
+    stack_prefix = " ".join(str(x) for x in (tech_stack or [])[:2] if str(x).strip()) or model_prefix
+    theme_core = " ".join(part for part in [theme_prefix, core] if part).strip()[:60] or core
+    product_q = " ".join(part for part in [stack_prefix, theme_core] if part).strip()[:80]
+    manual_q = " ".join(part for part in [stack_prefix, theme_core] if part).strip()[:80] or prefixed(core)
     fault_terms = extract_search_keywords("\n".join([title or "", pts[0] if pts else "", "故障 案例 处置"]), max_terms=6)
     fault_q = prefixed(" ".join(fault_terms)[:60].strip() or core)
     tender_q = base_q
@@ -217,11 +224,13 @@ def plan_section_queries(
     breadcrumb: str = "",
     points: list[str] | None = None,
     target_models: list[str] | None = None,
+    tech_stack: list[str] | None = None,
+    themes: list[str] | None = None,
     model: Any = None,
     use_llm: bool | None = None,
 ) -> SectionQueryPlan:
     """拆解单节多库检索计划。默认对真实 OpenAICompatibleModelProvider 启用轻量模型拆解，替身/单测自动走规则拆解。"""
-    fallback = _rule_plan(title, breadcrumb=breadcrumb, points=points, target_models=target_models)
+    fallback = _rule_plan(title, breadcrumb=breadcrumb, points=points, target_models=target_models, tech_stack=tech_stack, themes=themes)
     if use_llm is None:
         from icg.infra.openai_model import OpenAICompatibleModelProvider
         use_llm = isinstance(model, OpenAICompatibleModelProvider)

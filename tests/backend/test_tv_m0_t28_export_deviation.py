@@ -231,9 +231,9 @@ def test_foreign_entity_mask_keeps_sentence_complete():
     assert "签订。" not in masked and "签署的。" not in masked
 
 
-def test_export_sanitizer_removes_markdown_strong_source():
+def test_export_sanitizer_preserves_markdown_strong_source():
     from icg.domain.export_sanitizer import sanitize_markdown
-    assert "**" not in sanitize_markdown("本项目承诺：**服务期内团队稳定**。")
+    assert "**服务期内团队稳定**" in sanitize_markdown("本项目承诺：**服务期内团队稳定**。")
     assert "服务期内团队稳定" in sanitize_markdown("本项目承诺：**服务期内团队稳定**。")
 
 

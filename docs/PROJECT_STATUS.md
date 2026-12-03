@@ -4,7 +4,13 @@
 
 # 项目状态
 
-维护日期：2026-11-30（UTC+8）。
+维护日期：2026-12-03（UTC+8）。
+
+## ISSUE-068 整卷贯通写作、RAG 消费重构、事实表预填与 Word/格式根治（2026-12-03，当前焦点）
+
+[ISSUE-068](../issues/ISSUE-068.md) 已按用户批准的最终实施蓝图完成本地实现：范围为格式根治与双份封堵、编辑台 `<br>` 往返、事实表预填与技术栈核验、RAG 消费契约、全书蓝图与顺序滚动写作。任务卡 [BE-ISS068-T01](tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t01)、[FE-ISS068-T02](tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#fe-iss068-t02)、[BE-ISS068-T03](tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t03)、[BE-ISS068-T05](tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t05)、[BE-ISS068-T04](tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md#be-iss068-t04) 全部最高推至 in-review；严禁自行标 done 或 closed。
+
+PR #63（ISSUE-067）已合入 main（merge commit `a46128d`），本 Issue 分支 `feat/iss-068-volume-coherence-rag-docx` 基于该 main。严禁触碰或提交 `.audit/`，严禁裸 `git add -A`，不得提交工作区未跟踪文件 `nul` / `probe_state.json`。
 
 ## ISSUE-066 导出清洗回归、事实防伪造红线与编辑台 Word 纸张升级（2026-11-30，当前焦点）
 

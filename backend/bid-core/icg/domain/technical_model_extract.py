@@ -462,25 +462,41 @@ def miss_patch(regex_clauses: list[TechnicalClause], model_clauses: list[Technic
     return patched
 
 
+def _meaningful(value: Any) -> bool:
+    text = str(value or "").strip()
+    if not text:
+        return False
+    if re.match(r"^(?:无|未|没有|暂无|不涉及|未提及|未明确|无明确)", text):
+        return False
+    return not re.search(r"(?:无|未)[^。；，,]{0,12}(?:原文|要求|规定|信息)", text)
+
+
+def _replace_placeholder(target: dict, key: str, value: Any) -> None:
+    new = str(value or "").strip()
+    old = str(target.get(key) or "").strip()
+    if _meaningful(new) and (not old or not _meaningful(old)):
+        target[key] = new
+
+
 def absorb_model_facts(workflow: dict, payload: dict[str, Any]) -> None:
     facts = workflow.setdefault("technical_facts", {})
     promises = workflow.setdefault("technical_promises", {})
     if payload.get("who"):
-        facts.setdefault("客户名", str(payload["who"]).strip())
+        _replace_placeholder(facts, "客户名", payload["who"])
     if payload.get("what"):
-        facts.setdefault("项目理解", str(payload["what"]).strip())
+        _replace_placeholder(facts, "项目理解", payload["what"])
     if payload.get("period"):
-        facts.setdefault("服务期", str(payload["period"]).strip())
+        _replace_placeholder(facts, "服务期", payload["period"])
     if payload.get("warranty"):
-        facts.setdefault("质保期", str(payload["warranty"]).strip())
+        _replace_placeholder(facts, "质保期", payload["warranty"])
     if payload.get("sla"):
         value = str(payload["sla"]).strip()
-        promises.setdefault("响应时限", value)
-        facts.setdefault("响应时限", value)
+        _replace_placeholder(promises, "响应时限", value)
+        _replace_placeholder(facts, "响应时限", value)
     if payload.get("on_site"):
-        facts.setdefault("驻场要求", str(payload["on_site"]).strip())
+        _replace_placeholder(facts, "驻场要求", payload["on_site"])
     if payload.get("team"):
-        facts.setdefault("团队要求", str(payload["team"]).strip())
+        _replace_placeholder(facts, "团队要求", payload["team"])
     if payload.get("models"):
         models = list(facts.get("目标型号") or [])
         for name in payload.get("models") or []:

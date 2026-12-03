@@ -137,8 +137,7 @@ def _style_xml(style: DocxStyle) -> str:
 
     def heading(style_id: str, name: str, level: int, item: FontFace, pt: float, align: str, bold: bool) -> str:
         weight = "<w:b/>" if bold else ""
-        paragraph = (f'<w:pPr><w:numPr><w:ilvl w:val="{level}"/><w:numId w:val="1"/></w:numPr>'
-                     f'<w:spacing w:beforeLines="{space}" w:afterLines="{space}"/>'
+        paragraph = (f'<w:pPr><w:spacing w:beforeLines="{space}" w:afterLines="{space}"/>'
                      f'<w:jc w:val="{align}"/><w:outlineLvl w:val="{level}"/></w:pPr>')
         run = f'<w:rPr>{_fonts(item)}{_size(pt)}{weight}</w:rPr>'
         return paragraph_style(style_id, name, paragraph, run)

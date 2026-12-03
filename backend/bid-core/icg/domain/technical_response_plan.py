@@ -305,6 +305,8 @@ def apply_response_plan(workflow: dict, model=None) -> dict[str, Any]:
     if not check["passed"] and tree_model is not None:
         headings = arrange_from_tasks(tasks, workflow, model=None)
         check = validate_plan(rows, tasks, headings)
+    from icg.domain.technical_blueprint import attach_outline_warnings
+    check = attach_outline_warnings(check, headings)
     workflow["response_tasks"] = {task["task_id"]: task for task in tasks}
     workflow["plan_validation"] = check
     return {"tasks": tasks, "headings": headings, "validation": check}

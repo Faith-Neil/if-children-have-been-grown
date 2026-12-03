@@ -293,6 +293,28 @@ def _scoring_gaps(body: str, rows: list[dict]) -> list[str]:
     return warnings
 
 
+def _registered_stack_corpus(workflow: dict) -> str:
+    from icg.domain.technical_fact_sheet import prompt_fact_sheet_json
+    parts = [str((prompt_fact_sheet_json(workflow) or {}).get("tech_route") or "")]
+    files = (workflow or {}).get("files") or {}
+    records = files.values() if isinstance(files, dict) else files
+    for record in records:
+        if isinstance(record, dict) and record.get("file_role") in ("tender", "tech_spec"):
+            parts.extend(str(page.get("text") if isinstance(page, dict) else page or "") for page in record.get("pages") or [])
+    return "\n".join(parts).lower()
+
+
+def _stack_warnings(body: str, workflow: dict) -> list[str]:
+    from icg.domain.technical_fact_prefill import find_stack_terms
+    corpus = _registered_stack_corpus(workflow)
+    unknown = []
+    for token in find_stack_terms(body):
+        canonical = token.split()[0].lower()
+        if canonical not in corpus and token.lower() not in corpus:
+            unknown.append(token)
+    return ["出现本标未登记技术栈：" + "、".join(unknown[:6])] if unknown else []
+
+
 def verify_sections(workflow: dict | None, sections: list[dict]) -> dict[str, Any]:
     """对 sections=[{key,title,body,task,rows}] 做后置核验。
 
@@ -326,6 +348,7 @@ def verify_sections(workflow: dict | None, sections: list[dict]) -> dict[str, An
         warnings.extend(_sla_fact_conflicts(body, sheet))
         warnings.extend(_team_capacity_conflicts(body, sheet))
         warnings.extend(_case_year_conflicts(body, sheet))
+        warnings.extend(_stack_warnings(body, wf))
         warnings.extend(_scoring_gaps(body, sec.get("rows") or []))
         per_section[key] = [w for w in warnings if not _SELF_NEGATED.search(w)]
 

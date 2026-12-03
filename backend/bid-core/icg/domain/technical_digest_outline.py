@@ -29,6 +29,9 @@ SKELETON_SYSTEM = (
     "废标清单 R 只作红线，不单独成章。联合体、转包分包、投标文件份数、报名材料、资格条件、"
     "投标有效期、保证金、报价、格式装订等商务/资格/格式条款不得写成技术目录章节。"
     "若给出编制顺序，一级标题按它排。禁止编造清单外的服务和指标。"
+    "首个叶子节为项目理解与总体服务架构，是全书唯一的背景综述；"
+    "同一主题（巡检、故障应急、人员团队、交付验收、培训、安全）只设一个叶子节；"
+    "常规运维类目录叶子节总数宜为10～14个，条款特别多时可适当增加。"
 )
 # 阶段二：把全部清单编号挂到骨架叶子。全量、均衡、不重复、不遗漏。
 MOUNT_SYSTEM = (
@@ -642,6 +645,8 @@ def build_from_mounts(workflow: dict, digest: dict, skeleton: list[dict], mounts
         if row.get("technical_clause") and row.get("status") != "rejected" and not row.get("merged_into")
     ]
     check = validate_plan(rows, tasks, headings)
+    from icg.domain.technical_blueprint import attach_outline_warnings
+    check = attach_outline_warnings(check, headings)
     check["unmounted_digest_refs"] = missing_refs
     check["patched_requirement_ids"] = []
     if missing_refs:

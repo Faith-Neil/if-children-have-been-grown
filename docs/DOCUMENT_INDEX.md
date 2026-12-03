@@ -4,12 +4,14 @@
 
 # 文档更新索引
 
-维护版本：g1.1。更新日期：2026-11-30。当前实现关联：ISSUE-007 / ISSUE-005 / ISSUE-006 / ISSUE-027 / APP-M1 / APP-M2-T003 / APP-M2-T004 / APP-M2-T005 / APP-M2-T006 / APP-M2-T007 / APP-M2-T009 / APP-M2-T014 / APP-M2-T015 / APP-M2-T016 / APP-M2-T017 / APP-M2-T018 / APP-M2-T020 / APP-M2-T195 / APP-M2-T196 / APP-M2-T181 / APP-M2-T182 / BE-CHECKS-EXPORT-ALIGN；离线检查：ISSUE-012 / APP-M2-T008；范围评审：ISSUE-005 / FE-M0-T03；模型决定：ISSUE-010 / AI-01（closed / in-review；业务库为 MySQL 8，嵌入与向量库为 RAGFlow）；兼容适配器：ISSUE-011 / AI-02（done）；检索骨架：ISSUE-016 / AI-03（closed / done，仅内存）；检索实现：ISSUE-037 / AI-04、AI-05、AI-06（in-progress / in-review，假服务、只读客户端与证据候选改走 RAGFlow 接线）；当前登记：ISSUE-065 / BE-ISS065-T01～BE-ISS065-T05（in-review，[PR #61](https://github.com/Faith-Neil/if-children-have-been-grown/pull/61) 已创建未合并）；PR #60 已合入 main（9e8d440）。文档入口统一使用本文件，规则见 [WORKFLOW](governance/WORKFLOW.md)。历史交付维持当时版本与事实；整个ICG来源清单以D-050登记。
+维护版本：g1.1。更新日期：2026-12-02。当前实现关联：ISSUE-007 / ISSUE-005 / ISSUE-006 / ISSUE-027 / APP-M1 / APP-M2-T003 / APP-M2-T004 / APP-M2-T005 / APP-M2-T006 / APP-M2-T007 / APP-M2-T009 / APP-M2-T014 / APP-M2-T015 / APP-M2-T016 / APP-M2-T017 / APP-M2-T018 / APP-M2-T020 / APP-M2-T195 / APP-M2-T196 / APP-M2-T181 / APP-M2-T182 / BE-CHECKS-EXPORT-ALIGN；离线检查：ISSUE-012 / APP-M2-T008；范围评审：ISSUE-005 / FE-M0-T03；模型决定：ISSUE-010 / AI-01（closed / in-review；业务库为 MySQL 8，嵌入与向量库为 RAGFlow）；兼容适配器：ISSUE-011 / AI-02（done）；检索骨架：ISSUE-016 / AI-03（closed / done，仅内存）；检索实现：ISSUE-037 / AI-04、AI-05、AI-06（in-progress / in-review，假服务、只读客户端与证据候选改走 RAGFlow 接线）；当前登记：ISSUE-068 / BE-ISS068-T01、FE-ISS068-T02、BE-ISS068-T03、BE-ISS068-T05、BE-ISS068-T04（T01 in-progress，其余 ready）；PR #63 已合入 main（a46128d）。文档入口统一使用本文件，规则见 [WORKFLOW](governance/WORKFLOW.md)。历史交付维持当时版本与事实；整个ICG来源清单以D-050登记。
 
 编号保持稳定。每次新增、修改、移动、归档文档更新路径、日期、版本、状态、关联 Issue/任务和说明；有替代文件时保留来源。治理版本与业务文档/软件版本独立，参考产品原文以文内版本为准。
 
 | 编号 | 更新日期 | 文档 | 层级/模块 | 版本 | 状态 | 关联 Issue/任务 | 说明 |
 |---|---|---|---|---|---|---|---|
+| D-1183 | 2026-12-02 | [ISSUE-068：整卷贯通写作、RAG 消费重构、事实表预填与 Word/格式根治](../issues/ISSUE-068.md) | Issue | volume-coherence-rag-docx-r1 | in-progress | ISSUE-068 / BE-ISS068-T01、FE-ISS068-T02、BE-ISS068-T03、BE-ISS068-T05、BE-ISS068-T04 | 双份正文、整卷割裂、RAG 污染、事实预填、Word 双序号与表格退化治理登记 |
+| D-1184 | 2026-12-02 | [ISS068-VOLUME-COHERENCE-RAG-DOCX 任务卡](tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md) | 任务 | volume-coherence-rag-docx-r1 | in-progress | ISSUE-068 / BE-ISS068-T01、FE-ISS068-T02、BE-ISS068-T03、BE-ISS068-T05、BE-ISS068-T04 | 五张任务卡按 T01→T02→T03→T05→T04 顺序执行，最高仅 in-review |
 | D-1165 | 2026-11-30 | [ISSUE-066：导出清洗回归根治、全局事实防伪造红线与编辑台 Word 纸张升级](../issues/ISSUE-066.md) | Issue | sanitizer-word-editor-fact-guard-r3 | in-review | ISSUE-066 / BE-ISS066-T01～FE-ISS066-T03 | 编号污染、断表合并、双份拼接、事实防伪造、materials 边界与编辑器纸面升级登记 |
 | D-1166 | 2026-11-30 | [ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD 任务卡](tasks/ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD.md) | 任务 | sanitizer-word-editor-fact-guard-r3 | in-review | ISSUE-066 / BE-ISS066-T01～FE-ISS066-T03 | 三张任务卡覆盖后端清洗/事实红线与前端编辑器升级 |
 | D-1167 | 2026-11-30 | [BE-ISS066-T01 交付说明](delivery/BE-ISS066-T01.md) | 交付 | sanitizer-word-editor-fact-guard-r3 | in-review | ISSUE-066 / BE-ISS066-T01 | 编号污染、断表合并与同节双份拼接根治交付记录 |
@@ -1196,6 +1198,18 @@
 | D-994 | 2026-11-05 | [TV-M0-T16 交付](delivery/TV-M0-T16.md) | 任务交付 | req-task | in-review | ISSUE-051 / TV-M0-T16 | 覆盖视图五列与紧凑壳 |
 | D-995 | 2026-11-05 | [TV-M0-T16 代码说明](code/TV-M0-T16.md) | 代码说明 | req-task | 当前 | ISSUE-051 / TV-M0-T16 | CoverageView |
 
+| D-1185 | 2026-12-03 | [BE-ISS068-T01](delivery/BE-ISS068-T01.md) | 交付 | volume-coherence-rag-docx | in-review | ISSUE-068 / BE-ISS068-T01 | ISSUE-068 交付记录 |
+| D-1186 | 2026-12-03 | [BE-ISS068-T01](code/BE-ISS068-T01.md) | 代码说明 | volume-coherence-rag-docx | in-review | ISSUE-068 / BE-ISS068-T01 | ISSUE-068 代码说明 |
+| D-1187 | 2026-12-03 | [FE-ISS068-T02](delivery/FE-ISS068-T02.md) | 交付 | volume-coherence-rag-docx | in-review | ISSUE-068 / FE-ISS068-T02 | ISSUE-068 交付记录 |
+| D-1188 | 2026-12-03 | [FE-ISS068-T02](code/FE-ISS068-T02.md) | 代码说明 | volume-coherence-rag-docx | in-review | ISSUE-068 / FE-ISS068-T02 | ISSUE-068 代码说明 |
+| D-1189 | 2026-12-03 | [BE-ISS068-T03](delivery/BE-ISS068-T03.md) | 交付 | volume-coherence-rag-docx | in-review | ISSUE-068 / BE-ISS068-T03 | ISSUE-068 交付记录 |
+| D-1190 | 2026-12-03 | [BE-ISS068-T03](code/BE-ISS068-T03.md) | 代码说明 | volume-coherence-rag-docx | in-review | ISSUE-068 / BE-ISS068-T03 | ISSUE-068 代码说明 |
+| D-1191 | 2026-12-03 | [BE-ISS068-T04](delivery/BE-ISS068-T04.md) | 交付 | volume-coherence-rag-docx | in-review | ISSUE-068 / BE-ISS068-T04 | ISSUE-068 交付记录 |
+| D-1192 | 2026-12-03 | [BE-ISS068-T04](code/BE-ISS068-T04.md) | 代码说明 | volume-coherence-rag-docx | in-review | ISSUE-068 / BE-ISS068-T04 | ISSUE-068 代码说明 |
+| D-1193 | 2026-12-03 | [BE-ISS068-T05](delivery/BE-ISS068-T05.md) | 交付 | volume-coherence-rag-docx | in-review | ISSUE-068 / BE-ISS068-T05 | ISSUE-068 交付记录 |
+| D-1194 | 2026-12-03 | [BE-ISS068-T05](code/BE-ISS068-T05.md) | 代码说明 | volume-coherence-rag-docx | in-review | ISSUE-068 / BE-ISS068-T05 | ISSUE-068 代码说明 |
+| D-1195 | 2026-12-03 | [iss068-volume-coherence-rag-docx-2026-12-03](testing/iss068-volume-coherence-rag-docx-2026-12-03.md) | 验证 | volume-coherence-rag-docx | in-review | ISSUE-068 / T01~T05 | ISSUE-068 验证记录 |
+
 ## 更新记录
 
 | 日期 | 关联 | 更新 |
@@ -1521,3 +1535,9 @@
 ## 缺失输入
 
 技术方案v1.4.2、设计规范v1.2与完整高保真原型包尚未取得；历史产品稿和真实投标原件未入库。缺件和适用性按 [基线差异](decisions/baseline-gaps.md)追踪，不能以索引登记代替取得或验收。
+
+
+| 2026-12-03 | ISSUE-068 | 登记 docs/delivery/FE-ISS068-T02.md 与 docs/code/FE-ISS068-T02.md，状态 in-review |
+
+
+

@@ -438,6 +438,16 @@ export function CoverageView() {
           action={<Button size="small" onClick={() => navigate('editor')}>去目录挂载</Button>}
         />
       )}
+      {validation && (validation.warnings || []).length > 0 && (
+        <Alert
+          type="info"
+          showIcon
+          className="coverage-inline-alert"
+          data-testid="plan-theme-warning"
+          message="目录主题提示"
+          description={(validation.warnings || []).join('；')}
+        />
+      )}
       {rejections.length > 0 && (
         <Collapse
           size="small"
