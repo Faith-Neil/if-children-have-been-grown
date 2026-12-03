@@ -80,9 +80,12 @@ def build_trace_rows(state: Any, project: Any, workflow: dict, volumes: set[str]
     requirements = sorted((workflow.get("requirements") or {}).values(),
                           key=lambda r: (r.get("volume", ""), (r.get("source") or {}).get("page") or 0))
     from icg.domain.technical_constraint_context import row_is_non_tech
+    # ISSUE-069 T04：非技术文本排除只适用于技术册行（防错混进技术册的商务/资格条款进追溯）；
+    # 商务册 volume=business 行本身即合法追溯对象，不得按文本性质二次排除（实证：资质证明行消失）。
     eligible = (
         r for r in requirements
-        if r.get("volume") in volumes and r.get("status") != "rejected" and not row_is_non_tech(r)
+        if r.get("volume") in volumes and r.get("status") != "rejected"
+        and not (r.get("volume") == "technical" and row_is_non_tech(r))
     )
     for number, req in enumerate(eligible, start=1):
         source = req.get("source") or {}
