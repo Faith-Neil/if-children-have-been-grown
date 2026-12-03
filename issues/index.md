@@ -85,7 +85,7 @@
 | [ISSUE-066](ISSUE-066.md) | bug | P0 | in-review | 聚焦后端 235 passed；前端 771 passed；新增回归 11/11；OpenAPI/tsc/build/治理/health 通过 | [PR #62](https://github.com/Faith-Neil/if-children-have-been-grown/pull/62) 已创建未合并 | 未发布 | 导出清洗编号污染/断表合并/单节双份拼接，事实防伪造红线，materials 引用边界与编辑台 Word 纸张升级 | BE-ISS066-T01/T02 与 FE-ISS066-T03 in-review；QA/PD/主 Agent/人类 PM 签署前严禁 done/closed |
 | [ISSUE-067](ISSUE-067.md) | bug | P0 | in-review | [验证记录](../docs/testing/iss067-session-lock-rag-docx-degrade-2026-12-01.md) | 待创建 PR | 未发布 | 会话滑动续期、编辑锁同账号接管容错、检索来源展示纠偏与知识库 DOCX 原生降级 | 等待 QA/PD 验收与 PM 确认 |
 | [ISSUE-068](ISSUE-068.md) | change | P0 | closed | 最终封板受影响套件 168 passed；合前后端全量与 main 对照 0 新增失败；[验证记录](../docs/testing/iss068-volume-coherence-rag-docx-2026-12-03.md) | [PR #64](https://github.com/Faith-Neil/if-children-have-been-grown/pull/64) 已合入 main（ed7dcd3） | 未发布 | 整卷贯通写作、RAG 消费重构、事实表预填与 Word/格式根治 | BE-ISS068-T01、FE-ISS068-T02、BE-ISS068-T03、BE-ISS068-T05、BE-ISS068-T04 done；按用户/PM 合后指示收口 |
-| [ISSUE-069](ISSUE-069.md) | bug | P0 | in-progress | 未验收；取证见 `.audit/iss069-rootcause-2026-12-04/`（不入库） | 未创建 PR | 未发布 | 重庆中烟真机验收：解析层评分表丢失、条件驻场穿透、元话术泄漏、矩阵历史做法与跨章一致性 | BE-ISS069-T01 in-progress、T02～T04 ready；二级子标题分流 ISSUE-070 |
+| [ISSUE-069](ISSUE-069.md) | bug | P0 | in-review | 合并聚焦测试 162+ 项 0 failed；OpenAPI 零漂移 | 分支 feat/iss-069-cq-mainchain-fixes | 未发布 | 重庆中烟真机验收：解析层评分表丢失、条件驻场穿透、元话术泄漏、矩阵历史做法与跨章一致性 | BE-ISS069-T01～T04 全部 in-review；二级子标题分流 ISSUE-070 |
 | [ISSUE-070](ISSUE-070.md) | change | P1 | new | 未执行 | 未创建 PR | 未发布 | 生成稿补二级子标题结构（ISSUE-069 分流占位） | 待 ISSUE-069 收口后拆分 |
 <!-- issue-board:end -->
 

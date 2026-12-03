@@ -9,7 +9,7 @@
 | Issue ID | ISSUE-069 |
 | 类型 | bug |
 | 优先级 | P0 |
-| 状态 | in-progress |
+| 状态 | in-review |
 | 登记日期 | 2026-12-04 |
 | 最后更新日期 | 2026-12-04 |
 | revision | cq-mainchain-forensics-r1 |

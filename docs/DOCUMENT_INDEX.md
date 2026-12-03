@@ -12,6 +12,18 @@
 |---|---|---|---|---|---|---|---|
 | D-1183 | 2026-12-03 | [ISSUE-068：整卷贯通写作、RAG 消费重构、事实表预填与 Word/格式根治](../issues/ISSUE-068.md) | Issue | volume-coherence-rag-docx-r1 | closed | ISSUE-068 / BE-ISS068-T01、FE-ISS068-T02、BE-ISS068-T03、BE-ISS068-T05、BE-ISS068-T04 | 双份正文、整卷割裂、RAG 污染、事实预填、Word 双序号与表格退化治理；PR #64 已合入 |
 | D-1184 | 2026-12-03 | [ISS068-VOLUME-COHERENCE-RAG-DOCX 任务卡](tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md) | 任务 | volume-coherence-rag-docx-r1 | done | ISSUE-068 / BE-ISS068-T01、FE-ISS068-T02、BE-ISS068-T03、BE-ISS068-T05、BE-ISS068-T04 | 五张任务卡按 T01→T02→T03→T05→T04 顺序执行并随 PR #64 合后收口为 done |
+| D-1185 | 2026-12-04 | [ISSUE-069：重庆中烟主链路生成稿缺陷合并治理](../issues/ISSUE-069.md) | Issue | iss069-cq-mainchain-r1 | in-review | ISSUE-069 / BE-ISS069-T01、BE-ISS069-T02、BE-ISS069-T03、BE-ISS069-T04 | 解析评分表丢失、驻场条件条款穿透、机器记号泄漏、矩阵编造治理；分支 feat/iss-069-cq-mainchain-fixes |
+| D-1186 | 2026-12-04 | [ISSUE-070：生成稿二级子标题结构（占位）](../issues/ISSUE-070.md) | Issue | iss069-cq-mainchain-r1 | new | ISSUE-070 | ISSUE-069 范围外另立，仅占位不实施 |
+| D-1187 | 2026-12-04 | [BE-ISS069-T01 交付](delivery/BE-ISS069-T01.md) | 交付 | iss069-cq-mainchain-r1 | in-review | ISSUE-069 / BE-ISS069-T01 | 随 ISSUE-069 四卡实施 |
+| D-1188 | 2026-12-04 | [BE-ISS069-T01 代码说明](code/BE-ISS069-T01.md) | 代码 | iss069-cq-mainchain-r1 | in-review | ISSUE-069 / BE-ISS069-T01 | 随 ISSUE-069 四卡实施 |
+| D-1189 | 2026-12-04 | [BE-ISS069-T02 交付](delivery/BE-ISS069-T02.md) | 交付 | iss069-cq-mainchain-r1 | in-review | ISSUE-069 / BE-ISS069-T02 | 随 ISSUE-069 四卡实施 |
+| D-1190 | 2026-12-04 | [BE-ISS069-T02 代码说明](code/BE-ISS069-T02.md) | 代码 | iss069-cq-mainchain-r1 | in-review | ISSUE-069 / BE-ISS069-T02 | 随 ISSUE-069 四卡实施 |
+| D-1191 | 2026-12-04 | [BE-ISS069-T03 交付](delivery/BE-ISS069-T03.md) | 交付 | iss069-cq-mainchain-r1 | in-review | ISSUE-069 / BE-ISS069-T03 | 随 ISSUE-069 四卡实施 |
+| D-1192 | 2026-12-04 | [BE-ISS069-T03 代码说明](code/BE-ISS069-T03.md) | 代码 | iss069-cq-mainchain-r1 | in-review | ISSUE-069 / BE-ISS069-T03 | 随 ISSUE-069 四卡实施 |
+| D-1193 | 2026-12-04 | [BE-ISS069-T04 交付](delivery/BE-ISS069-T04.md) | 交付 | iss069-cq-mainchain-r1 | in-review | ISSUE-069 / BE-ISS069-T04 | 随 ISSUE-069 四卡实施 |
+| D-1194 | 2026-12-04 | [BE-ISS069-T04 代码说明](code/BE-ISS069-T04.md) | 代码 | iss069-cq-mainchain-r1 | in-review | ISSUE-069 / BE-ISS069-T04 | 随 ISSUE-069 四卡实施 |
+| D-1195 | 2026-12-04 | [ISS069-CQ-MAINCHAIN-FIXES 任务卡](tasks/ISS069-CQ-MAINCHAIN-FIXES.md) | 任务 | iss069-cq-mainchain-r1 | in-review | ISSUE-069 / BE-ISS069-T01、BE-ISS069-T02、BE-ISS069-T03、BE-ISS069-T04 | 四张任务卡按 T01→T02→T03→T04 顺序执行 |
+| D-1196 | 2026-12-04 | [ISSUE-069 验证记录](testing/iss069-cq-mainchain-fixes-2026-12-04.md) | 验证 | iss069-cq-mainchain-r1 | in-review | ISSUE-069 | 定向+受影响套件、OpenAPI 与契约演进判定记录 |
 | D-1165 | 2026-11-30 | [ISSUE-066：导出清洗回归根治、全局事实防伪造红线与编辑台 Word 纸张升级](../issues/ISSUE-066.md) | Issue | sanitizer-word-editor-fact-guard-r3 | in-review | ISSUE-066 / BE-ISS066-T01～FE-ISS066-T03 | 编号污染、断表合并、双份拼接、事实防伪造、materials 边界与编辑器纸面升级登记 |
 | D-1166 | 2026-11-30 | [ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD 任务卡](tasks/ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD.md) | 任务 | sanitizer-word-editor-fact-guard-r3 | in-review | ISSUE-066 / BE-ISS066-T01～FE-ISS066-T03 | 三张任务卡覆盖后端清洗/事实红线与前端编辑器升级 |
 | D-1167 | 2026-11-30 | [BE-ISS066-T01 交付说明](delivery/BE-ISS066-T01.md) | 交付 | sanitizer-word-editor-fact-guard-r3 | in-review | ISSUE-066 / BE-ISS066-T01 | 编号污染、断表合并与同节双份拼接根治交付记录 |
