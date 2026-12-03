@@ -287,9 +287,11 @@ def _service_points(points: list[str], scoring_lines: list[str] | None = None) -
         elif point not in long_points:
             long_points.append(point)
     lines: list[str] = []
+    scoring_seen: list[str] = []
     for line in scoring_lines or []:
         rendered = re.sub(r"\s+", " ", str(line or "")).strip()
-        if rendered and rendered not in lines:
+        if rendered and rendered not in scoring_seen:
+            scoring_seen.append(rendered)
             lines.append("- 评分细则：" + rendered)
     lines.extend(f"- {point}" for point in long_points)
     if short_points:
