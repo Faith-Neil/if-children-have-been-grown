@@ -59193,7 +59193,8 @@
               "draft_failed",
               "no_evidence",
               "awaiting_generation",
-              "generation_distilled"
+              "generation_distilled",
+              "manual"
             ],
             "title": "Response Origin",
             "default": ""

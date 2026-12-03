@@ -118,7 +118,9 @@ class ProjectFlow:
             result = self.write("/parse", {})
         assert result["job"]["status"] == "completed"
         for row in self.state()["requirements"]:
-            self.write("/requirements/" + row["id"], {"status": "confirmed"}, "PATCH")
+            # ISSUE-069 Review 修复1：真实主流程含「确认条款 + 选响应方式」人工步骤——
+            # 双分册行无正文 SSOT 提炼路径，响应由人工选择响应方式后系统中性生成。
+            self.write("/requirements/" + row["id"], {"status": "confirmed", "response_type": "comply"}, "PATCH")
         for fact in self.state()["facts"]:
             manager_headers = None
             if fact.get("required"):

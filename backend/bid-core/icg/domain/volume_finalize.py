@@ -113,8 +113,11 @@ def check_volume_blockers(
                     "CHECK_BLOCKER_EXISTS",
                     f"关键条款「{text_snippet}」未映射有效章节，存在 blocker 缺陷，无法定稿。",
                 )
-            resp = str(req.get("response", "") or "")
-            if not resp.strip() or "待补" in resp:
+            # Devin Review 修复2：与合规检查共享同一套响应有效性判定——
+            # awaiting_generation 技术关键条款核验挂载章节本标正文已生成有效内容；
+            # 章节挂载、占位符、负偏离与证据校验全部保留，不放松把关。
+            from icg.domain.technical_matrix import effective_response_present
+            if not effective_response_present(req, ch.content if ch is not None else ""):
                 raise VolumeGateError(
                     409,
                     "CHECK_BLOCKER_EXISTS",

@@ -864,6 +864,23 @@ class TenderOrchestratorMixin:
                 raise DomainError(422, "ASSIGNEE_NOT_WRITABLE", "负责人必须是本项目可以编写的成员。")
             updated = {**requirement, **payload}
             validate_response(updated, explicit_response)
+            # Devin Review 修复1：人工选定响应方式后系统按条款本身中性生成响应文本——
+            # 文本源自「本标条款 + 人工确认的响应口径」这一事实，严禁历史做法编造；
+            # 这是无双分册技术正文 SSOT 的普通/资格条款的合法响应确认路径。
+            if explicit_response and not str(updated.get("response") or "").strip():
+                from icg.domain.matrix import response_type as _rtype
+                kind = _rtype(updated)
+                reason = str(updated.get("deviation_reason") or updated.get("reason") or "").strip()
+                if kind == "comply":
+                    updated["response"] = "无偏离。按本次招标文件要求响应。"
+                elif kind == "exceed" and reason:
+                    updated["response"] = f"正偏离。{reason}"
+                elif kind == "deviate" and reason:
+                    updated["response"] = f"偏离。{reason}"
+                elif kind == "not_applicable" and reason:
+                    updated["response"] = f"不适用。{reason}"
+                if updated.get("response"):
+                    updated["response_origin"] = "manual"
             touched = any(key in payload and payload[key] != requirement.get(key)
                           for key in ("response", "response_type", "deviation_type", "deviation_reason"))
             if requirement.get("technical_clause") and touched and payload.get("status") != "confirmed":

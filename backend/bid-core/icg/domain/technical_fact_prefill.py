@@ -64,6 +64,28 @@ def _pages(workflow: dict | None) -> list[str]:
     return out
 
 
+def _file_blobs(workflow: dict | None) -> list[str]:
+    """按单文件把连续页文拼接成整段文本（页间补换行）。
+
+    Devin Review 修复6：编号条款常跨页——上一页结尾的 6.2 驻场条款与下一页的
+    「（未要求驻场的标段不含本条）」尾注必须落在同一分段，逐页切段会把尾注与主干拆开。
+    """
+    files = (workflow or {}).get("files") or {}
+    records = files.values() if isinstance(files, dict) else files
+    out: list[str] = []
+    for record in records:
+        if not isinstance(record, dict) or record.get("file_role") not in ("tender", "tech_spec"):
+            continue
+        pieces: list[str] = []
+        for page in record.get("pages") or []:
+            text = str(page.get("text") if isinstance(page, dict) else page or "")
+            if text.strip():
+                pieces.append(text.strip("\n"))
+        if pieces:
+            out.append("\n".join(pieces))
+    return out
+
+
 def _canonical_hit(alias: str, version: str) -> tuple[str, str]:
     canonical = next((canon for item, canon in _ALIASES if item.lower() == alias.lower()), alias)
     canonical = STACK_VOCAB.get(canonical, (canonical,))[0] if canonical in STACK_VOCAB else canonical
@@ -274,8 +296,9 @@ def exempted_conditional_segments(workflow: dict | None) -> list[str]:
     无编号文本只回溯尾注修饰的单句，颗粒到句，不整页连坐。
     """
     out: list[str] = []
-    for page in _pages(workflow if isinstance(workflow, dict) else {}):
-        for clause_no, segment in split_numbered_clauses(page):
+    wf = workflow if isinstance(workflow, dict) else {}
+    for blob in _file_blobs(wf):
+        for clause_no, segment in split_numbered_clauses(blob):
             out.extend(_exempted_in_segment(segment, numbered=bool(clause_no)))
     return out
 
@@ -291,8 +314,8 @@ def extract_service_profile(workflow: dict | None) -> dict[str, str]:
     skipped = audit.setdefault("skipped_conditional", [])
     sla = ""
     modes: list[str] = []
-    for page in _pages(wf):
-        for clause_no, segment in split_numbered_clauses(page):
+    for blob in _file_blobs(wf):
+        for clause_no, segment in split_numbered_clauses(blob):
             if clause_no and _WHOLE_CLAUSE_EXEMPTION.search(segment):
                 # 整条豁免：从条号开头到下一条号前全部排除，审计保留条号与主干片段。
                 head = re.sub(r"\s+", "", segment)[:60]

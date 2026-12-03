@@ -544,15 +544,41 @@ def apply_technical_extract(
         clauses = regex_clauses
     # ISSUE-069：确定性评分表抽取与模型/正则结果按事项去重合并（已有优先，确定性补漏），
     # 模型超时或正则误杀时评分项仍进入矩阵。
-    existing_keys = [_matter_key(item.extra.get("score_item") or item.text) for item in clauses]
-    existing_keys += [_matter_key(item.text) for item in clauses]
+    # Devin Review 修复3：评分行命中既有占位行时执行元数据合并补全（kind/score_item/score/criteria），
+    # 而不是跳过——否则先占位的普通行吞掉评分行后分值与评分标准全部丢失。
+    # 匹配纪律：评分项身份按 matter_key 精确相等；宽松包含只用于「无评分元数据的占位行」且
+    # 每行至多补全一个评分项，绝不把 14 分/7 分下的独立子项折叠吞并。
+    def _merge_scoring_metadata(target: TechnicalClause, source: TechnicalClause) -> None:
+        if source.kind == "scoring":
+            target.kind = "scoring"
+        for meta_key in ("score_item", "criteria", "star"):
+            value = source.extra.get(meta_key)
+            if value not in (None, "") and target.extra.get(meta_key) in (None, ""):
+                target.extra[meta_key] = value
+        if source.extra.get("score") is not None and target.extra.get("score") is None:
+            target.extra["score"] = source.extra["score"]
+
     for clause in scoring_clauses:
         key = _matter_key(clause.extra.get("score_item") or clause.text)
         text_key = _matter_key(clause.text)
-        if any(_same(key, old) for old in existing_keys if old) or any(_same(text_key, old) for old in existing_keys if old):
-            continue
-        existing_keys.extend([key, text_key])
-        clauses.append(clause)
+        merged = False
+        for existing in clauses:
+            ekey = _matter_key(existing.extra.get("score_item") or existing.text)
+            etext = _matter_key(existing.text)
+            exact = bool((key and key in (ekey, etext)) or (text_key and text_key in (ekey, etext)))
+            if exact:
+                _merge_scoring_metadata(existing, clause)
+                merged = True
+                break
+            # 宽松补全仅针对尚无评分身份的占位行：长文本条款先占位、评分行事项是其局部。
+            # 该行一旦补全过一个评分项，后续独立子项不得再折叠进来。
+            placeholder = not existing.extra.get("score_item") and existing.extra.get("score") is None
+            if placeholder and key and len(key) >= 4 and key in etext:
+                _merge_scoring_metadata(existing, clause)
+                merged = True
+                break
+        if not merged:
+            clauses.append(clause)
     index = {row.get("matter_key"): row for row in workflow["requirements"].values() if row.get("technical_clause")}
     for clause in clauses:
         key = _matter_key(clause.text)

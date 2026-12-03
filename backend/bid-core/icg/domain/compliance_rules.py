@@ -971,11 +971,11 @@ class ComplianceRulesEngine:
             resp = str(req.get("response", "") or req.get("confirmed_response", "") or "").strip()
             dev_type = str(req.get("deviation_type", "")).lower()
 
-            # ISSUE-069 T04：技术条款 awaiting_generation 态响应由本标正文生成后单向提炼负责，
-            # 服务期承诺的真源是正文中与事实表一致的服务期承诺（一致性核验另查），不重复阻断；
-            # 后续开放项：生成后逐行提炼回填 row.response 的机制在 ISSUE-069 交付中如实登记。
-            awaiting_distill = req.get("response_origin") == "awaiting_generation" and req.get("technical_clause")
-            if not resp and not awaiting_distill:
+            # Devin Review 修复2：共享响应有效性判定——服务期承诺真源为已生成正文，
+            # 正文未生成有效内容时继续拦截。
+            from icg.domain.technical_matrix import effective_response_present
+            r09_chapter = state.chapters.get(req.get("chapter_id") or "") if req.get("chapter_id") else None
+            if not effective_response_present(req, r09_chapter.content if r09_chapter is not None else ""):
                 issues.append(
                     ComplianceRuleIssue(
                         id=new_id("issue"),
@@ -1491,10 +1491,10 @@ class ComplianceRulesEngine:
 
             # 3. 条款响应必须非空且不得含待补
             resp = str(req.get("response", "") or "").strip()
-            # ISSUE-069 T04：技术条款 awaiting_generation 态响应由正文生成后单向提炼，
-            # 不作为废标阻断；星号条款的偏离口径以生成后偏离表为准（SSOT）。
-            awaiting_distill = req.get("response_origin") == "awaiting_generation" and req.get("technical_clause")
-            if not resp and not awaiting_distill:
+            # Devin Review 修复2：共享响应有效性判定——awaiting 技术行须挂载章节正文已生成
+            # 有效内容才视为已响应；正文未生成继续按废标阻断，不放松关键条款把关。
+            from icg.domain.technical_matrix import effective_response_present
+            if not effective_response_present(req, chapter.content if chapter is not None else ""):
                 issues.append(
                     ComplianceRuleIssue(
                         id=new_id("issue"),

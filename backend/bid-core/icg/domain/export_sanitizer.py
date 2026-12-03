@@ -544,7 +544,15 @@ def dedupe_exact_duplicate_paragraphs(text: str) -> str:
 # 重庆中烟实证这些回声在编辑台与导出稿中真实出现，且「主责章节」不匹配旧的 主责(?:叶子)?节。
 _META_STRONG = re.compile(
     r"写作规划卡|规划卡要求|主责(?:叶子)?章节?|非主责|主责输出|核心主表|不设表|不输出.{0,6}主表|不重复描述"
-    r"|不额外承诺|不新增资源承诺|杜绝.{0,6}超额承诺|已在前文详述|本节不再重复"
+    r"|已在前文详述|本节不再重复"
+)
+# Devin Review 修复5：「不额外承诺/不新增资源承诺/杜绝超额承诺」具有合法业务边界语义
+# （如「不额外承诺驻场服务」是服务范围澄清），不得无条件整句删除；
+# 只有同句带明显写作/Prompt 回声上下文时才判为元说明。
+_META_ECHO_PROMISE = re.compile(r"不额外承诺|不新增资源承诺|杜绝.{0,6}超额承诺")
+_META_ECHO_CONTEXT = re.compile(
+    r"未列入的资源|未列入的服务|超出范围|超出本节|全局项目事实|已确立的|写作要求|"
+    r"本节服务将严格遵循|前文已详述|不重复展开|本节不再"
 )
 _META_AMBIGUOUS = re.compile(r"形成互补")
 _META_DOC_CONTEXT = re.compile(r"本节|本表|本章|章节|第[一二三四五六七八九十\d]+章|前文|后文|他节|其他章节|分工|详述|展开|规划|主表")
@@ -554,6 +562,13 @@ _META_CONDITIONAL = re.compile(r"本节|本表|不输出|不设|不展开|不另
 def is_meta_commentary_sentence(sentence: str) -> bool:
     """判断一句话是不是写作规划元说明；歧义短语必须有章节分工上下文。"""
     if _META_STRONG.search(sentence):
+        return True
+    promise_hit = _META_ECHO_PROMISE.search(sentence)
+    if promise_hit and (
+        _META_ECHO_CONTEXT.search(sentence)
+        # 句首即防守型否定（无肯定承诺内容）：整句就是回声残余，如「不新增资源承诺，杜绝超额承诺。」
+        or promise_hit.start() <= 3
+    ):
         return True
     if _META_AMBIGUOUS.search(sentence) and _META_DOC_CONTEXT.search(sentence):
         return True

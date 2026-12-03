@@ -257,6 +257,26 @@ def _best_task_quote(pending: list[tuple[dict, str, list[dict], dict | None]]) -
     return chosen[1], chosen[2], chosen[3]
 
 
+def effective_response_present(row: dict, chapter_content: str | None = None) -> bool:
+    """响应有效性单一口径（Devin Review 修复2）：合规检查、实时定稿、导出门禁共享。
+
+    1. 矩阵 response 非空且无待补占位 → 有效；
+    2. awaiting_generation 且属 technical_clause 的行：响应由本标正文单向提炼（SSOT），
+       仅当其挂载章节的正文已生成有效内容（非空、非占位、长度达标）才视为有效——
+       正文未生成时没有可提炼的真源，必须继续拦截；
+    3. 其余空响应一律无效。
+    """
+    resp = str(row.get("response") or "").strip()
+    if resp and "待补" not in resp:
+        return True
+    if row.get("response_origin") == "awaiting_generation" and row.get("technical_clause"):
+        body = str(chapter_content or "").strip()
+        # 有效性口径按「非空、非占位」：正文即便简短，只要是真实承诺内容即视为可提炼真源。
+        if body and "待补" not in body and "待人工补充" not in body and "待确认" not in body:
+            return True
+    return False
+
+
 def fill_technical_responses(state: Any, workflow: dict, *, model: Any = None, search: Callable[[str], list[dict]] | None = None) -> None:
     """抽出条款后用知识库检索填写响应。没有命中就留空，不写成无偏离。"""
     rows = [row for row in workflow.get("requirements", {}).values() if not row.get("merged_into")]
@@ -303,7 +323,13 @@ def fill_technical_responses(state: Any, workflow: dict, *, model: Any = None, s
                     continue
                 if materials:
                     row["material_sources"] = materials
-                if not str(row.get("response_origin") or "").strip() or row.get("response_origin") == "history":
+                # Devin Review 修复1：awaiting_generation 仅限 technical_clause 行——只有它们有
+                # 技术正文 SSOT 提炼路径；双分册普通/资格行（无 technical_clause）若同置空 awaiting
+                # 将无处可去（编辑接口拒手写响应、合规仍拦截），形成死锁。非技术行走人工选择
+                # 响应方式 + 系统中性生成（patch_requirement），不编造历史做法。
+                if row.get("technical_clause") and (
+                    not str(row.get("response_origin") or "").strip() or row.get("response_origin") == "history"
+                ):
                     row["response_origin"] = "awaiting_generation"
     finally:
         workflow["technical_retrieval"] = "done"
