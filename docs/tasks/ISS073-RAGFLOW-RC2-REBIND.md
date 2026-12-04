@@ -16,7 +16,7 @@
 | 项目 | 内容 |
 |---|---|
 | Task ID | BE-ISS073-T01 |
-| 状态 | in-progress |
+| 状态 | in-review |
 | 输入 | 真实 RAGFlow `v1.0.0-rc2`：`POST /api/v1/datasets/{id}/documents/apply-parser-config` 返回 404；`knowledgebase.pipeline_id` 已正确落库；rc2 前端使用单文档 PATCH 写 `parse_type/pipeline_id/parser_config` |
 | 目标 | 空数据集不误报；有文档时在批量接口缺失的 rc2 上逐文档回写解析配置；失败仍如实 warning；不改变租户隔离与检索语义 |
 | 涉及路径 | `backend/bid-core/icg/infra/ragflow_client.py`、`backend/bid-core/icg/domain/knowledge_base.py`、`tests/backend/fake_ragflow_v1.py`、`tests/backend/test_kb_admin.py`、`tests/backend/test_ragflow_client.py` |

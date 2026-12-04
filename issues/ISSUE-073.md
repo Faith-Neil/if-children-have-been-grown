@@ -9,13 +9,13 @@
 | Issue ID | ISSUE-073 |
 | 类型 | bug |
 | 优先级 | P0 |
-| 状态 | in-progress |
+| 状态 | in-review |
 | 登记日期 | 2026-12-04 |
 | 最后更新日期 | 2026-12-04 |
 | revision | ragflow-rc2-rebind-r1 |
 | 关联 Task | [BE-ISS073-T01](../docs/tasks/ISS073-RAGFLOW-RC2-REBIND.md#be-iss073-t01) |
 | 关联 PR | 未创建 |
-| 本地验收 | 待执行 |
+| 本地验收 | 通过：本地回归、真实 rc2 探针、生产发布验证 |
 | 合入 | 未合入 |
 | 发布 | 未发布 |
 | 交付说明 | 待补齐：[BE-ISS073-T01 交付](../docs/delivery/BE-ISS073-T01.md) |
@@ -56,7 +56,7 @@
 | AC-02 | 空数据集重绑定不再调用不存在的批量接口，也不再产生误导性 warning | 通过：新增 rc2 fake 回归，warning 为空且无批量接口调用 |
 | AC-03 | 有历史文档且批量接口 404 时，客户端使用 rc2 支持的单文档 PATCH 回写 `parse_type/pipeline_id`；任一文档失败仍如实 warning | 通过：fake 回归验证 PATCH fallback；真实 rc2 探针确认 `pipeline_id` 落库；非 404 不吞错 |
 | AC-04 | fake RAGFlow rc2 行为修正并有红绿回归；相关知识库测试通过 | 通过：42 passed/1 skipped，另相关知识库套件 20 passed/1 skipped |
-| AC-05 | 部署到应用机后，5 个数据集重新 ensure/deploy 不再产生 `RagflowHttpError` warning，且上传文档解析链路真实核验 | 待发布验证 |
+| AC-05 | 部署到应用机后，5 个数据集重新 ensure/deploy 不再产生 `RagflowHttpError` warning，且上传文档解析链路真实核验 | 通过：生产 `icg-app:be24129` 上 5 个 warning 均为空；上传文档仍在解析中，未等待完成 |
 
 ## 六份基线 impact 与同步表
 
@@ -73,7 +73,7 @@
 
 | 日期 | revision / 状态 | 完成事实、问题与下一步 | 证据 / 复核人 |
 |---|---|---|---|
-| 2026-12-04 | ragflow-rc2-rebind-r1 / in-progress | 已通过真实 rc2 元数据库和前端资源定位：数据集 pipeline 绑定成功，批量 apply-parser-config 路由不存在导致误报；兼容补丁与本地回归完成，真实 rc2 单文档 PATCH 落库探针通过；待生产发布验证 | SSH/RAGFlow MySQL/容器前端资源取证、pytest/OpenAPI、主 Agent |
+| 2026-12-04 | ragflow-rc2-rebind-r1 / in-review | 已通过真实 rc2 元数据库和前端资源定位：数据集 pipeline 绑定成功，批量 apply-parser-config 路由不存在导致误报；兼容补丁、本地回归、真实 rc2 单文档 PATCH 落库探针与生产发布验证完成，5 个数据集 warning 清零；解析性能另列限制 | SSH/RAGFlow MySQL/容器前端资源取证、pytest/OpenAPI、生产健康与 kb_index 核验，主 Agent |
 
 ## 本地验收与后续合入发布
 

@@ -770,7 +770,7 @@
 | [BE-ISS069-T04](tasks/ISS069-CQ-MAINCHAIN-FIXES.md#be-iss069-t04) | 矩阵历史做法根除与跨章一致性/条款号错配收口 | done | 无 | [ISSUE-069](../issues/ISSUE-069.md) | [docs/delivery/BE-ISS069-T04.md](delivery/BE-ISS069-T04.md) |
 | [BE-ISS071-T01](tasks/ISS071-CIRCUIT-SSE-RETRY.md#be-iss071-t01) | SSE 事件白名单全量对齐与熔断下发回归 | in-review | 无 | [ISSUE-071](../issues/ISSUE-071.md) | [docs/delivery/BE-ISS071-T01.md](delivery/BE-ISS071-T01.md) |
 | [FE-ISS071-T02](tasks/ISS071-CIRCUIT-SSE-RETRY.md#fe-iss071-t02) | 前端失败态显式感知与重试闭环核验补齐 | in-review | [BE-ISS071-T01](tasks/ISS071-CIRCUIT-SSE-RETRY.md#be-iss071-t01) | [ISSUE-071](../issues/ISSUE-071.md) | [docs/delivery/FE-ISS071-T02.md](delivery/FE-ISS071-T02.md) |
-| [BE-ISS073-T01](tasks/ISS073-RAGFLOW-RC2-REBIND.md#be-iss073-t01) | RAGFlow rc2 `apply-parser-config` 缺失时的单文档解析配置回退 | in-progress | 无 | [ISSUE-073](../issues/ISSUE-073.md) | `docs/delivery/BE-ISS073-T01.md` |
+| [BE-ISS073-T01](tasks/ISS073-RAGFLOW-RC2-REBIND.md#be-iss073-t01) | RAGFlow rc2 `apply-parser-config` 缺失时的单文档解析配置回退 | in-review | 无 | [ISSUE-073](../issues/ISSUE-073.md) | `docs/delivery/BE-ISS073-T01.md` |
 <!-- task-board:end -->
 
 ## 每次推进的同步顺序

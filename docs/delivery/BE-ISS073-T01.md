@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 |---|---|
 | Task ID | BE-ISS073-T01 |
-| 状态建议 | in-progress；生产发布验证完成前不建议标 done |
+| 状态建议 | in-review；建议 PM 复核后标 done |
 | 关联 Issue | [ISSUE-073](../../issues/ISSUE-073.md) |
 | 代码说明 | [../code/BE-ISS073-T01.md](../code/BE-ISS073-T01.md) |
 | 验证记录 | [../testing/iss073-ragflow-rc2-rebind-2026-12-04.md](../testing/iss073-ragflow-rc2-rebind-2026-12-04.md) |
@@ -30,7 +30,7 @@
 
 ## 限制与风险
 
-本交付尚未包含生产新镜像发布后的最终验证；发布前不能把线上 warning 已消除写成事实。解析速度没有因为本补丁被声称改善：用户上传的约 19.7MB PDF 处于 DeepDOC/切块/LLM 抽取/嵌入链路，长耗时需要按性能专题单独评估。
+生产发布验证已完成：`icg-app:be24129` 在 192.168.35.17 运行，健康检查通过；5 个公司知识库数据集重新 ensure 后 `kb_index` warning 数为 0。解析速度没有因为本补丁被声称改善：用户上传的约 19.7MB PDF 仍处于 DeepDOC 版面解析阶段，长耗时需要按性能专题单独评估。
 
 ## 基线与文档同步
 
@@ -39,4 +39,4 @@
 - ARCHITECTURE：有影响，补充 RAGFlow rc2 接口兼容事实。
 - TASK_BOARD / PROJECT_STATUS / DOCUMENT_INDEX / Issue：已登记并同步，生产验证后再推进到 in-review。
 
-建议 PM 在生产发布验证、QA/PD 复核完成后再决定是否标 done；当前不标 done。
+建议 PM 复核生产证据和限制后决定是否标 done；复核前保持 in-review。

@@ -6,9 +6,9 @@
 
 维护日期：2026-12-04（UTC+8）。
 
-## ISSUE-073 RAGFlow rc2 摄入流程重绑定兼容热修（2026-12-04，in-progress）
+## ISSUE-073 RAGFlow rc2 摄入流程重绑定兼容热修（2026-12-04，in-review）
 
-[ISSUE-073](../issues/ISSUE-073.md) 已登记：知识库上传慢的同时持续出现“数据集重新绑定摄入流程失败：RagflowHttpError”。真实 RAGFlow `v1.0.0-rc2` 取证显示，5 个公司知识库数据集的 `pipeline_id` 已在 RAGFlow 元数据库正确落库，上传文档也携带正确 `pipeline_id`；误报来源是应用额外调用 rc2 不存在的 `POST /documents/apply-parser-config` 批量接口。任务卡 [BE-ISS073-T01](tasks/ISS073-RAGFLOW-RC2-REBIND.md#be-iss073-t01) in-progress，目标是空数据集跳过批量接口、有文档时按 rc2 支持的单文档 PATCH 回退，发布前不标 done。
+[ISSUE-073](../issues/ISSUE-073.md) 已登记：知识库上传慢的同时持续出现“数据集重新绑定摄入流程失败：RagflowHttpError”。真实 RAGFlow `v1.0.0-rc2` 取证显示，5 个公司知识库数据集的 `pipeline_id` 已在 RAGFlow 元数据库正确落库，上传文档也携带正确 `pipeline_id`；误报来源是应用额外调用 rc2 不存在的 `POST /documents/apply-parser-config` 批量接口。任务卡 [BE-ISS073-T01](tasks/ISS073-RAGFLOW-RC2-REBIND.md#be-iss073-t01) 已推进到 in-review：补丁已以 `icg-app:be24129` 发布到 192.168.35.17，5 个公司知识库数据集重新 ensure 后 warning 数为 0。上传文档仍在 DeepDOC 解析中，解析性能不属于本卡完成范围。
 
 ## ISSUE-071 熔断事件 SSE 白名单与前端失败态重试闭环（2026-12-04，in-review）
 

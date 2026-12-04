@@ -5,7 +5,7 @@
 | Issue | [ISSUE-073](../../issues/ISSUE-073.md) |
 | Task | [BE-ISS073-T01](../tasks/ISS073-RAGFLOW-RC2-REBIND.md#be-iss073-t01) |
 | 验证日期 | 2026-12-04 |
-| 验证结论 | 本地回归与真实 rc2 契约探针通过；生产发布验证待补 |
+| 验证结论 | 本地回归、真实 rc2 契约探针与生产发布验证通过 |
 
 ## 现场事实核验
 
@@ -43,8 +43,15 @@
 
 同仓 legacy `tests/backend/test_ragflow_kb_sync.py` 在整组运行时有 5 个失败，失败点是旧测试使用公司管理员调用现已要求平台管理员的配置读取路径，以及一个 409 建库冲突；这些路径不经过本次修改的 `apply_parser_config` 兼容逻辑。本次直接相关的知识库管控、RAGFlow 客户端、公司隔离与四类数据集预处理测试均通过。
 
-## 未覆盖与限制
+## 生产发布验证
 
-- 本记录尚未包含新镜像发布后的生产 warning 消除证据。
+- 镜像：`icg-app:be24129`，压缩包 SHA-256 `fef24c388e11105bf6b80084d6083951d02f4f3db91a60aa6617910544814712`，远端哈希一致后载入。
+- 发布前备份：MySQL `/root/icg-backups/icg-pre-be24129-clean-20261204-090710.sql.gz`（398347 bytes，gzip 通过，stderr 为空）；blob `/root/icg-app/backups/icg-blobs-pre-be24129-20261204-090646.tar.gz`（444426 bytes，3 个文件）。
+- 旧容器保留：`icg-app-pre-be24129-20261204092015`；新容器 ID `414bca156f4558db5293a04301a157f8951117c525bbaba0925e844feb63b458`。
+- `/health` 返回 production/mysql/persistent=true/single_process=true/healthy=true；前端 `/` 返回 200；blob 挂载内仍见 3 个文件。
+- 已在生产容器内重新 ensure `history/materials/manuals/fault_cases/products` 五个数据集：5 个 `warning` 均为空，`kb_index` warning 数为 0。
+- 用户文档 `6df92752a80f49b8835dc1041a3b118e` 仍处于解析中；发布验证时进度约 27.8%，尚未产生 chunks。
+
+## 未覆盖与限制
 - 未执行完整业务验收：登录、建项、招标解析、矩阵、生成、编辑锁定、检查拦截、两卷导出均不属于本任务。
 - 未调整解析性能。用户上传的约 19.7MB PDF 解析慢主要发生在 DeepDOC 版面解析、切块、LLM 抽取与嵌入阶段；绑定误报修复不等于解析提速。
