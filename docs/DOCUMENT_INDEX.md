@@ -36,6 +36,11 @@
 | D-1206 | 2026-12-04 | [BE-ISS073-T01 交付](delivery/BE-ISS073-T01.md) | 交付 | ragflow-rc2-rebind-r1 | in-review | ISSUE-073 / BE-ISS073-T01 | rc2 单文档 PATCH 回退交付记录 |
 | D-1207 | 2026-12-04 | [BE-ISS073-T01 代码说明](code/BE-ISS073-T01.md) | 代码 | ragflow-rc2-rebind-r1 | in-review | ISSUE-073 / BE-ISS073-T01 | apply_parser_config 兼容分层说明 |
 | D-1208 | 2026-12-04 | [ISSUE-073 验证记录](testing/iss073-ragflow-rc2-rebind-2026-12-04.md) | 验证 | ragflow-rc2-rebind-r1 | in-review | ISSUE-073 / BE-ISS073-T01 | 真实 rc2 契约探针与本地回归记录 |
+| D-1209 | 2026-12-04 | [ISSUE-074：历史标书 Word 原生快速解析与摄入并发](../issues/ISSUE-074.md) | Issue | word-native-fastparse-r1 | in-review | ISSUE-074 / BE-ISS074-T01 | Word 不再预转 PDF；脱敏前置保留；3 ingestor 热修上线 |
+| D-1210 | 2026-12-04 | [ISS074-NATIVE-WORD-FASTPARSE 任务卡](tasks/ISS074-NATIVE-WORD-FASTPARSE.md) | 任务 | word-native-fastparse-r1 | in-review | ISSUE-074 / BE-ISS074-T01 | 单任务卡：原生 Word 上传、合法性校验、脱敏前置与摄入并发 |
+| D-1211 | 2026-12-04 | [BE-ISS074-T01 交付](delivery/BE-ISS074-T01.md) | 交付 | word-native-fastparse-r1 | in-review | ISSUE-074 / BE-ISS074-T01 | 生产热修、合成 DOCX 验证与性能限制交付记录 |
+| D-1212 | 2026-12-04 | [BE-ISS074-T01 代码说明](code/BE-ISS074-T01.md) | 代码 | word-native-fastparse-r1 | in-review | ISSUE-074 / BE-ISS074-T01 | kb_admin 原生 Word 快路径设计说明 |
+| D-1213 | 2026-12-04 | [ISSUE-074 验证记录](testing/iss074-native-word-fastparse-2026-12-04.md) | 验证 | word-native-fastparse-r1 | in-review | ISSUE-074 / BE-ISS074-T01 | 37 项回归、OpenAPI、生产部署、3 ingestor 与脱敏核验记录 |
 | D-1165 | 2026-11-30 | [ISSUE-066：导出清洗回归根治、全局事实防伪造红线与编辑台 Word 纸张升级](../issues/ISSUE-066.md) | Issue | sanitizer-word-editor-fact-guard-r3 | in-review | ISSUE-066 / BE-ISS066-T01～FE-ISS066-T03 | 编号污染、断表合并、双份拼接、事实防伪造、materials 边界与编辑器纸面升级登记 |
 | D-1166 | 2026-11-30 | [ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD 任务卡](tasks/ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD.md) | 任务 | sanitizer-word-editor-fact-guard-r3 | in-review | ISSUE-066 / BE-ISS066-T01～FE-ISS066-T03 | 三张任务卡覆盖后端清洗/事实红线与前端编辑器升级 |
 | D-1167 | 2026-11-30 | [BE-ISS066-T01 交付说明](delivery/BE-ISS066-T01.md) | 交付 | sanitizer-word-editor-fact-guard-r3 | in-review | ISSUE-066 / BE-ISS066-T01 | 编号污染、断表合并与同节双份拼接根治交付记录 |

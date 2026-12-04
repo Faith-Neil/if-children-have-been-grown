@@ -17,10 +17,10 @@
 | 关联 PR | 未创建 |
 | 本地验收 | 通过：本地回归、真实 rc2 探针、生产发布验证 |
 | 合入 | 未合入 |
-| 发布 | 未发布 |
-| 交付说明 | 待补齐：[BE-ISS073-T01 交付](../docs/delivery/BE-ISS073-T01.md) |
-| 代码 / 流程解释 | 待补齐：[BE-ISS073-T01 代码说明](../docs/code/BE-ISS073-T01.md) |
-| 验证记录 | 待补齐：[iss073-ragflow-rc2-rebind-2026-12-04](../docs/testing/iss073-ragflow-rc2-rebind-2026-12-04.md) |
+| 发布 | 已热修发布 `icg-app:be24129`；随后被 ISSUE-074 的 `icg-app:word-native` 接替 |
+| 交付说明 | [BE-ISS073-T01 交付](../docs/delivery/BE-ISS073-T01.md) |
+| 代码 / 流程解释 | [BE-ISS073-T01 代码说明](../docs/code/BE-ISS073-T01.md) |
+| 验证记录 | [iss073-ragflow-rc2-rebind-2026-12-04](../docs/testing/iss073-ragflow-rc2-rebind-2026-12-04.md) |
 
 ## 现象与证据
 
@@ -46,7 +46,7 @@
 
 | Task ID | 输入与目标 | 涉及路径 | 验收 | 当前状态 |
 |---|---|---|---|---|
-| [BE-ISS073-T01](../docs/tasks/ISS073-RAGFLOW-RC2-REBIND.md#be-iss073-t01) | 真实 rc2 404 证据与 pipeline_id 已落库证据；实现兼容回退并回归 | `backend/bid-core/icg/infra/ragflow_client.py`、`backend/bid-core/icg/domain/knowledge_base.py`、`tests/backend/` | AC-01～AC-05 | in-progress |
+| [BE-ISS073-T01](../docs/tasks/ISS073-RAGFLOW-RC2-REBIND.md#be-iss073-t01) | 真实 rc2 404 证据与 pipeline_id 已落库证据；实现兼容回退并回归 | `backend/bid-core/icg/infra/ragflow_client.py`、`backend/bid-core/icg/domain/knowledge_base.py`、`tests/backend/` | AC-01～AC-05 | in-review |
 
 ## 验收条目
 
@@ -77,9 +77,9 @@
 
 ## 本地验收与后续合入发布
 
-- 本地验收结论与日期：待执行。
-- 验证方式、通过及失败项、未覆盖范围：待写入验证记录。
-- 六份基线同步与互链复核：已启动，交付前补齐。
+- 本地验收结论与日期：2026-12-04 通过，含真实 rc2 探针与生产 warning 清零。
+- 验证方式、通过及失败项、未覆盖范围：见验证记录。
+- 六份基线同步与互链复核：已同步。
 - PR 状态：未创建。
 - 合入提交与日期：未合入。
-- 发布版本与日期：未发布。
+- 发布版本与日期：2026-12-04 `icg-app:be24129`；后续同机当前版本为 ISSUE-074 的 `icg-app:word-native`。

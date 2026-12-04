@@ -6,9 +6,13 @@
 
 维护日期：2026-12-04（UTC+8）。
 
+## ISSUE-074 历史标书 Word 原生快速解析与摄入并发（2026-12-04，in-review）
+
+[ISSUE-074](../issues/ISSUE-074.md) 已登记并热修上线：用户确认 `.doc/.docx` 不再先转 PDF，链路固定为“原始 Word → 历史标书脱敏/预处理 → 原生 Word 上传 RAGFlow”。任务卡 [BE-ISS074-T01](tasks/ISS074-NATIVE-WORD-FASTPARSE.md#be-iss074-t01) 为 in-review：`icg-app:word-native`（源提交 `ada6bc7`）已在 192.168.35.17 运行，健康检查与前端入口通过；RAGFlow 已运行 3 个 ingestor，用户授权删除的旧 PDF 解析任务已终止并清理。生产合成小 DOCX 证明原生 DOCX MIME、脱敏前置与 pipeline 完成链路生效；但真实 10MB/5～10 文件总吞吐未实测，且小文件 pipeline 仍耗时 112.42s，后续 LLM 抽取/embedding 不得被虚假宣称已提速。
+
 ## ISSUE-073 RAGFlow rc2 摄入流程重绑定兼容热修（2026-12-04，in-review）
 
-[ISSUE-073](../issues/ISSUE-073.md) 已登记：知识库上传慢的同时持续出现“数据集重新绑定摄入流程失败：RagflowHttpError”。真实 RAGFlow `v1.0.0-rc2` 取证显示，5 个公司知识库数据集的 `pipeline_id` 已在 RAGFlow 元数据库正确落库，上传文档也携带正确 `pipeline_id`；误报来源是应用额外调用 rc2 不存在的 `POST /documents/apply-parser-config` 批量接口。任务卡 [BE-ISS073-T01](tasks/ISS073-RAGFLOW-RC2-REBIND.md#be-iss073-t01) 已推进到 in-review：补丁已以 `icg-app:be24129` 发布到 192.168.35.17，5 个公司知识库数据集重新 ensure 后 warning 数为 0。上传文档仍在 DeepDOC 解析中，解析性能不属于本卡完成范围。
+[ISSUE-073](../issues/ISSUE-073.md) 已登记：知识库上传慢的同时持续出现“数据集重新绑定摄入流程失败：RagflowHttpError”。真实 RAGFlow `v1.0.0-rc2` 取证显示，5 个公司知识库数据集的 `pipeline_id` 已在 RAGFlow 元数据库正确落库，上传文档也携带正确 `pipeline_id`；误报来源是应用额外调用 rc2 不存在的 `POST /documents/apply-parser-config` 批量接口。任务卡 [BE-ISS073-T01](tasks/ISS073-RAGFLOW-RC2-REBIND.md#be-iss073-t01) 已推进到 in-review：补丁已以 `icg-app:be24129` 发布到 192.168.35.17，5 个公司知识库数据集重新 ensure 后 warning 数为 0。当时的上传文档仍在 DeepDOC 解析中，解析性能不属于本卡完成范围；该文档后来在 ISSUE-074 中按用户授权强制终止并删除。
 
 ## ISSUE-071 熔断事件 SSE 白名单与前端失败态重试闭环（2026-12-04，in-review）
 
