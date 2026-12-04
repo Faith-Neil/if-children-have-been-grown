@@ -301,17 +301,8 @@ def test_project_lead_appends_history_only_while_leading_a_live_project(client):
 
 
 
-def test_doc_upload_is_converted_before_ragflow_upload(client, fake, monkeypatch):
-    """四库 .doc 上传必须先走 LibreOffice/Word 转 PDF，再把转换件推给 RAGFlow DeepDOC。"""
-    import icg.domain.office_pdf as office_pdf
-
-    seen = {}
-
-    def converted(filename, data, diag=None):
-        seen["input"] = (filename, data[:4])
-        return ("合成资料.pdf", b"%PDF-1.4" + bytes([10]) + b"converted")
-
-    monkeypatch.setattr(office_pdf, "prepare_for_deepdoc", converted)
+def test_doc_upload_uses_native_word_fast_path(client, fake):
+    """四库 .doc/.docx 直接原生上传 RAGFlow，不再先转 PDF。"""
     admin = login(client, ADMIN)
     ensured = client.post("/api/v1/kb-admin/datasets/materials/ensure", headers=admin, json={})
     assert ensured.status_code == 200, ensured.text
@@ -322,12 +313,11 @@ def test_doc_upload_is_converted_before_ragflow_upload(client, fake, monkeypatch
                                "content_type": "application/msword"})
     assert result.status_code == 200, result.text
     body = result.json()
-    assert seen["input"] == ("合成资料.doc", bytes([0xD0, 0xCF, 0x11, 0xE0]))
     remote = fake.documents[body["document_id"]]
-    assert remote["name"] == "合成资料.pdf"
-    assert remote["content"] == "%PDF-1.4\nconverted"
-    assert remote["meta_fields"]["converted_from"] == "doc"
-    assert remote["meta_fields"]["original_filename"] == "合成资料.doc"
+    assert remote["name"] == "合成资料.doc"
+    assert remote["raw"] == ole_bytes
+    assert "converted_from" not in remote["meta_fields"]
+    assert "original_filename" not in remote["meta_fields"]
 
 
 
