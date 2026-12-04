@@ -607,7 +607,7 @@ class KnowledgeBaseService:
             # 数据集创建时复制了流程参数；流程更新后要重新绑定，再把新参数应用到已有文档（需重新解析才生效）。
             try:
                 client.update_dataset(dataset_id, parse_type=2, pipeline_id=pipeline_id)
-                client.apply_parser_config(dataset_id)
+                client.apply_parser_config(dataset_id, parse_type=2, pipeline_id=pipeline_id, parser_id="")
                 rebound = bool(record.get("dataset_id"))
             except Exception as exc:
                 warning = f"数据集重新绑定摄入流程失败：{type(exc).__name__}"

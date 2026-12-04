@@ -328,3 +328,60 @@ def test_doc_upload_is_converted_before_ragflow_upload(client, fake, monkeypatch
     assert remote["content"] == "%PDF-1.4\nconverted"
     assert remote["meta_fields"]["converted_from"] == "doc"
     assert remote["meta_fields"]["original_filename"] == "合成资料.doc"
+
+
+
+def test_pipeline_rebind_rc2_empty_dataset_does_not_require_batch_apply_endpoint(client, fake):
+    fake.supports_apply_parser_config = False
+    admin = login(client, ADMIN)
+    assert client.post("/api/v1/kb-admin/pipelines/deploy", headers=admin, json={}).status_code == 200
+    settings = client.get("/api/v1/kb-admin/settings", headers=admin).json()
+    body = {"profiles": {"history_bid": {"extra_heading_patterns": ["^附件[0-9]+"]}}}
+    updated = client.put("/api/v1/kb-admin/settings", headers={**admin, "If-Match": str(settings["revision"])}, json=body)
+    assert updated.status_code == 200, updated.text
+    deployed = client.post("/api/v1/kb-admin/pipelines/deploy", headers=admin, json={"kinds": ["history"]})
+    assert deployed.status_code == 200, deployed.text
+    info = deployed.json()["datasets"]["history"]
+    assert info["warning"] == "", info
+    assert not any(path.endswith("/apply-parser-config") for _method, path, _body in fake.calls)
+
+
+def test_pipeline_rebind_rc2_existing_document_uses_document_patch_fallback(client, fake):
+    fake.supports_apply_parser_config = False
+    admin = login(client, ADMIN)
+    doc = _upload(client, admin, "history", "历史.docx", "第一章 总则\n\n合成历史内容。")
+    settings = client.get("/api/v1/kb-admin/settings", headers=admin).json()
+    body = {"profiles": {"history_bid": {"extra_heading_patterns": ["^附件[0-9]+"]}}}
+    updated = client.put("/api/v1/kb-admin/settings", headers={**admin, "If-Match": str(settings["revision"])}, json=body)
+    assert updated.status_code == 200, updated.text
+    deployed = client.post("/api/v1/kb-admin/pipelines/deploy", headers=admin, json={"kinds": ["history"]})
+    assert deployed.status_code == 200, deployed.text
+    info = deployed.json()["datasets"]["history"]
+    assert info["warning"] == "", info
+    patches = [body for method, path, body in fake.calls
+               if method == "PATCH" and path.endswith(f"/documents/{doc['document_id']}")]
+    assert patches, "rc2 无批量接口时必须回退到单文档 PATCH"
+    assert any(patch.get("parse_type") == 2 and patch.get("pipeline_id") == info["pipeline_id"] for patch in patches)
+    batch_calls = [path for method, path, _body in fake.calls
+                   if method == "POST" and path.endswith("/apply-parser-config")]
+    assert len(batch_calls) == 1
+
+
+def test_pipeline_rebind_uses_batch_apply_endpoint_when_available(client, fake):
+    fake.supports_apply_parser_config = True
+    admin = login(client, ADMIN)
+    _upload(client, admin, "history", "历史.docx", "第一章 总则\n\n合成历史内容。")
+    settings = client.get("/api/v1/kb-admin/settings", headers=admin).json()
+    body = {"profiles": {"history_bid": {"extra_heading_patterns": ["^附件[0-9]+"]}}}
+    updated = client.put("/api/v1/kb-admin/settings", headers={**admin, "If-Match": str(settings["revision"])}, json=body)
+    assert updated.status_code == 200, updated.text
+    deployed = client.post("/api/v1/kb-admin/pipelines/deploy", headers=admin, json={"kinds": ["history"]})
+    assert deployed.status_code == 200, deployed.text
+    info = deployed.json()["datasets"]["history"]
+    assert info["warning"] == "", info
+    batch_calls = [path for method, path, _body in fake.calls
+                   if method == "POST" and path.endswith("/apply-parser-config")]
+    assert len(batch_calls) == 1
+    parser_patches = [body for method, _path, body in fake.calls if method == "PATCH" and isinstance(body, dict)
+                      and ("parse_type" in body or "pipeline_id" in body)]
+    assert parser_patches == []

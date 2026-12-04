@@ -726,8 +726,12 @@ class RagflowRetrievalClient:
         meta_fields: dict[str, Any] | None = None,
         enabled: bool | None = None,
         name: str | None = None,
+        parse_type: int | None = None,
+        pipeline_id: str | None = None,
+        parser_id: str | None = None,
+        parser_config: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """PATCH 文档：写入元数据（公司、资料ID、版本、类别等）或启停用。不触发重新解析。"""
+        """PATCH 文档：写入元数据、启停用或解析方式。不触发重新解析。"""
         payload: dict[str, Any] = {}
         if meta_fields is not None:
             payload["meta_fields"] = {str(k): ("" if v is None else str(v)) for k, v in meta_fields.items()}
@@ -735,6 +739,14 @@ class RagflowRetrievalClient:
             payload["enabled"] = 1 if enabled else 0
         if name:
             payload["name"] = name
+        if parse_type is not None:
+            payload["parse_type"] = int(parse_type)
+        if pipeline_id is not None:
+            payload["pipeline_id"] = pipeline_id
+        if parser_id is not None:
+            payload["parser_id"] = parser_id
+        if parser_config is not None:
+            payload["parser_config"] = dict(parser_config)
         if not payload:
             return {}
         body = self._send_request("PATCH", f"{self.documents_url(dataset_id)}/{document_id.strip()}", json_body=payload)
@@ -866,11 +878,69 @@ class RagflowRetrievalClient:
         if ids:  # 绝不发送 delete_all
             self._send_request("DELETE", self.datasets_url, json_body={"ids": ids})
 
-    def apply_parser_config(self, dataset_id: str) -> dict[str, Any]:
-        """把数据集当前解析设置应用到全部已有文档（不触发重新解析）。"""
-        body = self._send_request("POST", f"{self.documents_url(dataset_id)}/apply-parser-config")
-        data = body.get("data")
-        return data if isinstance(data, dict) else {}
+    def apply_parser_config(
+        self,
+        dataset_id: str,
+        *,
+        parse_type: int | None = None,
+        pipeline_id: str | None = None,
+        parser_id: str | None = None,
+        parser_config: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """把数据集当前解析设置应用到全部已有文档（不触发重新解析）。
+
+        RAGFlow v1.0.0-rc2 还没有批量 ``apply-parser-config`` 路由；rc2 前端
+        对单文档解析方式的实际契约是 PATCH 文档本身。这里先分页确认是否真
+        有文档：空数据集直接成功，避免把可选批量接口的 404 误报成绑定失败；
+        有文档时优先使用新版批量接口，404 时按 rc2 契约逐文档回写。
+        """
+        first_page = self.list_documents(dataset_id, page=1, page_size=100)
+        total = len(first_page)
+        if total == 0:
+            return {"dataset_id": dataset_id, "total_documents": 0, "updated_documents": 0,
+                    "unchanged_documents": 0, "mode": "empty"}
+
+        batch_error: RagflowHttpError | None = None
+        try:
+            body = self._send_request("POST", f"{self.documents_url(dataset_id)}/apply-parser-config")
+            data = body.get("data")
+            if isinstance(data, dict):
+                return {**data, "mode": data.get("mode") or "batch"}
+            return {"dataset_id": dataset_id, "total_documents": total, "updated_documents": total,
+                    "unchanged_documents": 0, "mode": "batch"}
+        except RagflowHttpError as exc:
+            if exc.status_code != 404:
+                raise
+            batch_error = exc
+
+        fields: dict[str, Any] = {}
+        if parse_type is not None:
+            fields["parse_type"] = int(parse_type)
+        if pipeline_id is not None:
+            fields["pipeline_id"] = pipeline_id
+        if parser_id is not None:
+            fields["parser_id"] = parser_id
+        if parser_config is not None:
+            fields["parser_config"] = dict(parser_config)
+        if not fields:
+            assert batch_error is not None
+            raise batch_error
+
+        documents = list(first_page)
+        if len(first_page) == 100:
+            for page in range(2, 201):
+                batch_docs = self.list_documents(dataset_id, page=page, page_size=100)
+                documents.extend(batch_docs)
+                if len(batch_docs) < 100:
+                    break
+        total = len(documents)
+
+        updated = 0
+        for document in documents:
+            self.update_document(dataset_id, document.id, **fields)
+            updated += 1
+        return {"dataset_id": dataset_id, "total_documents": total, "updated_documents": updated,
+                "unchanged_documents": total - updated, "mode": "document-patch"}
 
     def stop_parse(self, dataset_id: str, document_ids: list[str]) -> None:
         ids = [d.strip() for d in document_ids if d and d.strip()]

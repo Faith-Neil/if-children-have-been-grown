@@ -4,7 +4,7 @@
 
 # 项目任务看板
 
-任务版本：0.9；治理版本：g1.1；更新日期：2026-12-03；当前实现 Issue：[ISSUE-007](../issues/ISSUE-007.md)；结构收官：[ISSUE-038](../issues/ISSUE-038.md)；离线检查：[ISSUE-012](../issues/ISSUE-012.md)；生产门禁：[ISSUE-005](../issues/ISSUE-005.md)；模型决定：[ISSUE-010](../issues/ISSUE-010.md)（closed）；tip：`main` 为 `ed7dcd3`（含 [PR #64](https://github.com/Faith-Neil/if-children-have-been-grown/pull/64) 与 ISSUE-068 整卷贯通写作/RAG 消费/事实预填/格式根治）。
+任务版本：0.9；治理版本：g1.1；更新日期：2026-12-04；当前实现 Issue：[ISSUE-007](../issues/ISSUE-007.md)；结构收官：[ISSUE-038](../issues/ISSUE-038.md)；离线检查：[ISSUE-012](../issues/ISSUE-012.md)；生产门禁：[ISSUE-005](../issues/ISSUE-005.md)；模型决定：[ISSUE-010](../issues/ISSUE-010.md)（closed）；tip：`main` 为 `ed7dcd3`（含 [PR #64](https://github.com/Faith-Neil/if-children-have-been-grown/pull/64) 与 ISSUE-068 整卷贯通写作/RAG 消费/事实预填/格式根治）。
 
 将 [前端 ROADMAP](ROADMAP.md) 的 Phase 0～8 与发布 Milestone 1～5 拆为 **59 张任务卡**，由 FE-M0～FE-M8 管理。前缀 FE 表示前端合作交付；这些编号与参考全系统 M0～M8 的门禁、周期和范围独立。
 
@@ -770,6 +770,7 @@
 | [BE-ISS069-T04](tasks/ISS069-CQ-MAINCHAIN-FIXES.md#be-iss069-t04) | 矩阵历史做法根除与跨章一致性/条款号错配收口 | done | 无 | [ISSUE-069](../issues/ISSUE-069.md) | [docs/delivery/BE-ISS069-T04.md](delivery/BE-ISS069-T04.md) |
 | [BE-ISS071-T01](tasks/ISS071-CIRCUIT-SSE-RETRY.md#be-iss071-t01) | SSE 事件白名单全量对齐与熔断下发回归 | in-review | 无 | [ISSUE-071](../issues/ISSUE-071.md) | [docs/delivery/BE-ISS071-T01.md](delivery/BE-ISS071-T01.md) |
 | [FE-ISS071-T02](tasks/ISS071-CIRCUIT-SSE-RETRY.md#fe-iss071-t02) | 前端失败态显式感知与重试闭环核验补齐 | in-review | [BE-ISS071-T01](tasks/ISS071-CIRCUIT-SSE-RETRY.md#be-iss071-t01) | [ISSUE-071](../issues/ISSUE-071.md) | [docs/delivery/FE-ISS071-T02.md](delivery/FE-ISS071-T02.md) |
+| [BE-ISS073-T01](tasks/ISS073-RAGFLOW-RC2-REBIND.md#be-iss073-t01) | RAGFlow rc2 `apply-parser-config` 缺失时的单文档解析配置回退 | in-progress | 无 | [ISSUE-073](../issues/ISSUE-073.md) | `docs/delivery/BE-ISS073-T01.md` |
 <!-- task-board:end -->
 
 ## 每次推进的同步顺序
