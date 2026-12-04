@@ -4,7 +4,7 @@
 
 # 文档更新索引
 
-维护版本：g1.1。更新日期：2026-12-03。当前实现关联：ISSUE-007 / ISSUE-005 / ISSUE-006 / ISSUE-027 / APP-M1 / APP-M2-T003 / APP-M2-T004 / APP-M2-T005 / APP-M2-T006 / APP-M2-T007 / APP-M2-T009 / APP-M2-T014 / APP-M2-T015 / APP-M2-T016 / APP-M2-T017 / APP-M2-T018 / APP-M2-T020 / APP-M2-T195 / APP-M2-T196 / APP-M2-T181 / APP-M2-T182 / BE-CHECKS-EXPORT-ALIGN；离线检查：ISSUE-012 / APP-M2-T008；范围评审：ISSUE-005 / FE-M0-T03；模型决定：ISSUE-010 / AI-01（closed / in-review；业务库为 MySQL 8，嵌入与向量库为 RAGFlow）；兼容适配器：ISSUE-011 / AI-02（done）；检索骨架：ISSUE-016 / AI-03（closed / done，仅内存）；检索实现：ISSUE-037 / AI-04、AI-05、AI-06（in-progress / in-review，假服务、只读客户端与证据候选改走 RAGFlow 接线）；当前登记：ISSUE-068 / BE-ISS068-T01、FE-ISS068-T02、BE-ISS068-T03、BE-ISS068-T05、BE-ISS068-T04（五卡 done，Issue closed）；PR #64 已合入 main（ed7dcd3）。文档入口统一使用本文件，规则见 [WORKFLOW](governance/WORKFLOW.md)。历史交付维持当时版本与事实；整个ICG来源清单以D-050登记。
+维护版本：g1.1。更新日期：2026-12-04。当前实现关联：ISSUE-007 / ISSUE-005 / ISSUE-006 / ISSUE-027 / APP-M1 / APP-M2-T003 / APP-M2-T004 / APP-M2-T005 / APP-M2-T006 / APP-M2-T007 / APP-M2-T009 / APP-M2-T014 / APP-M2-T015 / APP-M2-T016 / APP-M2-T017 / APP-M2-T018 / APP-M2-T020 / APP-M2-T195 / APP-M2-T196 / APP-M2-T181 / APP-M2-T182 / BE-CHECKS-EXPORT-ALIGN；离线检查：ISSUE-012 / APP-M2-T008；范围评审：ISSUE-005 / FE-M0-T03；模型决定：ISSUE-010 / AI-01（closed / in-review；业务库为 MySQL 8，嵌入与向量库为 RAGFlow）；兼容适配器：ISSUE-011 / AI-02（done）；检索骨架：ISSUE-016 / AI-03（closed / done，仅内存）；检索实现：ISSUE-037 / AI-04、AI-05、AI-06（in-progress / in-review，假服务、只读客户端与证据候选改走 RAGFlow 接线）；当前登记：ISSUE-068 / BE-ISS068-T01、FE-ISS068-T02、BE-ISS068-T03、BE-ISS068-T05、BE-ISS068-T04（五卡 done，Issue closed）；PR #64 已合入 main（ed7dcd3）。文档入口统一使用本文件，规则见 [WORKFLOW](governance/WORKFLOW.md)。历史交付维持当时版本与事实；整个ICG来源清单以D-050登记。
 
 编号保持稳定。每次新增、修改、移动、归档文档更新路径、日期、版本、状态、关联 Issue/任务和说明；有替代文件时保留来源。治理版本与业务文档/软件版本独立，参考产品原文以文内版本为准。
 
@@ -31,6 +31,10 @@
 | D-1201 | 2026-12-04 | [FE-ISS071-T02 交付](delivery/FE-ISS071-T02.md) | 交付 | circuit-sse-retry-r1 | in-review | ISSUE-071 / FE-ISS071-T02 | 熔断失败态与重试闭环 |
 | D-1202 | 2026-12-04 | [FE-ISS071-T02 代码说明](code/FE-ISS071-T02.md) | 代码 | circuit-sse-retry-r1 | in-review | ISSUE-071 / FE-ISS071-T02 | 事件层终结与回读设计 |
 | D-1203 | 2026-12-04 | [ISSUE-071 验证记录](testing/iss071-circuit-sse-retry-2026-12-04.md) | 验证 | circuit-sse-retry-r1 | in-review | ISSUE-071 | 定向门禁与红绿实证记录 |
+| D-1204 | 2026-12-04 | [ISSUE-072：main 764f8f1 三机内网应用机 Docker 部署](../issues/ISSUE-072.md) | Issue | ops-main-deploy-r1 | in-review | ISSUE-072 / OPS-M0-T05 | main 最新提交构建镜像、备份、迁移与目标机部署登记 |
+| D-1205 | 2026-12-04 | [OPS-M0-T05 交付](delivery/OPS-M0-T05.md) | 交付 | ops-main-deploy-r1 | in-review | ISSUE-072 / OPS-M0-T05 | main 764f8f1 三机内网应用机部署交付与限制 |
+| D-1206 | 2026-12-04 | [OPS-M0-T05 代码 / 流程说明](code/OPS-M0-T05.md) | 代码说明 | ops-main-deploy-r1 | 当前 | ISSUE-072 / OPS-M0-T05 | blob 持久化、迁移与单容器切换流程说明 |
+| D-1207 | 2026-12-04 | [ISSUE-072 VM 部署验证](testing/iss072-main-vm-deployment-2026-12-04.md) | 验证 | ops-main-deploy-r1 | 当前 | ISSUE-072 / OPS-M0-T05 | 真实部署、迁移、健康、RAGFlow、LibreOffice 与未覆盖范围 |
 | D-1165 | 2026-11-30 | [ISSUE-066：导出清洗回归根治、全局事实防伪造红线与编辑台 Word 纸张升级](../issues/ISSUE-066.md) | Issue | sanitizer-word-editor-fact-guard-r3 | in-review | ISSUE-066 / BE-ISS066-T01～FE-ISS066-T03 | 编号污染、断表合并、双份拼接、事实防伪造、materials 边界与编辑器纸面升级登记 |
 | D-1166 | 2026-11-30 | [ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD 任务卡](tasks/ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD.md) | 任务 | sanitizer-word-editor-fact-guard-r3 | in-review | ISSUE-066 / BE-ISS066-T01～FE-ISS066-T03 | 三张任务卡覆盖后端清洗/事实红线与前端编辑器升级 |
 | D-1167 | 2026-11-30 | [BE-ISS066-T01 交付说明](delivery/BE-ISS066-T01.md) | 交付 | sanitizer-word-editor-fact-guard-r3 | in-review | ISSUE-066 / BE-ISS066-T01 | 编号污染、断表合并与同节双份拼接根治交付记录 |
@@ -261,7 +265,7 @@
 | D-042 | 2026-10-10 | [检查程序回归](../tests/governance/check-project-governance.test.cjs) | 验证代码 | g1.1 | 12项通过 | BE-M0-T01 | 失败/工作区边界及Python依赖排除回归 |
 | D-043 | 2026-10-10 | [Cursor协作规则](../.cursor/rules/project-governance.mdc) | 合作执行 | g1.1 | 当前 | ISSUE-006 / BE-M0-T01 | 对合作开发端始终启用同一流程，不复制异项目模板 |
 | D-044 | 2026-10-09 | [ISSUE-004](../issues/ISSUE-004.md) | 工作流 | g1.1 | 已本地验收 | OPS-M0-T01 / REV-M0-T01 | 用户全工作区范围、合同排除、接手审查 |
-| D-045 | 2026-10-12 | [OPS任务](tasks/OPS-M0.md) | 运维 | g1.1 | 当前 | ISSUE-004；ISSUE-017 / OPS-M0-T02 | 工作区同步已验收；内网部署草案 done，未部署 |
+| D-045 | 2026-12-04 | [OPS任务](tasks/OPS-M0.md) | 运维 | ops-main-deploy-r1 | 当前 | ISSUE-004；ISSUE-017 / OPS-M0-T02；ISSUE-072 / OPS-M0-T05 | 工作区同步已验收；内网部署草案 done；OPS-M0-T05 已部署并 in-review |
 | D-046 | 2026-10-12 | [REV任务](tasks/REV-M0.md) | 审查 | g1.1 | 当前 | ISSUE-004；ISSUE-013；ISSUE-034 / REV-M0-T27 | 27张审查卡。REV-M0-T22 仍是 T114 QA 且 done。本次八项修复为 REV-M0-T27，in-review |
 | D-047 | 2026-10-09 | [业务审查](reviews/2026-10-09-business-readiness.md) | 业务 | review-1 | 待决定 | REV-M0-T01 / ISSUE-005 | 场景矩阵与12项设计/验收发现 |
 | D-048 | 2026-10-09 | [技术审查](reviews/2026-10-09-technical-readiness.md) | 技术 | review-1 | 待决定 | REV-M0-T01 / ISSUE-005 | 6类契约缺口与图片目录对照 |

@@ -95,3 +95,29 @@
 - [x] Dockerfile/compose/env/README 与实际启动入口一致，不引入 Redis、不增加 worker。
 - [x] `.doc/.docx` 转 PDF 的 Linux 依赖和中文字体明确安装。
 - [x] 上线步骤含迁移、健康检查、转换探针、四库初始化自检与密钥不入库要求。
+
+<a id="ops-m0-t05"></a>
+
+## OPS-M0-T05 · main 764f8f1 三机内网应用机部署
+
+|| 字段 | 内容 |
+|---|---|
+|| 状态 | in-review |
+|| 估算 | 2小时，另计镜像传输与目标机重启等待 |
+|| 关联Issue | [ISSUE-072](../../issues/ISSUE-072.md) |
+|| 依赖 | [OPS-M0-T04](OPS-M0.md#ops-m0-t04) 的三机部署底座；MySQL/RAGFlow 已在内网运行；部署目标 `origin/main@764f8f1` |
+|| 来源 | 用户 2026-12-04 要求将当前 main 最新版本通过 Docker 镜像部署到应用机 |
+|| 完成时交付 | `docs/delivery/OPS-M0-T05.md` |
+|| 代码解释 | 无业务代码变更；`docs/code/OPS-M0-T05.md` 记录部署流程与限制 |
+
+范围：从 `origin/main@764f8f1` 构建 `icg-app:764f8f1` 镜像；将镜像传输到 `192.168.35.17`；部署前在 `192.168.35.18` 备份业务库；复用应用机现有 `/root/icg-app/.env` 与单容器运行方式替换 `icg-app:b5debf2`；核对 Alembic 迁移、健康检查、MySQL/RAGFlow 连通和 LibreOffice 中文字体探针；迁出并持久化旧容器内 blob 业务文件；保留旧镜像作为回滚路径。不升级 MySQL/RAGFlow，不修改业务代码，不登记凭据。
+
+可验证验收：
+
+- [x] 镜像来源、标签、ID/digest 与构建日志明确。
+- [x] 发布前 MySQL 一致性备份路径、大小和时间明确。
+- [x] `/health` 为 production/mysql/persistent=true/single_process=true。
+- [x] Alembic 版本达到目标 head，迁移失败不强行继续。
+- [x] MySQL 3306、RAGFlow 9380、LibreOffice 与中文字体探针通过。
+- [x] 旧容器 blob 文件迁入宿主机持久目录，文件数与 SHA-256 摘要一致，新容器 bind mount 该目录。
+- [x] 交付、流程解释、验证记录、Issue、看板、项目状态与文档索引同步；最高只标 in-review，建议 PM 复核后标 done。

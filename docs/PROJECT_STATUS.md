@@ -4,7 +4,12 @@
 
 # 项目状态
 
-维护日期：2026-12-03（UTC+8）。
+维护日期：2026-12-04（UTC+8）。
+
+
+## ISSUE-072 main 764f8f1 三机内网应用机 Docker 部署（2026-12-04，in-review）
+
+[ISSUE-072](../issues/ISSUE-072.md) 已完成真实部署运维验证：应用机 `192.168.35.17` 当前运行 `icg-app:764f8f1`，Alembic 已升至 `0015_project_hotpath_indexes`，`/health` 为 production/mysql/persistent=true/single_process=true/healthy=true，前端资产、MySQL 探活、RAGFlow 已保存配置连通和 LibreOffice 中文转换探针通过。旧容器 `icg-app-pre-764f8f1-20261204080451` 与旧镜像 `icg-app:b5debf2` 保留回滚；3 个旧容器 blob 文件已迁入 `/var/lib/icg/blobs` 并挂入新容器。任务卡 [OPS-M0-T05](tasks/OPS-M0.md#ops-m0-t05) 最高仅 in-review，建议 PM 复核后标 done；本轮不是 QA/PD 全业务验收，未覆盖登录后完整主链路、知识库检索召回或真实模型生成。
 
 ## ISSUE-071 熔断事件 SSE 白名单与前端失败态重试闭环（2026-12-04，in-review）
 

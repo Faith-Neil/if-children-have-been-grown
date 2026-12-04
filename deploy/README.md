@@ -43,7 +43,7 @@ FLUSH PRIVILEGES;
 ## 3. 应用服务器
 
 1. 安装 Docker 与 Docker Compose 插件。
-2. 拉取仓库，进入 `deploy/`：`cp .env.example .env`，填写 MySQL、RAGFlow 与首次管理员密码。
+2. 拉取仓库，进入 `deploy/`：`cp .env.example .env`，填写 MySQL、RAGFlow 与首次管理员密码；创建 `ICG_BLOB_HOST_DIR`（默认 `/var/lib/icg/blobs`）并 `chmod 700`，该目录保存上传原件、附件和导出快照，必须随业务库一起备份。
 3. 构建并启动：`docker compose --env-file .env up -d --build`。
 4. 容器启动命令会先执行 `python -m alembic -c alembic.ini upgrade head`，再以 `--workers 1` 启动 uvicorn。
 5. 健康检查：`curl http://127.0.0.1:8710/health`；`persistent` 必须为 `true`。注意健康端点是 `/health`，`/api/v1` 下没有健康路由；compose 健康检查会同时断言 `persistent`，内存态一律视为 unhealthy。
@@ -96,3 +96,4 @@ docker compose exec icg sh -lc 'mkdir -p /tmp/lo-probe && printf test > /tmp/lo-
 - `ICG_SECTION_CONCURRENCY` 默认 2，只在内网模型压力验证后调整，范围 1~4。
 - 内网 HTTP 客户端固定 `trust_env=False`；不要在宿主机用代理变量旁路该边界。
 - `.env`、真实客户文件、运行日志和凭据不得提交仓库。
+- `ICG_BLOB_HOST_DIR` 是业务数据持久目录；更换容器或重装应用前必须保留该目录，禁止只备份 MySQL。
