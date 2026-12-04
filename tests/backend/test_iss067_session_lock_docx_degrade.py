@@ -56,29 +56,25 @@ def _upload(client, admin, filename, data, content_type=""):
                              "content_type": content_type})
 
 
-def test_valid_docx_degrades_to_native_upload_with_notice_when_conversion_unavailable(kb_client, monkeypatch):
-    """无 LibreOffice/Word（转换失败）时合法 .docx 自动降级原生解析：上传成功、带非阻断提示、字节原样入库。"""
+def test_valid_docx_uses_native_fast_path(kb_client):
+    """ISSUE-074：合法 .docx 直接原生上传，不转 PDF、不产生降级提示。"""
     client, fake = kb_client
-    import icg.domain.office_pdf as office_pdf
-    monkeypatch.setattr(office_pdf, "prepare_for_deepdoc", lambda filename, data, diag=None: "转换不可用")
     admin = login(client, ADMIN)
     _ensure_materials(client, admin)
     docx = _valid_docx()
     result = _upload(client, admin, "运维手册.docx", docx)
     assert result.status_code == 200, result.text
     body = result.json()
-    assert "原生 DOCX 解析" in body["conversion_notice"]
-    assert "LibreOffice" in body["conversion_notice"]
+    assert body["conversion_notice"] == ""
     remote = fake.documents[body["document_id"]]
     assert remote["name"] == "运维手册.docx"
-    assert remote["raw"] == docx  # 原生字节入库，未被丢弃或阻断
-    assert remote["meta_fields"]["parse_fallback"] == "native_docx"
+    assert remote["raw"] == docx
+    assert "converted_from" not in remote["meta_fields"]
 
 
-def test_corrupt_docx_still_rejected_422_when_conversion_unavailable(kb_client, monkeypatch):
+def test_corrupt_docx_still_rejected_422_on_native_fast_path(kb_client):
+    """原生快路径仍保留 Zip Bomb/损坏 docx 安全校验。"""
     client, fake = kb_client
-    import icg.domain.office_pdf as office_pdf
-    monkeypatch.setattr(office_pdf, "prepare_for_deepdoc", lambda filename, data, diag=None: "转换不可用")
     admin = login(client, ADMIN)
     _ensure_materials(client, admin)
     result = _upload(client, admin, "坏文件.docx", _corrupt_docx())
@@ -87,56 +83,37 @@ def test_corrupt_docx_still_rejected_422_when_conversion_unavailable(kb_client, 
     assert fake.documents == {}
 
 
-def test_legacy_doc_blocked_with_actionable_422_when_conversion_unavailable(kb_client, monkeypatch):
+def test_legacy_doc_uses_native_fast_path(kb_client):
+    """ISSUE-074：合法 OLE 魔数的 .doc 直接原生上传。"""
     client, fake = kb_client
-    import icg.domain.office_pdf as office_pdf
-    monkeypatch.setattr(office_pdf, "prepare_for_deepdoc", lambda filename, data, diag=None: "转换不可用")
     admin = login(client, ADMIN)
     _ensure_materials(client, admin)
     ole = bytes([0xD0, 0xCF, 0x11, 0xE0]) + b"legacy-doc-bytes"
     result = _upload(client, admin, "老标书.doc", ole, content_type="application/msword")
-    assert result.status_code == 422, result.text
-    message = result.json()["message"]
-    assert result.json()["code"] == "FILE_CONVERSION_FAILED"
-    assert ".docx" in message and "LibreOffice" in message
-    assert fake.documents == {}
-
-
-def test_converter_path_still_preferred_when_available(kb_client, monkeypatch):
-    """转换器可用时仍优先 Word→PDF 走 DeepDOC，不进入降级分支。"""
-    client, fake = kb_client
-    import icg.domain.office_pdf as office_pdf
-    monkeypatch.setattr(office_pdf, "prepare_for_deepdoc", lambda filename, data, diag=None: ("运维手册.pdf", b"%PDF-1.4\nconverted"))
-    admin = login(client, ADMIN)
-    _ensure_materials(client, admin)
-    result = _upload(client, admin, "运维手册.docx", _valid_docx())
     assert result.status_code == 200, result.text
-    body = result.json()
-    assert not body.get("conversion_notice")
-    remote = fake.documents[body["document_id"]]
-    assert remote["name"] == "运维手册.pdf" and remote["raw"].startswith(b"%PDF-")
-    assert remote["meta_fields"]["converted_from"] == "docx"
+    remote = fake.documents[result.json()["document_id"]]
+    assert remote["name"] == "老标书.doc"
+    assert remote["raw"] == ole
 
 
-def test_history_docx_degrade_preserves_desensitization_chain(kb_client, monkeypatch):
-    """历史标书降级上传：去实体化预处理链 100% 先生效，入库字节是脱敏后的 docx，deferred 标记保留。"""
+def test_history_docx_native_fast_path_preserves_desensitization_chain(kb_client):
+    """历史标书仍先执行去实体化预处理，再把脱敏后的原生 docx 入库。"""
     client, fake = kb_client
-    import icg.domain.office_pdf as office_pdf
-    monkeypatch.setattr(office_pdf, "prepare_for_deepdoc", lambda filename, data, diag=None: "转换不可用")
     admin = login(client, ADMIN)
     assert client.post("/api/v1/kb-admin/datasets/history/ensure", headers=admin, json={}).status_code == 200
+    original = _valid_docx("乐山市人民医院巡检方案")
     ensured = client.post("/api/v1/kb-admin/datasets/history/documents", headers=admin,
                           json={"filename": "历史标书.docx",
-                                "content_base64": base64.b64encode(_valid_docx("乐山市人民医院巡检方案")).decode(),
+                                "content_base64": base64.b64encode(original).decode(),
                                 "content_type": ""})
     assert ensured.status_code == 200, ensured.text
     body = ensured.json()
-    assert "原生 DOCX 解析" in body["conversion_notice"]
+    assert body["conversion_notice"] == ""
     remote = fake.documents[body["document_id"]]
-    assert remote["raw"].startswith(b"PK\x03\x04")
-    # 脱敏预处理已执行：入库字节不是原样照搬（或元数据留有脱敏标记），且 deferred chunk scrub 链路标记保留。
-    assert body.get("deferred_chunk_scrub") in (True, False)  # 字段必须存在且为布尔
-    assert "deferred_chunk_scrub" in body
+    assert remote["name"] == "历史标书.docx"
+    assert remote["raw"].startswith(b"PK")
+    assert remote["raw"] != original, "去实体化预处理后的字节必须入库，不能绕过脱敏链"
+    assert isinstance(body.get("deferred_chunk_scrub"), bool)
 
 
 def test_soffice_env_path_is_honored(monkeypatch, tmp_path):

@@ -5,6 +5,8 @@
 from __future__ import annotations
 
 import base64
+import io
+import zipfile
 from uuid import uuid4
 
 import pytest
@@ -37,13 +39,27 @@ def _b64(text: str) -> str:
     return base64.b64encode(text.encode("utf-8")).decode()
 
 
+def _docx_bytes(text: str) -> bytes:
+    """测试用最小合法 docx；ZIP_STORED 让 fake 解析器仍能看到合成文本。"""
+    import html
+    body = "".join(f"<w:p><w:r><w:t>{html.escape(line)}</w:t></w:r></w:p>" for line in text.splitlines() if line.strip())
+    xml = ("<w:document xmlns:w='http://schemas.openxmlformats.org/wordprocessingml/2006/main'>"
+           f"<w:body>{body}</w:body></w:document>")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as zf:
+        zf.writestr("[Content_Types].xml", "<Types xmlns='x'></Types>")
+        zf.writestr("word/document.xml", xml)
+    return buf.getvalue()
+
+
 def _upload(client, headers, kind, filename, text, **meta):
     if kind in ("history", "materials"):
         ensured = client.post(f"/api/v1/kb-admin/datasets/{kind}/ensure", headers=headers, json={})
         assert ensured.status_code == 200, ensured.text
+    raw = _docx_bytes(text) if filename.lower().endswith(".docx") else text.encode("utf-8")
     result = client.post(f"/api/v1/kb-admin/datasets/{kind}/documents", headers=headers,
-                         json={"filename": filename, "content_base64": _b64(text), "content_type": "text/markdown",
-                               "metadata": meta})
+                         json={"filename": filename, "content_base64": base64.b64encode(raw).decode(),
+                               "content_type": "text/markdown", "metadata": meta})
     assert result.status_code == 200, result.text
     return result.json()
 
@@ -171,12 +187,12 @@ def test_manager_appends_history_only_after_dataset_exists(client):
     client.app.state.service.repository.transaction(clear_index)
     manager = login(client, "alpha-manager")
     missing = client.post("/api/v1/kb-admin/datasets/history/documents", headers=manager,
-                          json={"filename": "历史.docx", "content_base64": _b64("第一章 总则\n\n合成历史。")})
+                          json={"filename": "历史.docx", "content_base64": base64.b64encode(_docx_bytes("chapter one")).decode()})
     assert missing.status_code == 409 and missing.json()["code"] == "KNOWLEDGE_BASE_NOT_CONFIGURED", missing.text
     admin = login(client, ADMIN)
     assert client.post("/api/v1/kb-admin/datasets/history/ensure", headers=admin, json={}).status_code == 200
     uploaded = client.post("/api/v1/kb-admin/datasets/history/documents", headers=manager,
-                           json={"filename": "历史.docx", "content_base64": _b64("第一章 总则\n\n合成历史。")})
+                           json={"filename": "历史.docx", "content_base64": base64.b64encode(_docx_bytes("chapter one history")).decode()})
     assert uploaded.status_code == 200
     rejected = client.post("/api/v1/kb-admin/datasets/history/documents", headers=admin,
                            json={"filename": "历史.md", "content_base64": _b64("x")})
@@ -284,7 +300,7 @@ def test_project_lead_appends_history_only_while_leading_a_live_project(client):
     for kind in ("history", "materials"):
         assert client.post(f"/api/v1/kb-admin/datasets/{kind}/ensure", headers=admin, json={}).status_code == 200
     member = login(client, "alpha-auditor")
-    body = {"filename": "lead.docx", "content_base64": _b64("第一章 总则\n\n合成负责人追加的历史正文。"), "content_type": "text/markdown", "metadata": {}}
+    body = {"filename": "lead.docx", "content_base64": base64.b64encode(_docx_bytes("chapter one lead history")).decode(), "content_type": "text/markdown", "metadata": {}}
     assert client.post("/api/v1/kb-admin/datasets/history/documents", headers=member, json=body).status_code == 403
     project = client.post("/api/v1/projects", headers=member, json={"name": "负责人追加历史标书"}).json()
     session = client.get("/api/v1/session", headers=member).json()

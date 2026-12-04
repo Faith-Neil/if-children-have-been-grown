@@ -553,8 +553,15 @@ class KbAdminService:
         fallback_reason = ""
         word_suffix = PurePosixPath(upload_name).suffix.lower()
         if word_suffix == ".docx":
+            from icg.domain.office_pdf import DOCX_CORRUPT, DOCX_OVER_BUDGET, inspect_docx_package
+            verdict = inspect_docx_package(data)
+            if verdict != "ok":
+                raise DomainError(422, "INVALID_DOCX", DOCX_OVER_BUDGET if verdict == "over_budget" else DOCX_CORRUPT)
             content_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         elif word_suffix == ".doc":
+            from icg.domain.office_pdf import office_magic
+            if not office_magic(".doc", data):
+                raise DomainError(422, "FILE_TYPE_UNSUPPORTED", "文件内容不是合法的 .doc Word 文档。")
             content_type = "application/msword"
 
         company = principal.user.company_id
