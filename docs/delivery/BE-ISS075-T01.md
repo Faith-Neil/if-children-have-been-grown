@@ -28,7 +28,7 @@ qwen3:8b 并非“模型太小所以慢”，而是在 Ollama OpenAI 兼容 `/v1
 2. 两轮合成样本 keywords 非空，但 chunk metadata 均为空；不能声称元数据抽取质量已达标。该问题需要另查 RAGFlow Extractor metadata 写入/读取契约或模型 JSON 输出。
 3. 已有历史文档需要重新解析才会用新模型补齐关键词/元数据；仅改配置不会改旧 chunks。
 4. qwen3:30b-a3b-instruct 占用显存高于 7B/8B 小模型；但它为 MoE instruct，实测并发延迟显著低。后续若与正文生成模型争显存，需要按真实负载再评估。
-5. 代码修复已提交 `d528ad0` 并构建 `icg-app:d528ad0`；生产容器切换状态以验证记录最终补充为准。即使未切换，生产当前手工修正的 snapshot 已生效，代码发布是为了防止下次漂移。
+5. 代码修复已提交 `d528ad0` 并已于 2026-12-06 发布到生产：`icg-app` 当前运行 `icg-app:d528ad0`（image id `sha256:def5abde87df82e0dbbf2d84219b7c061bc6c87870d56d7055adea995a1cbf71`）。为避开大镜像传输中的 VPN 中断，本次在远端以 `icg-app:word-native` 为基座、复制两个 runtime Python 文件构建补丁镜像；容器内两个文件 SHA-256 与本地提交逐一核验一致。旧容器保留为 `icg-app-pre-d528ad0-20261206160147`，外部 `/health` 与 `/` 均为 200。
 
 ## 文档同步
 

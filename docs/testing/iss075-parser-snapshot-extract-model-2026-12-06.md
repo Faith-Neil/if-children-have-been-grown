@@ -84,4 +84,13 @@ RAGFlow rc2 实际摄入日志显示 qwen3:8b 多 chunk 并发时全部 `timeout
 1. 未实测真实 10MB 文件和 5～10 文件并发，不能声称该场景达标。
 2. 两轮合成样本 metadata 均为空；不得声称元数据抽取完全正常。下一步应查 RAGFlow rc2 Extractor metadata 的实际写入字段/JSON 契约，必要时单独热修。
 3. 已有历史文档必须重新解析才会补齐关键词/元数据。
-4. 代码镜像 `icg-app:d528ad0` 已构建；生产容器切换与回滚信息在交付最终状态时补充。
+4. 真实 10MB 文件和 5～10 文件并发未测。
+
+## 代码修复生产发布核验（2026-12-06）
+
+- 初次传输完整镜像因内网/VPN 中断失败；随后改用更小且可核验的远端补丁镜像方式，以 `icg-app:word-native` 为基座复制本次两个 runtime Python 文件。
+- 容器内哈希核验：`knowledge_base.py` 为 `3d9254586813b6f4a17033815bf0fe24c7425391d219e575a6a5801ab1c42c00`，`ragflow_pipelines.py` 为 `a8fc3f452b00b641fb60804e6a572ed0e27f755889ff764c0fef19ff5dde2575`，与本地提交文件一致。
+- `icg-app:d528ad0` image id：`sha256:def5abde87df82e0dbbf2d84219b7c061bc6c87870d56d7055adea995a1cbf71`。
+- 切换后 `icg-app` 运行 `icg-app:d528ad0`，外部 `/health` 返回 200 且 `production/mysql/persistent=true/healthy=true`，前端 `/` 返回 200；容器内 `parser_config_from_dsl` 可导入。
+- 回滚容器保留为 `icg-app-pre-d528ad0-20261206160147`。
+- 临时补丁构建目录和中断传输留下的部分镜像包已清理；运行时未做数据库 schema 变更。
