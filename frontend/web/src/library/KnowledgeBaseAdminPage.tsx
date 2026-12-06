@@ -164,11 +164,19 @@ function DatasetsTab({ call, perms, token, report, setNotice, role, leadsProject
   const info = useMemo(() => datasets.find(d => d.kind === kind), [datasets, kind]);
 
   async function load() {
+    setDatasets((await call<{ items: Row[] }>(kbApi.datasets))?.items ?? []);
+    setDocs((await call<{ items: Row[] }>(kbApi.documents(kind)))?.items ?? []);
+  }
+
+  async function refreshNow() {
+    if (refreshing) return;
     setRefreshing(true);
-    try {
-      setDatasets((await call<{ items: Row[] }>(kbApi.datasets))?.items ?? []);
-      setDocs((await call<{ items: Row[] }>(kbApi.documents(kind)))?.items ?? []);
-    } finally { setRefreshing(false); }
+    const outcome = await Promise.race([
+      load().then(() => 'ok'),
+      new Promise(resolve => { window.setTimeout(() => resolve('timeout'), 15000); }),
+    ]);
+    setRefreshing(false);
+    if (outcome === 'timeout') report?.(new Error('刷新超时：应用服务或内网连接当前没有响应，请稍后重试。'));
   }
   useEffect(() => { void load(); }, [kind]);
   // 有文档在解析时每 8 秒刷新一次状态与分块数。
@@ -195,12 +203,35 @@ function DatasetsTab({ call, perms, token, report, setNotice, role, leadsProject
     try {
       const params: Record<string, string> = { filename: file.name, content_type: file.type };
       if (kind !== 'history' && uploadModel.trim()) params.model = uploadModel.trim();
-      const uploaded = await uploadRaw<{ conversion_notice?: string }>(rawUploadPath(`${kbApi.documents(kind).split('?')[0]}/raw`, params), token, file);
+      const uploaded = await uploadRaw<Row & { conversion_notice?: string }>(rawUploadPath(`${kbApi.documents(kind).split('?')[0]}/raw`, params), token, file);
       setNotice(`已上传并预处理入库：${file.name}`);
       if (uploaded?.conversion_notice) setDegradedNotice(uploaded.conversion_notice);
-      await load();
-    } catch (error) { report?.(error); } finally {
-      setPendingUploads(rows => rows.filter(row => row.document_id !== placeholder.document_id));
+      // 后端返回时文档已经在 RAGFlow 建档。先立刻用返回行替换占位行，
+      // 列表刷新即使因解析高峰变慢，也不会让用户看到文档“半途消失”。
+      if (uploaded?.document_id) {
+        setDocs(rows => [uploaded, ...rows.filter(row => row.document_id !== uploaded.document_id)]);
+        setPendingUploads(rows => rows.filter(row => row.document_id !== placeholder.document_id));
+      } else {
+        setPendingUploads(rows => rows.filter(row => row.document_id !== placeholder.document_id));
+      }
+      void load();
+    } catch (error) {
+      report?.(error);
+      // HTTP 状态错误说明后端已经明确拒绝；无状态的网络中断则可能服务端仍在继续建档。
+      // 后者保留一段“确认中”占位并延迟刷新，避免文件其实已经入库却被误认为完全失败。
+      const status = typeof (error as { status?: unknown })?.status === 'number' ? (error as { status: number }).status : 0;
+      if (!status) {
+        setPendingUploads(rows => rows.map(row => row.document_id === placeholder.document_id
+          ? { ...row, message: '连接中断，正在确认是否已入库；请勿重复上传同一文件。' }
+          : row));
+        window.setTimeout(() => {
+          setPendingUploads(rows => rows.filter(row => row.document_id !== placeholder.document_id));
+          void load();
+        }, 15000);
+      } else {
+        setPendingUploads(rows => rows.filter(row => row.document_id !== placeholder.document_id));
+      }
+    } finally {
       setUploadingCount(count => Math.max(0, count - 1));
     }
     return false;
@@ -233,7 +264,7 @@ function DatasetsTab({ call, perms, token, report, setNotice, role, leadsProject
             options={(Object.keys(MATERIAL_SUBKIND_LABEL) as MaterialSubKind[]).map(k => ({ value: k, label: MATERIAL_SUBKIND_LABEL[k] }))}
           />
         )}
-        <Button icon={<ReloadOutlined />} loading={refreshing} onClick={() => void load()}>刷新</Button>
+        <Button icon={<ReloadOutlined />} loading={refreshing} onClick={() => void refreshNow()}>刷新</Button>
         {!info?.dataset_id && perms.write && (
           <Button type="primary" loading={busy} onClick={() => void action(kbApi.datasetAction(kind, 'ensure'), 'POST', {}, `${kindDisplay}数据集已建立。`)}>
             建立{kindDisplay}数据集
