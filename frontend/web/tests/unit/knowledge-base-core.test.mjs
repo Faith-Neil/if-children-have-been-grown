@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { attentionItems, kbStatusMeta, normalizeSnippetSyncStatus, summarizeKnowledgeBase } from '../../src/library/knowledge-base-core.ts';
+import { kbUploadPlaceholder, mergeKbUploads } from '../../src/library/kb-admin-core.ts';
 import { getSnippetSyncStatusMeta } from '../../src/library/snippet-library-core.ts';
 
 const item = (key, status, name) => ({ key, status, name, source_type: 'library', source_id: key, item_type: 'qualification',
@@ -27,4 +28,14 @@ test('backend failed status is recognised everywhere', () => {
   assert.equal(normalizeSnippetSyncStatus('failed'), 'failed');
   assert.equal(getSnippetSyncStatusMeta('failed').label, '同步失败');
   assert.equal(kbStatusMeta('parsing').label, '解析中');
+});
+
+test('upload placeholder appears before persisted docs and exposes uploading status', () => {
+  const pending = kbUploadPlaceholder('a.docx', 'upload-a');
+  const merged = mergeKbUploads([pending], [{ document_id: 'doc-1', name: 'old.docx' }]);
+  assert.equal(kbStatusMeta('uploading').label, '上传中');
+  assert.equal(pending.status, 'uploading');
+  assert.equal(pending.enabled, false);
+  assert.deepEqual(merged.map(row => row.document_id), ['upload-a', 'doc-1']);
+  assert.equal(merged[0].message.includes('上传与预处理中'), true);
 });

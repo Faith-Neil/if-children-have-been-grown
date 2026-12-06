@@ -46,6 +46,8 @@
 | D-1216 | 2026-12-06 | [BE-ISS075-T01 交付](delivery/BE-ISS075-T01.md) | 交付 | parser-snapshot-extract-model-r1 | in-review | ISSUE-075 / BE-ISS075-T01 | 快照修复、生产配置与速度验证交付记录 |
 | D-1217 | 2026-12-06 | [BE-ISS075-T01 代码说明](code/BE-ISS075-T01.md) | 代码 | parser-snapshot-extract-model-r1 | in-review | ISSUE-075 / BE-ISS075-T01 | parser_config_from_dsl 与重绑定回写设计说明 |
 | D-1218 | 2026-12-06 | [ISSUE-075 验证记录](testing/iss075-parser-snapshot-extract-model-2026-12-06.md) | 验证 | parser-snapshot-extract-model-r1 | in-review | ISSUE-075 / BE-ISS075-T01 | 42 项回归、qwen3:8b reasoning 对照、qwen3:30b instruct 并发与生产合成 DOCX 记录 |
+| D-1219 | 2026-12-06 | [FE-ISS075-T02 交付](delivery/FE-ISS075-T02.md) | 交付 | upload-placeholder-r1 | in-review | ISSUE-075 / FE-ISS075-T02 | 上传中大文件列表占位反馈交付 |
+| D-1220 | 2026-12-06 | [FE-ISS075-T02 代码说明](code/FE-ISS075-T02.md) | 代码 | upload-placeholder-r1 | in-review | ISSUE-075 / FE-ISS075-T02 | 上传占位行与多文件计数设计 |
 | D-1165 | 2026-11-30 | [ISSUE-066：导出清洗回归根治、全局事实防伪造红线与编辑台 Word 纸张升级](../issues/ISSUE-066.md) | Issue | sanitizer-word-editor-fact-guard-r3 | in-review | ISSUE-066 / BE-ISS066-T01～FE-ISS066-T03 | 编号污染、断表合并、双份拼接、事实防伪造、materials 边界与编辑器纸面升级登记 |
 | D-1166 | 2026-11-30 | [ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD 任务卡](tasks/ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD.md) | 任务 | sanitizer-word-editor-fact-guard-r3 | in-review | ISSUE-066 / BE-ISS066-T01～FE-ISS066-T03 | 三张任务卡覆盖后端清洗/事实红线与前端编辑器升级 |
 | D-1167 | 2026-11-30 | [BE-ISS066-T01 交付说明](delivery/BE-ISS066-T01.md) | 交付 | sanitizer-word-editor-fact-guard-r3 | in-review | ISSUE-066 / BE-ISS066-T01 | 编号污染、断表合并与同节双份拼接根治交付记录 |

@@ -38,6 +38,7 @@ export interface KnowledgeBaseSyncResult {
 export const KB_STATUS_META: Record<string, { label: string; color: string }> = {
   synced: { label: '已入库可检索', color: 'green' },
   parsing: { label: '解析中', color: 'blue' },
+  uploading: { label: '上传中', color: 'blue' },
   unsynced: { label: '待同步', color: 'gold' },
   failed: { label: '同步失败', color: 'red' },
 };

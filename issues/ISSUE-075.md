@@ -43,6 +43,8 @@
 |---|---|---|---|---|
 | [BE-ISS075-T01](../docs/tasks/ISS075-PARSER-SNAPSHOT-EXTRACT-MODEL.md#be-iss075-t01) | 修复快照漂移；按用户决定切到非思考型 instruct 模型并真机验证 | `backend/bid-core/icg/domain/knowledge_base.py`、`backend/bid-core/icg/infra/ragflow_pipelines.py`、RAGFlow/ICG 生产配置 | AC-01～AC-07 | in-review |
 
+| [FE-ISS075-T02](../docs/tasks/ISS075-PARSER-SNAPSHOT-EXTRACT-MODEL.md#fe-iss075-t02) | 上传大文件时立即给出列表占位反馈，避免误以为上传失败 | `frontend/web/src/library/KnowledgeBaseAdminPage.tsx`、知识库纯逻辑 | 前端 800/800、生产构建、生产核验 | in-review |
+
 ## 验收条目
 
 | 编号 | 可检查的完成条件 | 结果与证据 |

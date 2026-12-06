@@ -94,3 +94,10 @@ RAGFlow rc2 实际摄入日志显示 qwen3:8b 多 chunk 并发时全部 `timeout
 - 切换后 `icg-app` 运行 `icg-app:d528ad0`，外部 `/health` 返回 200 且 `production/mysql/persistent=true/healthy=true`，前端 `/` 返回 200；容器内 `parser_config_from_dsl` 可导入。
 - 回滚容器保留为 `icg-app-pre-d528ad0-20261206160147`。
 - 临时补丁构建目录和中断传输留下的部分镜像包已清理；运行时未做数据库 schema 变更。
+
+
+## FE-ISS075-T02 上传占位反馈验证
+
+- `pnpm --dir frontend/web test`：800/800 passed。
+- `pnpm --dir frontend/web build`：执行 TypeScript 类型检查与生产构建；首次发现 `mergeKbUploads` 泛型对 `Record<string, any>` 过窄，已修正后复跑。
+- 生产核验结果见交付最终状态。

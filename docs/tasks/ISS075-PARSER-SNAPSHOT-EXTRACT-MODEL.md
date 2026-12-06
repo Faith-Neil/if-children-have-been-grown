@@ -38,3 +38,18 @@
 - [x] 合成 Word 摄入完成且速度显著改善。
 - [x] 测试文件删除，不污染生产知识库。
 - [ ] 真实 10MB/5～10 文件吞吐复测（留给用户文件或后续性能任务）。
+
+
+<a id="fe-iss075-t02"></a>
+## FE-ISS075-T02：知识库上传中占位反馈
+
+| 项目 | 内容 |
+|---|---|
+| Task ID | FE-ISS075-T02 |
+| 状态 | in-review |
+| 输入 | 用户实测重解析已出现元数据，但上传大文件期间列表没有新文件占位，只能看到按钮加载，无法判断是否已接收上传 |
+| 目标 | 上传请求发出后立即在文档列表显示“上传中”占位行；完成后替换为真实文档；失败时移除并上报错误；多文件上传可分别占位 |
+| 涉及路径 | `frontend/web/src/library/KnowledgeBaseAdminPage.tsx`、`frontend/web/src/library/kb-admin-core.ts`、`frontend/web/src/library/knowledge-base-core.ts` |
+| 验收 | 前端 800/800 单测通过，`pnpm build` 类型检查与生产构建通过，生产页面核验 |
+
+不改变后端同步上传契约，不绕过脱敏/预处理；占位行只反映浏览器已接收文件并正在执行“上传 → 预处理 → RAGFlow 建档”。
