@@ -772,6 +772,7 @@
 | [FE-ISS071-T02](tasks/ISS071-CIRCUIT-SSE-RETRY.md#fe-iss071-t02) | 前端失败态显式感知与重试闭环核验补齐 | in-review | [BE-ISS071-T01](tasks/ISS071-CIRCUIT-SSE-RETRY.md#be-iss071-t01) | [ISSUE-071](../issues/ISSUE-071.md) | [docs/delivery/FE-ISS071-T02.md](delivery/FE-ISS071-T02.md) |
 | [BE-ISS073-T01](tasks/ISS073-RAGFLOW-RC2-REBIND.md#be-iss073-t01) | RAGFlow rc2 `apply-parser-config` 缺失时的单文档解析配置回退 | in-review | 无 | [ISSUE-073](../issues/ISSUE-073.md) | [docs/delivery/BE-ISS073-T01.md](delivery/BE-ISS073-T01.md) |
 | [BE-ISS074-T01](tasks/ISS074-NATIVE-WORD-FASTPARSE.md#be-iss074-t01) | 历史标书 Word 原生上传快路径、脱敏前置核验与 3 ingestor 热修 | in-review | [BE-ISS073-T01](tasks/ISS073-RAGFLOW-RC2-REBIND.md#be-iss073-t01) | [ISSUE-074](../issues/ISSUE-074.md) | [docs/delivery/BE-ISS074-T01.md](delivery/BE-ISS074-T01.md) |
+| [BE-ISS075-T01](tasks/ISS075-PARSER-SNAPSHOT-EXTRACT-MODEL.md#be-iss075-t01) | parser_config 快照同步与非思考型摄入模型热修 | in-review | [BE-ISS074-T01](tasks/ISS074-NATIVE-WORD-FASTPARSE.md#be-iss074-t01) | [ISSUE-075](../issues/ISSUE-075.md) | [docs/delivery/BE-ISS075-T01.md](delivery/BE-ISS075-T01.md) |
 <!-- task-board:end -->
 
 ## 每次推进的同步顺序

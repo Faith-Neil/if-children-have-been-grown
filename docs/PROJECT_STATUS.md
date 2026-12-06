@@ -4,7 +4,11 @@
 
 # 项目状态
 
-维护日期：2026-12-04（UTC+8）。
+维护日期：2026-12-06（UTC+8）。
+
+## ISSUE-075 摄入参数快照漂移与抽取模型超时根治（2026-12-06，in-review）
+
+[ISSUE-075](../issues/ISSUE-075.md) 已登记：RAGFlow rc2 的 pipeline 画布、数据集 parser_config、文档 parser_config 是三份配置，导致只升级 pipeline 后新上传文档仍调用旧抽取模型。任务卡 [BE-ISS075-T01](tasks/ISS075-PARSER-SNAPSHOT-EXTRACT-MODEL.md#be-iss075-t01) 为 in-review：代码已修复重绑定时的数据集/文档快照回写，42 项定向回归通过；生产摄入抽取模型按用户决定切到 `qwen3:30b-a3b-instruct-2507-q4_K_M`，5 个数据集快照已核验一致。合成 DOCX 真机验证 14 chunks、`process_duration=37.67s`、wall 42.56s，对照 qwen3:8b 244s 且抽取为空；两轮样本 keywords 非空但 metadata 为空，真实 10MB/5～10 文件仍未实测，不得虚标达标。代码镜像 `icg-app:d528ad0` 已构建，容器切换状态以交付/验证记录为准。
 
 ## ISSUE-074 历史标书 Word 原生快速解析与摄入并发（2026-12-04，in-review）
 
