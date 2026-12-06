@@ -160,11 +160,15 @@ function DatasetsTab({ call, perms, token, report, setNotice, role, leadsProject
   const [busy, setBusy] = useState(false);
   const [pendingUploads, setPendingUploads] = useState<Row[]>([]);
   const [uploadingCount, setUploadingCount] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
   const info = useMemo(() => datasets.find(d => d.kind === kind), [datasets, kind]);
 
   async function load() {
-    setDatasets((await call<{ items: Row[] }>(kbApi.datasets))?.items ?? []);
-    setDocs((await call<{ items: Row[] }>(kbApi.documents(kind)))?.items ?? []);
+    setRefreshing(true);
+    try {
+      setDatasets((await call<{ items: Row[] }>(kbApi.datasets))?.items ?? []);
+      setDocs((await call<{ items: Row[] }>(kbApi.documents(kind)))?.items ?? []);
+    } finally { setRefreshing(false); }
   }
   useEffect(() => { void load(); }, [kind]);
   // 有文档在解析时每 8 秒刷新一次状态与分块数。
@@ -229,7 +233,7 @@ function DatasetsTab({ call, perms, token, report, setNotice, role, leadsProject
             options={(Object.keys(MATERIAL_SUBKIND_LABEL) as MaterialSubKind[]).map(k => ({ value: k, label: MATERIAL_SUBKIND_LABEL[k] }))}
           />
         )}
-        <Button icon={<ReloadOutlined />} onClick={() => void load()}>刷新</Button>
+        <Button icon={<ReloadOutlined />} loading={refreshing} onClick={() => void load()}>刷新</Button>
         {!info?.dataset_id && perms.write && (
           <Button type="primary" loading={busy} onClick={() => void action(kbApi.datasetAction(kind, 'ensure'), 'POST', {}, `${kindDisplay}数据集已建立。`)}>
             建立{kindDisplay}数据集
