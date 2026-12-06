@@ -100,4 +100,4 @@ RAGFlow rc2 实际摄入日志显示 qwen3:8b 多 chunk 并发时全部 `timeout
 
 - `pnpm --dir frontend/web test`：800/800 passed。
 - `pnpm --dir frontend/web build`：执行 TypeScript 类型检查与生产构建；首次发现 `mergeKbUploads` 泛型对 `Record<string, any>` 过窄，已修正后复跑。
-- 生产核验结果见交付最终状态。
+- 生产已发布 `icg-app:210af01`；`/health` 通过，前端产物中核验包含“上传与预处理中”，回滚容器 `icg-app-pre-210af01-20261206163856` 保留。
