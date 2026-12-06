@@ -604,10 +604,14 @@ class KnowledgeBaseService:
         rebound = False
         warning = ""
         if pipeline_id and (pipeline_changed or record.get("pipeline_id") != pipeline_id):
-            # 数据集创建时复制了流程参数；流程更新后要重新绑定，再把新参数应用到已有文档（需重新解析才生效）。
+            # 数据集创建时复制了流程参数；rc2 在流程更新后不会自动刷新这份快照。
+            # 新文档上传又复制数据集快照，因此重新绑定时必须显式回写数据集与已有文档的 parser_config。
             try:
-                client.update_dataset(dataset_id, parse_type=2, pipeline_id=pipeline_id)
-                client.apply_parser_config(dataset_id, parse_type=2, pipeline_id=pipeline_id, parser_id="")
+                from icg.infra.ragflow_pipelines import parser_config_from_dsl
+                parser_config = parser_config_from_dsl((client.get_agent(pipeline_id) or {}).get("dsl") or {})
+                client.update_dataset(dataset_id, parse_type=2, pipeline_id=pipeline_id, parser_config=parser_config)
+                client.apply_parser_config(dataset_id, parse_type=2, pipeline_id=pipeline_id, parser_id="",
+                                           parser_config=parser_config)
                 rebound = bool(record.get("dataset_id"))
             except Exception as exc:
                 warning = f"数据集重新绑定摄入流程失败：{type(exc).__name__}"

@@ -143,6 +143,10 @@ def test_settings_change_updates_pipeline_and_requires_if_match(client, fake):
     assert extractor["keywords"]["top_n"] == 10 and extractor["llm_id"] == "qwen3-32b@local@Ollama"
     assert extractor["questions"]["top_n"] == 0
     assert extractor["questions"]["enabled"] is False
+    dataset = fake.datasets[deployed["datasets"]["history"]["dataset_id"]]
+    extractor_key = next(key for key in dataset["parser_config"] if key.startswith("Extractor"))
+    assert dataset["parser_config"][extractor_key]["llm_id"] == "qwen3-32b@local@Ollama"
+    assert "outputs" not in dataset["parser_config"][extractor_key]
     chunker = next(v for k, v in pipeline["dsl"]["components"].items() if k.startswith("TitleChunker"))["obj"]["params"]
     assert chunker["levels"][0] == ["^附件[0-9]+"]
     assert deployed["datasets"]["history"]["reparse_required"] is True
@@ -368,6 +372,8 @@ def test_pipeline_rebind_rc2_existing_document_uses_document_patch_fallback(clie
                if method == "PATCH" and path.endswith(f"/documents/{doc['document_id']}")]
     assert patches, "rc2 无批量接口时必须回退到单文档 PATCH"
     assert any(patch.get("parse_type") == 2 and patch.get("pipeline_id") == info["pipeline_id"] for patch in patches)
+    dataset_config = fake.datasets[info["dataset_id"]]["parser_config"]
+    assert any(patch.get("parser_config") == dataset_config for patch in patches)
     batch_calls = [path for method, path, _body in fake.calls
                    if method == "POST" and path.endswith("/apply-parser-config")]
     assert len(batch_calls) == 1

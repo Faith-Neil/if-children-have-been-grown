@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 import threading
@@ -143,7 +144,8 @@ class FakeRagflowV1:
                     if agent is None:
                         return self._err(102, "pipeline not found")
                     ds["pipeline_id"] = agent["id"]
-                    ds["parser_config"] = {k: v["obj"]["params"] for k, v in agent["dsl"]["components"].items()}
+                    ds["parser_config"] = copy.deepcopy(body.get("parser_config") or {
+                        k: v["obj"]["params"] for k, v in agent["dsl"]["components"].items()})
                 ds.update({k: v for k, v in body.items() if k in ("name", "description", "embedding_model", "pagerank")})
                 return self._ok(ds)
             m = re.fullmatch(r"/api/v1/datasets/([^/]+)/metadata/summary", path)
@@ -165,7 +167,7 @@ class FakeRagflowV1:
                     doc["parse_type"] = 2 if ds.get("pipeline_id") else 1
                     doc["pipeline_id"] = ds.get("pipeline_id", "")
                     doc["parser_id"] = "" if ds.get("pipeline_id") else ds.get("parser_id", "general")
-                    doc["parser_config"] = dict(ds.get("parser_config") or {})
+                    doc["parser_config"] = copy.deepcopy(ds.get("parser_config") or {})
                 return self._ok({"dataset_id": m.group(1), "total_documents": len(docs), "updated_documents": len(docs),
                                  "unchanged_documents": 0})
             m = re.fullmatch(r"/api/v1/datasets/([^/]+)/documents/([^/]+)/chunks(?:/([^/]+))?", path)
@@ -203,7 +205,7 @@ class FakeRagflowV1:
                   "embedding_model": body.get("embedding_model") or "fake-embedding", "document_count": 0,
                   "chunk_count": 0, "pipeline_id": body.get("pipeline_id", ""), "parser_config": {}}
             if ds["pipeline_id"]:
-                ds["parser_config"] = {k: v["obj"]["params"] for k, v in self.agents[ds["pipeline_id"]]["dsl"]["components"].items()}
+                ds["parser_config"] = copy.deepcopy({k: v["obj"]["params"] for k, v in self.agents[ds["pipeline_id"]]["dsl"]["components"].items()})
             self.datasets[ds["id"]] = ds
             return self._ok(ds)
         if method == "GET":
@@ -234,7 +236,7 @@ class FakeRagflowV1:
                    "meta_fields": {}, "enabled": 1, "chunks": [],
                    "parse_type": 2 if pipeline_id else 1, "pipeline_id": pipeline_id,
                    "parser_id": "" if pipeline_id else ds.get("parser_id", "general"),
-                   "parser_config": dict(ds.get("parser_config") or {})}
+                   "parser_config": copy.deepcopy(ds.get("parser_config") or {})}
             self.documents[doc["id"]] = doc
             self.datasets[ds_id]["document_count"] += 1
             return self._ok([self._public_doc(doc)])
