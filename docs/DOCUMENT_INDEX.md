@@ -52,6 +52,8 @@
 | D-1235 | 2026-12-07 | [ISSUE-075 验证记录](testing/iss075-parser-snapshot-extract-model-2026-12-06.md) | 验证 | parser-snapshot-extract-model-r2 | in-review | ISSUE-075 / BE-ISS075-T01 | 42 项回归、qwen3:8b reasoning 对照、qwen3:30b instruct 并发与生产合成 DOCX 记录 |
 | D-1236 | 2026-12-07 | [FE-ISS075-T02 交付](delivery/FE-ISS075-T02.md) | 交付 | upload-placeholder-r2 | in-review | ISSUE-075 / FE-ISS075-T02 | 上传中大文件列表占位反馈交付 |
 | D-1237 | 2026-12-07 | [FE-ISS075-T02 代码说明](code/FE-ISS075-T02.md) | 代码 | upload-placeholder-r2 | in-review | ISSUE-075 / FE-ISS075-T02 | 上传占位行与多文件计数设计 |
+| D-1238 | 2026-12-08 | [ISSUE-076：通用化招标解析、自动挂载、知识库匿名消费与核验去误报升级](../issues/ISSUE-076.md) | Issue | generic-parse-mount-kb-verify-r1 | in-progress | ISSUE-076 / BE-ISS076-T01～FE-ISS076-T05 | 5 类共性缺陷通用化根治；分支 feat/iss-076-generic-parse-mount-kb-verify |
+| D-1239 | 2026-12-08 | [ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY 任务卡](tasks/ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY.md) | 任务 | generic-parse-mount-kb-verify-r1 | in-progress | ISSUE-076 / BE-ISS076-T01～FE-ISS076-T05 | 五张任务卡按 T01→T02→T03→T04→T05 顺序执行 |
 | D-1165 | 2026-11-30 | [ISSUE-066：导出清洗回归根治、全局事实防伪造红线与编辑台 Word 纸张升级](../issues/ISSUE-066.md) | Issue | sanitizer-word-editor-fact-guard-r3 | in-review | ISSUE-066 / BE-ISS066-T01～FE-ISS066-T03 | 编号污染、断表合并、双份拼接、事实防伪造、materials 边界与编辑器纸面升级登记 |
 | D-1166 | 2026-11-30 | [ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD 任务卡](tasks/ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD.md) | 任务 | sanitizer-word-editor-fact-guard-r3 | in-review | ISSUE-066 / BE-ISS066-T01～FE-ISS066-T03 | 三张任务卡覆盖后端清洗/事实红线与前端编辑器升级 |
 | D-1167 | 2026-11-30 | [BE-ISS066-T01 交付说明](delivery/BE-ISS066-T01.md) | 交付 | sanitizer-word-editor-fact-guard-r3 | in-review | ISSUE-066 / BE-ISS066-T01 | 编号污染、断表合并与同节双份拼接根治交付记录 |
