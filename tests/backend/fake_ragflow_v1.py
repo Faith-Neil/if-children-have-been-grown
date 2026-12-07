@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 import threading
@@ -32,8 +33,12 @@ class FakeRagflowV1:
         self.fail_uploads = False
         self.fail_retrieval = False
         self.fail_deletes = False
+        self.fail_parser_config_patch = False
+        self.fail_agent_reads = False
         self.agents: dict[str, dict] = {}
         self.supports_agents = True
+        # 真实 v1.0.0-rc2 没有批量 apply-parser-config 路由；需要模拟更新版本时再打开。
+        self.supports_apply_parser_config = False
         self.models = [
             {"name": "bge-m3", "instance_name": "local", "provider_name": "Ollama", "model_type": ["embedding"]},
             {"name": "bge-reranker-v2-m3", "instance_name": "local", "provider_name": "Ollama", "model_type": ["rerank"]},
@@ -105,8 +110,11 @@ class FakeRagflowV1:
         return httpx.Response(200, json={"code": code, "message": message})
 
     def _public_doc(self, doc: dict) -> dict:
-        return {k: doc[k] for k in ("id", "name", "dataset_id", "ingestion_status", "progress", "progress_msg",
-                                     "chunk_count", "meta_fields", "enabled")} | {"run": None}
+        public = {k: doc[k] for k in ("id", "name", "dataset_id", "ingestion_status", "progress", "progress_msg",
+                                      "chunk_count", "meta_fields", "enabled")}
+        public.update({"parse_type": doc.get("parse_type", 1), "pipeline_id": doc.get("pipeline_id", ""),
+                       "parser_id": doc.get("parser_id", "general"), "parser_config": doc.get("parser_config", {})})
+        return public | {"run": None}
 
     def _handle(self, request: httpx.Request) -> httpx.Response:
         if request.headers.get("Authorization") != f"Bearer {self.api_key}":
@@ -138,7 +146,8 @@ class FakeRagflowV1:
                     if agent is None:
                         return self._err(102, "pipeline not found")
                     ds["pipeline_id"] = agent["id"]
-                    ds["parser_config"] = {k: v["obj"]["params"] for k, v in agent["dsl"]["components"].items()}
+                    ds["parser_config"] = copy.deepcopy(body.get("parser_config") or {
+                        k: v["obj"]["params"] for k, v in agent["dsl"]["components"].items()})
                 ds.update({k: v for k, v in body.items() if k in ("name", "description", "embedding_model", "pagerank")})
                 return self._ok(ds)
             m = re.fullmatch(r"/api/v1/datasets/([^/]+)/metadata/summary", path)
@@ -152,7 +161,15 @@ class FakeRagflowV1:
                                              for k, v in summary.items()}})
             m = re.fullmatch(r"/api/v1/datasets/([^/]+)/documents/apply-parser-config", path)
             if m and method == "POST":
+                if not self.supports_apply_parser_config:
+                    return httpx.Response(404, json={"message": "not found"})
+                ds = self.datasets.get(m.group(1), {})
                 docs = self.docs_in(m.group(1))
+                for doc in docs:
+                    doc["parse_type"] = 2 if ds.get("pipeline_id") else 1
+                    doc["pipeline_id"] = ds.get("pipeline_id", "")
+                    doc["parser_id"] = "" if ds.get("pipeline_id") else ds.get("parser_id", "general")
+                    doc["parser_config"] = copy.deepcopy(ds.get("parser_config") or {})
                 return self._ok({"dataset_id": m.group(1), "total_documents": len(docs), "updated_documents": len(docs),
                                  "unchanged_documents": 0})
             m = re.fullmatch(r"/api/v1/datasets/([^/]+)/documents/([^/]+)/chunks(?:/([^/]+))?", path)
@@ -190,7 +207,7 @@ class FakeRagflowV1:
                   "embedding_model": body.get("embedding_model") or "fake-embedding", "document_count": 0,
                   "chunk_count": 0, "pipeline_id": body.get("pipeline_id", ""), "parser_config": {}}
             if ds["pipeline_id"]:
-                ds["parser_config"] = {k: v["obj"]["params"] for k, v in self.agents[ds["pipeline_id"]]["dsl"]["components"].items()}
+                ds["parser_config"] = copy.deepcopy({k: v["obj"]["params"] for k, v in self.agents[ds["pipeline_id"]]["dsl"]["components"].items()})
             self.datasets[ds["id"]] = ds
             return self._ok(ds)
         if method == "GET":
@@ -214,9 +231,14 @@ class FakeRagflowV1:
             name = re.search(r'filename="([^"]+)"', head).group(1)
             payload = raw_bytes.split(b"\r\n\r\n", 1)[1].rsplit(b"\r\n--", 1)[0]
             content = payload.decode("utf-8", errors="ignore")
+            ds = self.datasets[ds_id]
+            pipeline_id = ds.get("pipeline_id", "")
             doc = {"id": self._id("doc"), "name": name, "dataset_id": ds_id, "content": content, "raw": payload,
                    "ingestion_status": "UNSTART", "progress": 0.0, "progress_msg": "", "chunk_count": 0,
-                   "meta_fields": {}, "enabled": 1, "chunks": []}
+                   "meta_fields": {}, "enabled": 1, "chunks": [],
+                   "parse_type": 2 if pipeline_id else 1, "pipeline_id": pipeline_id,
+                   "parser_id": "" if pipeline_id else ds.get("parser_id", "general"),
+                   "parser_config": copy.deepcopy(ds.get("parser_config") or {})}
             self.documents[doc["id"]] = doc
             self.datasets[ds_id]["document_count"] += 1
             return self._ok([self._public_doc(doc)])
@@ -230,6 +252,8 @@ class FakeRagflowV1:
                 return self._err(102, "document not found")
             return httpx.Response(200, content=doc["raw"], headers={"content-type": "application/octet-stream"})
         if method == "PATCH" and doc_id:
+            if self.fail_parser_config_patch and isinstance(body, dict) and "parser_config" in body:
+                return httpx.Response(500, json={"message": "synthetic parser config patch failure"})
             doc = self.documents.get(doc_id)
             if doc is None or doc["dataset_id"] != ds_id:
                 return self._err(102, "document not found")
@@ -237,6 +261,11 @@ class FakeRagflowV1:
                 doc["meta_fields"] = dict(body["meta_fields"])
             if "enabled" in body:
                 doc["enabled"] = body["enabled"]
+            if "name" in body:
+                doc["name"] = body["name"]
+            for key in ("parse_type", "pipeline_id", "parser_id", "parser_config"):
+                if key in body:
+                    doc[key] = body[key]
             return self._ok(self._public_doc(doc))
         if method == "DELETE" and doc_id is None:
             if self.fail_deletes:
@@ -272,6 +301,8 @@ class FakeRagflowV1:
         if agent is None:
             return self._err(102, "canvas not found")
         if method == "GET":
+            if self.fail_agent_reads:
+                return httpx.Response(500, json={"message": "synthetic agent read timeout"})
             return self._ok(agent)
         if method == "PUT":
             agent.update({k: v for k, v in body.items() if k in ("title", "dsl", "description") and v is not None})

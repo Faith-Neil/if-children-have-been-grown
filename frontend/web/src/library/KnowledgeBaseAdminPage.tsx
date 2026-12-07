@@ -12,7 +12,7 @@ import { rawUploadPath, request, uploadRaw, uploadTooLarge } from '../shared/api
 import {
   FOUR_KB_DEPLOY_KINDS, KB_KIND_HINT, KB_KIND_LABEL, MATERIAL_SUBKIND_LABEL, PHYSICAL_UPLOAD_ACCEPT,
   canUploadHistory, datasetWarnings, embeddingChangeWarning, kbApi, kbPermissions,
-  metadataValueLabel, settingsDiff, type KbKind, type KbPhysicalKind, type KbSearchKind, type KbSettings, type MaterialSubKind,
+  metadataValueLabel, settingsDiff, kbUploadPlaceholder, mergeKbUploads, type KbKind, type KbPhysicalKind, type KbSearchKind, type KbSettings, type MaterialSubKind,
 } from './kb-admin-core.ts';
 import { kbStatusMeta } from './knowledge-base-core.ts';
 
@@ -158,13 +158,28 @@ function DatasetsTab({ call, perms, token, report, setNotice, role, leadsProject
   const [chunksOf, setChunksOf] = useState<Row | null>(null);
   const [chunks, setChunks] = useState<Row[]>([]);
   const [busy, setBusy] = useState(false);
+  const [pendingUploads, setPendingUploads] = useState<Row[]>([]);
+  const [uploadingCount, setUploadingCount] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const [docPage, setDocPage] = useState(1);
   const info = useMemo(() => datasets.find(d => d.kind === kind), [datasets, kind]);
 
   async function load() {
     setDatasets((await call<{ items: Row[] }>(kbApi.datasets))?.items ?? []);
     setDocs((await call<{ items: Row[] }>(kbApi.documents(kind)))?.items ?? []);
   }
-  useEffect(() => { void load(); }, [kind]);
+
+  async function refreshNow() {
+    if (refreshing) return;
+    setRefreshing(true);
+    const outcome = await Promise.race([
+      load().then(() => 'ok'),
+      new Promise(resolve => { window.setTimeout(() => resolve('timeout'), 15000); }),
+    ]);
+    setRefreshing(false);
+    if (outcome === 'timeout') report?.(new Error('刷新超时：应用服务或内网连接当前没有响应，请稍后重试。'));
+  }
+  useEffect(() => { setDocPage(1); void load(); }, [kind]);
   // 有文档在解析时每 8 秒刷新一次状态与分块数。
   const parsing = docs.some(d => d.status === 'unsynced');
   useEffect(() => {
@@ -183,15 +198,44 @@ function DatasetsTab({ call, perms, token, report, setNotice, role, leadsProject
   async function upload(file: File) {
     const tooLarge = uploadTooLarge(file);
     if (tooLarge) { report?.(new Error(tooLarge)); return false; }
-    setBusy(true);
+    const placeholder = kbUploadPlaceholder(file.name, `upload-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+    setPendingUploads(rows => [placeholder, ...rows]);
+    setDocPage(1);
+    setUploadingCount(count => count + 1);
     try {
       const params: Record<string, string> = { filename: file.name, content_type: file.type };
       if (kind !== 'history' && uploadModel.trim()) params.model = uploadModel.trim();
-      const uploaded = await uploadRaw<{ conversion_notice?: string }>(rawUploadPath(`${kbApi.documents(kind).split('?')[0]}/raw`, params), token, file);
+      const uploaded = await uploadRaw<Row & { conversion_notice?: string }>(rawUploadPath(`${kbApi.documents(kind).split('?')[0]}/raw`, params), token, file);
       setNotice(`已上传并预处理入库：${file.name}`);
       if (uploaded?.conversion_notice) setDegradedNotice(uploaded.conversion_notice);
-      await load();
-    } catch (error) { report?.(error); } finally { setBusy(false); }
+      // 后端返回时文档已经在 RAGFlow 建档。先立刻用返回行替换占位行，
+      // 列表刷新即使因解析高峰变慢，也不会让用户看到文档“半途消失”。
+      if (uploaded?.document_id) {
+        setDocs(rows => [uploaded, ...rows.filter(row => row.document_id !== uploaded.document_id)]);
+        setPendingUploads(rows => rows.filter(row => row.document_id !== placeholder.document_id));
+      } else {
+        setPendingUploads(rows => rows.filter(row => row.document_id !== placeholder.document_id));
+      }
+      void load();
+    } catch (error) {
+      report?.(error);
+      // HTTP 状态错误说明后端已经明确拒绝；无状态的网络中断则可能服务端仍在继续建档。
+      // 后者保留一段“确认中”占位并延迟刷新，避免文件其实已经入库却被误认为完全失败。
+      const status = typeof (error as { status?: unknown })?.status === 'number' ? (error as { status: number }).status : 0;
+      if (!status) {
+        setPendingUploads(rows => rows.map(row => row.document_id === placeholder.document_id
+          ? { ...row, message: '连接中断，正在确认是否已入库；请勿重复上传同一文件。' }
+          : row));
+        window.setTimeout(() => {
+          setPendingUploads(rows => rows.filter(row => row.document_id !== placeholder.document_id));
+          void load();
+        }, 15000);
+      } else {
+        setPendingUploads(rows => rows.filter(row => row.document_id !== placeholder.document_id));
+      }
+    } finally {
+      setUploadingCount(count => Math.max(0, count - 1));
+    }
     return false;
   }
   async function openChunks(doc: Row) {
@@ -222,7 +266,7 @@ function DatasetsTab({ call, perms, token, report, setNotice, role, leadsProject
             options={(Object.keys(MATERIAL_SUBKIND_LABEL) as MaterialSubKind[]).map(k => ({ value: k, label: MATERIAL_SUBKIND_LABEL[k] }))}
           />
         )}
-        <Button icon={<ReloadOutlined />} onClick={() => void load()}>刷新</Button>
+        <Button icon={<ReloadOutlined />} loading={refreshing} onClick={() => void refreshNow()}>刷新</Button>
         {!info?.dataset_id && perms.write && (
           <Button type="primary" loading={busy} onClick={() => void action(kbApi.datasetAction(kind, 'ensure'), 'POST', {}, `${kindDisplay}数据集已建立。`)}>
             建立{kindDisplay}数据集
@@ -240,7 +284,7 @@ function DatasetsTab({ call, perms, token, report, setNotice, role, leadsProject
         )}
         <Upload accept={PHYSICAL_UPLOAD_ACCEPT[kind]} showUploadList={false} beforeUpload={file => upload(file)}
           disabled={!canUploadHistory(role, leadsProject, kind) || (!info?.dataset_id && (kind === 'history' || kind === 'materials'))}>
-          <Button icon={<CloudUploadOutlined />} loading={busy} disabled={!canUploadHistory(role, leadsProject, kind) || (!info?.dataset_id && (kind === 'history' || kind === 'materials'))}>
+          <Button icon={<CloudUploadOutlined />} loading={uploadingCount > 0} disabled={!canUploadHistory(role, leadsProject, kind) || (!info?.dataset_id && (kind === 'history' || kind === 'materials'))}>
             {isHistory ? '上传历史标书（自动脱敏）' : `上传${kindDisplay}`}
           </Button>
         </Upload>
@@ -258,20 +302,20 @@ function DatasetsTab({ call, perms, token, report, setNotice, role, leadsProject
         <Descriptions.Item label="文档 / 分块">{info?.document_count ?? '-'} / {info?.chunk_count ?? '-'}</Descriptions.Item>
         <Descriptions.Item label="提示">{datasetWarnings(info?.dataset_id ? info : null).map(w => <Tag key={w} color="orange">{w}</Tag>)}</Descriptions.Item>
       </Descriptions>
-      <Table<Row> size="small" rowKey="document_id" dataSource={docs} pagination={{ pageSize: 15 }} locale={{ emptyText: <Empty description="暂无文档" /> }} columns={[
+      <Table<Row> size="small" rowKey="document_id" dataSource={mergeKbUploads(pendingUploads, docs)} pagination={{ pageSize: 15, current: docPage, onChange: setDocPage }} locale={{ emptyText: <Empty description="暂无文档" /> }} columns={[
         { title: '文档', dataIndex: 'name', ellipsis: true },
         { title: '进度', dataIndex: 'progress', width: 90, render: (v: number, r) => (r.status === 'unsynced' ? `${Math.round((v || 0) * 100)}%` : '') },
         { title: '状态', dataIndex: 'status', width: 110, render: v => { const m = kbStatusMeta(v === 'unsynced' ? 'parsing' : v); return <Tag color={m.color}>{m.label}</Tag>; } },
         { title: '分块', dataIndex: 'chunk_count', width: 70 },
-        { title: '说明', dataIndex: 'message', width: 160, ellipsis: true, render: (v: string, r) => (r.status === 'failed' ? <Typography.Text type="danger">{v}</Typography.Text> : '') },
+        { title: '说明', dataIndex: 'message', width: 160, ellipsis: true, render: (v: string, r) => (r.status === 'failed' ? <Typography.Text type="danger">{v}</Typography.Text> : r.uploading ? v : '') },
         { title: '元数据', dataIndex: 'meta_fields', ellipsis: true, render: (m: Row) => Object.entries(m || {}).filter(([k]) => !['company_id', 'source_type', 'source_id', 'knowledge_kind'].includes(k)).map(([k, v]) => `${k}=${metadataValueLabel(k, String(v))}`).join('；') },
-        { title: '启用', dataIndex: 'enabled', width: 70, render: (v, r) => <Switch size="small" checked={v} disabled={!perms.write} onChange={checked => void action(kbApi.document(kind, r.document_id), 'PATCH', { enabled: checked })} /> },
+        { title: '启用', dataIndex: 'enabled', width: 70, render: (v, r) => <Switch size="small" checked={v} disabled={!perms.write || r.uploading} onChange={checked => void action(kbApi.document(kind, r.document_id), 'PATCH', { enabled: checked })} /> },
         { title: '操作', width: 300, render: (_, r) => (
           <Space size={4} wrap>
-            <Button size="small" onClick={() => void openChunks(r)}>分块</Button>
-            <Button size="small" disabled={!perms.write} onClick={() => void action(`${kbApi.document(kind, r.document_id)}/reparse`, 'POST', {}, '已开始重新解析。')}>重解析</Button>
+            <Button size="small" disabled={r.uploading} onClick={() => void openChunks(r)}>分块</Button>
+            <Button size="small" disabled={!perms.write || r.uploading} onClick={() => void action(`${kbApi.document(kind, r.document_id)}/reparse`, 'POST', {}, '已开始重新解析。')}>重解析</Button>
             <Popconfirm title="从知识库删除该原件？" onConfirm={() => void action(kbApi.document(kind, r.document_id), 'DELETE', undefined, '已删除。')}>
-              <Button size="small" danger disabled={!perms.write}>删除</Button>
+              <Button size="small" danger disabled={!perms.write || r.uploading}>删除</Button>
             </Popconfirm>
           </Space>
         ) },

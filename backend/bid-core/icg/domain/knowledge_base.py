@@ -561,7 +561,8 @@ class KnowledgeBaseService:
         return pipeline_id, changed
 
     def ensure_dataset(self, client: Any, company_id: str, kind: str = "history", *,
-                       force_new: bool = False) -> dict[str, Any]:
+                       force_new: bool = False, force_snapshot_sync: bool = False,
+                       created_dataset_sink: list[str] | None = None) -> dict[str, Any]:
         """确保某类知识的数据集存在，并绑定当前 ICG 摄入流程与公司嵌入模型。"""
         state = self.repository.read()
         settings = read_settings(state, company_id)
@@ -581,6 +582,7 @@ class KnowledgeBaseService:
         if not pipeline_id:
             raise DomainError(502, "PIPELINE_UNAVAILABLE", "摄入流程不可用，数据集未建立。")
         dataset_id = "" if force_new else record.get("dataset_id", "")
+        created_new = False
         if dataset_id:
             try:
                 client.get_dataset(dataset_id, company_id=company_id)
@@ -600,26 +602,73 @@ class KnowledgeBaseService:
                 dataset_id = client.create_pipeline_dataset(name, pipeline_id, company_id=company_id,
                                                             embedding_model=settings.get("embedding_model") or None,
                                                             language=settings.get("language") or "Chinese").id
+                if created_dataset_sink is not None:
+                    created_dataset_sink.append(dataset_id)
                 pipeline_changed = False
+                created_new = True
         rebound = False
         warning = ""
-        if pipeline_id and (pipeline_changed or record.get("pipeline_id") != pipeline_id):
-            # 数据集创建时复制了流程参数；流程更新后要重新绑定，再把新参数应用到已有文档（需重新解析才生效）。
+        binding_changed = bool(pipeline_id and (pipeline_changed or record.get("pipeline_id") != pipeline_id))
+        must_sync = binding_changed
+        parser_config: dict[str, Any] | None = None
+        snapshot_fingerprint = ""
+        snapshot_sync_fingerprint = str(record.get("parser_config_sync_fingerprint") or "")
+        if pipeline_id and (must_sync or force_snapshot_sync or created_new):
+            from icg.infra.ragflow_pipelines import parser_config_from_dsl, parser_config_fingerprint
+            parser_config = parser_config_from_dsl((client.get_agent(pipeline_id) or {}).get("dsl") or {})
+            snapshot_fingerprint = parser_config_fingerprint(parser_config)
+        if pipeline_id and force_snapshot_sync and parser_config is not None:
+            if snapshot_sync_fingerprint != snapshot_fingerprint:
+                must_sync = True
+            else:
+                try:
+                    remote = client.get_dataset(dataset_id, company_id=company_id)
+                    remote_config = ((remote.raw or {}).get("parser_config") or {})
+                    if parser_config_fingerprint(remote_config) != snapshot_fingerprint:
+                        must_sync = True
+                    elif self._documents_parser_config_mismatch(client, dataset_id, snapshot_fingerprint):
+                        must_sync = True
+                except Exception:
+                    must_sync = True
+        if pipeline_id and must_sync and parser_config is not None:
+            # 数据集创建时复制了流程参数；rc2 在流程更新后不会自动刷新这份快照。
+            # 新文档上传又复制数据集快照，因此重新绑定或显式部署时必须显式回写数据集与已有文档的 parser_config。
             try:
-                client.update_dataset(dataset_id, parse_type=2, pipeline_id=pipeline_id)
-                client.apply_parser_config(dataset_id)
+                client.update_dataset(dataset_id, parse_type=2, pipeline_id=pipeline_id, parser_config=parser_config)
+                client.apply_parser_config(dataset_id, parse_type=2, pipeline_id=pipeline_id, parser_id="",
+                                           parser_config=parser_config)
                 rebound = bool(record.get("dataset_id"))
+                snapshot_sync_fingerprint = snapshot_fingerprint
             except Exception as exc:
                 warning = f"数据集重新绑定摄入流程失败：{type(exc).__name__}"
+                snapshot_sync_fingerprint = ""
+        elif pipeline_id and created_new and parser_config is not None:
+            # 新数据集创建即复制当前画布快照且文档层为空，视同已完成同步。
+            snapshot_sync_fingerprint = snapshot_fingerprint
         info = {"dataset_id": dataset_id, "pipeline_id": pipeline_id, "profile": KIND_PROFILE[kind],
                 "mode": "pipeline",
                 "embedding_model": record.get("embedding_model") or settings.get("embedding_model") or "",
-                "warning": warning, "reparse_required": bool(record.get("reparse_required") or rebound)}
+                "warning": warning, "reparse_required": bool(record.get("reparse_required") or rebound),
+                "parser_config_sync_fingerprint": snapshot_sync_fingerprint}
 
         def save(index: dict) -> None:
             index["datasets"][kind] = info
         self._update_index(company_id, save)
         return info
+
+    @staticmethod
+    def _documents_parser_config_mismatch(client: Any, dataset_id: str, expected_fingerprint: str) -> bool:
+        """显式部署时核验存量文档快照；分页失败时抛给调用方按未同步处理。"""
+        from icg.infra.ragflow_pipelines import parser_config_fingerprint
+        for page in range(1, 201):
+            batch = client.list_documents(dataset_id, page=page, page_size=100)
+            for document in batch:
+                current = (document.raw or {}).get("parser_config") or {}
+                if parser_config_fingerprint(current) != expected_fingerprint:
+                    return True
+            if len(batch) < 100:
+                return False
+        return False
 
     def sync_company(self, company_id: str, *, keys: Iterable[str] | None = None) -> dict[str, Any]:
         """对账一家公司的知识库。keys 给出时只处理这些条目（用于单个片段的即时同步）。"""

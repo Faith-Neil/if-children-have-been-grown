@@ -15,6 +15,26 @@
 
 2026-12-07 PR #67 手册修正：已按 Devin Review 补齐首次启用宿主 blob 挂载迁移、禁止直接重启未挂载旧容器的回滚边界，以及独立容器一次性交接 Compose 的流程；这是纯文档修正，未重新执行生产迁移、回滚或 Compose 交接。
 
+## ISSUE-075 摄入参数快照漂移与抽取模型超时根治（2026-12-06，in-review）
+
+[ISSUE-075](../issues/ISSUE-075.md) 已登记：RAGFlow rc2 的 pipeline 画布、数据集 parser_config、文档 parser_config 是三份配置，导致只升级 pipeline 后新上传文档仍调用旧抽取模型。任务卡 [BE-ISS075-T01](tasks/ISS075-PARSER-SNAPSHOT-EXTRACT-MODEL.md#be-iss075-t01) 为 in-review：代码已修复重绑定时的数据集/文档快照回写，42 项定向回归通过；生产摄入抽取模型按用户决定切到 `qwen3:30b-a3b-instruct-2507-q4_K_M`，5 个数据集快照已核验一致。合成 DOCX 真机验证 14 chunks、`process_duration=37.67s`、wall 42.56s，对照 qwen3:8b 244s 且抽取为空；两轮样本 keywords 非空但 metadata 为空，真实 10MB/5～10 文件仍未实测，不得虚标达标。代码修复已发布：`icg-app` 运行 `icg-app:d528ad0`，`/health` 与 `/` 均为 200，回滚容器 `icg-app-pre-d528ad0-20261206160147` 保留。 后续用户实测发现上传大文件期间列表无占位反馈，已追加 [FE-ISS075-T02](tasks/ISS075-PARSER-SNAPSHOT-EXTRACT-MODEL.md#fe-iss075-t02)：本地“上传中”占位行已实现，前端 800/800 与生产构建通过，提交 `210af01`；前端补丁镜像已发布为 `icg-app:210af01`，健康检查通过。
+
+## ISSUE-074 历史标书 Word 原生快速解析与摄入并发（2026-12-04，in-review）
+
+[ISSUE-074](../issues/ISSUE-074.md) 已登记并热修上线：用户确认 `.doc/.docx` 不再先转 PDF，链路固定为“原始 Word → 历史标书脱敏/预处理 → 原生 Word 上传 RAGFlow”。任务卡 [BE-ISS074-T01](tasks/ISS074-NATIVE-WORD-FASTPARSE.md#be-iss074-t01) 为 in-review：`icg-app:word-native`（源提交 `ada6bc7`）已在 192.168.35.17 运行，健康检查与前端入口通过；RAGFlow 已运行 3 个 ingestor，用户授权删除的旧 PDF 解析任务已终止并清理。生产合成小 DOCX 证明原生 DOCX MIME、脱敏前置与 pipeline 完成链路生效；但真实 10MB/5～10 文件总吞吐未实测，且小文件 pipeline 仍耗时 112.42s，后续 LLM 抽取/embedding 不得被虚假宣称已提速。
+
+## ISSUE-073 RAGFlow rc2 摄入流程重绑定兼容热修（2026-12-04，in-review）
+
+[ISSUE-073](../issues/ISSUE-073.md) 已登记：知识库上传慢的同时持续出现“数据集重新绑定摄入流程失败：RagflowHttpError”。真实 RAGFlow `v1.0.0-rc2` 取证显示，5 个公司知识库数据集的 `pipeline_id` 已在 RAGFlow 元数据库正确落库，上传文档也携带正确 `pipeline_id`；误报来源是应用额外调用 rc2 不存在的 `POST /documents/apply-parser-config` 批量接口。任务卡 [BE-ISS073-T01](tasks/ISS073-RAGFLOW-RC2-REBIND.md#be-iss073-t01) 已推进到 in-review：补丁已以 `icg-app:be24129` 发布到 192.168.35.17，5 个公司知识库数据集重新 ensure 后 warning 数为 0。当时的上传文档仍在 DeepDOC 解析中，解析性能不属于本卡完成范围；该文档后来在 ISSUE-074 中按用户授权强制终止并删除。
+
+## PR #68 封板补充（2026-12-07，in-review）
+
+ISSUE-073/074/075 仍保持 in-review。已按 Devin Review 补齐：历史 `.doc` 脱敏 Fail-Closed、显式部署存量 parser_config 快照核验/回填、重建存量 DOCX 预检，以及上传占位受控分页。真实 10MB/5～10 文件吞吐与 metadata 为空限制仍未消除。
+
+## PR #68 最终收口补充（2026-12-07，in-review）
+
+修复 Devin Review 最后两项确定性缺陷：历史 `.doc` 转换件按 ZIP-DOCX 真实字节格式重建；重建流程读取失败时保留旧绑定并清理未启用孤儿新库。
+
 ## ISSUE-071 熔断事件 SSE 白名单与前端失败态重试闭环（2026-12-04，in-review）
 
 [ISSUE-071](../issues/ISSUE-071.md) 已登记并开工：真机项目目录/正文生成失败根因分析实证——主因为内网 Ollama 模型服务硬故障（三阶段同一 RemoteProtocolError 签名，现场探测端点持续 Empty reply），放大缺陷为 `volume.circuit_open` 未登记 SSE 白名单致 `format_section_sse` raise 流 500、用户看不到诚实失败原因与重试引导。任务卡 [BE-ISS071-T01](tasks/ISS071-CIRCUIT-SSE-RETRY.md#be-iss071-t01)、[FE-ISS071-T02](tasks/ISS071-CIRCUIT-SSE-RETRY.md#fe-iss071-t02) 均为 in-review：后端白名单补登+全量盘点对齐+4 项回归（红绿实证），前端 circuit_open 终结加载态/失败路径回读重试闭环+3 项单测（目录失败态核验既有实现已完整）。门禁：后端定向除存量 test_generation_session 陈旧失败（stash 实证与本分支无关）外全绿，前端 798/798+tsc+build 全绿。分支 feat/iss-071-circuit-open-sse-retry，未合并未发布；最高仅 in-review，严禁擅自标 done 或 closed。

@@ -617,3 +617,22 @@ ISSUE-034 / REV-M0-T27修复八项已有约束的缺陷：迟到错误核对来�
 ## 写作编排：顺序滚动 + 蓝图 + RAG 消费契约
 
 技术卷默认 sequential：全书蓝图先分配主题 owner 与表格资格，逐节注入滚动记忆、事实表、硬约束和 RAG 三路消费块（history 作为公司成熟服务机制参考）；下一节只允许后台纯检索预取，选材、注入、记账、事件和写作全部留在主线程。RAG 使用持久化 `rag_usage_ledger` 防重复，Prompt 按 6500 字预算审计裁剪。目录主题撞车只写 `plan_validation.warnings` 非阻断提示。
+
+## RAGFlow rc2 摄入流程重绑定兼容（ISSUE-073，2026-12-04）
+
+- 实测 `infiniflow/ragflow:v1.0.0-rc2` 不存在批量 `POST /api/v1/datasets/{id}/documents/apply-parser-config` 路由；数据集级 `pipeline_id` 更新仍可成功。
+- 空数据集重绑定不得依赖批量接口。已有文档需要回写解析配置时，客户端优先尝试新版批量接口，HTTP 404 时按 rc2 前端实际契约回退为逐文档 `PATCH /api/v1/datasets/{dataset}/documents/{document}`。
+- 该回退只处理 RAGFlow 版本兼容，不改变租户数据集命名空间、知识库检索范围、摄入流程 DSL 或解析性能参数。
+
+## 历史标书 Word 原生快速解析与摄入并发（ISSUE-074，2026-12-04）
+
+- `.doc/.docx` 知识库上传不再先经 LibreOffice 转 PDF；固定链路为“原始 Word → 历史标书脱敏/预处理 → Word 合法性校验 → 原生 Word 上传 RAGFlow”。PDF 原件仍按 PDF 路径进入 DeepDOC。
+- 历史标书脱敏/去实体化仍是上传前步骤，RAGFlow 只接收脱敏后的字节；该性能修复不得绕过租户隔离、文件大小限制、DOCX 结构/预算校验或 `.doc` 魔数校验。
+- 数据集重建/搬库与新上传一致：存量合法 Word 字节按原后缀和 MIME 恢复，不再补做 PDF 转换；已经是 PDF 的字节仍按 PDF 恢复。
+- RAGFlow 4 核生产 VM 运行 3 个 ingestor、每个 1 个 worker；并行上限是 3 个摄入任务，更多文件排队。该配置提高吞吐，不承诺单文件所有阶段线性提速；LLM 元数据抽取与 embedding 仍可能主导总耗时。
+
+## 摄入参数快照与非思考型抽取模型（ISSUE-075，2026-12-06）
+
+- RAGFlow rc2 中 pipeline 画布、数据集 `parser_config`、文档 `parser_config` 是三份配置；数据集绑定/文档上传会复制快照。ICG 以后升级摄入 pipeline 时必须显式回写数据集快照，并同步已有文档快照，否则新文件仍按旧模型抽取。
+- 摄入抽取模型必须优先选择内网非思考型 instruct 模型。qwen3:8b 这类 thinking 模型经 Ollama OpenAI 兼容端点默认输出 reasoning，RAGFlow rc2 又不会注入 `reasoning_effort=none`，会在并发抽取时超时并导致 keywords/metadata 为空。
+- 当前生产摄入抽取模型为 `qwen3:30b-a3b-instruct-2507-q4_K_M@LLM@OpenAI-API-Compatible`；该选择只影响摄入关键词/元数据抽取，不改变正文生成模型、embedding 模型或公网隔离红线。

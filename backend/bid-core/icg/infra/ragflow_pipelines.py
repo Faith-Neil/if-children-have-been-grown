@@ -510,6 +510,25 @@ def build_dsl(profile: PipelineProfile, options: PipelineOptions | None = None) 
             "history": [], "messages": [], "path": [], "retrieval": [], "variables": []}
 
 
+def parser_config_from_dsl(dsl: dict[str, Any]) -> dict[str, Any]:
+    """生成 RAGFlow 数据集/文档使用的 pipeline 参数快照。
+
+    rc2 不会在 pipeline 更新后自动刷新数据集 parser_config；新文档上传时会复制数据集快照。
+    快照按组件 id 存放执行参数，不保存 DSL 输出声明 outputs。
+    """
+    snapshot: dict[str, Any] = {}
+    for node, component in (dsl.get("components") or {}).items():
+        params = copy.deepcopy(((component or {}).get("obj") or {}).get("params") or {})
+        params.pop("outputs", None)
+        snapshot[node] = params
+    return snapshot
+
+
+def parser_config_fingerprint(parser_config: dict[str, Any]) -> str:
+    """数据集/文档 parser_config 快照的确定性指纹。"""
+    return hashlib.sha256(json.dumps(parser_config or {}, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
+
+
 def dsl_fingerprint(dsl: dict[str, Any]) -> str:
     """只按后端执行参数计算指纹，用于判断已部署流程是否被人改过或需要升级。"""
     components = {k: v["obj"] for k, v in (dsl.get("components") or {}).items()}

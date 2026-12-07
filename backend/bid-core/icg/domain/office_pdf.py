@@ -138,6 +138,51 @@ def prepare_for_deepdoc(filename: str, data: bytes, diag: dict | None = None) ->
     return f"{stem}.pdf", pdf
 
 
+def convert_doc_to_docx(data: bytes, diag: dict | None = None) -> bytes | None:
+    """用本地 LibreOffice 将老式二进制 .doc 转成 .docx；失败返回 None。"""
+    if not office_magic(".doc", data):
+        return None
+    binary = _soffice()
+    if not binary:
+        if diag is not None:
+            diag["reason"] = "converter_missing"
+        return None
+    with tempfile.TemporaryDirectory(prefix="icg-docx-") as folder:
+        directory = Path(folder)
+        source = directory / "source.doc"
+        target = directory / "source.docx"
+        source.write_bytes(data)
+        profile = directory / "lo-profile"
+        try:
+            result = subprocess.run(
+                [binary, f"-env:UserInstallation={profile.as_uri()}", "--headless", "--norestore",
+                 "--convert-to", "docx", "--outdir", str(directory), str(source)],
+                timeout=180, capture_output=True, check=False,
+            )
+        except subprocess.TimeoutExpired:
+            log.warning("libreoffice docx conversion timed out")
+            if diag is not None:
+                diag["reason"] = "timeout"
+            return None
+        except OSError as exc:
+            log.warning("libreoffice docx conversion failed: %s", type(exc).__name__)
+            if diag is not None:
+                diag["reason"] = "exit_failed"
+            return None
+        if result.returncode != 0:
+            log.warning("libreoffice docx conversion exited %s", result.returncode)
+            if diag is not None:
+                diag["reason"] = "exit_failed"
+            return None
+        if target.is_file() and target.stat().st_size > 0:
+            converted = target.read_bytes()
+            if converted.startswith(_ZIP):
+                return converted
+        if diag is not None and "reason" not in diag:
+            diag["reason"] = "exit_failed"
+        return None
+
+
 def convert_office_to_pdf(data: bytes, suffix: str, diag: dict | None = None) -> bytes | None:
     with tempfile.TemporaryDirectory(prefix="icg-office-") as folder:
         directory = Path(folder)

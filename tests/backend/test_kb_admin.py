@@ -5,6 +5,8 @@
 from __future__ import annotations
 
 import base64
+import io
+import zipfile
 from uuid import uuid4
 
 import pytest
@@ -37,13 +39,27 @@ def _b64(text: str) -> str:
     return base64.b64encode(text.encode("utf-8")).decode()
 
 
+def _docx_bytes(text: str) -> bytes:
+    """测试用最小合法 docx；ZIP_STORED 让 fake 解析器仍能看到合成文本。"""
+    import html
+    body = "".join(f"<w:p><w:r><w:t>{html.escape(line)}</w:t></w:r></w:p>" for line in text.splitlines() if line.strip())
+    xml = ("<w:document xmlns:w='http://schemas.openxmlformats.org/wordprocessingml/2006/main'>"
+           f"<w:body>{body}</w:body></w:document>")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as zf:
+        zf.writestr("[Content_Types].xml", "<Types xmlns='x'></Types>")
+        zf.writestr("word/document.xml", xml)
+    return buf.getvalue()
+
+
 def _upload(client, headers, kind, filename, text, **meta):
     if kind in ("history", "materials"):
         ensured = client.post(f"/api/v1/kb-admin/datasets/{kind}/ensure", headers=headers, json={})
         assert ensured.status_code == 200, ensured.text
+    raw = _docx_bytes(text) if filename.lower().endswith(".docx") else text.encode("utf-8")
     result = client.post(f"/api/v1/kb-admin/datasets/{kind}/documents", headers=headers,
-                         json={"filename": filename, "content_base64": _b64(text), "content_type": "text/markdown",
-                               "metadata": meta})
+                         json={"filename": filename, "content_base64": base64.b64encode(raw).decode(),
+                               "content_type": "text/markdown", "metadata": meta})
     assert result.status_code == 200, result.text
     return result.json()
 
@@ -127,6 +143,10 @@ def test_settings_change_updates_pipeline_and_requires_if_match(client, fake):
     assert extractor["keywords"]["top_n"] == 10 and extractor["llm_id"] == "qwen3-32b@local@Ollama"
     assert extractor["questions"]["top_n"] == 0
     assert extractor["questions"]["enabled"] is False
+    dataset = fake.datasets[deployed["datasets"]["history"]["dataset_id"]]
+    extractor_key = next(key for key in dataset["parser_config"] if key.startswith("Extractor"))
+    assert dataset["parser_config"][extractor_key]["llm_id"] == "qwen3-32b@local@Ollama"
+    assert "outputs" not in dataset["parser_config"][extractor_key]
     chunker = next(v for k, v in pipeline["dsl"]["components"].items() if k.startswith("TitleChunker"))["obj"]["params"]
     assert chunker["levels"][0] == ["^附件[0-9]+"]
     assert deployed["datasets"]["history"]["reparse_required"] is True
@@ -171,12 +191,12 @@ def test_manager_appends_history_only_after_dataset_exists(client):
     client.app.state.service.repository.transaction(clear_index)
     manager = login(client, "alpha-manager")
     missing = client.post("/api/v1/kb-admin/datasets/history/documents", headers=manager,
-                          json={"filename": "历史.docx", "content_base64": _b64("第一章 总则\n\n合成历史。")})
+                          json={"filename": "历史.docx", "content_base64": base64.b64encode(_docx_bytes("chapter one")).decode()})
     assert missing.status_code == 409 and missing.json()["code"] == "KNOWLEDGE_BASE_NOT_CONFIGURED", missing.text
     admin = login(client, ADMIN)
     assert client.post("/api/v1/kb-admin/datasets/history/ensure", headers=admin, json={}).status_code == 200
     uploaded = client.post("/api/v1/kb-admin/datasets/history/documents", headers=manager,
-                           json={"filename": "历史.docx", "content_base64": _b64("第一章 总则\n\n合成历史。")})
+                           json={"filename": "历史.docx", "content_base64": base64.b64encode(_docx_bytes("chapter one history")).decode()})
     assert uploaded.status_code == 200
     rejected = client.post("/api/v1/kb-admin/datasets/history/documents", headers=admin,
                            json={"filename": "历史.md", "content_base64": _b64("x")})
@@ -284,7 +304,7 @@ def test_project_lead_appends_history_only_while_leading_a_live_project(client):
     for kind in ("history", "materials"):
         assert client.post(f"/api/v1/kb-admin/datasets/{kind}/ensure", headers=admin, json={}).status_code == 200
     member = login(client, "alpha-auditor")
-    body = {"filename": "lead.docx", "content_base64": _b64("第一章 总则\n\n合成负责人追加的历史正文。"), "content_type": "text/markdown", "metadata": {}}
+    body = {"filename": "lead.docx", "content_base64": base64.b64encode(_docx_bytes("chapter one lead history")).decode(), "content_type": "text/markdown", "metadata": {}}
     assert client.post("/api/v1/kb-admin/datasets/history/documents", headers=member, json=body).status_code == 403
     project = client.post("/api/v1/projects", headers=member, json={"name": "负责人追加历史标书"}).json()
     session = client.get("/api/v1/session", headers=member).json()
@@ -301,17 +321,8 @@ def test_project_lead_appends_history_only_while_leading_a_live_project(client):
 
 
 
-def test_doc_upload_is_converted_before_ragflow_upload(client, fake, monkeypatch):
-    """四库 .doc 上传必须先走 LibreOffice/Word 转 PDF，再把转换件推给 RAGFlow DeepDOC。"""
-    import icg.domain.office_pdf as office_pdf
-
-    seen = {}
-
-    def converted(filename, data, diag=None):
-        seen["input"] = (filename, data[:4])
-        return ("合成资料.pdf", b"%PDF-1.4" + bytes([10]) + b"converted")
-
-    monkeypatch.setattr(office_pdf, "prepare_for_deepdoc", converted)
+def test_doc_upload_uses_native_word_fast_path(client, fake):
+    """四库 .doc/.docx 直接原生上传 RAGFlow，不再先转 PDF。"""
     admin = login(client, ADMIN)
     ensured = client.post("/api/v1/kb-admin/datasets/materials/ensure", headers=admin, json={})
     assert ensured.status_code == 200, ensured.text
@@ -322,9 +333,247 @@ def test_doc_upload_is_converted_before_ragflow_upload(client, fake, monkeypatch
                                "content_type": "application/msword"})
     assert result.status_code == 200, result.text
     body = result.json()
-    assert seen["input"] == ("合成资料.doc", bytes([0xD0, 0xCF, 0x11, 0xE0]))
     remote = fake.documents[body["document_id"]]
-    assert remote["name"] == "合成资料.pdf"
-    assert remote["content"] == "%PDF-1.4\nconverted"
-    assert remote["meta_fields"]["converted_from"] == "doc"
-    assert remote["meta_fields"]["original_filename"] == "合成资料.doc"
+    assert remote["name"] == "合成资料.doc"
+    assert remote["raw"] == ole_bytes
+    assert "converted_from" not in remote["meta_fields"]
+    assert "original_filename" not in remote["meta_fields"]
+
+
+
+def test_pipeline_rebind_rc2_empty_dataset_does_not_require_batch_apply_endpoint(client, fake):
+    fake.supports_apply_parser_config = False
+    admin = login(client, ADMIN)
+    assert client.post("/api/v1/kb-admin/pipelines/deploy", headers=admin, json={}).status_code == 200
+    settings = client.get("/api/v1/kb-admin/settings", headers=admin).json()
+    body = {"profiles": {"history_bid": {"extra_heading_patterns": ["^附件[0-9]+"]}}}
+    updated = client.put("/api/v1/kb-admin/settings", headers={**admin, "If-Match": str(settings["revision"])}, json=body)
+    assert updated.status_code == 200, updated.text
+    deployed = client.post("/api/v1/kb-admin/pipelines/deploy", headers=admin, json={"kinds": ["history"]})
+    assert deployed.status_code == 200, deployed.text
+    info = deployed.json()["datasets"]["history"]
+    assert info["warning"] == "", info
+    assert not any(path.endswith("/apply-parser-config") for _method, path, _body in fake.calls)
+
+
+def test_pipeline_rebind_rc2_existing_document_uses_document_patch_fallback(client, fake):
+    fake.supports_apply_parser_config = False
+    admin = login(client, ADMIN)
+    doc = _upload(client, admin, "history", "历史.docx", "第一章 总则\n\n合成历史内容。")
+    settings = client.get("/api/v1/kb-admin/settings", headers=admin).json()
+    body = {"profiles": {"history_bid": {"extra_heading_patterns": ["^附件[0-9]+"]}}}
+    updated = client.put("/api/v1/kb-admin/settings", headers={**admin, "If-Match": str(settings["revision"])}, json=body)
+    assert updated.status_code == 200, updated.text
+    deployed = client.post("/api/v1/kb-admin/pipelines/deploy", headers=admin, json={"kinds": ["history"]})
+    assert deployed.status_code == 200, deployed.text
+    info = deployed.json()["datasets"]["history"]
+    assert info["warning"] == "", info
+    patches = [body for method, path, body in fake.calls
+               if method == "PATCH" and path.endswith(f"/documents/{doc['document_id']}")]
+    assert patches, "rc2 无批量接口时必须回退到单文档 PATCH"
+    assert any(patch.get("parse_type") == 2 and patch.get("pipeline_id") == info["pipeline_id"] for patch in patches)
+    dataset_config = fake.datasets[info["dataset_id"]]["parser_config"]
+    assert any(patch.get("parser_config") == dataset_config for patch in patches)
+    batch_calls = [path for method, path, _body in fake.calls
+                   if method == "POST" and path.endswith("/apply-parser-config")]
+    assert len(batch_calls) == 1
+
+
+def test_pipeline_rebind_uses_batch_apply_endpoint_when_available(client, fake):
+    fake.supports_apply_parser_config = True
+    admin = login(client, ADMIN)
+    _upload(client, admin, "history", "历史.docx", "第一章 总则\n\n合成历史内容。")
+    settings = client.get("/api/v1/kb-admin/settings", headers=admin).json()
+    body = {"profiles": {"history_bid": {"extra_heading_patterns": ["^附件[0-9]+"]}}}
+    updated = client.put("/api/v1/kb-admin/settings", headers={**admin, "If-Match": str(settings["revision"])}, json=body)
+    assert updated.status_code == 200, updated.text
+    deployed = client.post("/api/v1/kb-admin/pipelines/deploy", headers=admin, json={"kinds": ["history"]})
+    assert deployed.status_code == 200, deployed.text
+    info = deployed.json()["datasets"]["history"]
+    assert info["warning"] == "", info
+    batch_calls = [path for method, path, _body in fake.calls
+                   if method == "POST" and path.endswith("/apply-parser-config")]
+    assert len(batch_calls) == 1
+    parser_patches = [body for method, _path, body in fake.calls if method == "PATCH" and isinstance(body, dict)
+                      and ("parse_type" in body or "pipeline_id" in body)]
+    assert parser_patches == []
+
+
+def test_history_legacy_doc_without_converter_fails_closed_before_ragflow(client, fake, monkeypatch):
+    """无转换器时历史标书 .doc 必须 422 Fail-Closed，且不得触碰 RAGFlow。"""
+    import icg.domain.office_pdf as office_pdf
+    monkeypatch.setattr(office_pdf, "convert_doc_to_docx", lambda data, diag=None: None)
+    admin = login(client, ADMIN)
+    legacy = bytes([0xD0, 0xCF, 0x11, 0xE0]) + b"legacy-sensitive-doc"
+    result = client.post("/api/v1/kb-admin/datasets/history/documents", headers=admin,
+                         json={"filename": "未脱敏历史.doc", "content_base64": base64.b64encode(legacy).decode(),
+                               "content_type": "application/msword"})
+    assert result.status_code == 422, result.text
+    assert result.json()["code"] == "FILE_CONVERSION_FAILED"
+    assert "历史标书须在入库前完成脱敏" in result.json()["message"]
+    assert fake.calls == []
+
+
+def test_history_legacy_doc_is_converted_and_desensitized_before_upload(client, fake, monkeypatch):
+    """有转换器时 .doc 先转 .docx，再走同一字节脱敏链路；入库字节不得含原敏感实体。"""
+    import icg.domain.office_pdf as office_pdf
+    sensitive_docx = _docx_bytes("采购人：合成农商行\n项目名称：合成核心运维项目\n合同金额：123万元")
+    monkeypatch.setattr(office_pdf, "convert_doc_to_docx", lambda data, diag=None: sensitive_docx)
+    admin = login(client, ADMIN)
+    ensured = client.post("/api/v1/kb-admin/datasets/history/ensure", headers=admin, json={})
+    assert ensured.status_code == 200, ensured.text
+    legacy = bytes([0xD0, 0xCF, 0x11, 0xE0]) + b"legacy-sensitive-doc"
+    result = client.post("/api/v1/kb-admin/datasets/history/documents", headers=admin,
+                         json={"filename": "历史标书.doc", "content_base64": base64.b64encode(legacy).decode(),
+                               "content_type": "application/msword"})
+    assert result.status_code == 200, result.text
+    remote = fake.documents[result.json()["document_id"]]
+    assert remote["name"] == "历史标书.docx"
+    assert remote["raw"].startswith(b"PK\x03\x04")
+    assert "合成农商行".encode() not in remote["raw"]
+    assert "合成核心运维项目".encode() not in remote["raw"]
+    assert "[某甲方]".encode() in remote["raw"]
+    assert "[某项目]".encode() in remote["raw"]
+
+
+def test_explicit_deploy_resynchronizes_unchanged_pipeline_parser_snapshots(client, fake):
+    """流程 ID 与 DSL 未变但远端数据集/文档仍是旧快照时，显式部署必须回填同步。"""
+    import copy
+    admin = login(client, ADMIN)
+    doc = _upload(client, admin, "history", "历史.docx", "第一章 总则\n\n合成历史内容。")
+    dataset_id = doc["dataset_kind"] and next(
+        row["dataset_id"] for row in client.get("/api/v1/kb-admin/datasets", headers=admin).json()["items"]
+        if row["kind"] == "history")
+    expected = copy.deepcopy(fake.datasets[dataset_id]["parser_config"])
+    stale = copy.deepcopy(expected)
+    extractor_key = next(key for key in stale if key.startswith("Extractor"))
+    stale[extractor_key]["llm_id"] = "stale-old-model"
+    fake.datasets[dataset_id]["parser_config"] = copy.deepcopy(stale)
+    fake.documents[doc["document_id"]]["parser_config"] = copy.deepcopy(stale)
+
+    deployed = client.post("/api/v1/kb-admin/pipelines/deploy", headers=admin, json={"kinds": ["history"]})
+    assert deployed.status_code == 200, deployed.text
+    info = deployed.json()["datasets"]["history"]
+    assert info["warning"] == "", info
+    assert info["parser_config_sync_fingerprint"]
+    assert fake.datasets[dataset_id]["parser_config"] == expected
+    assert fake.documents[doc["document_id"]]["parser_config"] == expected
+
+
+def test_explicit_deploy_does_not_mark_parser_sync_complete_when_patch_fails(client, fake):
+    """文档层同步失败时不得写入成功指纹，下一轮显式部署仍会重试。"""
+    import copy
+    admin = login(client, ADMIN)
+    doc = _upload(client, admin, "history", "历史.docx", "第一章 总则\n\n合成历史内容。")
+    dataset_id = next(row["dataset_id"] for row in client.get("/api/v1/kb-admin/datasets", headers=admin).json()["items"]
+                      if row["kind"] == "history")
+    stale = copy.deepcopy(fake.datasets[dataset_id]["parser_config"])
+    extractor_key = next(key for key in stale if key.startswith("Extractor"))
+    stale[extractor_key]["llm_id"] = "stale-old-model"
+    fake.datasets[dataset_id]["parser_config"] = copy.deepcopy(stale)
+    fake.documents[doc["document_id"]]["parser_config"] = copy.deepcopy(stale)
+    fake.fail_parser_config_patch = True
+
+    deployed = client.post("/api/v1/kb-admin/pipelines/deploy", headers=admin, json={"kinds": ["history"]})
+    assert deployed.status_code == 200, deployed.text
+    info = deployed.json()["datasets"]["history"]
+    assert "数据集重新绑定摄入流程失败" in info["warning"]
+    assert not info["parser_config_sync_fingerprint"]
+    assert fake.documents[doc["document_id"]]["parser_config"][extractor_key]["llm_id"] == "stale-old-model"
+
+
+def test_history_legacy_doc_uploaded_as_docx_can_rebuild(client, fake, monkeypatch):
+    """历史 .doc 首次上传已转成 ZIP-DOCX 入库；重建必须按字节魔数识别，不能再要求 OLE2 头。"""
+    import icg.domain.office_pdf as office_pdf
+    converted = _docx_bytes("采购人：合成农商行\n项目名称：合成核心运维项目")
+    monkeypatch.setattr(office_pdf, "convert_doc_to_docx", lambda data, diag=None: converted)
+    admin = login(client, ADMIN)
+    assert client.post("/api/v1/kb-admin/datasets/history/ensure", headers=admin, json={}).status_code == 200
+    legacy = bytes([0xD0, 0xCF, 0x11, 0xE0]) + b"legacy-binary-doc"
+    uploaded = client.post("/api/v1/kb-admin/datasets/history/documents", headers=admin,
+                           json={"filename": "历史标书.doc", "content_base64": base64.b64encode(legacy).decode(),
+                                 "content_type": "application/msword"})
+    assert uploaded.status_code == 200, uploaded.text
+    old_dataset = next(row["dataset_id"] for row in client.get("/api/v1/kb-admin/datasets", headers=admin).json()["items"]
+                       if row["kind"] == "history")
+    assert fake.documents[uploaded.json()["document_id"]]["raw"].startswith(b"PK\x03\x04")
+
+    rebuilt = client.post("/api/v1/kb-admin/datasets/history/rebuild", headers=admin, json={})
+    assert rebuilt.status_code == 200, rebuilt.text
+    assert rebuilt.json()["dataset_id"] != old_dataset
+    new_docs = fake.docs_in(rebuilt.json()["dataset_id"])
+    assert len(new_docs) == 1
+    assert new_docs[0]["name"] == "历史标书.docx"
+    assert new_docs[0]["raw"].startswith(b"PK\x03\x04")
+    assert "合成农商行".encode() not in new_docs[0]["raw"]
+
+
+def test_rebuild_failure_before_binding_keeps_old_dataset_and_cleans_orphan(client, fake, monkeypatch):
+    """新库已建但读取摄入流程失败时，旧绑定必须保留，未启用孤儿新库 best-effort 清理，恢复后可重试。"""
+    from icg.domain.knowledge_base import read_index
+    from icg.infra.ragflow_client import RagflowRetrievalClient
+    admin = login(client, ADMIN)
+    doc = _upload(client, admin, "history", "历史.docx", "第一章 总则\n\n合成历史内容。")
+    assert doc["document_id"] in fake.documents
+    state = client.app.state.service.repository.read()
+    old_dataset = read_index(state, "alpha")["datasets"]["history"]["dataset_id"]
+    before_ids = set(fake.datasets)
+    original_get_agent = RagflowRetrievalClient.get_agent
+    calls = {"count": 0}
+
+    def flaky_get_agent(self, agent_id):
+        calls["count"] += 1
+        if calls["count"] == 3:
+            raise TimeoutError("synthetic agent read timeout")
+        return original_get_agent(self, agent_id)
+
+    monkeypatch.setattr(RagflowRetrievalClient, "get_agent", flaky_get_agent)
+    failed = client.post("/api/v1/kb-admin/datasets/history/rebuild", headers=admin, json={})
+    assert failed.status_code == 502, failed.text
+    state = client.app.state.service.repository.read()
+    assert read_index(state, "alpha")["datasets"]["history"]["dataset_id"] == old_dataset
+    assert old_dataset in fake.datasets
+    assert set(fake.datasets) == before_ids, "未启用的新数据集应被 best-effort 删除"
+
+    monkeypatch.setattr(RagflowRetrievalClient, "get_agent", original_get_agent)
+    retried = client.post("/api/v1/kb-admin/datasets/history/rebuild", headers=admin, json={})
+    assert retried.status_code == 200, retried.text
+    assert retried.json()["dataset_id"] != old_dataset
+    assert len(fake.docs_in(retried.json()["dataset_id"])) == 1
+
+
+def test_rebuild_failure_never_infers_orphan_delete_by_alias_or_listing(client, fake, monkeypatch):
+    """清理不得按名称/列库差集推断：未创建新库时，历史别名 alpha::icg-materials 绝不被误删。"""
+    from icg.domain.knowledge_base import read_index
+    from icg.infra.ragflow_client import RagflowRetrievalClient
+    admin = login(client, ADMIN)
+    _upload(client, admin, "materials", "运维手册.docx", "第一章 总则\n\n合成运维内容。")
+    state = client.app.state.service.repository.read()
+    old_dataset = read_index(state, "alpha")["datasets"]["materials"]["dataset_id"]
+    alias_id = "ds-historical-alias-materials"
+    fake.datasets[alias_id] = {"id": alias_id, "name": "alpha::icg-materials", "parser_id": "general",
+                               "embedding_model": "fake-embedding", "document_count": 0, "chunk_count": 0,
+                               "pipeline_id": "", "parser_config": {}}
+
+    # 即使列库在最坏时刻超时/抛错，新实现也不依赖列库推断删除对象。
+    def failing_list_datasets(self, **kwargs):
+        raise TimeoutError("synthetic dataset listing timeout")
+    monkeypatch.setattr(RagflowRetrievalClient, "list_datasets", failing_list_datasets)
+
+    kb = client.app.state.service.knowledge_base
+    def clear_pipeline_registry(idx):
+        idx["pipelines"] = {}
+    kb._update_index("alpha", clear_pipeline_registry)
+    def failing_list_agents(self, **kwargs):
+        raise TimeoutError("synthetic pipeline listing timeout")
+    monkeypatch.setattr(RagflowRetrievalClient, "list_agents", failing_list_agents)
+
+    before_delete_calls = [call for call in fake.calls if call[0] == "DELETE" and call[1] == "/api/v1/datasets"]
+    result = client.post("/api/v1/kb-admin/datasets/materials/rebuild", headers=admin, json={})
+    assert result.status_code == 502, result.text
+    state = client.app.state.service.repository.read()
+    assert read_index(state, "alpha")["datasets"]["materials"]["dataset_id"] == old_dataset
+    assert old_dataset in fake.datasets
+    assert alias_id in fake.datasets
+    after_delete_calls = [call for call in fake.calls if call[0] == "DELETE" and call[1] == "/api/v1/datasets"]
+    assert len(after_delete_calls) == len(before_delete_calls), "未创建新库时不得调用 delete_dataset 清理任何推断对象"

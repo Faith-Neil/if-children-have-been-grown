@@ -193,3 +193,43 @@ export function datasetWarnings(info: { reparse_required?: boolean; rebuild_requ
   if (info.warning) rows.push(info.warning);
   return rows;
 }
+
+
+export interface KbUploadPlaceholder {
+  document_id: string;
+  name: string;
+  status: 'uploading';
+  progress: number;
+  chunk_count: number;
+  message: string;
+  meta_fields: Record<string, never>;
+  enabled: false;
+  uploading: true;
+}
+
+/** 上传请求是“浏览器传文件 → 后端脱敏/预处理 → RAGFlow 建档触发解析”的同步链路。
+ *  先插入本地占位行，避免大文件传输期间列表毫无反馈、用户误以为没点上。 */
+export function kbUploadPlaceholder(filename: string, key: string): KbUploadPlaceholder {
+  return {
+    document_id: key,
+    name: filename,
+    status: 'uploading',
+    progress: 0,
+    chunk_count: 0,
+    message: '上传与预处理中，完成后自动进入解析队列。',
+    meta_fields: {},
+    enabled: false,
+    uploading: true,
+  };
+}
+
+export function mergeKbUploads<T>(pending: T[], docs: T[]): T[] {
+  const pendingIds = new Set(pending.map(row => String((row as { document_id?: string }).document_id || '')));
+  return [...pending, ...docs.filter(row => !pendingIds.has(String((row as { document_id?: string }).document_id || '')))];
+}
+
+export function kbPageRows<T>(rows: T[], page: number, pageSize: number): T[] {
+  const safePage = Math.max(1, Math.floor(page || 1));
+  const safeSize = Math.max(1, Math.floor(pageSize || 1));
+  return rows.slice((safePage - 1) * safeSize, safePage * safeSize);
+}

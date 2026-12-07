@@ -116,7 +116,7 @@ def test_history_bid_docx_and_text_desensitized_before_ragflow_ingestion(client,
         headers=admin,
         json={
             "filename": "甘肃农信投标书.docx",
-            "content_base64": _b64(raw_history),
+            "content_base64": _b64(_make_docx(raw_history.splitlines())),
             "metadata": {"purchaser": "甘肃省农村信用社联合社", "is_winner": "true"},
         },
     )

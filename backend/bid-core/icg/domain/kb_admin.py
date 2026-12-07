@@ -53,6 +53,39 @@ def _prepare_word_pdf(filename: str, data: bytes, diag: dict | None = None) -> t
     return prepared
 
 
+HISTORY_LEGACY_DOC_MESSAGE = "历史标书须在入库前完成脱敏，当前环境无法直接脱敏老式 `.doc`，请另存为 `.docx` 后重新上传。"
+
+
+def _validate_docx_or_raise(data: bytes) -> None:
+    from icg.domain.office_pdf import DOCX_CORRUPT, DOCX_OVER_BUDGET, inspect_docx_package
+    verdict = inspect_docx_package(data)
+    if verdict != "ok":
+        raise DomainError(422, "INVALID_DOCX", DOCX_OVER_BUDGET if verdict == "over_budget" else DOCX_CORRUPT)
+
+
+def _prepare_history_bytes(filename: str, data: bytes, user_meta: dict[str, str]) -> tuple[str, bytes, dict[str, Any]]:
+    """历史标书入库前准备：老式 .doc 必须先转 .docx，再走同一 DOCX 字节脱敏链路。"""
+    from icg.domain.kb_preprocess import preprocess_history_upload
+    suffix = PurePosixPath(filename).suffix.lower()
+    upload_name = filename
+    if suffix == ".doc":
+        from icg.domain.office_pdf import convert_doc_to_docx, office_magic
+        if not office_magic(".doc", data):
+            raise DomainError(422, "FILE_TYPE_UNSUPPORTED", "文件内容不是合法的 .doc Word 文档。")
+        converted = convert_doc_to_docx(data)
+        if not converted:
+            raise DomainError(422, "FILE_CONVERSION_FAILED", HISTORY_LEGACY_DOC_MESSAGE)
+        stem = PurePosixPath(filename).stem or "document"
+        upload_name = f"{stem}.docx"
+        data = converted
+    if PurePosixPath(upload_name).suffix.lower() == ".docx":
+        _validate_docx_or_raise(data)
+    data, scrub_info = preprocess_history_upload(upload_name, data, user_meta)
+    if suffix == ".doc" and scrub_info.get("mode") != "docx_xml":
+        raise DomainError(422, "FILE_CONVERSION_FAILED", HISTORY_LEGACY_DOC_MESSAGE)
+    return upload_name, data, scrub_info
+
+
 def _migration_upload(entry: dict[str, Any], data: bytes) -> tuple[str, str, bytes]:
     """重建时恢复真正传给 RAGFlow 的文件名/类型；存量 Word 原件先补转换。
 
@@ -68,29 +101,29 @@ def _migration_upload(entry: dict[str, Any], data: bytes) -> tuple[str, str, byt
         stem = PurePosixPath(original).stem or "document"
         return f"{stem}.pdf", "application/pdf", data
 
-    # 存量行可能记录着转换后的 .pdf 名，但旧数据集里实际仍是 Word 字节；按原件扩展名识别并补转换。
-    suffix = PurePosixPath(original).suffix.lower() or PurePosixPath(stored).suffix.lower()
+    # ISSUE-074：Word 原件不再为 DeepDOC 预转 PDF；搬库与新上传一致，直接原生解析。
+    # 先用入库字节魔数识别真实格式：历史 .doc 首次上传成功后，RAGFlow 里保存的本来就是转换后的 ZIP-DOCX，
+    # 不能再仅凭用户原文件名 .doc 要求它重新具备 OLE2 文件头。
+    original_suffix = PurePosixPath(original).suffix.lower()
+    stored_suffix = PurePosixPath(stored).suffix.lower()
+    suffix = original_suffix or stored_suffix
+    if suffix in {".doc", ".docx"} and data.startswith(b"PK"):
+        _validate_docx_or_raise(data)
+        stem = PurePosixPath(original).stem or "document"
+        upload_name = stored if stored_suffix == ".docx" else f"{stem}.docx"
+        return upload_name, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", data
     if suffix in {".doc", ".docx"}:
-        from icg.domain.office_pdf import office_magic, inspect_docx_package
+        from icg.domain.office_pdf import office_magic
+        if office_magic(".doc", data) and entry.get("dataset_kind") == "history":
+            upload_name, prepared, _scrub = _prepare_history_bytes(original, data, dict(entry.get("user_meta") or {}))
+            return upload_name, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", prepared
+        if suffix == ".docx":
+            _validate_docx_or_raise(data)
         if office_magic(suffix, data):
-            prepared = _prepare_word_pdf(original, data)
-            if isinstance(prepared, str):
-                # 重建与上传同一分级口径：合法 .docx 回退原生字节搬库，损坏件与老式 .doc 严格阻断。
-                from icg.domain.office_pdf import DOCX_CORRUPT, DOCX_OVER_BUDGET, DOC_LEGACY_BLOCKED
-                if suffix == ".docx" and inspect_docx_package(data) == "ok":
-                    # 降级字节仍是 DOCX：绝不沿用旧索引里的 .pdf 文件名与 application/pdf 类型，
-                    # 否则新数据集会把 Word 字节按 PDF 走错误解析路径；从原始 Word 文件名重建安全名。
-                    stem = PurePosixPath(original).stem or "document"
-                    return (f"{stem}.docx",
-                            "application/vnd.openxmlformats-officedocument.wordprocessingml.document", data)
-                if suffix == ".docx":
-                    # 与上传流程同一分流：超预算提示另存 PDF 或安装 LibreOffice，绝不误报为文件损坏。
-                    verdict = inspect_docx_package(data)
-                    raise DomainError(422, "INVALID_DOCX", DOCX_OVER_BUDGET if verdict == "over_budget" else DOCX_CORRUPT)
-                raise DomainError(422, "FILE_CONVERSION_FAILED", DOC_LEGACY_BLOCKED)
-            if prepared is not None:
-                upload_name, converted = prepared
-                return upload_name, "application/pdf", converted
+            stem = PurePosixPath(original).stem or "document"
+            mime = ("application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                    if suffix == ".docx" else "application/msword")
+            return f"{stem}{suffix}", mime, data
     return stored, content_type, data
 
 
@@ -317,7 +350,7 @@ class KbAdminService:
         for kind in kinds or list(DEFAULT_DEPLOY_KINDS):
             self._kind(kind)
             try:
-                results[kind] = self.kb.ensure_dataset(client, company, kind)
+                results[kind] = self.kb.ensure_dataset(client, company, kind, force_snapshot_sync=True)
             except DomainError:
                 raise
             except Exception as exc:
@@ -406,14 +439,22 @@ class KbAdminService:
         if failed:
             raise DomainError(409, "REBUILD_BLOCKED", "以下原件无法从旧数据集取回，已停止重建：" + "、".join(failed[:10]))
 
-        def detach(idx: dict) -> None:
-            idx["datasets"].pop(kind, None)
-            if kind == "library":
-                idx["dataset_id"] = ""
-                idx["entries"] = {}
-        self.kb._update_index(company, detach)
+        created_dataset_ids: list[str] = []
         try:
-            new = self.kb.ensure_dataset(client, company, kind, force_new=True)
+            try:
+                new = self.kb.ensure_dataset(client, company, kind, force_new=True,
+                                             created_dataset_sink=created_dataset_ids)
+            except Exception:
+                # ensure_dataset 只有在流程读取、绑定和快照同步全部完成后才写本地索引。
+                # 若中途失败，旧绑定仍在；只清理本次确切创建、尚未启用的新库，绝不按名称或列库差集推断。
+                current = read_index(self.repository.read(), company).get("datasets", {}).get(kind) or {}
+                orphan_id = created_dataset_ids[0] if created_dataset_ids else ""
+                if current.get("dataset_id") == old["dataset_id"] and orphan_id and orphan_id != old["dataset_id"]:
+                    try:
+                        client.delete_datasets([orphan_id])
+                    except Exception:
+                        pass
+                raise
             if kind == "library":
                 self.kb.sync_company(company)
             for key, entry in files.items():
@@ -547,12 +588,12 @@ class KbAdminService:
         user_meta = {str(k)[:64]: str(v)[:500] for k, v in (payload.get("metadata") or {}).items() if str(v).strip()}
         content_type = str(payload.get("content_type") or "")
 
-        from icg.domain.kb_preprocess import preprocess_history_upload, preprocess_material_upload
+        from icg.domain.kb_preprocess import preprocess_material_upload
 
         deferred_scrub = False
         upload_name = filename
         if kind == "history":
-            data, scrub_info = preprocess_history_upload(filename, data, user_meta)
+            upload_name, data, scrub_info = _prepare_history_bytes(filename, data, user_meta)
             deferred_scrub = bool(scrub_info.get("deferred_chunk_scrub"))
         else:
             upload_name, data, content_type, auto_meta = preprocess_material_upload(
@@ -561,39 +602,19 @@ class KbAdminService:
             for mk, mv in auto_meta.items():
                 user_meta.setdefault(mk, mv)
 
-        # 真实 .doc/.docx 先经 LibreOffice/本机 Word 转 PDF，再交给 RAGFlow DeepDOC；
-        # 否则 Word 只能抽出文字流，丢失页码与版面位置。历史标书已在上方完成去实体化预处理。
-        conversion_diag: dict = {}
-        prepared = _prepare_word_pdf(upload_name, data, diag=conversion_diag)
+        # ISSUE-074：按产品决定，.doc/.docx 直接原生上传 RAGFlow 快速解析；
+        # 不再先经 LibreOffice 转 PDF 后走 DeepDOC。PDF 仍按原 PDF 路径上传。
         conversion_notice = ""
         fallback_reason = ""
-        if isinstance(prepared, str):
-            # 转换不可用/失败时的确定性分级（历史标书去实体化预处理已在上方完成，降级不跳过脱敏链）：
-            # 合法 .docx 降级原生解析上传；损坏 .docx 严格 422；老式 .doc 无纯 Python 可靠读取路径，422 并给出出路。
-            from icg.domain.office_pdf import DOCX_CORRUPT, DOCX_OVER_BUDGET, DOC_LEGACY_BLOCKED, NATIVE_DOCX_NOTICE, inspect_docx_package
-            word_suffix = PurePosixPath(upload_name).suffix.lower()
-            verdict = inspect_docx_package(data) if word_suffix == ".docx" else ""
-            if word_suffix == ".docx" and verdict == "ok":
-                conversion_notice = NATIVE_DOCX_NOTICE
-                fallback_reason = str(conversion_diag.get("reason") or "converter_missing")
-                user_meta.setdefault("parse_fallback", "native_docx")
-                user_meta.setdefault("fallback_reason", fallback_reason)
-                if not content_type:
-                    content_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                prepared = None
-            elif word_suffix == ".docx":
-                # 明确区分「超出资源安全预算」与「文档结构损坏」：前者建议转 PDF 或装 LibreOffice，后者要求重新导出。
-                raise DomainError(422, "INVALID_DOCX", DOCX_OVER_BUDGET if verdict == "over_budget" else DOCX_CORRUPT)
-            elif word_suffix == ".doc":
-                raise DomainError(422, "FILE_CONVERSION_FAILED", DOC_LEGACY_BLOCKED)
-            else:
-                raise DomainError(422, "FILE_CONVERSION_FAILED", prepared)
-        if prepared is not None:
-            original_name = upload_name
-            upload_name, data = prepared
-            content_type = "application/pdf"
-            user_meta.setdefault("original_filename", original_name)
-            user_meta.setdefault("converted_from", PurePosixPath(original_name).suffix.lower().lstrip("."))
+        word_suffix = PurePosixPath(upload_name).suffix.lower()
+        if word_suffix == ".docx":
+            _validate_docx_or_raise(data)
+            content_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        elif word_suffix == ".doc":
+            from icg.domain.office_pdf import office_magic
+            if not office_magic(".doc", data):
+                raise DomainError(422, "FILE_TYPE_UNSUPPORTED", "文件内容不是合法的 .doc Word 文档。")
+            content_type = "application/msword"
 
         company = principal.user.company_id
         client = self._client(principal)
