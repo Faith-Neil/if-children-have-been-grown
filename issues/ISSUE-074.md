@@ -14,7 +14,7 @@
 | 最后更新日期 | 2026-12-04 |
 | revision | word-native-fastparse-r1 |
 | 关联 Task | [BE-ISS074-T01](../docs/tasks/ISS074-NATIVE-WORD-FASTPARSE.md#be-iss074-t01) |
-| 关联 PR | 未创建 |
+| 关联 PR | [PR #68](https://github.com/Faith-Neil/if-children-have-been-grown/pull/68)（已创建，未合并） |
 | 本地验收 | 通过：37 项定向回归、OpenAPI、生产部署与合成 DOCX 链路核验 |
 | 合入 | 未合入 |
 | 发布 | 已热修发布到 192.168.35.17：`icg-app:word-native`（源提交 `ada6bc7`），未合并 main |
@@ -80,6 +80,6 @@
 - 本地验收结论与日期：2026-12-04 定向回归 37 passed，OpenAPI 通过。
 - 验证方式、通过及失败项、未覆盖范围：见验证记录；真实 10MB/多文件吞吐未覆盖。
 - 六份基线同步与互链复核：已同步。
-- PR 状态：未创建。
+- PR 状态：[PR #68](https://github.com/Faith-Neil/if-children-have-been-grown/pull/68) 已创建，未合并。
 - 合入提交与日期：未合入。
 - 发布版本与日期：2026-12-04 已热修发布 `icg-app:word-native` 到 192.168.35.17；该发布来自未合并分支，不能写成 main 已发布。

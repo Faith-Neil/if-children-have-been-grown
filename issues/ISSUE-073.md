@@ -14,7 +14,7 @@
 | 最后更新日期 | 2026-12-04 |
 | revision | ragflow-rc2-rebind-r1 |
 | 关联 Task | [BE-ISS073-T01](../docs/tasks/ISS073-RAGFLOW-RC2-REBIND.md#be-iss073-t01) |
-| 关联 PR | 未创建 |
+| 关联 PR | [PR #68](https://github.com/Faith-Neil/if-children-have-been-grown/pull/68)（已创建，未合并） |
 | 本地验收 | 通过：本地回归、真实 rc2 探针、生产发布验证 |
 | 合入 | 未合入 |
 | 发布 | 已热修发布 `icg-app:be24129`；随后被 ISSUE-074 的 `icg-app:word-native` 接替 |
@@ -80,6 +80,6 @@
 - 本地验收结论与日期：2026-12-04 通过，含真实 rc2 探针与生产 warning 清零。
 - 验证方式、通过及失败项、未覆盖范围：见验证记录。
 - 六份基线同步与互链复核：已同步。
-- PR 状态：未创建。
+- PR 状态：[PR #68](https://github.com/Faith-Neil/if-children-have-been-grown/pull/68) 已创建，未合并。
 - 合入提交与日期：未合入。
 - 发布版本与日期：2026-12-04 `icg-app:be24129`；后续同机当前版本为 ISSUE-074 的 `icg-app:word-native`。

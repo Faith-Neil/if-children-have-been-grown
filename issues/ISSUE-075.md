@@ -14,7 +14,7 @@
 | 最后更新日期 | 2026-12-06 |
 | revision | parser-snapshot-extract-model-r1 |
 | 关联 Task | [BE-ISS075-T01](../docs/tasks/ISS075-PARSER-SNAPSHOT-EXTRACT-MODEL.md#be-iss075-t01) |
-| 关联 PR | 未创建 |
+| 关联 PR | [PR #68](https://github.com/Faith-Neil/if-children-have-been-grown/pull/68)（已创建，未合并） |
 | 本地验收 | 通过：42 passed, 1 skipped；生产合成 DOCX 链路已真机核验 |
 | 合入 | 未合入 |
 | 发布 | 生产配置已热修正；代码修复已以 `icg-app:d528ad0` 发布，健康检查通过 |
@@ -79,6 +79,6 @@
 - 本地验收结论与日期：2026-12-06，42 passed, 1 skipped。
 - 验证方式、通过及失败项、未覆盖范围：见验证记录；真实 10MB/5～10 文件未压测。
 - 六份基线同步与互链复核：已同步。
-- PR 状态：未创建。
+- PR 状态：[PR #68](https://github.com/Faith-Neil/if-children-have-been-grown/pull/68) 已创建，未合并。
 - 合入提交与日期：未合入。
 - 发布版本与日期：2026-12-06，生产配置已热修正；`icg-app` 已切换到 `icg-app:d528ad0`，外部健康检查与前端入口均为 200，回滚容器保留。
