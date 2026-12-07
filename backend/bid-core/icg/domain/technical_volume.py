@@ -738,6 +738,8 @@ _VOLUME_LEDGER_KEYS = (
     ("service_period", "服务期"), ("response_time", "响应/到达时限"), ("severe_recovery", "严重故障恢复目标"),
     ("normal_recovery", "一般故障恢复目标"), ("inspection_frequency", "巡检基准频次"), ("training_frequency", "培训基准频次"),
     ("service_mode", "驻场/服务模式"), ("log_retention", "日志留存基准"), ("availability_target", "可用率目标"),
+    ("total_team_size", "团队总人数"), ("onsite_staff_count", "驻场人数"), ("inspection_cadence", "巡检频次"),
+    ("backup_policy", "备份策略"), ("drill_cadence", "演练频次"),
 )
 _MISSING_BASELINE = "招标未限定，由主责章节定义后全书沿用，严禁跨章冲突"
 _TABLE_TOPICS = (
@@ -770,6 +772,11 @@ def build_volume_writing_ledger(workflow: dict | None) -> dict:
         "normal_recovery": scan(sla, "fix_level2", "一般", "level2"),
         "inspection_frequency": scan(scoring, "巡检", "inspection"),
         "training_frequency": scan(scoring, "培训", "training"),
+        "total_team_size": scan(scoring, "团队", "人数", "项目组"),
+        "onsite_staff_count": facts.get("on_site_staff") or scan(scoring, "驻场", "现场"),
+        "inspection_cadence": scan(scoring, "巡检", "inspection"),
+        "backup_policy": scan(scoring, "备份", "backup"),
+        "drill_cadence": scan(scoring, "演练", "drill"),
         "service_mode": facts.get("on_site_staff") or "",
         "log_retention": scan(sla, "日志", "log", "留存"),
         "availability_target": scan(sla, "可用", "availability"),
@@ -826,14 +833,14 @@ def volume_ledger_prompt(workflow: dict | None) -> str:
         if str(baseline.get(key) or "").strip()
     ]
     if real_lines:
-        lines.append("全书统一基准口径卡（已锁定，严禁跨章冲突）：")
+        lines.append("招标硬承诺（全书统一基准口径，严禁跨章冲突）：")
         lines.extend(real_lines)
         missing_count = sum(1 for key, _label in _VOLUME_LEDGER_KEYS if not str(baseline.get(key) or "").strip())
         if missing_count:
             lines.append("其余口径由首次写到的小节确定，后文沿用。")
     established = ledger.get("established") or {}
     if established:
-        lines.append("前序章节已确立关键承诺：" + "；".join(f"{key}={value}" for key, value in list(established.items())[:10]))
+        lines.append("内部响应目标（前序章节首次锁定，后文沿用；严于招标时不得误认为招标硬承诺）：" + "；".join(f"{labels.get(key, key)}={value}" for key, value in list(established.items())[:10]))
     topics = list(ledger.get("table_topics") or [])
     if topics:
         lines.append("前序章节已详述并建表专题：" + "、".join(topics))
@@ -1744,7 +1751,7 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
     }
     from icg.domain.technical_verifier import verify_sections
     verified = verify_sections(workflow, check_sections)
-    workflow["technical_verify"] = verified["summary"]
+    workflow["technical_verify"] = {**verified["summary"], "summary": verified["summary"], "sections": verified["sections"]}
     for item in check_sections:
         task = item["task"]
         if not isinstance(task, dict):
@@ -1757,6 +1764,8 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
             "notice": view.get("notice") or "",
         }
         warnings = verified["sections"].get(item["key"]) or []
+        import hashlib
+        task["verify_body_hash"] = hashlib.sha256(str(item.get("body") or "").encode("utf-8")).hexdigest()
         if warnings:
             task["verify_warnings"] = warnings
         elif "verify_warnings" in task:

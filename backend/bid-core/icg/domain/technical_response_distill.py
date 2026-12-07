@@ -32,6 +32,14 @@ def effective_response_type(row: dict, task: dict, section_body: str) -> str | N
     from icg.domain.technical_volume import _content_response_detail
     _text, status = _content_response_detail(section_body, {}, row)
     if status == "matched":
+        try:
+            from icg.domain.metric_slots import compare, sla_slots
+            fact_slots = sla_slots(str(row.get("text") or row.get("extracted_summary") or ""))
+            body_slots = sla_slots(section_body)
+            if any(compare(fact, body) == "stricter" for fact in fact_slots for body in body_slots):
+                return "exceed"
+        except Exception:
+            pass
         return "comply"
     return PENDING
 

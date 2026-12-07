@@ -999,6 +999,7 @@ class GlobalFactSheet(ResponseBody):
     asset_inventory: list[dict[str, str]] | None = None
     scoring_rules: list[dict[str, str]] | None = None
     frozen_at: str | None = None
+    sla_slots: list[dict[str, Any]] = Field(default_factory=list, description="SLA/人数/频次量化承诺槽位（只读派生）")
     agency_name: str = Field(default="", description="角色锚定抽取的招标代理机构（只读派生）")
     identity_warnings: list[str] = Field(default_factory=list, description="采购人/项目名疑似代理特征的人工复核警示（只读派生）")
 

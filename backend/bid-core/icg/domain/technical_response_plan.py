@@ -372,9 +372,19 @@ def coverage_rows(workflow: dict, outline: dict | None = None, content: str | No
     reqs = workflow.get("requirements") or {}
     review = set((workflow.get("technical_quality") or {}).get("review_titles") or [])
     rows = []
+    verify_map = {}
+    if content is not None:
+        try:
+            from icg.domain.technical_verifier import effective_verify_warnings
+            verify_map = effective_verify_warnings(workflow, content, outline)
+        except Exception:
+            verify_map = {}
     for task in (workflow.get("response_tasks") or {}).values():
         heading = headings.get(task["task_id"]) or {}
         task = effective_task(task, heading, content, outline)
+        if str(task.get("task_id") or "") in verify_map:
+            task = dict(task)
+            task["verify_warnings"] = verify_map.get(str(task.get("task_id") or "")) or []
         title = heading.get("title") or task.get("title")
         reasons = confirm_reasons(task, title in review)
         for rid in task.get("requirement_ids") or []:

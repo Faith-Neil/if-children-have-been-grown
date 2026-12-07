@@ -190,22 +190,31 @@ def _sla_fact_conflicts(body: str, sheet: dict[str, Any]) -> list[str]:
         if onsite:
             for match in re.finditer(level + r"[^。；\n]{0,36}?(\d+(?:\.\d+)?)\s*(分钟|小时)\s*(?:内)?(?:到达现场|到场)", body):
                 got = _minutes(match.group(1), match.group(2))
-                if got != onsite:
+                if got > onsite:
                     warnings.append(f"与全局事实表冲突：{level}到场正文取{got}分钟，事实表为{onsite}分钟")
+                    break
+                if got < onsite:
+                    warnings.append(f"内部响应目标：{level}到场正文取{got}分钟，严于招标硬承诺{onsite}分钟，后续章节须保持一致")
                     break
         repair = want.get("repair_minutes")
         if repair:
             for match in re.finditer(level + r"[^。；\n]{0,42}?(\d+(?:\.\d+)?)\s*(分钟|小时)\s*(?:内)?(?:完成)?修复", body):
                 got = _minutes(match.group(1), match.group(2))
-                if got != repair:
+                if got > repair:
                     warnings.append(f"与全局事实表冲突：{level}修复正文取{got}分钟，事实表为{repair}分钟")
+                    break
+                if got < repair:
+                    warnings.append(f"内部响应目标：{level}修复正文取{got}分钟，严于招标硬承诺{repair}分钟，后续章节须保持一致")
                     break
         response = want.get("response_minutes")
         if response:
             for match in re.finditer(level + r"[^。；\n]{0,36}?(\d+(?:\.\d+)?)\s*(分钟|小时)\s*(?:内)?(?:电话)?响应", body):
                 got = _minutes(match.group(1), match.group(2))
-                if got != response:
+                if got > response:
                     warnings.append(f"与全局事实表冲突：{level}响应正文取{got}分钟，事实表为{response}分钟")
+                    break
+                if got < response:
+                    warnings.append(f"内部响应目标：{level}响应正文取{got}分钟，严于招标硬承诺{response}分钟，后续章节须保持一致")
                     break
     return warnings
 
@@ -228,11 +237,19 @@ def _team_mentions(body: str) -> set[int]:
     found: set[int] = set()
     for match in re.finditer(r"项目总监\s*[+＋]\s*(\d+)\s*[人名]", body):
         found.add(int(match.group(1)) + 1)
-    for line in body.splitlines():
-        if "DBA工程师" in line and "|" in line:
-            cells = [cell.strip() for cell in line.strip("|").split("|")]
-            if len(cells) >= 2 and re.fullmatch(r"\d+", cells[1]):
-                found.add(int(cells[1]))
+    lines = [line.strip() for line in body.splitlines() if line.strip()]
+    for index, line in enumerate(lines):
+        if "|" not in line or not re.search(r"(?:工程师|经理|总监|专员|顾问|主管|负责人|人员)", line):
+            continue
+        cells = [cell.strip() for cell in line.strip("|").split("|")]
+        context = (lines[index - 1] if index else "") + line
+        labelled = re.search(r"岗位|角色|职务", context) and re.search(r"人数|数量", context)
+        compact_row = len(cells) >= 2 and re.fullmatch(r"\d+", cells[1] or "")
+        if not labelled and not compact_row:
+            continue
+        total = sum(int(cell) for cell in cells[1:] if re.fullmatch(r"\d+", cell))
+        if total:
+            found.add(total)
     for match in re.finditer(r"(?:共|合计|团队)\s*(\d+)\s*[人名]", body):
         found.add(int(match.group(1)))
     return found
@@ -312,19 +329,28 @@ def _registered_stack_corpus(workflow: dict) -> str:
 
 
 def _stack_warnings(body: str, workflow: dict) -> list[str]:
-    from icg.domain.technical_fact_prefill import find_stack_terms
-    corpus = _registered_stack_corpus(workflow)
-    unknown = []
+    from icg.domain.technical_fact_prefill import find_stack_terms, registered_stack, split_stack_token, stack_entailed, unregistered_version
+    registered = registered_stack(workflow)
+    unknown: list[str] = []
+    bad_versions: list[str] = []
     for token in find_stack_terms(body):
-        canonical = token.split()[0].lower()
-        if canonical not in corpus and token.lower() not in corpus:
+        if not stack_entailed(token, registered):
             unknown.append(token)
-    return ["出现本标未登记技术栈：" + "、".join(unknown[:6])] if unknown else []
+        elif unregistered_version(token, registered):
+            canonical, version = split_stack_token(token)
+            known = "、".join(sorted(registered.get(canonical) or []))
+            bad_versions.append(f"{canonical}{version}（已登记{known}）")
+    warnings: list[str] = []
+    if unknown:
+        warnings.append("出现本标未登记技术栈：" + "、".join(unknown[:6]))
+    if bad_versions:
+        warnings.append("出现未登记软件版本号：" + "、".join(bad_versions[:6]))
+    return warnings
 
 
 # ---- ISSUE-069 T04：条款号引用双检测（虚构引用 + 真条号张冠李戴） ----
-_CLAUSE_REF = re.compile(r"(?:招标文件)?第?(\d{1,2}\.\d{1,2})条")
-_CLAUSE_NO_IN_TEXT = re.compile(r"(?<![\d.])(\d{1,2}\.\d{1,2})(?![\d.])")
+_CLAUSE_REF = re.compile(r"(?:招标文件)?第?(\d{1,2}(?:\.\d{1,2}){1,3})条")
+_CLAUSE_NO_IN_TEXT = re.compile(r"(?<![\d.])(\d{1,2}(?:\.\d{1,2}){1,3})(?![\d.])")
 _CLAUSE_TOPICS: dict[str, tuple[str, ...]] = {
     "保密": ("保密", "秘密", "外泄", "泄露"),
     "巡检": ("巡检", "健康检查", "巡查"),
@@ -336,18 +362,46 @@ _CLAUSE_TOPICS: dict[str, tuple[str, ...]] = {
 
 
 def _tender_clause_texts(workflow: dict | None) -> dict[str, str]:
-    """全书真实编号条款集合：条号 → 条款原文（从解析出的条款行 text/quote 提取）。"""
+    """全书真实编号条款集合：扫描 tender/tech_spec 全部原文页的 2–4 级条号锚点。"""
     out: dict[str, str] = {}
+    files = (workflow or {}).get("files") or {}
+    records = files.values() if isinstance(files, dict) else files
+    for record in records or []:
+        if not isinstance(record, dict) or record.get("file_role") not in ("tender", "tech_spec"):
+            continue
+        for page in record.get("pages") or []:
+            text = str(page.get("text") if isinstance(page, dict) else page or "")
+            for line in text.splitlines():
+                for match in re.finditer(r"^\s*(\d{1,2}(?:\.\d{1,2}){1,3})(?=[\s、.．条款])", line):
+                    no = match.group(1)
+                    if no not in out:
+                        out[no] = line.strip()[:200]
+                for match in re.finditer(r"第?(\d{1,2}(?:\.\d{1,2}){1,3})条", line):
+                    no = match.group(1)
+                    if no not in out:
+                        out[no] = line.strip()[:200]
+    # 解析条款 text/quote 作为补充语料；仍不限制旧工作流形状。
     for row in ((workflow or {}).get("requirements") or {}).values():
         if not isinstance(row, dict):
             continue
         blob = f"{row.get('text') or ''} {(row.get('source') or {}).get('quote') or ''}"
         for match in _CLAUSE_NO_IN_TEXT.finditer(blob):
             no = match.group(1)
-            # 以行首/开头条号为准：条号出现在片段前 12 字内才认作该条原文
             if match.start() <= 12 and no not in out:
                 out[no] = blob.strip()[:200]
     return out
+
+
+def _clause_exists(no: str, clause_texts: dict[str, str]) -> bool:
+    """自身、父级前缀或任一子项存在都视为真实条号，避免页内层级拆行误报。"""
+    if no in clause_texts:
+        return True
+    parts = no.split(".")
+    for cut in range(2, len(parts)):
+        if ".".join(parts[:cut]) in clause_texts:
+            return True
+    prefix = no + "."
+    return any(key.startswith(prefix) for key in clause_texts)
 
 
 def _topics_in(text: str) -> set[str]:
@@ -367,7 +421,7 @@ def _clause_reference_warnings(body: str, clause_texts: dict[str, str]) -> list[
     for sentence in sentences:
         for match in _CLAUSE_REF.finditer(sentence):
             no = match.group(1)
-            if clause_texts and no not in clause_texts:
+            if clause_texts and not _clause_exists(no, clause_texts):
                 warnings.append(f"疑似虚构条款引用：招标文件{no}条在招标原文中不存在")
                 continue
             original = clause_texts.get(no) or ""
@@ -497,3 +551,79 @@ def verify_sections(workflow: dict | None, sections: list[dict]) -> dict[str, An
         "sections": per_section,
         "summary": {"checked": len(sections), "warned": warned, "warnings": total},
     }
+
+
+
+def _rows_for_task(workflow: dict, task_key: str) -> list[dict]:
+    rows: list[dict] = []
+    for row in ((workflow or {}).get("requirements") or {}).values():
+        if not isinstance(row, dict):
+            continue
+        mounted = {str(item) for item in (row.get("mount_ids") or row.get("mounted_task_ids") or [])}
+        if str(row.get("task_id") or "") == str(task_key) or str(task_key) in mounted:
+            rows.append(row)
+    return rows
+
+
+def refresh_verification(workflow: dict, content: str, outline: dict) -> dict[str, Any]:
+    """写时全量刷新后置核验，并统一 technical_verify 为 {summary, sections, error?}。"""
+    from icg.domain.technical_volume import section_body, outline_heading_markers
+    from icg.domain.technical_volume import _leaves
+
+    workflow = workflow or {}
+    outline = outline or workflow.get("technical_outline") or {}
+    markers = outline_heading_markers(outline)
+    sections: list[dict] = []
+    tasks = workflow.get("response_tasks") or {}
+    for leaf in _leaves(outline):
+        key = str(leaf.get("task_id") or leaf.get("key") or leaf.get("id") or "")
+        body = section_body(content or "", leaf.get("number") or "", leaf.get("title") or "", markers)
+        sections.append({"key": key, "title": leaf.get("title") or "", "body": body, "rows": _rows_for_task(workflow, key)})
+    verified = verify_sections(workflow, sections)
+    by_key = verified.get("sections") or {}
+    for key, values in by_key.items():
+        task = tasks.get(key)
+        if isinstance(task, dict):
+            task["verify_warnings"] = list(values or [])
+            task["verify_body_hash"] = _body_hash((next((sec.get("body") for sec in sections if str(sec.get("key")) == key), "") or ""))
+    workflow["technical_verify"] = {"summary": dict(verified.get("summary") or {}), "sections": {str(k): list(v or []) for k, v in by_key.items()}}
+    return workflow["technical_verify"]
+
+
+def _body_hash(body: str) -> str:
+    import hashlib
+    return hashlib.sha256(str(body or "").encode("utf-8")).hexdigest()
+
+
+def effective_verify_warnings(workflow: dict, content: str, outline: dict) -> dict[str, list[str]]:
+    """读时按正文哈希懒刷新警示；陈旧时现算但不回写，始终排除人工消警。"""
+    from icg.domain.technical_volume import section_body, outline_heading_markers
+    from icg.domain.technical_volume import _leaves
+
+    workflow = workflow or {}
+    outline = outline or workflow.get("technical_outline") or {}
+    tasks = workflow.get("response_tasks") or {}
+    stored = workflow.get("technical_verify") or {}
+    stored_sections = stored.get("sections") if isinstance(stored, dict) else {}
+    markers = outline_heading_markers(outline)
+    stale_sections: list[dict] = []
+    out: dict[str, list[str]] = {}
+    for leaf in _leaves(outline):
+        key = str(leaf.get("task_id") or leaf.get("key") or leaf.get("id") or "")
+        body = section_body(content or "", leaf.get("number") or "", leaf.get("title") or "", markers)
+        task = tasks.get(key) if isinstance(tasks, dict) else None
+        current_hash = _body_hash(body)
+        saved_hash = str((task or {}).get("verify_body_hash") or "")
+        if saved_hash == current_hash and key in (stored_sections or {}):
+            out[key] = [str(item) for item in (stored_sections or {}).get(key) or []]
+        else:
+            stale_sections.append({"key": key, "title": leaf.get("title") or "", "body": body, "rows": _rows_for_task(workflow, key)})
+    if stale_sections:
+        fresh = verify_sections(workflow, stale_sections).get("sections") or {}
+        for sec in stale_sections:
+            out[str(sec.get("key"))] = [str(item) for item in fresh.get(str(sec.get("key"))) or []]
+    for key, values in list(out.items()):
+        task = tasks.get(key) if isinstance(tasks, dict) else None
+        dismissed = set((task or {}).get("dismissed_warnings") or [])
+        out[key] = [item for item in values if item not in dismissed]
+    return out

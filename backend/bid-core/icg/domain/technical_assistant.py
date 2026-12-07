@@ -369,6 +369,8 @@ class TechnicalSectionAssistant:
                 }])
                 warnings = list((verified.get("sections") or {}).get(key) or [])
                 if isinstance(task, dict):
+                    import hashlib
+                    task["verify_body_hash"] = hashlib.sha256(str(after_body or "").encode("utf-8")).hexdigest()
                     if warnings:
                         task["verify_warnings"] = warnings
                     else:
@@ -382,8 +384,15 @@ class TechnicalSectionAssistant:
                         "warned": sum(1 for values in sections.values() if values),
                         "warnings": sum(len(values) for values in sections.values()),
                     }
-            except Exception:
-                pass
+            except Exception as exc:
+                existing = workflow.setdefault("technical_verify", {})
+                if isinstance(existing, dict):
+                    existing["error"] = {
+                        "at": now_iso,
+                        "type": type(exc).__name__,
+                        "message": str(exc)[:300],
+                        "section_key": key,
+                    }
             state.audit.append({
                 "id": new_id("event"), "action": "technical_section.applied", "actor_id": principal.user.id,
                 "chapter_id": chapter.id, "revision": chapter.revision, "created_at": now_iso,

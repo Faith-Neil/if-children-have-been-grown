@@ -1,0 +1,26 @@
+{
+  "aliases": {
+    "AIX": ["AIX"], "CentOS": ["CentOS"], "RHEL": ["RHEL", "Red Hat Enterprise Linux"],
+    "Linux": ["Linux"], "Windows Server": ["Windows Server"], "麒麟": ["银河麒麟", "麒麟"],
+    "统信": ["统信UOS", "统信"], "SUSE": ["SUSE"], "Ubuntu": ["Ubuntu"], "Debian": ["Debian"],
+    "openEuler": ["openEuler"], "Anolis": ["Anolis"],
+    "Unix": ["Unix", "UNIX"], "HP-UX": ["HP-UX"], "Solaris": ["Solaris"],
+    "Oracle": ["Oracle", "甲骨文"], "DB2": ["DB2"], "MySQL": ["MySQL"], "PostgreSQL": ["PostgreSQL"],
+    "SQL Server": ["SQL Server"], "达梦": ["达梦", "DM"], "人大金仓": ["人大金仓", "Kingbase"],
+    "OceanBase": ["OceanBase"], "GaussDB": ["GaussDB"], "Redis": ["Redis"], "MongoDB": ["MongoDB"],
+    "WebSphere": ["WebSphere"], "WebLogic": ["WebLogic"], "Tomcat": ["Tomcat"], "JBoss": ["JBoss"],
+    "Nginx": ["Nginx"], "Kafka": ["Kafka"], "RabbitMQ": ["RabbitMQ"], "TongWeb": ["TongWeb"], "Apusic": ["Apusic"],
+    "IBM Power": ["IBM Power", "IBM小机", "IBM 小机"], "HP Integrity": ["HP Integrity"], "SPARC": ["SPARC"],
+    "小型机": ["小型机", "小机"], "VMware": ["VMware"], "KVM": ["KVM"], "虚拟机": ["虚拟机"]
+  },
+  "hypernyms": {
+    "Linux": ["CentOS", "RHEL", "Ubuntu", "SUSE", "Debian", "麒麟", "统信", "openEuler", "Anolis"],
+    "Unix": ["AIX", "HP-UX", "Solaris"],
+    "小型机": ["IBM Power", "HP Integrity", "SPARC"],
+    "国产数据库": ["达梦", "人大金仓", "OceanBase", "GaussDB"],
+    "关系型数据库": ["Oracle", "DB2", "MySQL", "PostgreSQL", "SQL Server", "达梦", "人大金仓", "OceanBase", "GaussDB"],
+    "应用中间件": ["WebLogic", "WebSphere", "Tomcat", "JBoss", "TongWeb", "Apusic"],
+    "消息中间件": ["Kafka", "RabbitMQ"],
+    "虚拟化": ["VMware", "KVM"]
+  }
+}

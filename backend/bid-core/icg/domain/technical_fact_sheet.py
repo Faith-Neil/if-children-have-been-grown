@@ -211,7 +211,23 @@ def build_global_fact_sheet(state: Any, project_id: str, workflow: dict) -> dict
     sheet["agency_name"] = str(identity.get("agency_name") or "").strip()
     warnings = identity_warnings(sheet.get("client_name") or "", sheet.get("project_name") or "", identity)
     sheet["identity_warnings"] = warnings
+    # ISSUE-076 T04：SLA 槽位为只读派生视图，供核验器、账本与前端展示统一消费；
+    # 不进人工更新白名单，避免手工篡改后与招标原文口径脱节。
+    try:
+        from icg.domain.metric_slots import cadence_slots, headcount_slots, sla_slots
+        slots = sla_slots(sheet.get("sla_response") or "") + headcount_slots(sheet.get("on_site_staff") or "") + cadence_slots("；".join(str(x) for x in (sheet.get("scoring_decisions") or {}).values()))
+        sheet["sla_slots"] = [
+            {
+                "kind": slot.kind, "dimension": slot.dimension, "severity": slot.severity,
+                "scope": slot.scope, "direction": slot.normalized_direction(), "raw": slot.quote,
+                "value": {"low": slot.value.low, "high": slot.value.high, "unit": slot.value.unit, "raw": slot.value.raw},
+            }
+            for slot in slots
+        ]
+    except Exception:
+        sheet["sla_slots"] = []
     return sheet
+
 
 
 def update_global_fact_sheet(state: Any, project_id: str, workflow: dict, patch: dict[str, Any]) -> dict[str, Any]:

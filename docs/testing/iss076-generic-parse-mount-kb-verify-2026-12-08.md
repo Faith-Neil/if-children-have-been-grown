@@ -91,3 +91,7 @@ test_smoke_non_demo_pipeline×2、test_technical_sources×11、test_workflow_orc
 说明：本节当前为单元级合成验证记录，不代表真实 RAGFlow 或真机招标文件验证已完成。
 
 | T03 追加关联回归 | `python -m pytest tests/backend/test_iss068_rag_consumption.py tests/backend/test_technical_rag.py tests/backend/test_tv_m0_t28_export_deviation.py tests/backend/test_iss066_sanitizer_and_fact_guard.py tests/backend/test_iss069_memory_prompt_leak.py -q` | 67 passed |
+
+| T04 新增槽位/技术栈/核验账本 | `python -m pytest tests/backend/test_iss076_metric_slots.py tests/backend/test_iss076_stack_taxonomy.py tests/backend/test_iss076_verifier_ledger.py -q` | 10 passed |
+| T04 ISS076+冻结面合并 | `python -m pytest tests/backend/test_iss076_*.py tests/backend/test_kb_admin.py tests/backend/test_iss067_final_closure.py tests/backend/test_iss067_session_lock_docx_degrade.py -q` | 98 passed |
+| T04 OpenAPI | `python backend/bid-core/export_openapi.py --check` | OK |
