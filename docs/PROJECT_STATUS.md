@@ -4,7 +4,16 @@
 
 # 项目状态
 
-维护日期：2026-12-03（UTC+8）。
+维护日期：2026-12-07（UTC+8）。
+
+
+## ISSUE-072 main 764f8f1 三机内网应用机 Docker 部署（2026-12-04，in-review）
+
+[ISSUE-072](../issues/ISSUE-072.md) 已完成真实部署运维验证：应用机 `192.168.35.17` 当前运行 `icg-app:764f8f1`，Alembic 已升至 `0015_project_hotpath_indexes`，`/health` 为 production/mysql/persistent=true/single_process=true/healthy=true，前端资产、MySQL 探活、RAGFlow 已保存配置连通和 LibreOffice 中文转换探针通过。旧容器 `icg-app-pre-764f8f1-20261204080451` 与旧镜像 `icg-app:b5debf2` 保留回滚；3 个旧容器 blob 文件已迁入 `/var/lib/icg/blobs` 并挂入新容器。任务卡 [OPS-M0-T05](tasks/OPS-M0.md#ops-m0-t05) 最高仅 in-review，建议 PM 复核后标 done；本轮不是 QA/PD 全业务验收，未覆盖登录后完整主链路、知识库检索召回或真实模型生成。
+
+2026-12-07 追加运行态收口：已清理 4 个临时排查文件，并把上线后漂移固化进 `deploy/`——RAGFlow rc2 `--ingestors=3` Compose 覆盖、前端标准压缩构建的 `NODE_OPTIONS=--max-old-space-size=4096`、存量知识库 `parser_config` 一次性同步指引、标准镜像重建和禁止继续叠加补丁镜像纪律。该追加只更新仓库配置与运维文档，不重新部署生产应用或 RAGFlow；OPS-M0-T05 继续保持 in-review。
+
+2026-12-07 PR #67 手册修正：已按 Devin Review 补齐首次启用宿主 blob 挂载迁移、禁止直接重启未挂载旧容器的回滚边界，以及独立容器一次性交接 Compose 的流程；这是纯文档修正，未重新执行生产迁移、回滚或 Compose 交接。
 
 ## ISSUE-071 熔断事件 SSE 白名单与前端失败态重试闭环（2026-12-04，in-review）
 

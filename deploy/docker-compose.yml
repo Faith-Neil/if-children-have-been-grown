@@ -18,6 +18,9 @@ services:
       ICG_RAGFLOW_BASE_URL: ${ICG_RAGFLOW_BASE_URL:?set ICG_RAGFLOW_BASE_URL in deploy/.env}
       ICG_RAGFLOW_API_KEY: ${ICG_RAGFLOW_API_KEY:?set ICG_RAGFLOW_API_KEY in deploy/.env}
       ICG_RAGFLOW_TIMEOUT_SECONDS: ${ICG_RAGFLOW_TIMEOUT_SECONDS:-30}
+    volumes:
+      # 上传原件、附件与导出快照是业务数据；默认容器路径必须落到宿主机持久目录并纳入备份。
+      - "${ICG_BLOB_HOST_DIR:-/var/lib/icg/blobs}:/opt/icg/backend/bid-core/data/blobs"
     ports:
       # 安全默认：只绑定回环地址，明文 HTTP 不暴露到任何网卡；
       # 对外访问须经宿主机反向代理（Nginx/Caddy）以 HTTPS 终止后转发到 127.0.0.1:8710，
