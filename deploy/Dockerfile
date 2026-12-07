@@ -6,7 +6,9 @@ RUN corepack enable && corepack prepare pnpm@11.20.0 --activate
 COPY frontend/web/package.json frontend/web/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY frontend/web ./
-ENV VITE_DEMO=0
+# 生产构建保持压缩产物；内存上限只防止 Vite/Rolldown 在容器构建时因默认堆上限崩溃。
+ENV VITE_DEMO=0 \
+    NODE_OPTIONS=--max-old-space-size=4096
 RUN pnpm build
 
 FROM python:3.12-slim-bookworm

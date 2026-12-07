@@ -1,0 +1,11 @@
+# 为什么有这个文件：把 RAGFlow v1.0.0-rc2 生产实例的 3 个 ingestor 固化成可版本化的 Compose 覆盖。
+# 它解决什么问题：防止服务器手工补 `--ingestors=3` 后，重建或重启 RAGFlow 时回落到默认 1 个摄入 worker。
+#
+# 使用边界：本文件只在 RAGFlow 服务器上，与 RAGFlow 上游 `docker-compose.yml` 一起加载；
+# 不要把它加入应用服务器的 `deploy/docker-compose.yml`。使用前按 deploy/README.md 第 5.1 节核对服务名。
+services:
+  ragflow-cpu:
+    command:
+      - --enable-adminserver
+      - --init-superuser
+      - --ingestors=3
