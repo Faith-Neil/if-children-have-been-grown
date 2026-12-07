@@ -513,6 +513,7 @@ def confirm_directory(
     now: float,
     allow_unassigned: bool = False,
     auto_mount_unassigned: bool = False,
+    acknowledge_scoring_missing: bool = False,
 ) -> Chapter:
     if not _clauses(workflow):
         raise DomainError(409, "REQUIREMENTS_EMPTY", "还没有抽出技术条款，不能确认目录。")
@@ -520,6 +521,17 @@ def confirm_directory(
     chapter = state.chapters.get(outline.get("chapter_id") or "")
     if chapter is None:
         raise DomainError(409, "REQUIREMENT_NOT_READY", "目录还没有排出来。")
+
+    # ISSUE-076：评分表零命中门禁——原文存在评标/评分章节信号但结构化抽取（含 LLM 兜底）仍为 0 行时，
+    # 绝不静默以 0 评分点进入写作；人工显式确认后放行。
+    if workflow.get("scoring_extract_missing") and not acknowledge_scoring_missing:
+        audit = workflow.get("scoring_extract_audit") or {}
+        raise DomainError(
+            409,
+            "SCORING_EXTRACT_MISSING",
+            "原文含评标/评分章节但评分项未能抽出（已尝试模型定向兜底），请重新解析或显式确认后继续。",
+            {"signal_pages": list(audit.get("signal_pages") or []), "scoring_extract_audit": audit},
+        )
 
     pool = unassigned_pool(workflow, outline.get("headings") or [])
     if pool:

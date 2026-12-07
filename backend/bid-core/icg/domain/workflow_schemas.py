@@ -195,7 +195,8 @@ class PlanRequest(RequestBody):
     outline_headings: list[OutlineHeadingInput] | None = None
     confirm_outline: bool = False
     allow_unassigned: bool = Field(default=False, description="未挂载池非空时显式确认忽略")
-    auto_mount_unassigned: bool = Field(default=False, description="未挂载池非空时自动归入「其他服务承诺」并确认")
+    auto_mount_unassigned: bool = Field(default=False, description="未挂载池非空时自动归入最匹配章节并确认（不含用户删章退回项）")
+    acknowledge_scoring_missing: bool = Field(default=False, description="评分表信号存在但评分项未抽出时显式确认继续")
     global_fact_sheet: GlobalFactSheetUpdate | None = Field(default=None, description="确认目录前同步保存的全局项目事实表")
 
 
@@ -996,6 +997,8 @@ class GlobalFactSheet(ResponseBody):
     asset_inventory: list[dict[str, str]] | None = None
     scoring_rules: list[dict[str, str]] | None = None
     frozen_at: str | None = None
+    agency_name: str = Field(default="", description="角色锚定抽取的招标代理机构（只读派生）")
+    identity_warnings: list[str] = Field(default_factory=list, description="采购人/项目名疑似代理特征的人工复核警示（只读派生）")
 
 
 class TechnicalOutline(ResponseBody):

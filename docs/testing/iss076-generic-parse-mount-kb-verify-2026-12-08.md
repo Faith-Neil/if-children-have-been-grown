@@ -1,0 +1,61 @@
+# ISSUE-076 通用化招标解析/自动挂载/知识库匿名消费/核验去误报验证记录（2026-12-08）
+
+| 项目 | 内容 |
+|---|---|
+| Issue | [ISSUE-076](../../issues/ISSUE-076.md) |
+| Task | [BE-ISS076-T01](../tasks/ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY.md#be-iss076-t01) |
+| 验证日期 | 2026-12-08 |
+| 验证结论 | T01 本卡新增测试与受影响存量套件通过；两项基线既有失败经 main@96bb055 对照证实非本卡引入 |
+
+## 跨行业合成样本设计
+
+`tests/backend/iss076_fixtures.py` 提供四组完全虚构的合成样本，机构、项目、地名均为编造，严禁对应任何真实客户：
+
+| 场景 | 行业/类型 | 结构特征 | 验证目标 |
+|---|---|---|---|
+| A | 医疗信息化运维 | 公告首页先代理后业主；`序号\|评审因素\|评分标准\|分值` 表跨 2 页；续表首行缺序号格（合并单元格）；裸数字分值列；细则超 400 字；含商务部分行 | 身份不被代理锁死；裸数字列解析；跨页续表；长细则不丢行；商务行排除 |
+| B | 政务/金融系统集成 | 前附表一格一行变体（条款号/条款名称/编列内容逐格逐行）；评分表一格一行且列序为 评审项目/分值/评审标准 | 一格一行身份抽取穿透结构性填充行；一格一行评分表列序重排 |
+| C | 制造业应用运维 | 评分仅以正文段落（N分）散写，无表头无评分关键词行 | 有评分信号但确定性抽取为 0，触发 LLM 兜底路径 |
+| D | 能源硬件采购对照 | 无评分信号、无身份标签锚定 | 无信号不误报；无锚定宁缺不编 |
+
+## T01 新增测试（tests/backend/test_iss076_identity_scoring.py，21 passed）
+
+- 身份锚定：场景 A 业主不被首页代理机构锁死；模型 who 误读为代理时角色锚定仍裁决业主；场景 B 一格一行前附表身份抽取；项目名不落入「代理服务费」条目。
+- 边界约束 1（防误杀合法咨询类业主）：`招标人：清源市轨道交通项目管理有限公司` 保留为 client_name 并产生人工复核警示；业主=代理机构值时产生疑似代理警示；对照组 D 无锚定不编造。
+- 列感知评分表：场景 A 裸数字分值列 4 行全抽出（含跨页合并单元格续表行）；超 400 字细则行不整行丢弃；商务部分行不进技术评分；场景 B 一格一行列序变体抽出。
+- 信号：裸数字列的表有信号；散写（N分）段落有信号；对照组 D 无信号。
+- 零命中兜底：场景 C 确定性抽取为 0 但信号存在；`verify_llm_scoring_items` 拒收 quote 无法回原文命中的编造项；无本地模型时 `error="no local model"` 显式记录；假模型产出可校验项被接受、编造项进 rejected。
+- 409 门禁：`scoring_extract_missing=true` 且未确认时 `confirm_directory` 抛 `SCORING_EXTRACT_MISSING`（details 带 signal_pages）；`acknowledge_scoring_missing=True` 放行。
+- 反过拟合：生产代码（`backend/bid-core/icg/**` 含 taxonomy JSON）不得出现任何合成样本专名。
+
+## 受影响存量套件实跑结果
+
+| 套件 | 结果 |
+|---|---|
+| test_iss069_scoring_extract / test_tv_m0_t29 / test_technical_digest / test_iss068_fact_prefill / test_parse_jobs / test_outline_plan_service / test_tv_m0_t31 / test_tv_m0_t32 | 132 passed, 0 failed |
+| test_technical_only / test_tender_extraction / test_technical_response_plan / test_technical_coverage_view / test_tender_files / test_technical_tender_ground / test_parse_decisions / test_parse_postprocess / test_parse_quality / test_technical_digest | 113 passed, 0 failed |
+| test_history_bid_parse_acceptance / test_tender_document_retrieval / test_tender_remote_parse / test_parse_model_lock / test_parse_model_resolution_error / test_ai_outline_score_weight / test_iss069_conditional_prefill | 45 passed, 4 skipped, 0 failed |
+| test_parse_review / test_parse_omissions / test_technical_constraint_check / test_technical_quality / test_technical_section_constraints / test_outline_contract_draft / test_outline_generation_start | 全部通过（同批 75 passed 中除 test_technical_sources 外 0 failed） |
+
+## 基线既有失败对照（非本卡引入，已取证）
+
+以下失败在 main@96bb055  pristine worktree 中逐项复现，失败测试名单与断言形态完全一致：
+
+1. `test_workflow_orchestrator_modular.py::test_workflow_orchestrator_line_count`——main 上 `workflow_orchestrator.py` 已为 366 行（硬上限 350），git 确认本卡未触碰该文件。
+2. `test_technical_sources.py` 11 项失败（test_extract_keeps_scoring_points_and_spec_clauses_on_one_row、test_outline_uses_tender_title_and_blocks_confirm_until_each_clause_has_a_heading、test_history_hit_defaults_to_no_deviation_and_model_rows_confirm_one_by_one、test_fill_technical_responses_judges_once_per_task、test_technical_matrix_uses_closest_history_and_keeps_material_sources、test_technical_matrix_keeps_material_sources_when_no_history、test_matching_history_stays_no_deviation_and_lower_history_is_negative、test_draft_failure_does_not_write_a_satisfied_response、test_generate_writes_six_parts_without_blocking_internal_export、test_deviation_table_copies_the_tender_sample、test_merged_deviation_table_is_technical_only）——main 基线同文件同 11 项失败（11 failed, 8 passed），疑与 Windows 本地环境相关，不属 ISSUE-076 范围，建议单独立项排查。
+
+## 修复过程记录（开发中发现的回归与根因）
+
+1. 列感知解析初版会在 CQ 式内嵌分值表（`条款号|评分因素|评分标准`，分值以 `（N分）`/`（0-2分）` 内嵌）上产出无父项上下文的劣化重复行，并通过宽松子串包含把状态机的 14 分父项行吸走（test_hierarchical_parent_children_with_parent_context 红）。修复：表头无分值列且分值只能从内嵌形态抠出的表整体让位状态机（列解析只认领带分值列语义的表）；合并 identity 改为「精确相等或父前缀尾段相等」，杜绝父子行互吸。
+2. 一格一行前附表中 `采购人` 行的下一行是结构性填充词 `编列内容`，初版把填充词当值。修复：向前看最多 4 行穿透填充行（条款号/条款名称/编列内容/序号数字），填充词全局禁止作为身份值。
+3. `technical_facts["客户名"]` 在模型 who 不再直写后产生 KeyError（test_technical_tender_ground 2 项红）。修复：身份裁决移到 payload 解析之后执行（非预跑路径也能拿到 who 候选），裁决结论写回 `technical_facts["客户名"]` 供 digest/写作提示等下游消费——写回的是角色锚定裁决结果而非模型原值。
+4. 反过拟合探针词「星河市」与 main 既有 docstring 通用示例（83574e9 引入）撞名，夹具改用「澄澜市」保持探针纯净。
+
+## OpenAPI 契约
+
+`python backend/bid-core/export_openapi.py --check` 初次报漂移（PlanRequest 新增 acknowledge_scoring_missing、GlobalFactSheet 新增 agency_name/identity_warnings、错误码新增 SCORING_EXTRACT_MISSING 均为预期契约变更），重新导出后零漂移。diff 仅含上述新增字段与 auto_mount_unassigned 描述更新。
+
+## 局限
+
+- LLM 兜底链路以假模型单测覆盖 quote 校验/拒收/无模型显式记录；真实本地 Qwen 的端到端兜底效果需在生产服务器用真实招标文件验收（离线不可断言项）。
+- 场景 C 的散写评分段落兜底依赖模型产出质量，本卡只保证机制正确（信号→兜底→校验→门禁），不保证任意真实文件的抽全率。

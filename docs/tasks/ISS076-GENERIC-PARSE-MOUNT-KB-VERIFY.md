@@ -21,7 +21,7 @@
 | 项目 | 内容 |
 |---|---|
 | Task ID | BE-ISS076-T01 |
-| 状态 | in-progress |
+| 状态 | in-review |
 | 输入 | main @ 96bb055；蓝图 §2.2/§2.3 签名与算法；边界修正 1（不误杀合法咨询类业主） |
 | 目标 | 业主/代理/项目名按角色锚定抽取且可疑时显性警示；评分表列感知解析覆盖跨页/合并单元格/一格一行形态；信号存在但 0 抽取时事务外 LLM 定向兜底（quote 逐条回原文校验）；仍 0 时确认目录 409 `SCORING_EXTRACT_MISSING` 可显式确认放行 |
 | 涉及路径 | `backend/bid-core/icg/domain/tender_identity.py`（新）、`backend/bid-core/icg/domain/scoring_table.py`（新）、`technical_model_extract.py`、`technical_clause_extract.py`、`technical_digest.py`、`technical_fact_sheet.py`、`tender_orchestrator.py`、`technical_outline.py`、`outline_orchestrator.py`、`workflow_schemas.py`、`parse_jobs.py`、`parse_review.py`、`tests/backend/test_iss076_identity_scoring.py`（新）、`tests/backend/iss076_fixtures.py`（新） |

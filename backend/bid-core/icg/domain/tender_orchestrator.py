@@ -256,6 +256,7 @@ class TenderOrchestratorMixin:
         # 模型抽取在事务外跑：Mysql→Memory 全局 RLock 持锁期间 login 会排队超时。
         from icg.domain.technical_sources import technical_only as _technical_only
         model_payloads: dict[str, dict] = {}
+        scoring_fallbacks: dict[str, dict] = {}
         provider = None
         model_resolution_error = ""
         if _technical_only(initial, project_id) and parsed:
@@ -285,6 +286,27 @@ class TenderOrchestratorMixin:
 
                 for identity, result in parsed.items():
                     model_payloads[identity] = extract_with_model(result.pages, provider, on_chunk=announce)
+
+            # ISSUE-076：评分表零命中兜底（事务外预跑）——原文存在评标/评分章节信号，
+            # 但列感知解析与模型主抽取均为 0 行时，对信号页 ±1 页做定向 LLM 评分表抽取；
+            # 逐条 quote 回原文校验，编造的项进 rejected 审计绝不入矩阵。
+            # 无本地模型同样显式记录 error="no local model"，绝不静默退化。
+            from icg.domain.scoring_table import (
+                extract_scoring_with_model,
+                parse_scoring_tables,
+                scoring_signal,
+            )
+            for identity, result in parsed.items():
+                signal = scoring_signal(result.pages)
+                if not signal.get("pages"):
+                    continue
+                table_rows, _audit = parse_scoring_tables(result.pages)
+                payload = model_payloads.get(identity)
+                if table_rows or int((payload or {}).get("scoring_count") or 0) > 0:
+                    continue
+                scoring_fallbacks[identity] = extract_scoring_with_model(
+                    result.pages, list(signal["pages"]), provider,
+                )
 
         fill_matrix_after = [False]
         index_tender_after = [False]
@@ -370,6 +392,7 @@ class TenderOrchestratorMixin:
                     record["extraction"] = apply_technical_extract(
                         actual, identity, result.pages, new_requirements,
                         model_payload=model_payloads.get(identity),
+                        scoring_fallback=scoring_fallbacks.get(identity),
                     )
                     continue
                 from icg.domain.tender_extraction import extract_facts, extract_requirements, is_fact_line

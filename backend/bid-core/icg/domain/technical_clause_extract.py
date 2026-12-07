@@ -205,7 +205,8 @@ def normalize_rejection_pair(text: str, quote: str) -> tuple[str, str]:
 
 # ---- ISSUE-069 T01：确定性评分表抽取（表头状态机） ----
 # 抽取器版本：解析逻辑升级时递增，随 workflow 落盘供 parse_review 提示重解析。
-EXTRACTOR_VERSION = "tech-extract-2"
+# tech-extract-3：列感知评分表解析（裸数字分值列/跨页续表/一格一行）+ 角色锚定身份抽取（ISSUE-076）。
+EXTRACTOR_VERSION = "tech-extract-3"
 
 _SCORE_PAREN = re.compile(r"[（(]\s*(\d+(?:\.\d+)?)\s*分\s*[）)]")
 _SCORE_RANGE = re.compile(r"(\d+(?:\.\d+)?)\s*[-~～—]\s*(\d+(?:\.\d+)?)\s*分")
@@ -251,6 +252,70 @@ def _objective_row(line: str) -> bool:
 
 
 def extract_scoring_rows(pages: list[str]) -> list[TechnicalClause]:
+    """列感知评分表解析（scoring_table）优先，原表头状态机补漏。
+
+    ISSUE-076：裸数字分值列、跨页合并单元格续表、一格一行变体由列映射解析覆盖；
+    原状态机保留处理 CQ 式父子层级（14分父项下辖 0-2 分子项）与「得N分」形态。
+    去重按评分项身份（_same 含前缀包含）：命中时状态机行的更长 score_item（带父项前缀）
+    与空缺元数据并入列解析行，绝不重复计行。
+    """
+    from icg.domain.scoring_table import parse_scoring_tables
+
+    def scoring_identity(text: str) -> str:
+        return _matter_key(text)
+
+    def same_scoring_item(left: str, right: str) -> bool:
+        """评分项身份：精确相等，或父前缀变体（服务方案-日常巡检方案）尾段与对方相等。
+        不用子串包含——父子层级中「服务质量保证措施」与「服务质量保证措施-服务规范措施」
+        是两个独立评分行，子串包含会让父行吸走子行。"""
+        if not left or not right:
+            return False
+        if left == right:
+            return True
+        for prefixed, plain in ((left, right), (right, left)):
+            if "-" in prefixed and prefixed.rsplit("-", 1)[-1] == plain:
+                return True
+        return False
+
+    table_rows, _audit = parse_scoring_tables(pages)
+    found: list[TechnicalClause] = []
+    for scoring_row in table_rows:
+        found.append(TechnicalClause(
+            text=scoring_row.item, page=scoring_row.page, quote=scoring_row.quote or scoring_row.item,
+            kind="scoring", extract_source="scoring_table",
+            extra={"score_item": scoring_row.item, "score": scoring_row.score, "criteria": scoring_row.criteria},
+        ))
+    machine_rows = _extract_scoring_rows_state_machine(pages)
+    for clause in machine_rows:
+        keys = {
+            scoring_identity(clause.extra.get("score_item") or ""),
+            scoring_identity(clause.text),
+        } - {""}
+        hit = next(
+            (existing for existing in found
+             if any(same_scoring_item(key, scoring_identity(existing.extra.get("score_item") or ""))
+                    or same_scoring_item(key, scoring_identity(existing.text))
+                    for key in keys)),
+            None,
+        )
+        if hit is None:
+            found.append(clause)
+            continue
+        # 元数据合并：状态机行的父项前缀 score_item 更精确时采用；空缺字段互补。
+        machine_item = str(clause.extra.get("score_item") or "")
+        existing_item = str(hit.extra.get("score_item") or "")
+        if machine_item and len(machine_item) > len(existing_item) and "-" in machine_item:
+            hit.extra["score_item"] = machine_item
+        for meta_key in ("criteria", "star", "scoring_group"):
+            value = clause.extra.get(meta_key)
+            if value not in (None, "") and hit.extra.get(meta_key) in (None, ""):
+                hit.extra[meta_key] = value
+        if clause.extra.get("score") is not None and hit.extra.get("score") is None:
+            hit.extra["score"] = clause.extra["score"]
+    return found
+
+
+def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClause]:
     """评分表头状态机：命中评分表头/评标办法评分区域后，数据行命中分值形态即抽出；
     区域外单行兜底仍要求评分关键词。商务/价格部分不混入技术评分。
 
@@ -480,11 +545,14 @@ def apply_technical_extract(
     model=None,
     *,
     model_payload: dict | None = None,
+    scoring_fallback: dict | None = None,
 ) -> dict:
     """把抽出的条款写入矩阵。同一件事已有一行时，只追加来源，不另起一行。
 
     model_payload：事务外预跑 extract_with_model 的结果。传入后本函数不再调模型，
     避免长耗时 Ollama 占住 MemoryRepository 全局 RLock 卡住登录。
+    scoring_fallback：事务外预跑的评分表零命中定向兜底结果（ISSUE-076），
+    无本地模型时为 {"attempted": False, "error": "no local model"} 显式审计。
     """
     # technical_model_extract 在模块顶层引用本文件的条款类型，这里延后导入以免循环。
     from icg.domain.technical_model_extract import (
@@ -500,14 +568,12 @@ def apply_technical_extract(
     scoring_clauses = extract_scoring_rows(pages)
     workflow["technical_extract_version"] = EXTRACTOR_VERSION
     workflow["technical_scoring_rows_extracted"] = len(scoring_clauses)
-    # 完整性信号：页内同时出现评分表头字样与分值形态却一行评分都没抽出来时，
-    # 说明评分表抽取失败，解析完成消息必须按降质明示（ISSUE-069 实证：重庆中烟 22-28 页零抽取）。
-    marker_pages = sum(
-        1 for page in pages
-        if _SCORING_TABLE_HEAD.search(str(page or "")) and SCORE_VALUE.search(str(page or ""))
-    )
-    workflow["technical_scoring_marker_pages"] = marker_pages
-    workflow["scoring_extract_missing"] = bool(marker_pages and not scoring_clauses)
+    # 完整性信号（ISSUE-076 通用化）：页内命中评标/评分章节词且（含分值形态或表头含分值列）。
+    # 裸数字分值列的表不再漏信号；零命中时由事务外 LLM 兜底补救，仍为空则确认目录 409 门禁拦截。
+    from icg.domain.scoring_table import scoring_signal
+    signal = scoring_signal(pages)
+    signal_pages = list(signal.get("pages") or [])
+    workflow["technical_scoring_marker_pages"] = len(signal_pages)
     fresh = capture_pre_drop_lines(pages)
     sidecar = workflow.setdefault("technical_sidecars", {"format_lines": [], "rejection_lines": []})
     for key in ("format_lines", "rejection_lines"):
@@ -518,6 +584,44 @@ def apply_technical_extract(
     payload = model_payload
     if payload is None and usable_local_model(model):
         payload = extract_with_model(pages, model)
+    # ISSUE-076：角色锚定身份抽取——业主/代理机构/项目名按标签与句式锚定打分，
+    # 多文件时按分数合并，杜绝公告首页先出现代理机构时误锁业主。
+    # 裁决在 payload 解析之后执行，模型 who 候选才能参与加权（事务外预跑与直跑路径一致）。
+    from icg.domain.tender_identity import extract_identity
+    model_who_values = list((payload or {}).get("who_candidates") or [])
+    if not model_who_values and (payload or {}).get("who"):
+        model_who_values = [payload["who"]]
+    identity = extract_identity(pages, model_who=model_who_values)
+    stored_identity = workflow.get("technical_identity")
+    if isinstance(stored_identity, dict) and stored_identity.get("client_name"):
+        # 多文件合并：同一业主值累计加权；不同值按 client_evidence.score 较高者胜出。
+        previous_score = float((stored_identity.get("client_evidence") or {}).get("score") or 0)
+        current_score = float((identity.get("client_evidence") or {}).get("score") or 0)
+        if current_score > previous_score:
+            merged = dict(stored_identity)
+            merged.update({key: identity.get(key) for key in ("client_name", "project_name", "client_evidence", "project_evidence") if identity.get(key)})
+            if not merged.get("agency_name"):
+                merged["agency_name"] = identity.get("agency_name") or ""
+            candidates = list(stored_identity.get("candidates") or []) + list(identity.get("candidates") or [])
+            merged["candidates"] = candidates[:40]
+            workflow["technical_identity"] = merged
+        else:
+            merged = dict(stored_identity)
+            if not merged.get("project_name") and identity.get("project_name"):
+                merged["project_name"] = identity["project_name"]
+                merged["project_evidence"] = identity.get("project_evidence") or {}
+            if not merged.get("agency_name") and identity.get("agency_name"):
+                merged["agency_name"] = identity["agency_name"]
+            candidates = list(stored_identity.get("candidates") or []) + list(identity.get("candidates") or [])
+            merged["candidates"] = candidates[:40]
+            workflow["technical_identity"] = merged
+    else:
+        workflow["technical_identity"] = identity
+    # 裁决结果写回 technical_facts：digest/写作提示等下游直接消费「客户名」，
+    # 写回的是角色锚定裁决后的结论（非模型 who 原值），客户名候选仍保留在「客户名候选」。
+    resolved_client = str((workflow.get("technical_identity") or {}).get("client_name") or "").strip()
+    if resolved_client:
+        workflow.setdefault("technical_facts", {})["客户名"] = resolved_client
     if payload is not None:
         absorb_model_facts(workflow, payload)
         model_clauses = clauses_from_model(payload)
@@ -590,6 +694,51 @@ def apply_technical_extract(
             _merge_scoring_metadata(target, clause)
         else:
             clauses.append(clause)
+    # ISSUE-076：零命中兜底——事务外预跑的定向 LLM 评分表抽取结果（quote 已逐条回原文校验）合并补漏。
+    fallback_payload = scoring_fallback
+    if fallback_payload is None and isinstance(payload, dict):
+        fallback_payload = payload.get("scoring_fallback")
+    fallback_accepted = []
+    fallback_rejected = []
+    if isinstance(fallback_payload, dict):
+        fallback_rejected = list(fallback_payload.get("rejected") or [])
+        for item in fallback_payload.get("items") or []:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("item") or "").strip()
+            if not name:
+                continue
+            clause = TechnicalClause(
+                text=name, page=int(item.get("page") or 1), quote=str(item.get("quote") or name)[:400],
+                kind="scoring", extract_source="scoring_llm_fallback",
+                extra={"score_item": name, "score": item.get("score"), "criteria": str(item.get("criteria") or "")[:400]},
+            )
+            key = _matter_key(name)
+            duplicate = any(
+                key and key in (_matter_key(existing.extra.get("score_item") or existing.text), _matter_key(existing.text))
+                for existing in clauses
+            )
+            if duplicate:
+                continue
+            clauses.append(clause)
+            fallback_accepted.append(name)
+    # 最终评分审计与缺失判定：列解析行 + 状态机行 + 模型兜底行合并后的技术评分行数为准。
+    final_scoring_rows = [c for c in clauses if c.kind == "scoring"]
+    from icg.domain.scoring_table import parse_scoring_tables as _parse_scoring_tables
+    table_row_count = len(_parse_scoring_tables(pages)[0])
+    workflow["scoring_extract_audit"] = {
+        "signal_pages": signal_pages,
+        "table_rows": table_row_count,
+        "heuristic_rows": len(scoring_clauses) - table_row_count if len(scoring_clauses) >= table_row_count else 0,
+        "model_rows": int((payload or {}).get("scoring_count") or 0) if isinstance(payload, dict) else 0,
+        "llm_fallback": {
+            "attempted": bool((fallback_payload or {}).get("attempted")),
+            "accepted": len(fallback_accepted),
+            "rejected": len(fallback_rejected),
+            "error": str((fallback_payload or {}).get("error") or ""),
+        } if fallback_payload is not None else {"attempted": False, "accepted": 0, "rejected": 0, "error": ""},
+    }
+    workflow["scoring_extract_missing"] = bool(signal_pages and not final_scoring_rows)
     index = {row.get("matter_key"): row for row in workflow["requirements"].values() if row.get("technical_clause")}
     for clause in clauses:
         key = _matter_key(clause.text)

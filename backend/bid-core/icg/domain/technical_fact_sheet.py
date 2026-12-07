@@ -112,14 +112,37 @@ def build_global_fact_sheet(state: Any, project_id: str, workflow: dict) -> dict
         return ""
 
     prefill = extract_service_profile(workflow)
+    # ISSUE-076：角色锚定身份优先——technical_identity 按业主/代理标签与句式锚定打分，
+    # 不再可能被公告首页先出现的招标代理机构锁死。模型 who 候选仅在无锚定结果且
+    # 不命中强代理特征时兜底；项目理解（模型 what）命中代理服务费特征时禁用。
+    from icg.domain.tender_identity import AGENCY_STRONG, PROJECT_VALUE_BAD, identity_warnings
+    identity = workflow.get("technical_identity") or {}
+    identity_client = str(identity.get("client_name") or "").strip()
+    identity_project = str(identity.get("project_name") or "").strip()
+    model_who_fallback = ""
+    for candidate in list(tech_facts.get("客户名候选") or []):
+        clean = str(candidate or "").strip()
+        if clean and not AGENCY_STRONG.search(clean):
+            model_who_fallback = clean
+            break
+    # 旧缓存兼容：ISSUE-076 前解析落盘的「客户名」未做角色复核，仅在非强代理特征时兜底。
+    legacy_client = str(tech_facts.get("客户名") or "").strip()
+    if legacy_client and AGENCY_STRONG.search(legacy_client):
+        legacy_client = ""
+    project_understanding = str(tech_facts.get("项目理解") or "").strip()
+    if project_understanding and PROJECT_VALUE_BAD.search(project_understanding):
+        project_understanding = ""
     auto_values = {
         "project_name": _first_nonempty(
+            identity_project,
             _fact_lookup(workflow, ("项目名称", "采购项目名称", "招标项目名称", "project_name")),
-            tech_facts.get("项目理解"),
+            project_understanding,
             project_title,
         ),
         "client_name": _first_nonempty(
-            tech_facts.get("客户名"),
+            identity_client,
+            model_who_fallback,
+            legacy_client,
             _fact_lookup(workflow, ("采购人", "招标人", "业主", "采购单位", "客户名称", "customer_name")),
         ),
         "service_period": _first_nonempty(
@@ -183,6 +206,11 @@ def build_global_fact_sheet(state: Any, project_id: str, workflow: dict) -> dict
             sheet[field] = rows
     snapshot = workflow.get("global_fact_sheet_snapshot")
     sheet["frozen_at"] = snapshot.get("frozen_at") if isinstance(snapshot, dict) else None
+    # ISSUE-076：身份派生只读字段——代理机构名与人工复核警示随事实表上浮前端，
+    # 不进 update_global_fact_sheet 人工白名单（不可手工编辑，由解析驱动刷新）。
+    sheet["agency_name"] = str(identity.get("agency_name") or "").strip()
+    warnings = identity_warnings(sheet.get("client_name") or "", sheet.get("project_name") or "", identity)
+    sheet["identity_warnings"] = warnings
     return sheet
 
 

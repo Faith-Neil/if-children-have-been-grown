@@ -52105,6 +52105,20 @@
               }
             ],
             "title": "Frozen At"
+          },
+          "agency_name": {
+            "type": "string",
+            "title": "Agency Name",
+            "description": "角色锚定抽取的招标代理机构（只读派生）",
+            "default": ""
+          },
+          "identity_warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Identity Warnings",
+            "description": "采购人/项目名疑似代理特征的人工复核警示（只读派生）"
           }
         },
         "additionalProperties": true,
@@ -56678,7 +56692,13 @@
           "auto_mount_unassigned": {
             "type": "boolean",
             "title": "Auto Mount Unassigned",
-            "description": "未挂载池非空时自动归入「其他服务承诺」并确认",
+            "description": "未挂载池非空时自动归入最匹配章节并确认（不含用户删章退回项）",
+            "default": false
+          },
+          "acknowledge_scoring_missing": {
+            "type": "boolean",
+            "title": "Acknowledge Scoring Missing",
+            "description": "评分表信号存在但评分项未抽出时显式确认继续",
             "default": false
           },
           "global_fact_sheet": {
@@ -65546,6 +65566,7 @@
               "ROLLBACK_NOOP",
               "RULES_INCOMPLETE",
               "SAME_SOURCE_FILES",
+              "SCORING_EXTRACT_MISSING",
               "SECRET_KEY_UNAVAILABLE",
               "SENSITIVE_PROJECT_REQUIRES_LOCAL_MODEL",
               "SESSION_ROLE_UNSUPPORTED",
@@ -67932,6 +67953,7 @@
           "ROLLBACK_NOOP",
           "RULES_INCOMPLETE",
           "SAME_SOURCE_FILES",
+          "SCORING_EXTRACT_MISSING",
           "SLA_COMMITMENT_BLOCKED",
           "SLA_FACT_INVALID",
           "SLA_FACT_READ_ONLY",

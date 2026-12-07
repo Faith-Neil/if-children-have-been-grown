@@ -1,0 +1,469 @@
+# 为什么有这个文件：列感知评分表解析——按表头列同义词映射解析任意形态的评标办法/评分表。
+# 它解决什么问题：旧状态机只认「（N分）/N-M分/得N分」分值形态，`| 评审因素 | 评分标准 | 分值 |` 表的
+# 裸数字分值列、跨页合并单元格续表、一格一行变体会整体抽成 0 行且信号失真；这里按列语义解析，
+# 与具体行业、具体招标样本无关。
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+FACTOR_HEADS = ("评分因素", "评审因素", "评分项目", "评审项目", "评分内容", "评审内容", "评价指标", "考核内容", "评分项", "指标名称", "评分细项")
+CRITERIA_HEADS = ("评分标准", "评审标准", "评分细则", "评审细则", "评分办法", "评分说明", "评分依据")
+SCORE_HEADS = ("分值", "分数", "满分", "标准分", "权重", "分值范围", "得分范围", "最高得分")
+CATEGORY_HEADS = ("评分类别", "评审类别", "类别", "评分模块")
+NUMBER_HEADS = ("序号", "条款号", "编号")
+SCORING_SECTION_HINT = re.compile(r"评标办法|评分标准|评审标准|综合评分|详细评审|评分细则|评审因素|评分因素|评分表|评审表")
+
+_SCORE_PAREN = re.compile(r"[（(]\s*(\d+(?:\.\d+)?)\s*分\s*[）)]")
+_SCORE_RANGE = re.compile(r"(\d+(?:\.\d+)?)\s*[-~～—]\s*(\d+(?:\.\d+)?)\s*分")
+_SCORE_GAIN = re.compile(r"得\s*(\d+(?:\.\d+)?)\s*分")
+_SCORE_PLAIN = re.compile(r"^(\d+(?:\.\d+)?)\s*分?$")
+_SCORE_FULL = re.compile(r"满分\s*(\d+(?:\.\d+)?)")
+_SCORE_MAX = re.compile(r"最高\s*(\d+(?:\.\d+)?)\s*分?")
+_PART_TOTAL = re.compile(r"^[\d.\s、．()（）]*(技术部分|商务部分|价格部分)[（(]?\s*\d+(?:\.\d+)?\s*分?\s*[）)]?$")
+_BUSINESS_HINT = re.compile(r"商务|价格|报价|资信|资质|业绩")
+_SUBJECTIVE_HINT = re.compile(r"详尽|合理|针对|完善|优劣|方案|保障|承诺|措施|理解|巡检|应急|服务")
+_STRUCTURAL_HEAD = re.compile(r"^第[0-9一二三四五六七八九十百]+[章节篇]|^[一二三四五六七八九十]+、")
+_PAGE_NOISE = re.compile(r"^第\s*\d+\s*页|^\d{1,3}\s*$|^-+\s*\d+\s*-+$")
+
+
+@dataclass
+class ScoringRow:
+    item: str
+    score: float | None
+    criteria: str
+    category: str
+    page: int
+    quote: str
+    source: str = "table"  # table / flat / heuristic / llm
+
+
+def parse_score(cell: str) -> float | None:
+    """解析分值单元格：裸数字、N分、N-M分（取上限）、满分N、最高N分。"""
+    text = str(cell or "").strip()
+    if not text or len(text) > 40:
+        return None
+    matched = _SCORE_PLAIN.match(text)
+    if matched:
+        return float(matched.group(1))
+    matched = _SCORE_PAREN.search(text)
+    if matched:
+        return float(matched.group(1))
+    matched = _SCORE_RANGE.search(text)
+    if matched:
+        return float(matched.group(2))
+    matched = _SCORE_GAIN.search(text)
+    if matched:
+        return float(matched.group(1))
+    matched = _SCORE_FULL.search(text)
+    if matched:
+        return float(matched.group(1))
+    matched = _SCORE_MAX.search(text)
+    if matched:
+        return float(matched.group(1))
+    return None
+
+
+def _cells(line: str) -> list[str] | None:
+    stripped = line.strip()
+    if "|" not in stripped:
+        return None
+    if stripped.startswith("|") and stripped.endswith("|"):
+        parts = [c.strip() for c in stripped[1:-1].split("|")]
+    else:
+        parts = [c.strip() for c in stripped.split("|")]
+    if len(parts) < 2:
+        return None
+    if all(re.fullmatch(r":?-{2,}:?", c or "") for c in parts if c):
+        return None
+    return parts
+
+
+def _head_role(cell: str) -> str:
+    """单元格对应的列角色。去空白后按同义词包含匹配，短格优先精确。"""
+    compact = re.sub(r"\s+", "", str(cell or ""))
+    if not compact or len(compact) > 12:
+        return ""
+    for head in NUMBER_HEADS:
+        if compact == head or compact.startswith(head):
+            return "number"
+    for head in SCORE_HEADS:
+        if head in compact:
+            return "score"
+    for head in FACTOR_HEADS:
+        if head in compact:
+            return "factor"
+    for head in CRITERIA_HEADS:
+        if head in compact:
+            return "criteria"
+    for head in CATEGORY_HEADS:
+        if compact == head or compact.startswith(head):
+            return "category"
+    return ""
+
+
+def detect_header(cells: list[str]) -> dict[str, int] | None:
+    """表头行识别：必须有 factor 或 criteria，且有 score 列（或 factor+criteria 两列齐备）。返回 col_map。"""
+    col_map: dict[str, int] = {}
+    for idx, cell in enumerate(cells):
+        role = _head_role(cell)
+        if role and role not in col_map:
+            col_map[role] = idx
+    has_factor = "factor" in col_map
+    has_criteria = "criteria" in col_map
+    has_score = "score" in col_map
+    if has_score and (has_factor or has_criteria):
+        return col_map
+    if has_factor and has_criteria:
+        return col_map
+    return None
+
+
+def _is_business(category: str, factor: str) -> bool:
+    joined = f"{category} {factor}"
+    return bool(_BUSINESS_HINT.search(joined)) and not _SUBJECTIVE_HINT.search(joined)
+
+
+def _row_from_cells(
+    cells: list[str], col_map: dict[str, int], prev: dict[str, str], page_no: int, line: str,
+) -> tuple[ScoringRow | None, dict[str, str]]:
+    """按列映射解析数据行。左缺格（合并单元格/rowspan）继承上一行；多出的格并入 criteria。"""
+    ncols = max(col_map.values()) + 1
+    values: dict[str, str] = dict(prev)
+    row_cells = list(cells)
+    if len(row_cells) < ncols:
+        # 左缺：现存格对齐右侧列，左侧缺失格继承上一行。
+        offset = ncols - len(row_cells)
+        aligned = [""] * offset + row_cells
+    else:
+        aligned = row_cells[:ncols]
+    extra_cells = row_cells[ncols:] if len(row_cells) > ncols else []
+    for role, idx in col_map.items():
+        if idx < len(aligned) and aligned[idx]:
+            values[role] = aligned[idx]
+    number = values.get("number", "")
+    factor = values.get("factor", "")
+    criteria = values.get("criteria", "")
+    category = values.get("category", "")
+    # 本行显式出现的格优先于继承：逐列用 aligned 刷新。
+    for role, idx in col_map.items():
+        if idx < len(aligned) and aligned[idx]:
+            if role == "number":
+                number = aligned[idx]
+            elif role == "factor":
+                factor = aligned[idx]
+            elif role == "criteria":
+                criteria = aligned[idx]
+            elif role == "category":
+                category = aligned[idx]
+    # 行尾多出的格：末格为裸数字时按位置分值列对待（表头分值格缺失/合并的变体），
+    # 否则并入 criteria。
+    positional_score: float | None = None
+    if extra_cells:
+        tail = extra_cells[-1].strip()
+        bare = _SCORE_PLAIN.match(tail)
+        if bare and len(extra_cells) == 1:
+            positional_score = float(bare.group(1))
+            extra_cells = extra_cells[:-1]
+        if extra_cells:
+            criteria = (criteria + "；" + "；".join(c for c in extra_cells if c)).strip("；")
+    # 分值：score 列优先，其次行尾位置分值，最后 factor/criteria 内嵌分值形态。
+    # 部分总分格（技术部分（30分））的分值不属于本行评分项，不得作为行分值来源。
+    factor_is_part_total = bool(_PART_TOTAL.match(re.sub(r"[\s|]+", "", factor)))
+    score: float | None = None
+    score_from_column = False
+    score_idx = col_map.get("score")
+    if score_idx is not None and score_idx < len(aligned) and aligned[score_idx]:
+        score = parse_score(aligned[score_idx])
+        score_from_column = score is not None
+    if score is None and positional_score is not None:
+        score = positional_score
+        score_from_column = True
+    if score is None:
+        for text in ("" if factor_is_part_total else factor, criteria):
+            if not text:
+                continue
+            found = parse_score(text)
+            if found is not None:
+                score = found
+                break
+    if score is None:
+        return None, values
+    # 分工红线：表头无分值列、分值只能从内嵌形态（（N分）/N-M分）抠出的表，是 CQ 式父子层级
+    # 内嵌分值表——状态机（technical_clause_extract）是它的权威解析器，列解析整体让位，
+    # 避免产生无父项上下文的劣化重复行。列解析的主战场是带分值列语义的表（裸数字列/表头变体）。
+    if not score_from_column and score_idx is None:
+        return None, values
+    # 评分项名：factor 列；若 factor 是部分总分（技术部分（30分））或非内容格，回退 criteria 首句。
+    item = re.sub(r"[（(]\s*\d+(?:\.\d+)?\s*分\s*[）)]", "", factor).strip(" ，,；;。")
+    item = re.sub(r"\d+(?:\.\d+)?\s*[-~～—]\s*\d+(?:\.\d+)?\s*分", "", item).strip(" ，,；;。")
+    item = re.sub(r"^\d+(?:\.\d+)*[、.．\s]*", "", item).strip()
+    item = re.sub(r"[（(]\s*[）)]", "", item).strip(" ，,；;。")
+    if factor_is_part_total:
+        item = ""
+    if not item and criteria:
+        first = re.split(r"[，,。；;]", criteria)[0].strip()
+        first = re.sub(r"[（(]\s*\d+(?:\.\d+)?\s*分\s*[）)]", "", first).strip(" ，,；;。")
+        first = re.sub(r"\d+(?:\.\d+)?\s*[-~～—]\s*\d+(?:\.\d+)?\s*分", "", first).strip(" ，,；;。")
+        first = re.sub(r"[（(]\s*[）)]", "", first).strip(" ，,；;。")
+        item = first[:30]
+    if not item or len(item) < 2:
+        return None, values
+    if len(item) > 60:
+        item = item[:60]
+    clean_criteria = re.sub(r"\s+", " ", criteria).strip()[:400]
+    row = ScoringRow(
+        item=item, score=score, criteria=clean_criteria, category=category.strip(),
+        page=page_no, quote=line.strip()[:400], source="table",
+    )
+    return row, values
+
+
+def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
+    """列感知评分表解析主入口。跨页续表：活动表头在换页后同列数时保持；
+    遇连续 ≥2 行长度 >30 的非表格正文、新表头或结构标题结束。返回 (rows, audit)。"""
+    rows: list[ScoringRow] = []
+    audit: dict[str, Any] = {"skipped_business": 0, "skipped_objective": 0, "tables": 0}
+    active_map: dict[str, int] | None = None
+    prev_values: dict[str, str] = {}
+    prose_run = 0
+    part_context = ""
+
+    def end_table() -> None:
+        nonlocal active_map, prev_values, prose_run
+        active_map = None
+        prev_values = {}
+        prose_run = 0
+
+    for page_no, raw_page in enumerate(pages, start=1):
+        for raw in str(raw_page or "").splitlines():
+            line = raw.strip()
+            if not line:
+                continue
+            if _PAGE_NOISE.match(line) or len(line) <= 2:
+                continue  # 页眉页脚短行忽略不计，不中断续表
+            cells = _cells(line)
+            if cells is None:
+                if active_map is not None:
+                    if _STRUCTURAL_HEAD.match(line):
+                        end_table()
+                        continue
+                    if len(line) > 30:
+                        prose_run += 1
+                        if prose_run >= 2:
+                            end_table()
+                    continue
+                # 非表格行：一格一行表头探测在下方单独处理
+                continue
+            # 分隔行跳过
+            if all(re.fullmatch(r":?-{2,}:?", c or "") for c in cells if c):
+                continue
+            header = detect_header(cells)
+            if header is not None:
+                active_map = header
+                prev_values = {}
+                prose_run = 0
+                audit["tables"] += 1
+                continue
+            if active_map is None:
+                continue
+            if len(cells) != (max(active_map.values()) + 1) and len(cells) > (max(active_map.values()) + 1):
+                pass  # 多格并入 criteria，仍按本表解析
+            prose_run = 0
+            # 部分上下文：技术部分/商务部分/价格部分切换。逐格识别部分总分格
+            # （常与本部分首项同行，如 `2.2.4(2) | 商务部分（20分） | 人员配置（4分） | …`）。
+            joined = re.sub(r"[\s|]+", "", line)
+            part_hit = re.search(r"(技术部分|商务部分|价格部分)", joined)
+            if part_hit and len(joined) <= 30:
+                part_context = part_hit.group(1)
+            for cell in cells:
+                cell_part = _PART_TOTAL.match(re.sub(r"[\s|]+", "", cell))
+                if cell_part:
+                    part_context = cell_part.group(1)
+            row, prev_values = _row_from_cells(cells, active_map, prev_values, page_no, line)
+            if row is None:
+                continue
+            row.category = row.category or part_context
+            if part_context in ("商务部分", "价格部分") or _is_business(row.category, row.item):
+                audit["skipped_business"] += 1
+                continue
+            rows.append(row)
+
+    # 一格一行形态：≥2 个连续表头词行 → 列数 k，后续按 k 行一组，组内 score 列可解析才接受。
+    rows.extend(_parse_line_by_line(pages, audit))
+    return rows, audit
+
+
+def _parse_line_by_line(pages: list[str], audit: dict) -> list[ScoringRow]:
+    found: list[ScoringRow] = []
+    for page_no, raw_page in enumerate(pages, start=1):
+        lines = [ln.strip() for ln in str(raw_page or "").splitlines() if ln.strip()]
+        idx = 0
+        while idx < len(lines):
+            roles: list[str] = []
+            start = idx
+            while idx < len(lines) and "|" not in lines[idx]:
+                role = _head_role(lines[idx])
+                if not role:
+                    break
+                roles.append(role)
+                idx += 1
+            if len(roles) < 2 or "score" not in roles or ("factor" not in roles and "criteria" not in roles):
+                idx = start + 1
+                continue
+            col_count = len(roles)
+            score_pos = roles.index("score")
+            factor_pos = roles.index("factor") if "factor" in roles else None
+            criteria_pos = roles.index("criteria") if "criteria" in roles else None
+            while idx + col_count <= len(lines):
+                group = lines[idx:idx + col_count]
+                if any("|" in g or _head_role(g) for g in group):
+                    break
+                score = parse_score(group[score_pos]) if score_pos < len(group) else None
+                if score is None:
+                    break
+                factor = group[factor_pos] if factor_pos is not None else ""
+                criteria = group[criteria_pos] if criteria_pos is not None else ""
+                item = re.sub(r"[（(]\s*\d+(?:\.\d+)?\s*分\s*[）)]", "", factor).strip(" ，,；;。")
+                if not item and criteria:
+                    item = re.split(r"[，,。；;]", criteria)[0].strip()[:30]
+                if len(item) < 2:
+                    break
+                if _is_business("", item):
+                    audit["skipped_business"] += 1
+                else:
+                    found.append(ScoringRow(
+                        item=item[:60], score=score, criteria=criteria[:400], category="",
+                        page=page_no, quote="\n".join(group)[:400], source="table",
+                    ))
+                idx += col_count
+            # 无论是否抽到行，指针都继续前进
+    return found
+
+
+def scoring_signal(pages: list[str]) -> dict:
+    """评分章节信号：页内命中评标/评分章节词，且（含分值形态或表头含分值列）。
+    不再要求 SCORE_VALUE 字面形态——裸数字分值列的表同样算有信号。"""
+    from icg.domain.technical_clause_extract import SCORE_VALUE
+
+    signal_pages: list[int] = []
+    has_table_header = False
+    has_score_forms = False
+    for page_no, raw_page in enumerate(pages, start=1):
+        text = str(raw_page or "")
+        if not SCORING_SECTION_HINT.search(text):
+            continue
+        score_form = bool(SCORE_VALUE.search(text))
+        header_form = False
+        for raw in text.splitlines():
+            cells = _cells(raw.strip())
+            if cells and detect_header(cells) and "score" in detect_header(cells):
+                header_form = True
+                break
+        if score_form or header_form:
+            signal_pages.append(page_no)
+            has_table_header = has_table_header or header_form
+            has_score_forms = has_score_forms or score_form
+    return {"pages": signal_pages, "has_table_header": has_table_header, "has_score_forms": has_score_forms}
+
+
+SCORING_FALLBACK_SYSTEM = (
+    "你在读一份招标文件的评标办法/评分标准章节原文（块内带 [第 P 页] 页锚，表格用 Markdown 表呈现）。"
+    "只输出 JSON：{\"scoring\": [{\"item\": \"评分项名称\", \"score\": 分值数字或null, "
+    "\"criteria\": \"评分标准原文\", \"quote\": \"原文逐字短句\", \"page\": 页码整数}]}。"
+    "只收技术评分（技术方案、服务方案等主观分），不收报价、资质、业绩分。"
+    "quote 必须是原文逐字片段，禁止编造本块没有的评分项、分值和标准。没有的用空数组。"
+)
+
+
+def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[ScoringRow], list[dict]]:
+    """逐条以 quote 回原文校验：quote 紧凑后必须是某页子串（或前 16 字命中），
+    score 数字必须出现在 quote 或该页原文；不过的进 rejected 审计，绝不静默接受。"""
+    from icg.domain.technical_model_extract import _compact
+
+    accepted: list[ScoringRow] = []
+    rejected: list[dict] = []
+    compact_pages = [_compact(page) for page in pages]
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        quote = str(item.get("quote") or "").strip()
+        name = str(item.get("item") or "").strip()
+        reason = ""
+        needle = _compact(quote)
+        hit_page = 0
+        if len(needle) >= 3:
+            short = needle[:16]
+            for idx, hay in enumerate(compact_pages, start=1):
+                if needle in hay or (len(short) >= 4 and short in hay):
+                    hit_page = idx
+                    break
+        if not hit_page:
+            reason = "quote_not_found"
+        score = item.get("score")
+        score_value: float | None = None
+        if score not in (None, ""):
+            try:
+                score_value = float(str(score).strip().rstrip("分"))
+            except (TypeError, ValueError):
+                score_value = None
+        if not reason and score_value is not None:
+            number_compact = _compact(f"{score_value:g}")
+            page_text = compact_pages[hit_page - 1] if hit_page else ""
+            if number_compact not in needle and number_compact not in page_text:
+                reason = "score_not_in_source"
+        if not reason and len(name) < 2:
+            reason = "empty_item"
+        if reason:
+            rejected.append({"item": name[:60], "quote": quote[:120], "reason": reason})
+            continue
+        accepted.append(ScoringRow(
+            item=name[:60], score=score_value,
+            criteria=str(item.get("criteria") or "").strip()[:400],
+            category="", page=hit_page or int(item.get("page") or 1),
+            quote=quote[:400], source="llm",
+        ))
+    return accepted, rejected
+
+
+def extract_scoring_with_model(pages: list[str], signal_pages: list[int], model: Any) -> dict:
+    """零命中兜底：对信号页 ±1 页窗口做定向 LLM 评分表抽取。无本地模型显式记录，不吞错。"""
+    from icg.domain.technical_model_extract import usable_local_model
+
+    if not usable_local_model(model):
+        return {"attempted": False, "items": [], "rejected": [], "error": "no local model"}
+    from icg.infra.openai_model import EXTRACT_CALL, call_with_profile
+
+    total = len(pages)
+    wanted: set[int] = set()
+    for page in signal_pages:
+        for candidate in (page - 1, page, page + 1):
+            if 1 <= candidate <= total:
+                wanted.add(candidate)
+    blob_parts: list[str] = []
+    for page in sorted(wanted):
+        blob_parts.append(f"[第 {page} 页]")
+        blob_parts.append(str(pages[page - 1] or "")[:6000])
+    blob = "\n".join(blob_parts)[:16000]
+    try:
+        raw = call_with_profile(model.suggest, SCORING_FALLBACK_SYSTEM, f"起始页码 {min(wanted) if wanted else 1}：\n{blob}", profile=EXTRACT_CALL)
+    except Exception as exc:
+        return {"attempted": True, "items": [], "rejected": [], "error": f"{type(exc).__name__}: {str(exc).strip()[:160]}"}
+    from icg.domain.technical_model_extract import _parse_payload
+
+    payload = _parse_payload(str(raw or ""))
+    items = payload.get("scoring") if isinstance(payload, dict) else None
+    if not isinstance(items, list):
+        items = []
+    accepted, rejected = verify_llm_scoring_items(items, pages)
+    return {
+        "attempted": True,
+        "items": [
+            {"item": row.item, "score": row.score, "criteria": row.criteria, "quote": row.quote, "page": row.page}
+            for row in accepted
+        ],
+        "rejected": rejected,
+        "error": "",
+    }
