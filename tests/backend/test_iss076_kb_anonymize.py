@@ -8,8 +8,8 @@ from icg.domain.technical_verifier import verify_sections
 
 
 def test_doc_title_variants_skip_generic_deliverables_but_keep_specific_titles():
-    assert doc_title_variants("系统运维手册.docx") == []
-    assert doc_title_variants("应急预案.pdf") == []
+    for title in ("系统运维手册", "运维手册", "操作手册", "应急预案", "技术方案", "实施方案", "服务方案"):
+        assert doc_title_variants(f"{title}.docx") == [], title
     variants = doc_title_variants("核心数据库专题运维报告V2.0.docx")
     assert any("核心数据库专题运维报告" in item for item in variants)
 

@@ -7,7 +7,7 @@ import re
 from typing import Any
 
 from icg.domain.text_normalization import collapse_cjk_spaces
-from icg.domain.writing_knowledge_prompt import HISTORY_HEADING, MATERIALS_HEADING, TENDER_HEADING, foreign_entity_names, mask_foreign_names, retrieved_chunk_dataset_kind
+from icg.domain.writing_knowledge_prompt import HISTORY_HEADING, MATERIALS_HEADING, TENDER_HEADING, foreign_entity_names, retrieved_chunk_dataset_kind
 
 HISTORY_CONSUME_HEADING = "公司过往同类服务响应参考：优先复用其中成熟的响应方案、服务流程与保障机制；〔指标〕〔日期〕〔本标对应平台〕不得照填，具体甲方名称、数量、工期与技术指标一律以本标全局项目事实为准；不得作为正式附着证据。"
 TENDER_CONSUME_HEADING = TENDER_HEADING
@@ -138,7 +138,8 @@ def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | Non
             from icg.domain.writing_knowledge_prompt import allowed_identity_names
             foreign = [name for name in foreign_entity_names([content], allowed_identity_names(workflow)) if name]
             if foreign:
-                content = mask_foreign_names(content, foreign)
+                from icg.domain.knowledge_anonymize import scrub_names
+                content = scrub_names(content, foreign)
             content = neutralize_history_excerpt(content, workflow=workflow)
             chunk["content"] = content
             placeholders = len(re.findall(r"〔(?:指标|日期|本标对应平台)〕", content))

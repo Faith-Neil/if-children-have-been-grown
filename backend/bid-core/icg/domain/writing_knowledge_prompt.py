@@ -186,9 +186,16 @@ def history_foreign_names(chunks: list[dict[str, Any]], workflow: dict | None = 
 
 
 def mask_foreign_names(text: str, names: list[str]) -> str:
-    """向后兼容包装：旧调用名保留，但实际执行删除式清洗，绝不写成“相关机构”。"""
-    from icg.domain.knowledge_anonymize import scrub_names
-    return scrub_names(text, names)
+    """向后兼容的旧遮罩语义：直接调用方仍得到通用占位词。
+
+    新生成 Prompt 与偏离表不再使用本函数，而是调用 knowledge_anonymize.scrub_names
+    删除外项目专名；本包装仅保留给既有兼容测试/旧调用，防止句式断裂。
+    """
+    masked = text or ""
+    for name in names:
+        if name:
+            masked = masked.replace(name, FOREIGN_NAME_PLACEHOLDER)
+    return masked
 
 
 def format_retrieved_knowledge_prompt_lines(
@@ -212,7 +219,8 @@ def format_retrieved_knowledge_prompt_lines(
         for chunk in history:
             rendered = _retrieved_chunk_prompt_lines({**chunk, "reference_only": True})
             if foreign:
-                rendered = [mask_foreign_names(line, foreign) for line in rendered]
+                from icg.domain.knowledge_anonymize import scrub_names
+                rendered = [scrub_names(line, foreign) for line in rendered]
             lines.extend(rendered)
         lines.append("")
     if materials:
