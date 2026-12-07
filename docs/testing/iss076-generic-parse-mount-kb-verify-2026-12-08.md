@@ -78,3 +78,14 @@
 基线对照取证（pristine 96bb055 worktree）：test_volume_finalize_in_non_demo_eight_roles_environment、
 test_smoke_non_demo_pipeline×2、test_technical_sources×11、test_workflow_orchestrator_line_count 均为既有失败。
 迭代插曲：short_no_action 首轮阈值 ≤6 误伤 6 字评分点「备份恢复演练」被 digest 存量测试捕获，按蓝图口径修正为 ≤5 后全绿。
+
+## AI-ISS076-T03 续作验证记录（进行中）
+
+| 验证项 | 命令 | 结果 |
+|---|---|---|
+| T03 新增单元测试 | `python -m pytest tests/backend/test_iss076_kb_anonymize.py -q` | 8 passed |
+| Prompt 块名回归 | `python -m pytest tests/backend/test_iss068_volume_blueprint_prompt.py -q` | 19 passed |
+| 导出净化定向回归 + T03 | `python -m pytest tests/backend/test_tv_m0_t29_precision_export.py::test_export_sanitizer_t29_residues tests/backend/test_tv_m0_t29_precision_export.py::test_export_sanitizer_is_project_fact_neutral_and_scopes_basis_logic tests/backend/test_iss076_kb_anonymize.py -q` | 10 passed |
+| 冻结面与核验器回归 | `python -m pytest tests/backend/test_tv_m0_t26_verifier_schedule.py tests/backend/test_kb_admin.py tests/backend/test_iss067_final_closure.py tests/backend/test_iss067_session_lock_docx_degrade.py -q` | 45 passed |
+
+说明：本节当前为单元级合成验证记录，不代表真实 RAGFlow 或真机招标文件验证已完成。

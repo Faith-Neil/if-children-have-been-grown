@@ -381,6 +381,37 @@ def _clause_reference_warnings(body: str, clause_texts: dict[str, str]) -> list[
     return warnings
 
 
+
+def _leak_warnings(body: str, workflow: dict) -> list[str]:
+    """知识库匿名消费泄露核验：内部标签、脱敏占位词、非通用资料标题不得进正文。"""
+    from icg.domain.knowledge_anonymize import DESENSITIZED_PLACEHOLDERS, known_kb_titles
+    warnings: list[str] = []
+    text = str(body or "")
+    if re.search(r"\[kb-|【(?:参考实践|故障处置参考|同类服务参考)\s*\d+】|本标切片|知识库|历史标书|素材库|根据检索", text):
+        warnings.append("疑似内部知识库标签残留：正文含检索/句柄/内部块名")
+    for token in DESENSITIZED_PLACEHOLDERS:
+        if token and token in text:
+            warnings.append(f"疑似脱敏占位词残留：{token}")
+            break
+    for title in known_kb_titles(workflow):
+        if title and title in text:
+            warnings.append(f"疑似知识库资料标题泄露：{title[:30]}")
+            break
+    return warnings
+
+
+def _cross_domain_warnings(body: str, workflow: dict) -> list[str]:
+    """正文异行业业务词提示；本标已出现的词不算外来语境。"""
+    try:
+        from icg.domain.industry_profile import foreign_domain_terms, project_profile
+        profile = project_profile(workflow)
+        terms = foreign_domain_terms(body, profile)
+    except Exception:
+        return []
+    if not terms:
+        return []
+    return [f"疑似跨行业业务词残留：{'、'.join(terms[:4])}"]
+
 def verify_sections(workflow: dict | None, sections: list[dict]) -> dict[str, Any]:
     """对 sections=[{key,title,body,task,rows}] 做后置核验。
 
@@ -418,6 +449,8 @@ def verify_sections(workflow: dict | None, sections: list[dict]) -> dict[str, An
         warnings.extend(_stack_warnings(body, wf))
         warnings.extend(_scoring_gaps(body, sec.get("rows") or []))
         warnings.extend(_clause_reference_warnings(body, clause_texts))
+        warnings.extend(_leak_warnings(body, wf))
+        warnings.extend(_cross_domain_warnings(body, wf))
         per_section[key] = [w for w in warnings if not _SELF_NEGATED.search(w)]
 
     # 第二遍：跨节同一指标数字口径互查（SLA、服务期、质保等前后矛盾）

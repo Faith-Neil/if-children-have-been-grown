@@ -198,7 +198,7 @@ def test_history_floor_before_other_drops_and_priority_one_is_never_trimmed():
         "写作提醒": "约 1600 字，写完即止",
     }, total_cap=1800)
     assert "公司过往同类服务响应参考:floor" in audit["dropped_blocks"]
-    assert any(name in audit["dropped_blocks"] for name in ("本标切片", "滚动记忆", "企业资料"))
+    assert any(name in audit["dropped_blocks"] for name in ("招标原文要点", "滚动记忆", "企业资料"))
     assert "service_period：3年" in prompt
     assert "必须回答的服务机制" in prompt
     assert "不得违反的技术废标" in prompt
@@ -270,7 +270,7 @@ def test_history_alias_floor_runs_before_tender_drop_through_build_prompt(monkey
     )
     assert len(prompt) <= 1800
     assert "公司过往同类服务响应参考:floor" in audit["dropped_blocks"]
-    assert "【本标切片】" in prompt
+    assert "【招标原文要点】" in prompt
     assert "写法范式" not in prompt
 
 

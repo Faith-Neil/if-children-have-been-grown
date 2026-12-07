@@ -20,6 +20,7 @@ from icg.domain.writing_knowledge_prompt import (
     history_foreign_names,
     mask_foreign_names,
 )
+from icg.domain.knowledge_anonymize import relink_handles, scrub_names
 
 HEADING = re.compile(r"^(\d+(?:\.\d+)*)\s+(\S.*)$")
 SAMPLE_TITLE = re.compile(r"偏离(?:说明)?表|偏差(?:说明)?表")
@@ -956,7 +957,7 @@ def produce_section(title: str, row: dict, model: Any, *, knowledge: str = "",
         on_delta(text)
     text = scrub(str(text or ""), primary)
     if foreign_names:
-        text = mask_foreign_names(text, foreign_names)
+        text = scrub_names(text, foreign_names)
     text = strip_model_thinking(text)
     from icg.domain.export_sanitizer import normalize_written_markdown, strip_duplicate_title
     text = strip_duplicate_title(text, title)
@@ -1305,8 +1306,11 @@ def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dic
         from icg.domain.technical_rag_consume import record_usage, select_for_prompt
         blueprint_for_key = (workflow.get("writing_blueprints") or {}).get(key) or {}
         usage = workflow.setdefault("rag_usage_ledger", {"version": 1, "chunks": {}})
+        from icg.domain.industry_profile import project_profile
+        profile = project_profile(workflow)
         selected_chunks, injected_audit = select_for_prompt(
             chunks, section_key=key, entry=blueprint_for_key, usage=usage, workflow=workflow,
+            industry_profile=profile,
         )
         chunks = [item for kind in ("tender", "materials", "history") for item in selected_chunks.get(kind) or []]
         workflow["rag_usage_ledger"] = record_usage(usage, key, selected_chunks)
@@ -1336,13 +1340,16 @@ def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dic
             if name not in collected:
                 collected.append(name)
     knowledge_blocks: dict[str, str] | None = None
+    handle_map: dict[str, dict[str, str]] = {}
     if isinstance(workflow, dict) and workflow.get("rag_usage_ledger"):
-        from icg.domain.technical_rag_consume import render_knowledge_blocks
+        from icg.domain.technical_rag_consume import render_knowledge_blocks_with_handles
         grouped = {"tender": [], "materials": [], "history": []}
         from icg.domain.writing_knowledge_prompt import retrieved_chunk_dataset_kind
         for item in chunks:
             grouped.setdefault(retrieved_chunk_dataset_kind(item), []).append(item)
-        knowledge_blocks = render_knowledge_blocks(grouped, workflow)
+        knowledge_blocks, handle_map = render_knowledge_blocks_with_handles(grouped, workflow)
+        if handle_map:
+            rag_audit["handles"] = handle_map
         knowledge = "\n\n".join(knowledge_blocks.get(kind, "") for kind in ("tender", "materials", "history") if knowledge_blocks.get(kind)).strip()
     else:
         knowledge = knowledge_prompt_block(chunks, workflow)
@@ -1388,6 +1395,8 @@ def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dic
             "key": key, "title": title, "failed": True, "body": fallback, "audit": rag_audit,
             "task": task, "task_patch": task_patch, "transport_error": transport,
         }
+    if handle_map:
+        body = relink_handles(body, handle_map)
     budget = ((workflow or {}).get("_prompt_budgets") or {}).get(str((task or {}).get("task_id") or key) or title)
     if isinstance(budget, dict):
         rag_audit["prompt_budget"] = dict(budget)
@@ -2253,7 +2262,7 @@ def table_rows(sample: dict, workflow: dict, *, content: str = "", model: Any = 
             for header in sample["headers"]
         ]
         if foreign:
-            cells = [mask_foreign_names(cell, foreign) for cell in cells]
+            cells = [scrub_names(cell, foreign) for cell in cells]
         filled.append(cells)
     return filled
 

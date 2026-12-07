@@ -18,7 +18,7 @@ SECTION_SYSTEM_V2 = (
     "严禁编造未登记的软硬件技术栈、产品版本号、认证、人名、历史合同名称与编号、日期和演练耗时，人员写岗位角色，缺项写 [待人工补充：具体项]。"
     "公司过往同类服务响应参考优先复用成熟响应方案、服务流程与保障机制；其中甲方、数量、工期与技术指标一律以本标全局事实为准。约束句保留对应 [标:]。"
     "红线：不写报价、保证金、营业执照、偏离标签，不把废标条件写成已响应；不输出 --- 分隔线、### 标题，不复述本提示或任何写作要求。"
-    "招标条款编号只允许引用本节输入中明确带出的条号；严禁凭记忆自编条款号，严禁把其他章节出现的条号转引到本节。"
+    "招标条款编号只允许引用本节输入中明确带出的条号；严禁凭记忆自编条款号，严禁把其他章节出现的条号转引到本节。总人数与驻场人数分别表述；不写未登记的软件版本号。"
 )
 
 PROMPT_BLOCK_CAPS: dict[str, int] = {
@@ -27,7 +27,7 @@ PROMPT_BLOCK_CAPS: dict[str, int] = {
     "他节详述": 300,
     "滚动记忆": 700,
     "本节硬约束": 250,
-    "本标切片": 900,
+    "招标原文要点": 900,
     "企业资料": 700,
     "公司过往同类服务响应参考": 1200,
     "写作提醒": 200,
@@ -41,7 +41,7 @@ BLOCK_PRIORITY: dict[str, int] = {
     "他节详述": 2,
     "滚动记忆": 2,
     "本节硬约束": 1,
-    "本标切片": 3,
+    "招标原文要点": 3,
     "企业资料": 4,
     "公司过往同类服务响应参考": 4,
     "参考资料": 4,
@@ -50,11 +50,11 @@ BLOCK_PRIORITY: dict[str, int] = {
 # 常规裁剪不碰优先级 1 块；只有总预算与必保内容冲突时，才压缩提示/事实类必保块或明确拒绝。
 DROP_STAGES = (
     ("公司过往同类服务响应参考", 500),
-    ("本标切片", 0), ("滚动记忆", 0), ("他节详述", 0), ("参考资料", 0), ("企业资料", 0),
+    ("招标原文要点", 0), ("滚动记忆", 0), ("他节详述", 0), ("参考资料", 0), ("企业资料", 0),
     ("公司过往同类服务响应参考", 0),
 )
 
-BLOCK_ALIASES = {"写法范式": "公司过往同类服务响应参考"}
+BLOCK_ALIASES = {"写法范式": "公司过往同类服务响应参考", "本标切片": "招标原文要点"}
 
 
 def canonical_block_name(name: str) -> str:
@@ -361,7 +361,7 @@ def _compact_fact_lines(fact_sheet: dict | None) -> str:
         text = re.sub(r"\s+", " ", text).strip()
         if text:
             rows.append(f"{key}：{text[:90]}")
-    return "\n".join(rows) or "（未固化，以本标切片和本节必答要点为准）"
+    return "\n".join(rows) or "（未固化，以招标原文要点和本节必答要点为准）"
 
 
 def _service_points(points: list[str], scoring_lines: list[str] | None = None) -> str:
@@ -461,7 +461,7 @@ def _knowledge_map(knowledge_blocks: dict[str, str] | str | None) -> dict[str, s
         return {"参考资料": knowledge_blocks.strip()} if knowledge_blocks.strip() else {}
     raw = knowledge_blocks or {}
     mapped: dict[str, str] = {}
-    aliases = {"tender": "本标切片", "materials": "企业资料", "history": "公司过往同类服务响应参考"}
+    aliases = {"tender": "招标原文要点", "materials": "企业资料", "history": "公司过往同类服务响应参考"}
     for key, value in raw.items():
         text = str(value or "").strip()
         if text:
@@ -538,7 +538,7 @@ def build_section_prompt(
     if constraints:
         blocks.append(("本节硬约束", constraints))
     knowledge_map = _knowledge_map(knowledge_blocks)
-    for key in ("本标切片", "企业资料", "公司过往同类服务响应参考", "参考资料"):
+    for key in ("招标原文要点", "企业资料", "公司过往同类服务响应参考", "参考资料"):
         if knowledge_map.get(key):
             blocks.append((key, knowledge_map[key]))
     reminder = "\n".join([

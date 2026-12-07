@@ -11,7 +11,7 @@ TENDER_HEADING = "本标项目事实：业主、系统、期限、SLA 与约束�
 HISTORY_HEADING = (
     "公司过往同类服务响应参考：优先复用成熟响应方案、服务流程与保障机制。"
     "具体甲方名称、数量、工期与技术指标一律以本标全局项目事实为准。"
-    "外项目专名省略，或概括为“相关机构/同类项目”。来源已脱敏，仅供参考。"
+    "外项目专名一律省略不写，不得用相关机构、某甲方等代称替代；来源已脱敏，仅供参考。"
 )
 MATERIALS_HEADING = (
     "企业权威资料：产品说明书、技术参数、企业实际能力等事实依据。"
@@ -78,10 +78,9 @@ def _retrieved_chunk_prompt_lines(chunk: dict[str, Any]) -> list[str]:
     if fault_cat:
         meta_badges.append(f"分类：{fault_cat}")
     badge_str = f"[{' | '.join(meta_badges)}] " if meta_badges else ""
-    title = f"{name} · " if name else ""
     role = "项目事实" if retrieved_chunk_dataset_kind(chunk) == "tender" else "检索切片"
     return [
-        f"{chunk.get('cite_tag') or tag} {badge_str}{title}{role}{prov}{ref_notice}：",
+        f"{chunk.get('cite_tag') or tag} {badge_str}{role}{ref_notice}：",
         f"  {chunk.get('content', '')}",
     ]
 
@@ -187,11 +186,9 @@ def history_foreign_names(chunks: list[dict[str, Any]], workflow: dict | None = 
 
 
 def mask_foreign_names(text: str, names: list[str]) -> str:
-    masked = text or ""
-    for name in names:
-        if name:
-            masked = masked.replace(name, FOREIGN_NAME_PLACEHOLDER)
-    return masked
+    """向后兼容包装：旧调用名保留，但实际执行删除式清洗，绝不写成“相关机构”。"""
+    from icg.domain.knowledge_anonymize import scrub_names
+    return scrub_names(text, names)
 
 
 def format_retrieved_knowledge_prompt_lines(
@@ -261,6 +258,5 @@ def neutralize_history_excerpt(text: str, allowed_terms: list[str] | None = None
             value = value[:start] + "〔本标对应平台〕" + value[end:]
     except Exception:
         pass
-    value = re.sub(r"[一-鿿]{2,10}农信", "相关机构", value)
     value = re.sub(r"(?:〔本标对应平台〕\s*){2,}", "〔本标对应平台〕", value)
     return value
