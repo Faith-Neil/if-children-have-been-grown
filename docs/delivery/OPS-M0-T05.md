@@ -14,6 +14,8 @@
 
 发布前完成 MySQL clean 备份与 blob 备份；Alembic 已从 `0014_chapter_version_meta` 升到 `0015_project_hotpath_indexes`。发现并处理了一个部署基线风险：旧容器内存在未持久化 blob 业务文件，直接删除旧容器会造成 MySQL 备份无法覆盖的原件丢失。本次已将 3 个 blob 文件迁入 `/var/lib/icg/blobs`，按内容摘要校验一致，并以 bind mount 挂入新容器。
 
+2026-12-07 追加收口：把上线后的运行态漂移固化进仓库。新增 `deploy/ragflow-ingestors.compose.yml` 以 RAGFlow rc2 原生 `--ingestors=3` 复现 3 个摄入 worker；`deploy/Dockerfile` 前端构建阶段设置 `NODE_OPTIONS=--max-old-space-size=4096`，同时保留标准压缩 `pnpm build`；`deploy/README.md` 补充 ingestor 上线检查命令、存量知识库 `parser_config` 一次性同步指引，以及后续只能走标准镜像重建、不再叠加补丁镜像的发布纪律。
+
 ## 验收证据
 
 - 镜像包远端 SHA-256 与本地一致：`e7835fa20a8671a69be9ee2267e0ec4d3de0da57b12b0de2919673f42c5d179b`。
@@ -26,12 +28,15 @@
 - LibreOffice：`soffice` 存在、中文字体 15 个 family、合成 `.doc` 转 PDF 成功。
 - 运行容器：`icg-app` 使用 `icg-app:764f8f1`，`unless-stopped`，挂载 `/var/lib/icg/blobs`。
 - 仓库检查：compose 配置语法通过；`node scripts/check-project-governance.cjs` 通过；`node --test tests/governance/*.test.cjs` 12/12 passed。
+- 2026-12-07 收口检查：`deploy/ragflow-ingestors.compose.yml` 作为 override 与最小合成 base compose 合并后命令包含 `--enable-adminserver`、`--init-superuser`、`--ingestors=3`；应用 compose 配置语法通过；`node scripts/check-project-governance.cjs` 通过（998 份 Markdown、556 项任务、72 项 Issue）；`node --test tests/governance/*.test.cjs` 12/12 passed；`git diff --check` 无输出。
 
 ## 限制与风险
 
 本轮是真实部署与运维冒烟，不是 QA/PD 全业务验收。未执行登录后的建项、解析、矩阵、生成、编辑锁定、检查拦截、两卷导出全流程；未执行知识库检索召回或真实模型生成。`effective_model=company_real` 只说明数据库保存了真实模型配置，不证明模型服务可用。
 
-服务端口沿用旧现场 `0.0.0.0:8710`，未做 Nginx/HTTPS/防火墙整改。容器替换使旧登录会话失效，用户需要重新登录。治理记录所在分支尚未创建或合入 PR。
+服务端口沿用旧现场 `0.0.0.0:8710`，未做 Nginx/HTTPS/防火墙整改。容器替换使旧登录会话失效，用户需要重新登录。治理记录所在分支用于创建 PR，但本交付不代表已合入。
+
+2026-12-07 追加收口只固化运维配置和操作纪律：本分支不实现 ISSUE-075 的 `parser_config` 同步业务代码，也不重新部署应用或 RAGFlow；真正执行存量快照同步前必须确认运行镜像已包含对应修复。3 个 ingestor 的生产事实来自上线后现场记录，本轮验证覆盖 Compose 覆盖文件合并结果和文档命令，不代表再次重启生产 RAGFlow。
 
 ## 基线与文档同步
 

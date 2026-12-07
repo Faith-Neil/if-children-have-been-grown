@@ -6,7 +6,9 @@
 
 - `deploy/docker-compose.yml`：新增 `${ICG_BLOB_HOST_DIR:-/var/lib/icg/blobs}` 到 `/opt/icg/backend/bid-core/data/blobs` 的 bind mount。
 - `deploy/.env.example`：新增 `ICG_BLOB_HOST_DIR=/var/lib/icg/blobs` 示例。
-- `deploy/README.md`：补充 blob 目录创建、权限与备份要求。
+- `deploy/README.md`：补充 blob 目录创建、权限与备份要求；2026-12-07 继续补充 3 个 RAGFlow ingestor、前端标准构建内存参数、存量 `parser_config` 同步和标准镜像发布纪律。
+- `deploy/Dockerfile`：前端构建阶段设置 `NODE_OPTIONS=--max-old-space-size=4096`，保留标准压缩 `pnpm build`。
+- `deploy/ragflow-ingestors.compose.yml`：新增 RAGFlow v1.0.0-rc2 `--ingestors=3` Compose 覆盖文件。
 - `issues/ISSUE-072.md`、`docs/tasks/OPS-M0.md`、看板、状态与索引：登记部署事实和验收证据。
 
 ## 为什么必须补 blob 持久化
@@ -35,6 +37,15 @@
 
 数据库迁移先用一次性容器执行 `python -m alembic -c alembic.ini upgrade head`，确认成功后再切换长期容器。长期容器入口也会执行同一迁移命令；Alembic 对已达 head 的库会无操作。
 
+## 2026-12-07 运行态固化
+
+这次收口处理的是上线后“服务器上已改、仓库里不可复现”的运维漂移，不改变业务代码和 API：
+
+1. `deploy/ragflow-ingestors.compose.yml` 只作为 RAGFlow 服务器上游 Compose 的覆盖文件使用。它保留 rc2 上游默认 `--enable-adminserver`、`--init-superuser` 启动参数，并追加 `--ingestors=3`。`--ingestors` 是 RAGFlow rc2 `docker/entrypoint.sh` 原生支持的参数，不是本项目私改。
+2. `deploy/Dockerfile` 在 web 构建阶段设置 `NODE_OPTIONS=--max-old-space-size=4096`。该值只是 Node 堆上限，不会预占 4GiB 内存；`pnpm build` 仍执行标准压缩构建，未把应急期间的未压缩前端产物固化为正式方案。
+3. `deploy/README.md` 明确存量知识库 `parser_config` 的一次性同步顺序。真正执行同步依赖应用镜像包含 parser_config 快照同步修复；本 ISSUE-072 分支不抢跑实现 ISSUE-075 业务代码，只把运维前提、备份、核验和阻断口径固化下来。
+4. 同一文档明确后续发布必须从审查后的 Git 提交完整重建标准镜像，不再向基础镜像复制单个 `.py`、`.js` 或 `dist` 文件制作叠加补丁镜像。
+
 ## 验证与限制
 
-`docker compose config --quiet` 已用合成环境变量验证新增 compose 字段语法。真实目标机没有使用 compose 切换，而是按现场单容器方式执行；compose 修改是为避免后续按仓库文档部署时再次丢失 blob。未执行产品业务测试，因为本任务没有业务程序变化；部署实证见 [../testing/iss072-main-vm-deployment-2026-12-04.md](../testing/iss072-main-vm-deployment-2026-12-04.md)。
+`docker compose config --quiet` 已用合成环境变量验证新增 compose 字段语法。`deploy/ragflow-ingestors.compose.yml` 是 override 文件，不能脱离上游 RAGFlow Compose 单独校验服务完整性；本轮用最小合成 base compose 验证 command 合并结果包含 `--ingestors=3`。真实目标机没有使用 compose 切换，而是按现场单容器方式执行；compose 修改是为避免后续按仓库文档部署时再次丢失 blob。未执行产品业务测试，因为本任务没有业务程序变化；部署实证见 [../testing/iss072-main-vm-deployment-2026-12-04.md](../testing/iss072-main-vm-deployment-2026-12-04.md)。

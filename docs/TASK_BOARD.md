@@ -713,7 +713,7 @@
 | [BE-PROJECT-LIST-PAGING](tasks/BE-M0.md#be-project-list-paging) | 项目工作台服务端排序筛选分页与访问时间 | in-review | [BE-PERF-HOTPATH-MYSQL](tasks/BE-M0.md#be-perf-hotpath-mysql) | [ISSUE-055](../issues/ISSUE-055.md) | [交付](delivery/BE-PROJECT-LIST-PAGING.md) |
 | [AI-TENDER-ISOLATION-DOC](tasks/AI-M0.md#ai-tender-isolation-doc) | 招标检索项目隔离与四库 .doc 转换补齐 | in-review | 第 0 步核实结果 | [ISSUE-055](../issues/ISSUE-055.md) | [交付](delivery/AI-TENDER-ISOLATION-DOC.md) |
 | [OPS-M0-T04](tasks/OPS-M0.md#ops-m0-t04) | 公司三机内网生产部署底座 | in-review | [OPS-M0-T03](tasks/OPS-M0.md#ops-m0-t03) | [ISSUE-055](../issues/ISSUE-055.md) | [交付](delivery/OPS-M0-T04.md) |
-| [OPS-M0-T05](tasks/OPS-M0.md#ops-m0-t05) | main 764f8f1 三机内网应用机部署 | in-review | [OPS-M0-T04](tasks/OPS-M0.md#ops-m0-t04) | [ISSUE-072](../issues/ISSUE-072.md) | [交付](delivery/OPS-M0-T05.md) |
+| [OPS-M0-T05](tasks/OPS-M0.md#ops-m0-t05) | main 764f8f1 三机内网应用机部署与运行态收口 | in-review | [OPS-M0-T04](tasks/OPS-M0.md#ops-m0-t04) | [ISSUE-072](../issues/ISSUE-072.md) | [交付](delivery/OPS-M0-T05.md) |
 | [ADMIN-RBAC-PLATFORM-SPLIT](tasks/ADMIN-PROVISION.md#admin-rbac-platform-split) | 双管理员后台权限分家与纯净后台 | done | 第 0 步核查 | [ISSUE-056](../issues/ISSUE-056.md) | [交付](delivery/ADMIN-RBAC-PLATFORM-SPLIT.md) |
 | [ADMIN-SETTINGS-CLEANUP](tasks/ADMIN-PROVISION.md#admin-settings-cleanup) | 字典下线与公司设置/安全策略收口 | done | 消费清单 | [ISSUE-056](../issues/ISSUE-056.md) | [交付](delivery/ADMIN-SETTINGS-CLEANUP.md) |
 | [ADMIN-MODEL-CONFIG-CLEANUP](tasks/ADMIN-PROVISION.md#admin-model-config-cleanup) | 平台模型配置真实生效项收口 | done | 分档参数核实 | [ISSUE-056](../issues/ISSUE-056.md) | [交付](delivery/ADMIN-MODEL-CONFIG-CLEANUP.md) |

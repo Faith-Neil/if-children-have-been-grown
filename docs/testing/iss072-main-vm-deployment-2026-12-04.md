@@ -88,7 +88,16 @@ Running upgrade 0014_chapter_version_meta -> 0015_project_hotpath_indexes, proje
 - `node --test tests/governance/*.test.cjs`：12/12 passed。
 - 未运行业务前后端测试套件：本任务没有业务程序、API 或前端行为变化；部署实证以目标机验证为准。
 
-## 8. 未覆盖范围与诚实限制
+## 8. 2026-12-07 运行态固化验证
+
+本追加验证只覆盖仓库化配置与文档，不重新部署生产应用或 RAGFlow：
+
+- `deploy/ragflow-ingestors.compose.yml` 是 RAGFlow 上游 Compose 的 override，不作为独立 Compose 项目校验镜像字段；用最小合成 base compose 合并验证后，`ragflow-cpu` 最终 command 包含 `--enable-adminserver`、`--init-superuser` 与 `--ingestors=3`。
+- `deploy/Dockerfile` 静态核对包含 `NODE_OPTIONS=--max-old-space-size=4096`，且仍执行标准 `pnpm build`，未写入关闭压缩或复制补丁产物的逻辑。
+- `deploy/README.md` 核对包含 ingestor 上线检查命令、存量 `parser_config` 同步顺序、标准镜像重建命令和禁止继续叠加补丁镜像的发布纪律。
+- 收尾验证结果：RAGFlow override 合并后的 command 同时包含 `--enable-adminserver`、`--init-superuser`、`--ingestors=3`；应用 compose 配置语法通过；`node scripts/check-project-governance.cjs` 通过（998 份 Markdown、556 项任务、72 项 Issue）；`node --test tests/governance/*.test.cjs` 12/12 passed；`git diff --check` 无输出。
+
+## 9. 未覆盖范围与诚实限制
 
 1. 未执行登录后的完整业务链路：建项、上传招标、解析确认、矩阵响应、分节生成、编辑锁定、检查拦截、两卷导出均未在本轮逐项验收。
 2. RAGFlow 只验证已保存密钥的服务健康连通；未执行租户数据集检索、文档同步或知识库召回验证，不能据此声称 RAGFlow 业务集成已完整验收。
@@ -96,3 +105,4 @@ Running upgrade 0014_chapter_version_meta -> 0015_project_hotpath_indexes, proje
 4. 端口仍按旧现场绑定 `0.0.0.0:8710`，未做 Nginx/HTTPS/防火墙整改。
 5. 切换导致既有登录会话失效；用户需重新登录。
 6. 本次只部署 `origin/main@764f8f1`；治理记录分支未合入 main，是否创建 PR 待用户/PM 指示。
+7. 2026-12-07 追加收口没有重启生产 RAGFlow，也没有重新构建或切换应用镜像；3 个 ingestor 的生产事实来自上线后现场记录。`parser_config` 一次性同步是操作指引，真正执行前必须确认应用镜像包含 ISSUE-075 对应同步修复。

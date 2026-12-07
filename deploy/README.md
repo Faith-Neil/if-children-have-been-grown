@@ -90,7 +90,69 @@ docker compose exec icg sh -lc 'mkdir -p /tmp/lo-probe && printf test > /tmp/lo-
 
 第一条必须输出 soffice 路径和中文字体；第二条必须生成非空 `a.pdf`。失败时不要上线四库 Word 上传。
 
-## 5. 运维边界
+## 5. 上线后运行态固化
+
+### 5.1 RAGFlow ingestor 并发
+
+RAGFlow v1.0.0-rc2 的入口参数是 `--ingestors=<num>`。当前 4 核 RAGFlow 服务器按 3 个 ingestor 运行：最多 3 个摄入任务并行，其余文件排队；该设置不承诺单文件线性提速，关键词/元数据抽取与 embedding 仍可能成为主要耗时。不要把它与应用容器的 `ICG_SECTION_CONCURRENCY` 混为一谈。
+
+仓库提供覆盖文件 `deploy/ragflow-ingestors.compose.yml`。在 RAGFlow 服务器的上游 `ragflow/docker` 部署目录执行：
+
+```bash
+cp /path/to/icg/deploy/ragflow-ingestors.compose.yml ./docker-compose.ingestors.yml
+docker compose --env-file .env -f docker-compose.yml -f docker-compose.ingestors.yml config --services
+docker compose --env-file .env -f docker-compose.yml -f docker-compose.ingestors.yml config | grep -n -- '--ingestors=3'
+docker compose --env-file .env -f docker-compose.yml -f docker-compose.ingestors.yml up -d ragflow-cpu
+```
+
+上线后检查：
+
+```bash
+docker compose --env-file .env -f docker-compose.yml -f docker-compose.ingestors.yml exec ragflow-cpu sh -lc "ps -eo args | grep '[r]agflow_server --ingestor' | wc -l"
+docker compose --env-file .env -f docker-compose.yml -f docker-compose.ingestors.yml logs --since 10m ragflow-cpu 2>&1 | grep 'Starting 3 ingestor worker(s)' | tail -1
+```
+
+第一条进程计数命令必须输出 `3`。如果上游服务名不是 `ragflow-cpu`，先用 `config --services` 核对并替换命令中的服务名。覆盖文件保留了 rc2 上游默认启动参数 `--enable-adminserver` 与 `--init-superuser`，只追加 `--ingestors=3`；升级 RAGFlow 时应先对照同版本上游 `docker-compose.yml`，不要盲用旧覆盖。若 MySQL、Infinity 或模型服务已经饱和，不得继续上调 ingestor 数量。
+
+### 5.2 前端标准构建内存参数
+
+`deploy/Dockerfile` 的前端构建阶段固定设置 `NODE_OPTIONS=--max-old-space-size=4096`，同时保留标准 `pnpm build` 压缩产物。该参数只是防止 Vite/Rolldown 在容器构建时受 Node 默认堆上限影响，不改变前端功能或压缩策略；不得把“关闭压缩 / 未压缩构建”当成正式方案。
+
+标准重建命令：
+
+```bash
+cd deploy
+docker compose --env-file .env build --no-cache icg
+docker compose --env-file .env up -d icg
+```
+
+日常小幅迭代可使用 `docker compose --env-file .env up -d --build` 复用缓存，但发布候选或构建依赖变化后必须使用上面的 `--no-cache` 标准重建。若构建仍因内存失败，应检查 Docker 可用内存、Node/pnpm 版本和依赖变化，不得通过复制单个前端 `dist` 文件制作补丁镜像。
+
+### 5.3 存量知识库 parser_config 一次性同步
+
+适用范围：RAGFlow rc2 的 pipeline 画布已更新，但数据集和既有文档仍保留旧 `parser_config` 快照，导致新上传文档继续按旧抽取模型或旧参数执行。该操作只同步解析配置快照；不会重建数据集，也不会重算已有 chunk。
+
+前提与顺序：
+
+1. 应用镜像必须已经包含 parser_config 快照同步修复；如果当前镜像没有该修复，不要指望“部署 / 升级四库”能修复存量快照。
+2. 操作前暂停知识库上传与重新解析，备份 ICG 业务库和 RAGFlow 元数据数据库。
+3. 公司管理员进入产品的知识库设置与摄入流程页面，确认摄入抽取模型后保存，再执行“部署 / 升级四库”。后端应统一写入 pipeline 画布、数据集 `parser_config` 和既有文档 `parser_config`；不要绕开产品在 RAGFlow 前端手工改画布，否则下一次产品侧部署会覆盖手工状态。
+4. 核验每个已启用数据集的 pipeline 抽取模型、数据集快照和抽样文档快照一致，再用一个合成 Word 文件做端到端摄入验证。
+5. 既有文档只更新后续解析配置，不会自动补齐旧 chunk 的关键词或 metadata；确需补齐时，在模型服务容量确认后逐个或小批量重新解析。
+6. 任一步不一致都视为发布阻断，先停止继续上传并保留现场；不要直接把手工 SQL 修改当成常规操作。
+
+### 5.4 标准镜像发布纪律
+
+`icg-app:d528ad0`、`icg-app:210af01`、`icg-app:refresh-ui` 这类补丁镜像只是上线应急现场，不能成为后续发布方式。后续应用发布必须：
+
+1. 从已审查的 Git 提交构建完整标准镜像；
+2. 使用本文件第 5.2 节命令重建；
+3. 记录镜像标签、来源提交、SHA-256、健康检查和回滚镜像；
+4. 不再通过向基础镜像复制单个 `.py`、`.js` 或 `dist` 文件制造新的补丁镜像。
+
+应急补丁镜像可以保留作回滚证据，但不得继续叠加补丁。
+
+## 6. 运维边界
 
 - 单 worker 是有意约束；不要调大 `--workers`。
 - `ICG_SECTION_CONCURRENCY` 默认 2，只在内网模型压力验证后调整，范围 1~4。
