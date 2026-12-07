@@ -40,7 +40,7 @@
 | 项目 | 内容 |
 |---|---|
 | Task ID | BE-ISS076-T02 |
-| 状态 | planned |
+| 状态 | in-review |
 | 输入 | BE-ISS076-T01 完成；蓝图 §2.4 |
 | 目标 | 目录页码行/极短无动作碎片/表头碎片进清洗门禁（补全优先、审计留痕）；`plan_validation`/质量规则 1/7/`outline.missing`/未挂载池四处口径统一为 `is_mount_candidate`；初始编目确定性自动挂载（标注自动归属）；用户删章退回项保留 409 门禁不再自动挂走；`response_type` 派生投影 comply/pending_review，系统永不自动 deviate |
 | 涉及路径 | `technical_scope.py`（新）、`outline_auto_mount.py`（新）、`technical_response_distill.py`（新）、`technical_clause_cleaning.py`、`technical_response_plan.py`、`technical_outline.py`、`technical_digest_outline.py`、`technical_quality.py`、`technical_volume.py`、`workflow_schemas.py`、`tests/backend/test_iss076_clause_mount.py`（新） |

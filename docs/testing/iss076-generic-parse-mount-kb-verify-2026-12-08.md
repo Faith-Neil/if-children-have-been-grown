@@ -59,3 +59,22 @@
 
 - LLM 兜底链路以假模型单测覆盖 quote 校验/拒收/无模型显式记录；真实本地 Qwen 的端到端兜底效果需在生产服务器用真实招标文件验收（离线不可断言项）。
 - 场景 C 的散写评分段落兜底依赖模型产出质量，本卡只保证机制正确（信号→兜底→校验→门禁），不保证任意真实文件的抽全率。
+
+## BE-ISS076-T02 验证（2026-12-08）
+
+| 项目 | 结果 |
+|---|---|
+| 新增套件 test_iss076_clause_mount.py | 20 passed |
+| response_plan/identity_scoring/tender_ground/quality/t31/outline×3 | 136 passed |
+| ai_outline×5/t29_precision | 65 passed |
+| matrix/digest/deviation×2/volume×2/iss068/iss069/docx_cover | 84 passed |
+| coverage_view/constraint×2/technical_only | 42 passed |
+| T23 pool facts（规格更新后） | 2 passed |
+| volume_finalize_gate | 9 passed + 1 基线失败 |
+| smoke_non_demo | 42 批内通过 + 2 基线失败 |
+| test_technical_sources | 11 failed/8 passed，与 96bb055 基线失败名单逐项一致 |
+| export_openapi.py --check | 零漂移 |
+
+基线对照取证（pristine 96bb055 worktree）：test_volume_finalize_in_non_demo_eight_roles_environment、
+test_smoke_non_demo_pipeline×2、test_technical_sources×11、test_workflow_orchestrator_line_count 均为既有失败。
+迭代插曲：short_no_action 首轮阈值 ≤6 误伤 6 字评分点「备份恢复演练」被 digest 存量测试捕获，按蓝图口径修正为 ≤5 后全绿。

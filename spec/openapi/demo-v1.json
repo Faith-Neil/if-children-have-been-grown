@@ -50048,7 +50048,8 @@
                   "comply",
                   "exceed",
                   "deviate",
-                  "not_applicable"
+                  "not_applicable",
+                  "pending_review"
                 ]
               },
               {
@@ -63727,6 +63728,14 @@
             },
             "type": "array",
             "title": "Requirement Ids"
+          },
+          "auto_mounted_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Auto Mounted Ids",
+            "description": "初始编目确定性自动挂载归入本节的条款（允许用户可选微调）"
           }
         },
         "additionalProperties": true,
@@ -64779,6 +64788,12 @@
               }
             ],
             "title": "Source Page"
+          },
+          "pool_origin": {
+            "type": "string",
+            "title": "Pool Origin",
+            "description": "退回原因：user_removed=用户删章退回（自动挂载绝不再挂走）",
+            "default": ""
           }
         },
         "additionalProperties": true,

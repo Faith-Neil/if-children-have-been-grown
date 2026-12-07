@@ -968,6 +968,7 @@ class TechnicalHeading(ResponseBody):
     requirement_id: str | None = None
     task_id: str | None = None
     requirement_ids: list[str] = Field(default_factory=list)
+    auto_mounted_ids: list[str] = Field(default_factory=list, description="初始编目确定性自动挂载归入本节的条款（允许用户可选微调）")
 
 
 class UnassignedRequirementItem(ResponseBody):
@@ -978,6 +979,7 @@ class UnassignedRequirementItem(ResponseBody):
     score_item: str = ""
     score: float | None = None
     source_page: int | None = None
+    pool_origin: str = Field(default="", description="退回原因：user_removed=用户删章退回（自动挂载绝不再挂走）")
 
 
 class GlobalFactSheet(ResponseBody):
@@ -1025,7 +1027,7 @@ class CoverageRow(ResponseBody):
     outline_title: str | None = None
     response_status: str = "not_started"
     generation_status: str = "pending"
-    response_type: Literal["comply", "exceed", "deviate", "not_applicable"] | None = None
+    response_type: Literal["comply", "exceed", "deviate", "not_applicable", "pending_review"] | None = None
     digest_id: str = Field(default="", description="清单编号：T-01 技术需求、S-01-1 评分要点")
     kind: Literal["tech", "scoring"] = "tech"
     score_item: str = ""

@@ -1752,6 +1752,10 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
             task["verify_warnings"] = warnings
         elif "verify_warnings" in task:
             task.pop("verify_warnings", None)
+    # ISSUE-076 T02：以最新正文全量重算 response_type 派生投影（comply/pending_review，
+    # 系统永不自动 deviate），覆盖视图不再全空；正文哈希一并刷新供读时一致性判定。
+    from icg.domain.technical_response_distill import refresh_distilled_types
+    refresh_distilled_types(workflow, chapter.content or "")
     chapter.revision = int(getattr(chapter, "revision", 1) or 1) + 1
     if not failed and not section and not sections:
         workflow["needs_regeneration"] = [
@@ -1774,9 +1778,11 @@ _CLAUSE_FRAGMENT_START = re.compile(
 )
 _CLAUSE_FRAGMENT_END = re.compile(r"(?:\*|内|中|的|、|，|：|;|；)$")
 _TOKEN = re.compile(r"[A-Za-z0-9]+|[\u4e00-\u9fff]{2,}")
+# ISSUE-076 T02：停用词表只保留通用语言成分，严禁样本专名与单一项目领域词
+# （原「昆明/航空」为样本过拟合专名、「数据库/一体机」为单一项目领域词，已清除）。
 _TOKEN_STOP = {
     "项目", "服务", "要求", "招标", "投标", "文件", "内容", "提供", "进行", "相关", "本方", "甲方", "乙方",
-    "昆明", "航空", "有限公司", "数据库", "一体机",
+    "有限公司",
 }
 
 
@@ -2150,14 +2156,18 @@ def _is_deviation_ineligible(row: dict, clause: str) -> bool:
         return True
     if re.search(r"(?:招标人|招标方|甲方|业主)(?:不得|应当|须|应)", text):
         return True
-    if re.search(r"(?:如下表|如下)[:：]?$", text) or text in {"项目建设目标将覆盖以下服务范围：", "目前公司使用数据库整体情况如下表："}:
+    # 过渡引导句（「……如下表：」「……将覆盖以下服务范围：」等）不是可响应条款——
+    # 通用句型判定，严禁硬编码样本原句（ISSUE-076 T02 去过拟合）。
+    if re.search(r"(?:如下表|如下)[:：]?$", text) or re.search(r"以下[一-鿿]{0,10}(?:范围|内容|情况|方面)?[:：]?\s*$", text):
         return True
-    if re.search(r"加\s*(?:0-10|10-20|5)\s*分", text):
+    # 「加N分」档位碎片：通用数字模式，严禁内嵌样本具体分值（ISSUE-076 T02 去过拟合）。
+    if re.search(r"加\s*\d+(?:-\d+)?\s*分", text):
         return True
     # 评分表表名、公式与档位碎片不是可响应技术条款；付款协定属于商务条款。
-    if re.search(r"\bF[123]\b|×\s*A[123]|方案服务得分|商务资质得分", text):
+    # 「XX得分」「XX评分表」均为通用评分公式/表名句型，不特指任何样本项目。
+    if re.search(r"\bF[123]\b|×\s*A[123]", text) or re.search(r"[一-鿿]{2,8}得分(?![一-鿿])", text):
         return True
-    if re.match(r"^\d*[、.．]?\s*(?:方案服务评分表|方案服务评分对照表|商务资质评分表)\s*$", text):
+    if re.match(r"^\d*[、.．]?\s*[一-鿿]{2,10}评分(?:对照)?表\s*$", text):
         return True
     if re.search(r"含[)）]?[-—~][\d.]+\s*次.*加\s*\d+(?:-\d+)?\s*分", text):
         return True

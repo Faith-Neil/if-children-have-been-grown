@@ -55,7 +55,9 @@
 | D-1238 | 2026-12-08 | [ISSUE-076：通用化招标解析、自动挂载、知识库匿名消费与核验去误报升级](../issues/ISSUE-076.md) | Issue | generic-parse-mount-kb-verify-r1 | in-progress | ISSUE-076 / BE-ISS076-T01～FE-ISS076-T05 | 5 类共性缺陷通用化根治；分支 feat/iss-076-generic-parse-mount-kb-verify |
 | D-1239 | 2026-12-08 | [ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY 任务卡](tasks/ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY.md) | 任务 | generic-parse-mount-kb-verify-r1 | in-progress | ISSUE-076 / BE-ISS076-T01～FE-ISS076-T05 | 五张任务卡按 T01→T02→T03→T04→T05 顺序执行 |
 | D-1240 | 2026-12-08 | [BE-ISS076-T01 交付](delivery/BE-ISS076-T01.md) | 交付 | generic-parse-mount-kb-verify-r1 | in-review | ISSUE-076 / BE-ISS076-T01 | 身份锚定、列感知评分表、零命中兜底与 409 门禁交付记录 |
+| D-1240 | 2026-12-08 | [BE-ISS076-T02 交付](delivery/BE-ISS076-T02.md) | 交付 | generic-parse-mount-kb-verify-r1 | in-review | ISSUE-076 / BE-ISS076-T02 | 身份锚定、列感知评分表、零命中兜底与 409 门禁交付记录 |
 | D-1241 | 2026-12-08 | [BE-ISS076-T01 代码说明](code/BE-ISS076-T01.md) | 代码 | generic-parse-mount-kb-verify-r1 | in-review | ISSUE-076 / BE-ISS076-T01 | tender_identity/scoring_table 模块与合并纪律设计说明 |
+| D-1241 | 2026-12-08 | [BE-ISS076-T02 代码说明](code/BE-ISS076-T02.md) | 代码 | generic-parse-mount-kb-verify-r1 | in-review | ISSUE-076 / BE-ISS076-T02 | tender_identity/scoring_table 模块与合并纪律设计说明 |
 | D-1242 | 2026-12-08 | [ISSUE-076 验证记录](testing/iss076-generic-parse-mount-kb-verify-2026-12-08.md) | 验证 | generic-parse-mount-kb-verify-r1 | in-review | ISSUE-076 / BE-ISS076-T01 | 跨行业合成样本矩阵、21 项新增测试、存量回归与基线失败对照 |
 | D-1165 | 2026-11-30 | [ISSUE-066：导出清洗回归根治、全局事实防伪造红线与编辑台 Word 纸张升级](../issues/ISSUE-066.md) | Issue | sanitizer-word-editor-fact-guard-r3 | in-review | ISSUE-066 / BE-ISS066-T01～FE-ISS066-T03 | 编号污染、断表合并、双份拼接、事实防伪造、materials 边界与编辑器纸面升级登记 |
 | D-1166 | 2026-11-30 | [ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD 任务卡](tasks/ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD.md) | 任务 | sanitizer-word-editor-fact-guard-r3 | in-review | ISSUE-066 / BE-ISS066-T01～FE-ISS066-T03 | 三张任务卡覆盖后端清洗/事实红线与前端编辑器升级 |

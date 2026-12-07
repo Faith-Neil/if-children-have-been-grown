@@ -226,15 +226,14 @@ def arrange_from_tasks(tasks: list[dict], workflow: dict | None = None, model=No
 
 
 def validate_plan(requirements: list[dict], tasks: list[dict], headings: list[dict]) -> dict[str, Any]:
-    """确定性计划校验；不通过则 callers 可回退重建任务。"""
-    from icg.domain.technical_clause_cleaning import row_excluded_from_technical
-    req_ids = {
-        row["id"] for row in requirements
-        if row.get("technical_clause")
-        and row.get("status") != "rejected"
-        and row.get("section_kind") not in NON_SERVICE_SECTION_KINDS
-        and not row_excluded_from_technical(row)
-    }
+    """确定性计划校验；不通过则 callers 可回退重建任务。
+
+    ISSUE-076 T02：req_ids 委托 technical_scope.is_mount_candidate 唯一口径——
+    merged_into 行由目标代表不单独计数，豁免/商务/约束/残句统一排除，
+    与未挂载池、质量规则 1/7、outline.missing 同一分母。
+    """
+    from icg.domain.technical_scope import is_mount_candidate
+    req_ids = {row["id"] for row in requirements if row.get("id") and is_mount_candidate(row)}
     mapped = {
         rid
         for task in tasks
@@ -301,7 +300,13 @@ def apply_response_plan(workflow: dict, model=None) -> dict[str, Any]:
     tree_model = model or workflow.get("tree_model")
     tasks = build_response_tasks(rows)
     headings = arrange_from_tasks(tasks, workflow, model=tree_model)
+    # ISSUE-076 T02：初始编目确定性自动兜底挂载，在 validate_plan 之前执行。
+    from icg.domain.outline_auto_mount import auto_mount_remaining
+    auto = auto_mount_remaining(workflow, headings, tasks)
     check = validate_plan(rows, tasks, headings)
+    check["auto_mounted"] = auto["mounted"]
+    if auto["unplaced"]:
+        check["auto_unplaced"] = auto["unplaced"]
     if not check["passed"] and tree_model is not None:
         headings = arrange_from_tasks(tasks, workflow, model=None)
         check = validate_plan(rows, tasks, headings)
@@ -348,6 +353,18 @@ def effective_task(task: dict, heading: dict, content: str | None, outline: dict
             "confirmed_at": None, "edited_after_confirm": True}
 
 
+def _coverage_type(req: dict, task: dict, content: str | None, outline: dict) -> str | None:
+    """覆盖视图 response_type 读取口径（ISSUE-076 T02）：人工/矩阵值优先，其次派生投影
+    （落盘投影哈希一致直接用，不一致以最新正文现算不回写）。系统永不自动 deviate。"""
+    if not content:
+        return req.get("response_type") or None
+    try:
+        from icg.domain.technical_response_distill import coverage_response_type
+        return coverage_response_type(req, task, content, outline or {})
+    except Exception:
+        return req.get("response_type") or None
+
+
 def coverage_rows(workflow: dict, outline: dict | None = None, content: str | None = None) -> list[dict]:
     """覆盖视图五列数据。content 为服务方案当前正文，用来判断确认后是否被改过。"""
     outline = outline or workflow.get("technical_outline") or {}
@@ -376,7 +393,7 @@ def coverage_rows(workflow: dict, outline: dict | None = None, content: str | No
                 "outline_title": heading.get("title") or task.get("title"),
                 "response_status": task.get("response_status") or "not_started",
                 "generation_status": task.get("generation_status") or "pending",
-                "response_type": req.get("response_type") or None,
+                "response_type": _coverage_type(req, task, content, outline),
                 "digest_id": req.get("digest_id") or "",
                 "kind": "scoring" if req.get("section_kind") == "scoring" else "tech",
                 "score_item": req.get("score_item") or "",

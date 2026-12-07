@@ -111,8 +111,10 @@ def test_deleting_chapter_moves_points_to_unassigned_pool_and_blocks_silent_conf
         assert body["code"] == "MATRIX_MAPPING_MISSING"
         assert len(body["details"]["unassigned_requirements"]) >= 1
 
-        # 一键自动归入「其他服务承诺」并确认 -> 200，未挂载池清零
-        auto_ok = client.post(
+        # ISSUE-076 T02 新规格：用户删章退回项（pool_origin=user_removed）是防误删漏响安全门禁——
+        # auto_mount_unassigned 绝不自动挂走，仍保持 409 且 details 含 user_removed_requirement_ids；
+        # 也不再倾倒「其他服务承诺」兜底章。
+        auto_blocked = client.post(
             f"/api/v1/projects/{pid}/plan",
             headers={**mgr, "If-Match": str(ws["revision"]), "Idempotency-Key": str(uuid4())},
             json={
@@ -122,11 +124,45 @@ def test_deleting_chapter_moves_points_to_unassigned_pool_and_blocks_silent_conf
                 "auto_mount_unassigned": True,
             },
         )
-        assert auto_ok.status_code == 200, auto_ok.text
+        assert auto_blocked.status_code == 409, auto_blocked.text
+        auto_body = auto_blocked.json()
+        assert auto_body["code"] == "MATRIX_MAPPING_MISSING"
+        assert len(auto_body["details"].get("user_removed_requirement_ids") or []) >= 1
+        for rid in dropped_rids:
+            assert rid in auto_body["details"]["user_removed_requirement_ids"]
+
+        # 人工显式处理：把退回条款重新挂回保留章节后确认 -> 200，未挂载池清零，无兜底章
+        remount_headings = [
+            {
+                "level": h["level"],
+                "title": h["title"],
+                "requirement_id": h.get("requirement_id"),
+                "task_id": h.get("task_id"),
+                "requirement_ids": h.get("requirement_ids") or ([] if not h.get("requirement_id") else [h["requirement_id"]]),
+            }
+            for h in kept_headings
+        ]
+        target = next(h for h in remount_headings if h.get("requirement_ids"))
+        for rid in dropped_rids:
+            if rid not in target["requirement_ids"]:
+                target["requirement_ids"].append(rid)
+        ws = client.get(f"/api/v1/projects/{pid}/workspace", headers=mgr).json()
+        manual_ok = client.post(
+            f"/api/v1/projects/{pid}/plan",
+            headers={**mgr, "If-Match": str(ws["revision"]), "Idempotency-Key": str(uuid4())},
+            json={
+                "scope": "technical",
+                "chapters": [{"id": chapter_id, "title": outline["title"], "volume": "technical", "fact_ids": [], "writing_points": ""}],
+                "outline_title": outline["title"],
+                "outline_headings": remount_headings,
+                "confirm_outline": True,
+            },
+        )
+        assert manual_ok.status_code == 200, manual_ok.text
         ws_after = client.get(f"/api/v1/projects/{pid}/workspace", headers=mgr).json()
         assert ws_after["plan_confirmed"] is True
         assert ws_after["technical_outline"]["unassigned_requirements"] == []
-        assert any(h["title"] == "其他服务承诺" for h in ws_after["technical_outline"]["headings"])
+        assert not any(h["title"] == "其他服务承诺" for h in ws_after["technical_outline"]["headings"])
 
 
 def test_global_fact_sheet_update_freeze_and_readonly_403():

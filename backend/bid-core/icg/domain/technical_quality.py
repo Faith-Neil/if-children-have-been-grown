@@ -18,16 +18,9 @@ def _leaves(outline: dict) -> list[dict]:
 
 
 def _linked_ids(headings: list[dict]) -> set[str]:
-    linked: set[str] = set()
-    for item in headings:
-        single = item.get("requirement_id")
-        if isinstance(single, str) and single:
-            linked.add(single)
-        for key in ("requirement_ids", "mount_ids", "constraint_ids"):
-            for rid in item.get(key) or []:
-                if isinstance(rid, str) and rid:
-                    linked.add(rid)
-    return linked
+    # ISSUE-076 T02：挂载集合判定委托 technical_scope 唯一口径。
+    from icg.domain.technical_scope import linked_requirement_ids
+    return linked_requirement_ids(headings)
 
 
 def _body_pending(body: str) -> bool:
@@ -267,7 +260,8 @@ def evaluate_quality(workflow: dict, content: str) -> dict[str, Any]:
     rows = _clauses(workflow)
     linked = _linked_ids(headings)
     markers = _markers(outline)
-    missing = [row for row in rows.values() if row["id"] not in linked]
+    from icg.domain.technical_scope import mount_candidates
+    missing = [row for row in mount_candidates(workflow) if str(row.get("id") or "") not in linked]
     scoring = [row for row in rows.values() if row.get("section_kind") == "scoring"]
     levels = [int(item.get("level") or 0) for item in headings]
     depth_ok = all(1 <= level <= 4 for level in levels) if levels else False
