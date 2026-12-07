@@ -227,3 +227,9 @@ export function mergeKbUploads<T>(pending: T[], docs: T[]): T[] {
   const pendingIds = new Set(pending.map(row => String((row as { document_id?: string }).document_id || '')));
   return [...pending, ...docs.filter(row => !pendingIds.has(String((row as { document_id?: string }).document_id || '')))];
 }
+
+export function kbPageRows<T>(rows: T[], page: number, pageSize: number): T[] {
+  const safePage = Math.max(1, Math.floor(page || 1));
+  const safeSize = Math.max(1, Math.floor(pageSize || 1));
+  return rows.slice((safePage - 1) * safeSize, safePage * safeSize);
+}

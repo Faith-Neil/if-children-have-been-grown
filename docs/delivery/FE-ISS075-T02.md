@@ -19,3 +19,7 @@
 ## 生产发布
 
 2026-12-06 已发布 `icg-app:210af01`（image id `sha256:8c94cb4011a8` 前缀镜像层），`/health` 返回 production/mysql/healthy，容器日志尾部无 error/exception/traceback；前端产物中已核验包含“上传与预处理中”。回滚容器保留为 `icg-app-pre-210af01-20261206163856`。
+
+## PR #68 封板补充
+
+文档列表改为受控分页，上传发起时自动回到第 1 页，保证 25 条以上文档场景中位于第 2 页的用户也能立即看到上传中占位反馈。任务仍保持 in-review。

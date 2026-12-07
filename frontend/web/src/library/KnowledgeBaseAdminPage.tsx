@@ -161,6 +161,7 @@ function DatasetsTab({ call, perms, token, report, setNotice, role, leadsProject
   const [pendingUploads, setPendingUploads] = useState<Row[]>([]);
   const [uploadingCount, setUploadingCount] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
+  const [docPage, setDocPage] = useState(1);
   const info = useMemo(() => datasets.find(d => d.kind === kind), [datasets, kind]);
 
   async function load() {
@@ -178,7 +179,7 @@ function DatasetsTab({ call, perms, token, report, setNotice, role, leadsProject
     setRefreshing(false);
     if (outcome === 'timeout') report?.(new Error('刷新超时：应用服务或内网连接当前没有响应，请稍后重试。'));
   }
-  useEffect(() => { void load(); }, [kind]);
+  useEffect(() => { setDocPage(1); void load(); }, [kind]);
   // 有文档在解析时每 8 秒刷新一次状态与分块数。
   const parsing = docs.some(d => d.status === 'unsynced');
   useEffect(() => {
@@ -199,6 +200,7 @@ function DatasetsTab({ call, perms, token, report, setNotice, role, leadsProject
     if (tooLarge) { report?.(new Error(tooLarge)); return false; }
     const placeholder = kbUploadPlaceholder(file.name, `upload-${Date.now()}-${Math.random().toString(36).slice(2)}`);
     setPendingUploads(rows => [placeholder, ...rows]);
+    setDocPage(1);
     setUploadingCount(count => count + 1);
     try {
       const params: Record<string, string> = { filename: file.name, content_type: file.type };
@@ -300,7 +302,7 @@ function DatasetsTab({ call, perms, token, report, setNotice, role, leadsProject
         <Descriptions.Item label="文档 / 分块">{info?.document_count ?? '-'} / {info?.chunk_count ?? '-'}</Descriptions.Item>
         <Descriptions.Item label="提示">{datasetWarnings(info?.dataset_id ? info : null).map(w => <Tag key={w} color="orange">{w}</Tag>)}</Descriptions.Item>
       </Descriptions>
-      <Table<Row> size="small" rowKey="document_id" dataSource={mergeKbUploads(pendingUploads, docs)} pagination={{ pageSize: 15 }} locale={{ emptyText: <Empty description="暂无文档" /> }} columns={[
+      <Table<Row> size="small" rowKey="document_id" dataSource={mergeKbUploads(pendingUploads, docs)} pagination={{ pageSize: 15, current: docPage, onChange: setDocPage }} locale={{ emptyText: <Empty description="暂无文档" /> }} columns={[
         { title: '文档', dataIndex: 'name', ellipsis: true },
         { title: '进度', dataIndex: 'progress', width: 90, render: (v: number, r) => (r.status === 'unsynced' ? `${Math.round((v || 0) * 100)}%` : '') },
         { title: '状态', dataIndex: 'status', width: 110, render: v => { const m = kbStatusMeta(v === 'unsynced' ? 'parsing' : v); return <Tag color={m.color}>{m.label}</Tag>; } },

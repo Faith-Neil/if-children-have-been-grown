@@ -40,3 +40,7 @@
 - TASK_BOARD / PROJECT_STATUS / DOCUMENT_INDEX / Issue：已登记并同步，生产验证后再推进到 in-review。
 
 建议 PM 复核生产证据和限制后决定是否标 done；复核前保持 in-review。
+
+## PR #68 封板补充
+
+rc2 兼容回退链路已随显式部署快照核验一起回归：批量接口 404 时仍逐文档 PATCH；若文档层同步失败，不再误写快照同步完成标记。任务仍保持 in-review。

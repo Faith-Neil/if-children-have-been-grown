@@ -53,6 +53,39 @@ def _prepare_word_pdf(filename: str, data: bytes, diag: dict | None = None) -> t
     return prepared
 
 
+HISTORY_LEGACY_DOC_MESSAGE = "历史标书须在入库前完成脱敏，当前环境无法直接脱敏老式 `.doc`，请另存为 `.docx` 后重新上传。"
+
+
+def _validate_docx_or_raise(data: bytes) -> None:
+    from icg.domain.office_pdf import DOCX_CORRUPT, DOCX_OVER_BUDGET, inspect_docx_package
+    verdict = inspect_docx_package(data)
+    if verdict != "ok":
+        raise DomainError(422, "INVALID_DOCX", DOCX_OVER_BUDGET if verdict == "over_budget" else DOCX_CORRUPT)
+
+
+def _prepare_history_bytes(filename: str, data: bytes, user_meta: dict[str, str]) -> tuple[str, bytes, dict[str, Any]]:
+    """历史标书入库前准备：老式 .doc 必须先转 .docx，再走同一 DOCX 字节脱敏链路。"""
+    from icg.domain.kb_preprocess import preprocess_history_upload
+    suffix = PurePosixPath(filename).suffix.lower()
+    upload_name = filename
+    if suffix == ".doc":
+        from icg.domain.office_pdf import convert_doc_to_docx, office_magic
+        if not office_magic(".doc", data):
+            raise DomainError(422, "FILE_TYPE_UNSUPPORTED", "文件内容不是合法的 .doc Word 文档。")
+        converted = convert_doc_to_docx(data)
+        if not converted:
+            raise DomainError(422, "FILE_CONVERSION_FAILED", HISTORY_LEGACY_DOC_MESSAGE)
+        stem = PurePosixPath(filename).stem or "document"
+        upload_name = f"{stem}.docx"
+        data = converted
+    if PurePosixPath(upload_name).suffix.lower() == ".docx":
+        _validate_docx_or_raise(data)
+    data, scrub_info = preprocess_history_upload(upload_name, data, user_meta)
+    if suffix == ".doc" and scrub_info.get("mode") != "docx_xml":
+        raise DomainError(422, "FILE_CONVERSION_FAILED", HISTORY_LEGACY_DOC_MESSAGE)
+    return upload_name, data, scrub_info
+
+
 def _migration_upload(entry: dict[str, Any], data: bytes) -> tuple[str, str, bytes]:
     """重建时恢复真正传给 RAGFlow 的文件名/类型；存量 Word 原件先补转换。
 
@@ -72,6 +105,12 @@ def _migration_upload(entry: dict[str, Any], data: bytes) -> tuple[str, str, byt
     suffix = PurePosixPath(original).suffix.lower() or PurePosixPath(stored).suffix.lower()
     if suffix in {".doc", ".docx"}:
         from icg.domain.office_pdf import office_magic
+        if suffix == ".doc" and entry.get("dataset_kind") == "history":
+            upload_name, prepared, _scrub = _prepare_history_bytes(original, data, dict(entry.get("user_meta") or {}))
+            _validate_docx_or_raise(prepared)
+            return upload_name, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", prepared
+        if suffix == ".docx":
+            _validate_docx_or_raise(data)
         if office_magic(suffix, data):
             stem = PurePosixPath(original).stem or "document"
             mime = ("application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -303,7 +342,7 @@ class KbAdminService:
         for kind in kinds or list(DEFAULT_DEPLOY_KINDS):
             self._kind(kind)
             try:
-                results[kind] = self.kb.ensure_dataset(client, company, kind)
+                results[kind] = self.kb.ensure_dataset(client, company, kind, force_snapshot_sync=True)
             except DomainError:
                 raise
             except Exception as exc:
@@ -533,12 +572,12 @@ class KbAdminService:
         user_meta = {str(k)[:64]: str(v)[:500] for k, v in (payload.get("metadata") or {}).items() if str(v).strip()}
         content_type = str(payload.get("content_type") or "")
 
-        from icg.domain.kb_preprocess import preprocess_history_upload, preprocess_material_upload
+        from icg.domain.kb_preprocess import preprocess_material_upload
 
         deferred_scrub = False
         upload_name = filename
         if kind == "history":
-            data, scrub_info = preprocess_history_upload(filename, data, user_meta)
+            upload_name, data, scrub_info = _prepare_history_bytes(filename, data, user_meta)
             deferred_scrub = bool(scrub_info.get("deferred_chunk_scrub"))
         else:
             upload_name, data, content_type, auto_meta = preprocess_material_upload(
@@ -553,10 +592,7 @@ class KbAdminService:
         fallback_reason = ""
         word_suffix = PurePosixPath(upload_name).suffix.lower()
         if word_suffix == ".docx":
-            from icg.domain.office_pdf import DOCX_CORRUPT, DOCX_OVER_BUDGET, inspect_docx_package
-            verdict = inspect_docx_package(data)
-            if verdict != "ok":
-                raise DomainError(422, "INVALID_DOCX", DOCX_OVER_BUDGET if verdict == "over_budget" else DOCX_CORRUPT)
+            _validate_docx_or_raise(data)
             content_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         elif word_suffix == ".doc":
             from icg.domain.office_pdf import office_magic

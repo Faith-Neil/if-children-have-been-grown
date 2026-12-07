@@ -397,3 +397,86 @@ def test_pipeline_rebind_uses_batch_apply_endpoint_when_available(client, fake):
     parser_patches = [body for method, _path, body in fake.calls if method == "PATCH" and isinstance(body, dict)
                       and ("parse_type" in body or "pipeline_id" in body)]
     assert parser_patches == []
+
+
+def test_history_legacy_doc_without_converter_fails_closed_before_ragflow(client, fake, monkeypatch):
+    """无转换器时历史标书 .doc 必须 422 Fail-Closed，且不得触碰 RAGFlow。"""
+    import icg.domain.office_pdf as office_pdf
+    monkeypatch.setattr(office_pdf, "convert_doc_to_docx", lambda data, diag=None: None)
+    admin = login(client, ADMIN)
+    legacy = bytes([0xD0, 0xCF, 0x11, 0xE0]) + b"legacy-sensitive-doc"
+    result = client.post("/api/v1/kb-admin/datasets/history/documents", headers=admin,
+                         json={"filename": "未脱敏历史.doc", "content_base64": base64.b64encode(legacy).decode(),
+                               "content_type": "application/msword"})
+    assert result.status_code == 422, result.text
+    assert result.json()["code"] == "FILE_CONVERSION_FAILED"
+    assert "历史标书须在入库前完成脱敏" in result.json()["message"]
+    assert fake.calls == []
+
+
+def test_history_legacy_doc_is_converted_and_desensitized_before_upload(client, fake, monkeypatch):
+    """有转换器时 .doc 先转 .docx，再走同一字节脱敏链路；入库字节不得含原敏感实体。"""
+    import icg.domain.office_pdf as office_pdf
+    sensitive_docx = _docx_bytes("采购人：合成农商行\n项目名称：合成核心运维项目\n合同金额：123万元")
+    monkeypatch.setattr(office_pdf, "convert_doc_to_docx", lambda data, diag=None: sensitive_docx)
+    admin = login(client, ADMIN)
+    ensured = client.post("/api/v1/kb-admin/datasets/history/ensure", headers=admin, json={})
+    assert ensured.status_code == 200, ensured.text
+    legacy = bytes([0xD0, 0xCF, 0x11, 0xE0]) + b"legacy-sensitive-doc"
+    result = client.post("/api/v1/kb-admin/datasets/history/documents", headers=admin,
+                         json={"filename": "历史标书.doc", "content_base64": base64.b64encode(legacy).decode(),
+                               "content_type": "application/msword"})
+    assert result.status_code == 200, result.text
+    remote = fake.documents[result.json()["document_id"]]
+    assert remote["name"] == "历史标书.docx"
+    assert remote["raw"].startswith(b"PK\x03\x04")
+    assert "合成农商行".encode() not in remote["raw"]
+    assert "合成核心运维项目".encode() not in remote["raw"]
+    assert "[某甲方]".encode() in remote["raw"]
+    assert "[某项目]".encode() in remote["raw"]
+
+
+def test_explicit_deploy_resynchronizes_unchanged_pipeline_parser_snapshots(client, fake):
+    """流程 ID 与 DSL 未变但远端数据集/文档仍是旧快照时，显式部署必须回填同步。"""
+    import copy
+    admin = login(client, ADMIN)
+    doc = _upload(client, admin, "history", "历史.docx", "第一章 总则\n\n合成历史内容。")
+    dataset_id = doc["dataset_kind"] and next(
+        row["dataset_id"] for row in client.get("/api/v1/kb-admin/datasets", headers=admin).json()["items"]
+        if row["kind"] == "history")
+    expected = copy.deepcopy(fake.datasets[dataset_id]["parser_config"])
+    stale = copy.deepcopy(expected)
+    extractor_key = next(key for key in stale if key.startswith("Extractor"))
+    stale[extractor_key]["llm_id"] = "stale-old-model"
+    fake.datasets[dataset_id]["parser_config"] = copy.deepcopy(stale)
+    fake.documents[doc["document_id"]]["parser_config"] = copy.deepcopy(stale)
+
+    deployed = client.post("/api/v1/kb-admin/pipelines/deploy", headers=admin, json={"kinds": ["history"]})
+    assert deployed.status_code == 200, deployed.text
+    info = deployed.json()["datasets"]["history"]
+    assert info["warning"] == "", info
+    assert info["parser_config_sync_fingerprint"]
+    assert fake.datasets[dataset_id]["parser_config"] == expected
+    assert fake.documents[doc["document_id"]]["parser_config"] == expected
+
+
+def test_explicit_deploy_does_not_mark_parser_sync_complete_when_patch_fails(client, fake):
+    """文档层同步失败时不得写入成功指纹，下一轮显式部署仍会重试。"""
+    import copy
+    admin = login(client, ADMIN)
+    doc = _upload(client, admin, "history", "历史.docx", "第一章 总则\n\n合成历史内容。")
+    dataset_id = next(row["dataset_id"] for row in client.get("/api/v1/kb-admin/datasets", headers=admin).json()["items"]
+                      if row["kind"] == "history")
+    stale = copy.deepcopy(fake.datasets[dataset_id]["parser_config"])
+    extractor_key = next(key for key in stale if key.startswith("Extractor"))
+    stale[extractor_key]["llm_id"] = "stale-old-model"
+    fake.datasets[dataset_id]["parser_config"] = copy.deepcopy(stale)
+    fake.documents[doc["document_id"]]["parser_config"] = copy.deepcopy(stale)
+    fake.fail_parser_config_patch = True
+
+    deployed = client.post("/api/v1/kb-admin/pipelines/deploy", headers=admin, json={"kinds": ["history"]})
+    assert deployed.status_code == 200, deployed.text
+    info = deployed.json()["datasets"]["history"]
+    assert "数据集重新绑定摄入流程失败" in info["warning"]
+    assert not info["parser_config_sync_fingerprint"]
+    assert fake.documents[doc["document_id"]]["parser_config"][extractor_key]["llm_id"] == "stale-old-model"

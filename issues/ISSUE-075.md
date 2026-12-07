@@ -12,7 +12,7 @@
 | 状态 | in-review |
 | 登记日期 | 2026-12-06 |
 | 最后更新日期 | 2026-12-06 |
-| revision | parser-snapshot-extract-model-r1 |
+| revision | parser-snapshot-extract-model-r2 |
 | 关联 Task | [BE-ISS075-T01](../docs/tasks/ISS075-PARSER-SNAPSHOT-EXTRACT-MODEL.md#be-iss075-t01) |
 | 关联 PR | [PR #68](https://github.com/Faith-Neil/if-children-have-been-grown/pull/68)（已创建，未合并） |
 | 本地验收 | 通过：42 passed, 1 skipped；生产合成 DOCX 链路已真机核验 |
@@ -61,7 +61,7 @@
 
 | 基线 | impact：有影响 / 无影响 / 待评估及原因 | 更新路径 / 章节 | revision / Issue ID / 日期 | 同步状态 |
 |---|---|---|---|---|
-| PRD | 无影响：不改变知识库业务范围，只修复既有摄入链路 | `docs/PRD.md` 不改 | parser-snapshot-extract-model-r1 / ISSUE-075 / 2026-12-06 | 已核对 |
+| PRD | 无影响：不改变知识库业务范围，只修复既有摄入链路 | `docs/PRD.md` 不改 | parser-snapshot-extract-model-r2 / ISSUE-075 / 2026-12-06 | 已核对 |
 | ROADMAP | 无影响：不改变里程碑 | `docs/ROADMAP.md` 不改 | 同上 | 已核对 |
 | ARCHITECTURE | 有影响：补充 rc2 快照语义和非思考型摄入模型约束 | `docs/ARCHITECTURE.md` RAGFlow 章节 | 同上 | 已同步 |
 | TASK_BOARD | 有影响：新增 BE-ISS075-T01 | `docs/TASK_BOARD.md` | 同上 | 已同步为 in-review |
@@ -72,7 +72,7 @@
 
 | 日期 | revision / 状态 | 完成事实、问题与下一步 | 证据 / 复核人 |
 |---|---|---|---|
-| 2026-12-06 | parser-snapshot-extract-model-r1 / in-review | 完成快照修复、生产模型改选、合成摄入验证与本地回归；等待 PM/QA 复核和真实大文件复测 | pytest、生产 RAGFlow/Ollama 证据，主 Agent |
+| 2026-12-06 | parser-snapshot-extract-model-r2 / in-review | 完成快照修复、生产模型改选、合成摄入验证与本地回归；等待 PM/QA 复核和真实大文件复测 | pytest、生产 RAGFlow/Ollama 证据，主 Agent |
 
 ## 本地验收与后续合入发布
 
@@ -82,3 +82,7 @@
 - PR 状态：[PR #68](https://github.com/Faith-Neil/if-children-have-been-grown/pull/68) 已创建，未合并。
 - 合入提交与日期：未合入。
 - 发布版本与日期：2026-12-06，生产配置已热修正；`icg-app` 已切换到 `icg-app:d528ad0`，外部健康检查与前端入口均为 200，回滚容器保留。
+
+## PR #68 封板补充（2026-12-07）
+
+PR #68 封板补充：显式部署强制核验 parser_config 快照，上传占位改受控分页保证第 2 页发起上传也立即可见。状态保持 in-review。

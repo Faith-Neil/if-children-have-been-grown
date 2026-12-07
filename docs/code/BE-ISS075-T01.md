@@ -30,3 +30,7 @@ RAGFlow rc2 的 pipeline 画布、数据集 parser_config、文档 parser_config
 - `outputs` 是画布/执行输出声明，不属于 rc2 parser_config 快照；真实数据集读取也显示 extractor 下无 outputs。
 - 公网模型仍禁止；本任务只选择内网 Ollama 中已有模型。
 - 模型切换是生产配置变更，不硬编码进代码；代码只保证以后切换时快照不再漂移。
+
+## PR #68 封板补充：显式部署强制核验存量快照
+
+`ensure_dataset(..., force_snapshot_sync=True)` 只由显式部署入口传入。它会计算当前画布 parser_config 快照指纹，核验远端数据集与分页文档快照；若指纹缺失/不匹配或远端仍为旧快照，则重新执行数据集回写和 `apply_parser_config`。只有两步都成功才保存 `parser_config_sync_fingerprint`；失败时清空该指纹并保留 warning，避免把半截同步误记为完成。

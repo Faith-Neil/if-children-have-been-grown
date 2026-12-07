@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { attentionItems, kbStatusMeta, normalizeSnippetSyncStatus, summarizeKnowledgeBase } from '../../src/library/knowledge-base-core.ts';
-import { kbUploadPlaceholder, mergeKbUploads } from '../../src/library/kb-admin-core.ts';
+import { kbUploadPlaceholder, mergeKbUploads, kbPageRows } from '../../src/library/kb-admin-core.ts';
 import { getSnippetSyncStatusMeta } from '../../src/library/snippet-library-core.ts';
 
 const item = (key, status, name) => ({ key, status, name, source_type: 'library', source_id: key, item_type: 'qualification',
@@ -38,4 +38,22 @@ test('upload placeholder appears before persisted docs and exposes uploading sta
   assert.equal(pending.enabled, false);
   assert.deepEqual(merged.map(row => row.document_id), ['upload-a', 'doc-1']);
   assert.equal(merged[0].message.includes('上传与预处理中'), true);
+});
+
+test('upload placeholder is visible after paging back from page two', async () => {
+  const docs = Array.from({ length: 25 }, (_, index) => ({ document_id: `doc-${index + 1}`, name: `doc-${index + 1}.docx` }));
+  const pageTwoRows = kbPageRows(mergeKbUploads([], docs), 2, 15);
+  assert.equal(pageTwoRows.length, 10);
+  assert.equal(pageTwoRows.some(row => row.uploading), false);
+
+  // 交互契约：用户在第 2 页发起上传时，受控分页先回到第 1 页；占位行排在正式文档前。
+  const controlledPageAfterUpload = 1;
+  const pending = kbUploadPlaceholder('new.docx', 'upload-new');
+  const visibleRows = kbPageRows(mergeKbUploads([pending], docs), controlledPageAfterUpload, 15);
+  assert.equal(visibleRows[0].document_id, 'upload-new');
+  assert.equal(visibleRows[0].status, 'uploading');
+
+  const source = await import('node:fs/promises').then(fs => fs.readFile(new URL('../../src/library/KnowledgeBaseAdminPage.tsx', import.meta.url), 'utf8'));
+  assert.match(source, /setDocPage\(1\);\s*\n\s*setUploadingCount/);
+  assert.match(source, /pagination=\{\{ pageSize: 15, current: docPage, onChange: setDocPage \}\}/);
 });

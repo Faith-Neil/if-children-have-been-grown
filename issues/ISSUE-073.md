@@ -12,7 +12,7 @@
 | 状态 | in-review |
 | 登记日期 | 2026-12-04 |
 | 最后更新日期 | 2026-12-04 |
-| revision | ragflow-rc2-rebind-r1 |
+| revision | ragflow-rc2-rebind-r2 |
 | 关联 Task | [BE-ISS073-T01](../docs/tasks/ISS073-RAGFLOW-RC2-REBIND.md#be-iss073-t01) |
 | 关联 PR | [PR #68](https://github.com/Faith-Neil/if-children-have-been-grown/pull/68)（已创建，未合并） |
 | 本地验收 | 通过：本地回归、真实 rc2 探针、生产发布验证 |
@@ -62,7 +62,7 @@
 
 | 基线 | impact：有影响 / 无影响 / 待评估及原因 | 更新路径 / 章节 | revision / Issue ID / 日期 | 同步状态 |
 |---|---|---|---|---|
-| PRD | 无影响：不改变产品范围、角色或业务流程，只修复既有知识库能力在 rc2 的兼容缺陷 | `docs/PRD.md` 不改 | ragflow-rc2-rebind-r1 / ISSUE-073 / 2026-12-04 | 已核对 |
+| PRD | 无影响：不改变产品范围、角色或业务流程，只修复既有知识库能力在 rc2 的兼容缺陷 | `docs/PRD.md` 不改 | ragflow-rc2-rebind-r2 / ISSUE-073 / 2026-12-04 | 已核对 |
 | ROADMAP | 无影响：不改变里程碑或发布顺序 | `docs/ROADMAP.md` 不改 | 同上 | 已核对 |
 | ARCHITECTURE | 有影响但限于接口兼容事实：RAGFlow rc2 无批量 apply-parser-config，需单文档 PATCH 回退 | `docs/ARCHITECTURE.md` 或相关架构说明待核对 | 同上 | 待评估 |
 | TASK_BOARD | 有影响：新增 BE-ISS073-T01 | `docs/TASK_BOARD.md` | 同上 | 已同步为 in-progress |
@@ -73,7 +73,7 @@
 
 | 日期 | revision / 状态 | 完成事实、问题与下一步 | 证据 / 复核人 |
 |---|---|---|---|
-| 2026-12-04 | ragflow-rc2-rebind-r1 / in-review | 已通过真实 rc2 元数据库和前端资源定位：数据集 pipeline 绑定成功，批量 apply-parser-config 路由不存在导致误报；兼容补丁、本地回归、真实 rc2 单文档 PATCH 落库探针与生产发布验证完成，5 个数据集 warning 清零；解析性能另列限制 | SSH/RAGFlow MySQL/容器前端资源取证、pytest/OpenAPI、生产健康与 kb_index 核验，主 Agent |
+| 2026-12-04 | ragflow-rc2-rebind-r2 / in-review | 已通过真实 rc2 元数据库和前端资源定位：数据集 pipeline 绑定成功，批量 apply-parser-config 路由不存在导致误报；兼容补丁、本地回归、真实 rc2 单文档 PATCH 落库探针与生产发布验证完成，5 个数据集 warning 清零；解析性能另列限制 | SSH/RAGFlow MySQL/容器前端资源取证、pytest/OpenAPI、生产健康与 kb_index 核验，主 Agent |
 
 ## 本地验收与后续合入发布
 
@@ -83,3 +83,7 @@
 - PR 状态：[PR #68](https://github.com/Faith-Neil/if-children-have-been-grown/pull/68) 已创建，未合并。
 - 合入提交与日期：未合入。
 - 发布版本与日期：2026-12-04 `icg-app:be24129`；后续同机当前版本为 ISSUE-074 的 `icg-app:word-native`。
+
+## PR #68 封板补充（2026-12-07）
+
+PR #68 封板补充：显式部署在流程 ID/DSL 不变时仍核验并回填存量 parser_config；PATCH 失败不再误标同步完成。状态保持 in-review。

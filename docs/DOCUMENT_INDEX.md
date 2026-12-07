@@ -35,23 +35,23 @@
 | D-1205 | 2026-12-07 | [OPS-M0-T05 交付](delivery/OPS-M0-T05.md) | 交付 | ops-main-deploy-r4 | in-review | ISSUE-072 / OPS-M0-T05 | main 764f8f1 三机内网应用机部署、运行态收口、手册修正交付与限制 |
 | D-1206 | 2026-12-07 | [OPS-M0-T05 代码 / 流程说明](code/OPS-M0-T05.md) | 代码说明 | ops-main-deploy-r4 | 当前 | ISSUE-072 / OPS-M0-T05 | blob 持久化、迁移、单容器切换、运行态固化与回滚边界说明 |
 | D-1207 | 2026-12-07 | [ISSUE-072 VM 部署验证](testing/iss072-main-vm-deployment-2026-12-04.md) | 验证 | ops-main-deploy-r4 | 当前 | ISSUE-072 / OPS-M0-T05 | 真实部署、迁移、健康、RAGFlow、LibreOffice、运行态固化、手册修正验证与未覆盖范围 |
-| D-1221 | 2026-12-04 | [ISSUE-073：RAGFlow v1.0.0-rc2 摄入流程重绑定兼容](../issues/ISSUE-073.md) | Issue | ragflow-rc2-rebind-r1 | in-review | ISSUE-073 / BE-ISS073-T01 | rc2 不存在批量 apply-parser-config 导致重绑定误报；pipeline_id 实际已落库 |
-| D-1222 | 2026-12-04 | [ISS073-RAGFLOW-RC2-REBIND 任务卡](tasks/ISS073-RAGFLOW-RC2-REBIND.md) | 任务 | ragflow-rc2-rebind-r1 | in-review | ISSUE-073 / BE-ISS073-T01 | 单任务卡：空数据集跳过批量接口，有文档时单文档 PATCH 回退 |
-| D-1223 | 2026-12-04 | [BE-ISS073-T01 交付](delivery/BE-ISS073-T01.md) | 交付 | ragflow-rc2-rebind-r1 | in-review | ISSUE-073 / BE-ISS073-T01 | rc2 单文档 PATCH 回退交付记录 |
-| D-1224 | 2026-12-04 | [BE-ISS073-T01 代码说明](code/BE-ISS073-T01.md) | 代码 | ragflow-rc2-rebind-r1 | in-review | ISSUE-073 / BE-ISS073-T01 | apply_parser_config 兼容分层说明 |
-| D-1225 | 2026-12-04 | [ISSUE-073 验证记录](testing/iss073-ragflow-rc2-rebind-2026-12-04.md) | 验证 | ragflow-rc2-rebind-r1 | in-review | ISSUE-073 / BE-ISS073-T01 | 真实 rc2 契约探针与本地回归记录 |
-| D-1226 | 2026-12-04 | [ISSUE-074：历史标书 Word 原生快速解析与摄入并发](../issues/ISSUE-074.md) | Issue | word-native-fastparse-r1 | in-review | ISSUE-074 / BE-ISS074-T01 | Word 不再预转 PDF；脱敏前置保留；3 ingestor 热修上线 |
-| D-1227 | 2026-12-04 | [ISS074-NATIVE-WORD-FASTPARSE 任务卡](tasks/ISS074-NATIVE-WORD-FASTPARSE.md) | 任务 | word-native-fastparse-r1 | in-review | ISSUE-074 / BE-ISS074-T01 | 单任务卡：原生 Word 上传、合法性校验、脱敏前置与摄入并发 |
-| D-1228 | 2026-12-04 | [BE-ISS074-T01 交付](delivery/BE-ISS074-T01.md) | 交付 | word-native-fastparse-r1 | in-review | ISSUE-074 / BE-ISS074-T01 | 生产热修、合成 DOCX 验证与性能限制交付记录 |
-| D-1229 | 2026-12-04 | [BE-ISS074-T01 代码说明](code/BE-ISS074-T01.md) | 代码 | word-native-fastparse-r1 | in-review | ISSUE-074 / BE-ISS074-T01 | kb_admin 原生 Word 快路径设计说明 |
-| D-1230 | 2026-12-04 | [ISSUE-074 验证记录](testing/iss074-native-word-fastparse-2026-12-04.md) | 验证 | word-native-fastparse-r1 | in-review | ISSUE-074 / BE-ISS074-T01 | 37 项回归、OpenAPI、生产部署、3 ingestor 与脱敏核验记录 |
-| D-1231 | 2026-12-06 | [ISSUE-075：摄入参数快照漂移与抽取模型超时根治](../issues/ISSUE-075.md) | Issue | parser-snapshot-extract-model-r1 | in-review | ISSUE-075 / BE-ISS075-T01 | rc2 parser_config 快照漂移、qwen3:8b reasoning 超时与非思考型 instruct 模型改选 |
-| D-1232 | 2026-12-06 | [ISS075-PARSER-SNAPSHOT-EXTRACT-MODEL 任务卡](tasks/ISS075-PARSER-SNAPSHOT-EXTRACT-MODEL.md) | 任务 | parser-snapshot-extract-model-r1 | in-review | ISSUE-075 / BE-ISS075-T01 | 单任务卡：快照同步、生产模型切换与合成验证 |
-| D-1233 | 2026-12-06 | [BE-ISS075-T01 交付](delivery/BE-ISS075-T01.md) | 交付 | parser-snapshot-extract-model-r1 | in-review | ISSUE-075 / BE-ISS075-T01 | 快照修复、生产配置与速度验证交付记录 |
-| D-1234 | 2026-12-06 | [BE-ISS075-T01 代码说明](code/BE-ISS075-T01.md) | 代码 | parser-snapshot-extract-model-r1 | in-review | ISSUE-075 / BE-ISS075-T01 | parser_config_from_dsl 与重绑定回写设计说明 |
-| D-1235 | 2026-12-06 | [ISSUE-075 验证记录](testing/iss075-parser-snapshot-extract-model-2026-12-06.md) | 验证 | parser-snapshot-extract-model-r1 | in-review | ISSUE-075 / BE-ISS075-T01 | 42 项回归、qwen3:8b reasoning 对照、qwen3:30b instruct 并发与生产合成 DOCX 记录 |
-| D-1236 | 2026-12-06 | [FE-ISS075-T02 交付](delivery/FE-ISS075-T02.md) | 交付 | upload-placeholder-r1 | in-review | ISSUE-075 / FE-ISS075-T02 | 上传中大文件列表占位反馈交付 |
-| D-1237 | 2026-12-06 | [FE-ISS075-T02 代码说明](code/FE-ISS075-T02.md) | 代码 | upload-placeholder-r1 | in-review | ISSUE-075 / FE-ISS075-T02 | 上传占位行与多文件计数设计 |
+| D-1221 | 2026-12-07 | [ISSUE-073：RAGFlow v1.0.0-rc2 摄入流程重绑定兼容](../issues/ISSUE-073.md) | Issue | ragflow-rc2-rebind-r2 | in-review | ISSUE-073 / BE-ISS073-T01 | rc2 不存在批量 apply-parser-config 导致重绑定误报；pipeline_id 实际已落库 |
+| D-1222 | 2026-12-07 | [ISS073-RAGFLOW-RC2-REBIND 任务卡](tasks/ISS073-RAGFLOW-RC2-REBIND.md) | 任务 | ragflow-rc2-rebind-r2 | in-review | ISSUE-073 / BE-ISS073-T01 | 单任务卡：空数据集跳过批量接口，有文档时单文档 PATCH 回退 |
+| D-1223 | 2026-12-07 | [BE-ISS073-T01 交付](delivery/BE-ISS073-T01.md) | 交付 | ragflow-rc2-rebind-r2 | in-review | ISSUE-073 / BE-ISS073-T01 | rc2 单文档 PATCH 回退交付记录 |
+| D-1224 | 2026-12-07 | [BE-ISS073-T01 代码说明](code/BE-ISS073-T01.md) | 代码 | ragflow-rc2-rebind-r2 | in-review | ISSUE-073 / BE-ISS073-T01 | apply_parser_config 兼容分层说明 |
+| D-1225 | 2026-12-07 | [ISSUE-073 验证记录](testing/iss073-ragflow-rc2-rebind-2026-12-04.md) | 验证 | ragflow-rc2-rebind-r2 | in-review | ISSUE-073 / BE-ISS073-T01 | 真实 rc2 契约探针与本地回归记录 |
+| D-1226 | 2026-12-07 | [ISSUE-074：历史标书 Word 原生快速解析与摄入并发](../issues/ISSUE-074.md) | Issue | word-native-fastparse-r2 | in-review | ISSUE-074 / BE-ISS074-T01 | Word 不再预转 PDF；脱敏前置保留；3 ingestor 热修上线 |
+| D-1227 | 2026-12-07 | [ISS074-NATIVE-WORD-FASTPARSE 任务卡](tasks/ISS074-NATIVE-WORD-FASTPARSE.md) | 任务 | word-native-fastparse-r2 | in-review | ISSUE-074 / BE-ISS074-T01 | 单任务卡：原生 Word 上传、合法性校验、脱敏前置与摄入并发 |
+| D-1228 | 2026-12-07 | [BE-ISS074-T01 交付](delivery/BE-ISS074-T01.md) | 交付 | word-native-fastparse-r2 | in-review | ISSUE-074 / BE-ISS074-T01 | 生产热修、合成 DOCX 验证与性能限制交付记录 |
+| D-1229 | 2026-12-07 | [BE-ISS074-T01 代码说明](code/BE-ISS074-T01.md) | 代码 | word-native-fastparse-r2 | in-review | ISSUE-074 / BE-ISS074-T01 | kb_admin 原生 Word 快路径设计说明 |
+| D-1230 | 2026-12-07 | [ISSUE-074 验证记录](testing/iss074-native-word-fastparse-2026-12-04.md) | 验证 | word-native-fastparse-r2 | in-review | ISSUE-074 / BE-ISS074-T01 | 37 项回归、OpenAPI、生产部署、3 ingestor 与脱敏核验记录 |
+| D-1231 | 2026-12-07 | [ISSUE-075：摄入参数快照漂移与抽取模型超时根治](../issues/ISSUE-075.md) | Issue | parser-snapshot-extract-model-r2 | in-review | ISSUE-075 / BE-ISS075-T01 | rc2 parser_config 快照漂移、qwen3:8b reasoning 超时与非思考型 instruct 模型改选 |
+| D-1232 | 2026-12-07 | [ISS075-PARSER-SNAPSHOT-EXTRACT-MODEL 任务卡](tasks/ISS075-PARSER-SNAPSHOT-EXTRACT-MODEL.md) | 任务 | parser-snapshot-extract-model-r2 | in-review | ISSUE-075 / BE-ISS075-T01 | 单任务卡：快照同步、生产模型切换与合成验证 |
+| D-1233 | 2026-12-07 | [BE-ISS075-T01 交付](delivery/BE-ISS075-T01.md) | 交付 | parser-snapshot-extract-model-r2 | in-review | ISSUE-075 / BE-ISS075-T01 | 快照修复、生产配置与速度验证交付记录 |
+| D-1234 | 2026-12-07 | [BE-ISS075-T01 代码说明](code/BE-ISS075-T01.md) | 代码 | parser-snapshot-extract-model-r2 | in-review | ISSUE-075 / BE-ISS075-T01 | parser_config_from_dsl 与重绑定回写设计说明 |
+| D-1235 | 2026-12-07 | [ISSUE-075 验证记录](testing/iss075-parser-snapshot-extract-model-2026-12-06.md) | 验证 | parser-snapshot-extract-model-r2 | in-review | ISSUE-075 / BE-ISS075-T01 | 42 项回归、qwen3:8b reasoning 对照、qwen3:30b instruct 并发与生产合成 DOCX 记录 |
+| D-1236 | 2026-12-07 | [FE-ISS075-T02 交付](delivery/FE-ISS075-T02.md) | 交付 | upload-placeholder-r2 | in-review | ISSUE-075 / FE-ISS075-T02 | 上传中大文件列表占位反馈交付 |
+| D-1237 | 2026-12-07 | [FE-ISS075-T02 代码说明](code/FE-ISS075-T02.md) | 代码 | upload-placeholder-r2 | in-review | ISSUE-075 / FE-ISS075-T02 | 上传占位行与多文件计数设计 |
 | D-1165 | 2026-11-30 | [ISSUE-066：导出清洗回归根治、全局事实防伪造红线与编辑台 Word 纸张升级](../issues/ISSUE-066.md) | Issue | sanitizer-word-editor-fact-guard-r3 | in-review | ISSUE-066 / BE-ISS066-T01～FE-ISS066-T03 | 编号污染、断表合并、双份拼接、事实防伪造、materials 边界与编辑器纸面升级登记 |
 | D-1166 | 2026-11-30 | [ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD 任务卡](tasks/ISS066-SANITIZER-WORD-EDITOR-FACT-GUARD.md) | 任务 | sanitizer-word-editor-fact-guard-r3 | in-review | ISSUE-066 / BE-ISS066-T01～FE-ISS066-T03 | 三张任务卡覆盖后端清洗/事实红线与前端编辑器升级 |
 | D-1167 | 2026-11-30 | [BE-ISS066-T01 交付说明](delivery/BE-ISS066-T01.md) | 交付 | sanitizer-word-editor-fact-guard-r3 | in-review | ISSUE-066 / BE-ISS066-T01 | 编号污染、断表合并与同节双份拼接根治交付记录 |
@@ -1584,3 +1584,4 @@
 | 2026-12-07 | ISSUE-072 / OPS-M0-T05 | 运行态收口：登记 3 个 RAGFlow ingestor Compose 覆盖、前端标准构建内存参数、存量 parser_config 同步指引与标准镜像发布纪律；状态 in-review |
 | 2026-12-07 | ISSUE-072 / OPS-M0-T05 | PR #67 Devin Review 手册修正：登记首次启用宿主 blob 挂载迁移、禁止直接重启未挂载旧容器回滚，以及独立容器一次性交接 Compose 流程；状态 in-review |
 | 2026-12-07 | ISSUE-072 / OPS-M0-T05 | PR #67 合后手册二次修正：登记 Alembic 0015 回滚入口、强制独立 Compose project name 与真实 blob 挂载路径解析；状态 in-review |
+| 2026-12-07 | ISSUE-073/074/075 | PR #68 封板：登记 .doc 脱敏 Fail-Closed、显式部署 parser_config 快照核验、重建 DOCX 预检与受控分页上传占位；状态 in-review |

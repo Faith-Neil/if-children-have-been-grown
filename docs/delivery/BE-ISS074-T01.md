@@ -52,3 +52,7 @@
 - TASK_BOARD / PROJECT_STATUS / DOCUMENT_INDEX / Issue：已同步到 in-review。
 
 建议 PM 复核生产证据、性能限制与用户重新上传真实文件后的表现后决定是否标 done；复核前保持 in-review。
+
+## PR #68 封板补充
+
+已封堵历史标书老式 `.doc` 未脱敏直接入库漏洞：无转换器时 422 Fail-Closed 且 RAGFlow 零调用；有转换器时先转 `.docx`，经统一 DOCX 安全校验和既有字节脱敏后才入库。重建迁移也恢复存量 DOCX corrupt/over_budget 预检，切换数据集前拒绝坏文件。任务仍保持 in-review。

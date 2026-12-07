@@ -33,3 +33,7 @@ qwen3:8b 并非“模型太小所以慢”，而是在 Ollama OpenAI 兼容 `/v1
 ## 文档同步
 
 PRD/ROADMAP 无影响；ARCHITECTURE、TASK_BOARD、PROJECT_STATUS、DOCUMENT_INDEX 与 Issue 已同步。建议 PM 在真实文件复测与代码发布核验后决定是否标 done。
+
+## PR #68 封板补充
+
+显式“部署 / 升级四库”不再因流程 ID 与 DSL 未变而跳过存量 parser_config 快照核验；远端数据集/文档旧快照会回填同步，同步失败不会写入成功指纹。任务仍保持 in-review。

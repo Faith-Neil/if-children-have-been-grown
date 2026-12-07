@@ -12,7 +12,7 @@
 | 状态 | in-review |
 | 登记日期 | 2026-12-04 |
 | 最后更新日期 | 2026-12-04 |
-| revision | word-native-fastparse-r1 |
+| revision | word-native-fastparse-r2 |
 | 关联 Task | [BE-ISS074-T01](../docs/tasks/ISS074-NATIVE-WORD-FASTPARSE.md#be-iss074-t01) |
 | 关联 PR | [PR #68](https://github.com/Faith-Neil/if-children-have-been-grown/pull/68)（已创建，未合并） |
 | 本地验收 | 通过：37 项定向回归、OpenAPI、生产部署与合成 DOCX 链路核验 |
@@ -62,7 +62,7 @@
 
 | 基线 | impact：有影响 / 无影响 / 待评估及原因 | 更新路径 / 章节 | revision / Issue ID / 日期 | 同步状态 |
 |---|---|---|---|---|
-| PRD | 无影响：不改变产品范围、角色或知识库业务边界，只调整既有上传解析性能策略 | `docs/PRD.md` 不改 | word-native-fastparse-r1 / ISSUE-074 / 2026-12-04 | 已核对 |
+| PRD | 无影响：不改变产品范围、角色或知识库业务边界，只调整既有上传解析性能策略 | `docs/PRD.md` 不改 | word-native-fastparse-r2 / ISSUE-074 / 2026-12-04 | 已核对 |
 | ROADMAP | 无影响：不改变里程碑或发布顺序 | `docs/ROADMAP.md` 不改 | 同上 | 已核对 |
 | ARCHITECTURE | 有影响：Word 原生快路径替代默认 PDF 预转换；3 ingestor 是运行边界 | `docs/ARCHITECTURE.md` RAGFlow 章节 | 同上 | 已同步 |
 | TASK_BOARD | 有影响：新增 BE-ISS074-T01 | `docs/TASK_BOARD.md` | 同上 | 已同步为 in-review |
@@ -73,7 +73,7 @@
 
 | 日期 | revision / 状态 | 完成事实、问题与下一步 | 证据 / 复核人 |
 |---|---|---|---|
-| 2026-12-04 | word-native-fastparse-r1 / in-review | 用户拍板直接原生解析；完成代码热修、测试适配、镜像发布、3 ingestor 运行、旧 PDF 任务清理和生产合成 DOCX 链路核验；脱敏前置保留。真实 10MB/5～10 文件总吞吐尚未实测，需用户重新上传原 Word 后继续测量 | pytest、OpenAPI、SSH/Docker/RAGFlow MySQL/生产服务核验，主 Agent |
+| 2026-12-04 | word-native-fastparse-r2 / in-review | 用户拍板直接原生解析；完成代码热修、测试适配、镜像发布、3 ingestor 运行、旧 PDF 任务清理和生产合成 DOCX 链路核验；脱敏前置保留。真实 10MB/5～10 文件总吞吐尚未实测，需用户重新上传原 Word 后继续测量 | pytest、OpenAPI、SSH/Docker/RAGFlow MySQL/生产服务核验，主 Agent |
 
 ## 本地验收与后续合入发布
 
@@ -83,3 +83,7 @@
 - PR 状态：[PR #68](https://github.com/Faith-Neil/if-children-have-been-grown/pull/68) 已创建，未合并。
 - 合入提交与日期：未合入。
 - 发布版本与日期：2026-12-04 已热修发布 `icg-app:word-native` 到 192.168.35.17；该发布来自未合并分支，不能写成 main 已发布。
+
+## PR #68 封板补充（2026-12-07）
+
+PR #68 封板补充：历史老式 .doc 必须先转 .docx 并完成脱敏，否则 422 Fail-Closed；重建迁移恢复存量 DOCX 结构/资源预算预检。状态保持 in-review。

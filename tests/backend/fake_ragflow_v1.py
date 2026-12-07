@@ -33,6 +33,7 @@ class FakeRagflowV1:
         self.fail_uploads = False
         self.fail_retrieval = False
         self.fail_deletes = False
+        self.fail_parser_config_patch = False
         self.agents: dict[str, dict] = {}
         self.supports_agents = True
         # 真实 v1.0.0-rc2 没有批量 apply-parser-config 路由；需要模拟更新版本时再打开。
@@ -250,6 +251,8 @@ class FakeRagflowV1:
                 return self._err(102, "document not found")
             return httpx.Response(200, content=doc["raw"], headers={"content-type": "application/octet-stream"})
         if method == "PATCH" and doc_id:
+            if self.fail_parser_config_patch and isinstance(body, dict) and "parser_config" in body:
+                return httpx.Response(500, json={"message": "synthetic parser config patch failure"})
             doc = self.documents.get(doc_id)
             if doc is None or doc["dataset_id"] != ds_id:
                 return self._err(102, "document not found")

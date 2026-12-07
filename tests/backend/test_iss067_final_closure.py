@@ -49,7 +49,7 @@ def test_many_entry_docx_passes_validation():
 
 
 def test_many_entry_docx_degrades_in_upload_and_rebuild(monkeypatch):
-    """无转换器环境下多图 DOCX 上传与重建迁移均成功降级，不按损坏拒绝。"""
+    """ISSUE-074 原生快路径下，多图合法 DOCX 上传与重建迁移不按损坏拒绝。"""
     import icg.domain.office_pdf as office_pdf
     monkeypatch.setattr(office_pdf, "prepare_for_deepdoc", lambda filename, data, diag=None: "转换不可用")
     docx = _many_entry_docx(350)
@@ -73,7 +73,7 @@ def test_many_entry_docx_degrades_in_upload_and_rebuild(monkeypatch):
                              json={"filename": "多图标书.docx",
                                    "content_base64": base64.b64encode(docx).decode(), "content_type": ""})
         assert result.status_code == 200, result.text
-        assert "原生 DOCX 解析" in result.json()["conversion_notice"]
+        assert result.json()["conversion_notice"] == ""
 
 
 def test_over_budget_ratio_bomb_reports_budget_not_corrupt():
@@ -121,8 +121,8 @@ def test_rebuild_over_budget_reports_budget_not_corrupt(monkeypatch):
         assert "损坏" not in error.message
 
 
-def test_fallback_reason_persisted_in_index_entry(monkeypatch):
-    """降级上传后从持久化索引重新读回：条目顶层必须带正确 fallback_reason。"""
+def test_native_fast_path_does_not_invent_fallback_reason(monkeypatch):
+    """ISSUE-074 原生快路径不再执行 PDF 转换，也不得虚构 converter_missing 降级原因。"""
     import icg.domain.office_pdf as office_pdf
     def fake_prepare(filename, data, diag=None):
         if diag is not None:
@@ -149,7 +149,7 @@ def test_fallback_reason_persisted_in_index_entry(monkeypatch):
         files = read_index(state, "alpha")["files"]
         matched = [item for item in files.values() if item.get("document_id") == document_id]
         assert matched, "索引必须存在该文档条目"
-        assert matched[0].get("fallback_reason") == "converter_missing", matched[0].get("fallback_reason")
+        assert matched[0].get("fallback_reason") == "", matched[0].get("fallback_reason")
 
 
 # ---------- 普通编写人同账号接管 ----------
@@ -183,3 +183,34 @@ def test_plain_writer_same_account_takeover_allowed_cross_account_forbidden():
         session_c = demo_login(client)
         refused = client.post(lock_path, headers=session_c, json={"takeover_reason": "越权接管"})
         assert refused.status_code == 403, refused.text
+
+
+def test_rebuild_rejects_corrupt_stored_docx_before_switching_dataset(monkeypatch):
+    """存量 DOCX 结构损坏时，重建必须在切换/新建数据集前 Fail-Closed。"""
+    import icg.domain.office_pdf as office_pdf
+    monkeypatch.setattr(office_pdf, "prepare_for_deepdoc", lambda filename, data, diag=None: "转换不可用")
+    fake = FakeRagflowV1()
+    app = create_icg_app()
+    kb = app.state.service.knowledge_base
+    kb._client_factory = lambda state, company_id: fake.client()
+    kb.background = False
+    with TestClient(app) as client:
+        admin = login(client, ADMIN)
+        assert client.post("/api/v1/kb-admin/datasets/materials/ensure", headers=admin, json={}).status_code == 200
+        uploaded = client.post("/api/v1/kb-admin/datasets/materials/documents", headers=admin,
+                               json={"filename": "运维手册.docx",
+                                     "content_base64": base64.b64encode(_valid_docx()).decode(), "content_type": ""})
+        assert uploaded.status_code == 200, uploaded.text
+        document_id = uploaded.json()["document_id"]
+        corrupted = io.BytesIO()
+        with zipfile.ZipFile(corrupted, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("[Content_Types].xml", "<?xml version='1.0'?><Types xmlns='x'></Types>")
+            archive.writestr("word/document.xml", f"<w:document xmlns:w='{WNS}'><w:body>")
+        fake.documents[document_id]["raw"] = corrupted.getvalue()
+        before_datasets = set(fake.datasets)
+        before_documents = set(fake.documents)
+        result = client.post("/api/v1/kb-admin/datasets/materials/rebuild", headers=admin, json={})
+        assert result.status_code == 422, result.text
+        assert result.json()["code"] == "INVALID_DOCX"
+        assert set(fake.datasets) == before_datasets
+        assert set(fake.documents) == before_documents

@@ -101,3 +101,23 @@ RAGFlow rc2 实际摄入日志显示 qwen3:8b 多 chunk 并发时全部 `timeout
 - `pnpm --dir frontend/web test`：800/800 passed。
 - `pnpm --dir frontend/web build`：执行 TypeScript 类型检查与生产构建；首次发现 `mergeKbUploads` 泛型对 `Record<string, any>` 过窄，已修正后复跑。
 - 生产已发布 `icg-app:210af01`；`/health` 通过，前端产物中核验包含“上传与预处理中”，回滚容器 `icg-app-pre-210af01-20261206163856` 保留。
+
+## PR #68 封板回归：显式部署快照核验与分页上传占位（2026-12-07）
+
+### parser_config 快照
+
+显式“部署 / 升级四库”现在即使流程 ID 与画布 DSL 未变，也会核验远端数据集与存量文档的 parser_config 快照。发现旧快照、缺失/不匹配同步指纹或核验失败时执行一次数据集 + 文档层回填；只有 `update_dataset` 与 `apply_parser_config` 都成功后才写入 `parser_config_sync_fingerprint`。文档层 PATCH 失败不会标记完成。
+
+### 上传占位分页
+
+知识库文档表改为受控分页。用户在第 2 页及以后发起上传时，前端立即回到第 1 页并置顶显示“上传中”占位行；单元回归构造 25 条正式文档、切到第 2 页、模拟上传后断言占位行立即可见。
+
+### 封板验证汇总
+
+- `tests/backend/test_kb_admin.py + tests/backend/test_ragflow_client.py`：46 passed, 1 skipped。
+- Word 原生解析/上传受影响回归：41 passed。
+- `tests/backend/test_iss067_final_closure.py`：7 passed。
+- `export_openapi.py --check`：通过，100% consistent。
+- 前端 TypeScript 与生产构建：通过；完整前端测试 801 passed / 0 failed。
+
+状态仍为 in-review；真实 10MB/5～10 文件吞吐和 metadata 空问题不因本封板修复而消失。

@@ -81,3 +81,12 @@ RAGFlow 容器重启后，`ps` 可见 3 个 `bin/ragflow_server --ingestor` 进�
 3. 未上传真实 10MB 用户文件，也未同时进行 5～10 个真实文件压测；不能声称该场景已达标。当前可确认的是：单文件不再走 DeepDOC，最多 3 个摄入任务可并行，其余排队。
 4. 未执行完整业务验收：登录、建项、招标解析、矩阵、生成、编辑锁定、检查拦截、两卷导出均不属于本任务。
 5. 未在最终 `word-native` 切换前再生成独立数据库快照；当日早些时候的 MySQL/blob 备份与多层回滚容器仍存在。本热修无 schema 变更，blob 已挂载在宿主机，但运维偏差如实记录。
+
+## PR #68 封板回归：历史 `.doc` 脱敏 Fail-Closed 与重建预检（2026-12-07）
+
+针对 Devin Review 的 Critical 安全发现，已补两条防线：
+
+1. 历史标书老式二进制 `.doc` 不再允许未脱敏直接入库。上传与重建迁移均先尝试本地 LibreOffice `--convert-to docx`，转换后的 `.docx` 必须先通过 OOXML 结构/资源预算校验，再执行既有 DOCX 字节脱敏链路；无转换器或转换失败时返回 422 `FILE_CONVERSION_FAILED`，提示另存为 `.docx`，且在触碰 RAGFlow 前 Fail-Closed。
+2. 数据集重建迁移恢复对存量 `.docx` 的 `inspect_docx_package` 结构与资源预算预检；损坏或超预算文件在切换/新建数据集前即拒绝，PDF 魔数恢复逻辑不变。
+
+新增/更新回归：无转换器 `.doc` 422 且 RAGFlow 零调用；有转换器时合成采购人/项目名称不进入入库字节且出现脱敏占位符；损坏存量 DOCX 重建不切换数据集；`test_iss067_final_closure.py` 7 passed。状态仍为 in-review。
