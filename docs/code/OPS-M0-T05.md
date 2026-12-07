@@ -6,7 +6,7 @@
 
 - `deploy/docker-compose.yml`：新增 `${ICG_BLOB_HOST_DIR:-/var/lib/icg/blobs}` 到 `/opt/icg/backend/bid-core/data/blobs` 的 bind mount。
 - `deploy/.env.example`：新增 `ICG_BLOB_HOST_DIR=/var/lib/icg/blobs` 示例。
-- `deploy/README.md`：补充 blob 目录创建、权限与备份要求；2026-12-07 继续补充 3 个 RAGFlow ingestor、前端标准构建内存参数、存量 `parser_config` 同步和标准镜像发布纪律。
+- `deploy/README.md`：补充 blob 目录创建、权限与备份要求；2026-12-07 继续补充 3 个 RAGFlow ingestor、前端标准构建内存参数、存量 `parser_config` 同步和标准镜像发布纪律；同日按 PR #67 Devin Review 补齐首次启用宿主挂载迁移、独立容器交接 Compose，以及禁止直接重启未挂载旧容器的回滚边界。
 - `deploy/Dockerfile`：前端构建阶段设置 `NODE_OPTIONS=--max-old-space-size=4096`，保留标准压缩 `pnpm build`。
 - `deploy/ragflow-ingestors.compose.yml`：新增 RAGFlow v1.0.0-rc2 `--ingestors=3` Compose 覆盖文件。
 - `issues/ISSUE-072.md`、`docs/tasks/OPS-M0.md`、看板、状态与索引：登记部署事实和验收证据。
@@ -37,6 +37,12 @@
 
 数据库迁移先用一次性容器执行 `python -m alembic -c alembic.ini upgrade head`，确认成功后再切换长期容器。长期容器入口也会执行同一迁移命令；Alembic 对已达 head 的库会无操作。
 
+## 回滚边界修正
+
+2026-12-07 PR #67 复核发现，早期验证记录里的“把旧容器改回 `icg-app` 并启动”不能作为现行回滚方案：该旧容器是在启用 bind mount 之前创建的，直接重启仍只读自己的可写层，无法看到切换后新上传的 blob 文件。现行口径已经写入 `deploy/README.md` 与验证记录：禁止直接启动未挂载同一宿主 blob 目录的旧容器；必须用旧版镜像新建回滚容器，完整复用当前宿主挂载、环境变量、网络与端口配置，并用新版上线后上传的文件验证回滚后仍可下载。
+
+这也解释了为什么首次启用宿主挂载必须是显式迁移，而不是普通重建：先停止写入并停止旧容器但保留现场，从旧容器可写层复制 blob 到宿主目录并核对数量与摘要，再启动使用同一挂载的新容器，最后用升级前上传的历史文件验证下载。当前独立容器交接 Compose 也必须先核对这些挂载、环境变量和端口事实，停止并保留原容器释放 8710 后，才能启动 Compose 托管实例。
+
 ## 2026-12-07 运行态固化
 
 这次收口处理的是上线后“服务器上已改、仓库里不可复现”的运维漂移，不改变业务代码和 API：
@@ -48,4 +54,4 @@
 
 ## 验证与限制
 
-`docker compose config --quiet` 已用合成环境变量验证新增 compose 字段语法。`deploy/ragflow-ingestors.compose.yml` 是 override 文件，不能脱离上游 RAGFlow Compose 单独校验服务完整性；本轮用最小合成 base compose 验证 command 合并结果包含 `--ingestors=3`。真实目标机没有使用 compose 切换，而是按现场单容器方式执行；compose 修改是为避免后续按仓库文档部署时再次丢失 blob。未执行产品业务测试，因为本任务没有业务程序变化；部署实证见 [../testing/iss072-main-vm-deployment-2026-12-04.md](../testing/iss072-main-vm-deployment-2026-12-04.md)。
+`docker compose config --quiet` 已用合成环境变量验证新增 compose 字段语法。`deploy/ragflow-ingestors.compose.yml` 是 override 文件，不能脱离上游 RAGFlow Compose 单独校验服务完整性；本轮用最小合成 base compose 验证 command 合并结果包含 `--ingestors=3`。真实目标机没有使用 compose 切换，而是按现场单容器方式执行；compose 修改是为避免后续按仓库文档部署时再次丢失 blob。PR #67 手册修正只完成文档口径与静态核验，没有在本轮重新执行 blob 迁移、生产回滚或独立容器交接 Compose。未执行产品业务测试，因为本任务没有业务程序变化；部署实证见 [../testing/iss072-main-vm-deployment-2026-12-04.md](../testing/iss072-main-vm-deployment-2026-12-04.md)。

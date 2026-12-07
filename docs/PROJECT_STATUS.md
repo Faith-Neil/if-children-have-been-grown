@@ -13,6 +13,8 @@
 
 2026-12-07 追加运行态收口：已清理 4 个临时排查文件，并把上线后漂移固化进 `deploy/`——RAGFlow rc2 `--ingestors=3` Compose 覆盖、前端标准压缩构建的 `NODE_OPTIONS=--max-old-space-size=4096`、存量知识库 `parser_config` 一次性同步指引、标准镜像重建和禁止继续叠加补丁镜像纪律。该追加只更新仓库配置与运维文档，不重新部署生产应用或 RAGFlow；OPS-M0-T05 继续保持 in-review。
 
+2026-12-07 PR #67 手册修正：已按 Devin Review 补齐首次启用宿主 blob 挂载迁移、禁止直接重启未挂载旧容器的回滚边界，以及独立容器一次性交接 Compose 的流程；这是纯文档修正，未重新执行生产迁移、回滚或 Compose 交接。
+
 ## ISSUE-071 熔断事件 SSE 白名单与前端失败态重试闭环（2026-12-04，in-review）
 
 [ISSUE-071](../issues/ISSUE-071.md) 已登记并开工：真机项目目录/正文生成失败根因分析实证——主因为内网 Ollama 模型服务硬故障（三阶段同一 RemoteProtocolError 签名，现场探测端点持续 Empty reply），放大缺陷为 `volume.circuit_open` 未登记 SSE 白名单致 `format_section_sse` raise 流 500、用户看不到诚实失败原因与重试引导。任务卡 [BE-ISS071-T01](tasks/ISS071-CIRCUIT-SSE-RETRY.md#be-iss071-t01)、[FE-ISS071-T02](tasks/ISS071-CIRCUIT-SSE-RETRY.md#fe-iss071-t02) 均为 in-review：后端白名单补登+全量盘点对齐+4 项回归（红绿实证），前端 circuit_open 终结加载态/失败路径回读重试闭环+3 项单测（目录失败态核验既有实现已完整）。门禁：后端定向除存量 test_generation_session 陈旧失败（stash 实证与本分支无关）外全绿，前端 798/798+tsc+build 全绿。分支 feat/iss-071-circuit-open-sse-retry，未合并未发布；最高仅 in-review，严禁擅自标 done 或 closed。

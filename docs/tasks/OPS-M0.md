@@ -110,7 +110,7 @@
 || 完成时交付 | `docs/delivery/OPS-M0-T05.md` |
 || 代码解释 | 无业务代码变更；`docs/code/OPS-M0-T05.md` 记录部署流程与限制 |
 
-范围：从 `origin/main@764f8f1` 构建 `icg-app:764f8f1` 镜像；将镜像传输到 `192.168.35.17`；部署前在 `192.168.35.18` 备份业务库；复用应用机现有 `/root/icg-app/.env` 与单容器运行方式替换 `icg-app:b5debf2`；核对 Alembic 迁移、健康检查、MySQL/RAGFlow 连通和 LibreOffice 中文字体探针；迁出并持久化旧容器内 blob 业务文件；保留旧镜像作为回滚路径。2026-12-07 追加收口：把上线后的运行态漂移固化进仓库，包括 RAGFlow `--ingestors=3` Compose 覆盖、前端标准构建 `NODE_OPTIONS=--max-old-space-size=4096`、存量知识库 `parser_config` 一次性同步指引，以及“后续只走标准镜像重建、不再叠加补丁镜像”的发布纪律。不升级 MySQL/RAGFlow，不修改业务代码，不登记凭据。
+范围：从 `origin/main@764f8f1` 构建 `icg-app:764f8f1` 镜像；将镜像传输到 `192.168.35.17`；部署前在 `192.168.35.18` 备份业务库；复用应用机现有 `/root/icg-app/.env` 与单容器运行方式替换 `icg-app:b5debf2`；核对 Alembic 迁移、健康检查、MySQL/RAGFlow 连通和 LibreOffice 中文字体探针；迁出并持久化旧容器内 blob 业务文件；保留旧镜像作为回滚路径。2026-12-07 追加收口：把上线后的运行态漂移固化进仓库，包括 RAGFlow `--ingestors=3` Compose 覆盖、前端标准构建 `NODE_OPTIONS=--max-old-space-size=4096`、存量知识库 `parser_config` 一次性同步指引，以及“后续只走标准镜像重建、不再叠加补丁镜像”的发布纪律。同日按 PR #67 Devin Review 修正部署与回滚手册：明确首次启用宿主 blob 挂载迁移、禁止直接重启未挂载旧容器回滚、补充独立容器一次性交接 Compose 流程。不升级 MySQL/RAGFlow，不修改业务代码，不登记凭据。
 
 可验证验收：
 
@@ -122,3 +122,4 @@
 - [x] 旧容器 blob 文件迁入宿主机持久目录，文件数与 SHA-256 摘要一致，新容器 bind mount 该目录。
 - [x] 交付、流程解释、验证记录、Issue、看板、项目状态与文档索引同步；最高只标 in-review，建议 PM 复核后标 done。
 - [x] 上线后运行态漂移已固化：3 个 RAGFlow ingestor 可用 Compose 覆盖复现，前端生产镜像保留压缩构建并设置 4GiB Node 堆上限，存量 `parser_config` 同步和标准镜像重建纪律写入 `deploy/README.md`。
+- [x] PR #67 Devin Review 三项部署/回滚手册缺陷已修复：宿主挂载首次迁移步骤明确，回滚不得直接重启未挂载旧容器，独立容器交接 Compose 的端口与健康复核流程明确。

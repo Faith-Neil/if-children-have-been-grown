@@ -55,7 +55,7 @@ Running upgrade 0014_chapter_version_meta -> 0015_project_hotpath_indexes, proje
 - 端口绑定保持现场原样：`0.0.0.0:8710->8710/tcp`。这不是本次新增暴露面，但明文 HTTP 直接暴露仍是既有运维风险。
 - 新容器挂载：`/var/lib/icg/blobs` → `/opt/icg/backend/bid-core/data/blobs`。
 - 停机状态拷贝后核验：3 个 blob 文件，文件字节合计 560733，所有文件名 SHA-256 摘要与内容实际摘要一致；容器内再次核验 `blob_digest_bad=0`。
-- 自动回滚脚本已准备但未触发；若需人工回滚，停止新容器、把旧容器改回 `icg-app` 并启动即可，迁移 `0015` 为 additive，旧版本原则上仍可读取既有列。
+- 自动回滚脚本已准备但未触发。**2026-12-07 修正：原“把旧容器改回 `icg-app` 并启动”的人工回滚口径废止；任何自动脚本若执行同等动作也同样禁用**，因为该旧容器没有挂载 `/var/lib/icg/blobs`，直接启动会看不到切换后新上传的原件、附件或导出快照。现行要求是停止并保留新容器后，用旧版镜像新建回滚容器，完整复用当前宿主 blob 挂载目录、环境变量、网络与端口配置；启动后先核验 `/health` 与 `persistent=true`，再确认切换后新上传的文件仍可下载。迁移 `0015` 为 additive，旧版本原则上仍可读取既有列，但每次回滚仍须复核数据库实际版本兼容性。
 
 ## 5. 部署后健康与前端
 
@@ -95,6 +95,7 @@ Running upgrade 0014_chapter_version_meta -> 0015_project_hotpath_indexes, proje
 - `deploy/ragflow-ingestors.compose.yml` 是 RAGFlow 上游 Compose 的 override，不作为独立 Compose 项目校验镜像字段；用最小合成 base compose 合并验证后，`ragflow-cpu` 最终 command 包含 `--enable-adminserver`、`--init-superuser` 与 `--ingestors=3`。
 - `deploy/Dockerfile` 静态核对包含 `NODE_OPTIONS=--max-old-space-size=4096`，且仍执行标准 `pnpm build`，未写入关闭压缩或复制补丁产物的逻辑。
 - `deploy/README.md` 核对包含 ingestor 上线检查命令、存量 `parser_config` 同步顺序、标准镜像重建命令和禁止继续叠加补丁镜像的发布纪律。
+- PR #67 Devin Review 手册修正复核：`deploy/README.md` 已包含首次启用宿主 blob 挂载的“停止写入并保留旧容器 → 复制旧可写层 blob → 核对数量与摘要 → 启动挂载新容器 → 用升级前历史文件验证下载”迁移顺序；已明确禁止直接 `docker start` 未挂载同一宿主目录的旧容器，改为用旧版镜像新建完整复用挂载、环境变量、网络与端口配置的回滚容器，并用切换后新上传文件验证下载；已区分 Compose 托管实例与独立容器生产实例的一次性交接流程。
 - 收尾验证结果：RAGFlow override 合并后的 command 同时包含 `--enable-adminserver`、`--init-superuser`、`--ingestors=3`；应用 compose 配置语法通过；`node scripts/check-project-governance.cjs` 通过（998 份 Markdown、556 项任务、72 项 Issue）；`node --test tests/governance/*.test.cjs` 12/12 passed；`git diff --check` 无输出。
 
 ## 9. 未覆盖范围与诚实限制
@@ -104,5 +105,6 @@ Running upgrade 0014_chapter_version_meta -> 0015_project_hotpath_indexes, proje
 3. `effective_model=company_real` 不等于模型服务可用；未执行真实模型生成冒烟。
 4. 端口仍按旧现场绑定 `0.0.0.0:8710`，未做 Nginx/HTTPS/防火墙整改。
 5. 切换导致既有登录会话失效；用户需重新登录。
-6. 本次只部署 `origin/main@764f8f1`；治理记录分支未合入 main，是否创建 PR 待用户/PM 指示。
+6. 本次只部署 `origin/main@764f8f1`；治理记录与运行态收口已进入 PR #67，但尚未合入 main。
 7. 2026-12-07 追加收口没有重启生产 RAGFlow，也没有重新构建或切换应用镜像；3 个 ingestor 的生产事实来自上线后现场记录。`parser_config` 一次性同步是操作指引，真正执行前必须确认应用镜像包含 ISSUE-075 对应同步修复。
+8. PR #67 Devin Review 手册修正只完成文档口径与静态核验；没有在本轮重新执行 blob 迁移、生产回滚或独立容器交接 Compose，不能把该修正写成生产流程已再次实演。
