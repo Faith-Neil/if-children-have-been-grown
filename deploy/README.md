@@ -50,16 +50,26 @@ FLUSH PRIVILEGES;
 
 **首次启用宿主 blob 挂载的迁移**：只适用于旧版容器仍把 `/opt/icg/backend/bid-core/data/blobs` 写在容器可写层的升级现场；全新部署或已经确认使用同一宿主挂载的环境跳过。不要把“创建空宿主目录后直接重建”当成迁移。
 
-1. 选择维护窗口，暂停上传、附件、导出和知识库摄入等会写 blob 的操作，并在变更前完成 MySQL 备份；若宿主机已有 blob 目录也一并备份。旧容器仍在运行时先生成迁移前清单；如果旧容器内该目录不存在，说明没有可迁移 blob，可只创建空宿主目录后继续：
+1. 选择维护窗口，暂停上传、附件、导出和知识库摄入等会写 blob 的操作，并在变更前完成 MySQL 备份；若宿主机已有 blob 目录也一并备份。停机前必须先从实际 Compose 配置解析真实宿主挂载路径，禁止写死 `/var/lib/icg/blobs`：
+
+```bash
+DEPLOY_DIR=/path/to/repo/deploy   # 按现场仓库实际位置修改
+BLOB_HOST_DIR="$(docker compose --env-file "$DEPLOY_DIR/.env" -f "$DEPLOY_DIR/docker-compose.yml" config | awk '$1=="source:" {src=$2} $1=="target:" && $2=="/opt/icg/backend/bid-core/data/blobs" {print src; exit}')"
+test -n "$BLOB_HOST_DIR" || { echo 'cannot resolve blob bind source from compose config' >&2; exit 1; }
+printf 'blob host dir: %s\n' "$BLOB_HOST_DIR"
+```
+
+后续建目录、复制、哈希核对、启动核对与回滚模板必须统一使用这个 `$BLOB_HOST_DIR`。如果解析结果不是预期路径，先修正 `.env` 或 Compose 覆盖配置，不得继续迁移。
+
+2. 旧容器仍在运行时先生成迁移前清单；如果旧容器内该目录不存在，说明没有可迁移 blob，可只创建空宿主目录后继续：
 
 ```bash
 OLD_CONTAINER=icg-app   # 按现场改为旧容器名
-BLOB_HOST_DIR=/var/lib/icg/blobs
 docker exec "$OLD_CONTAINER" sh -lc 'cd /opt/icg/backend/bid-core/data/blobs && find . -type f | sort | xargs -r sha256sum' > /root/icg-blob-inventory.before
 wc -l /root/icg-blob-inventory.before
 ```
 
-2. 停止写入并停止旧容器；**先保留旧容器，不要删除**。复制完成前不要执行可能让 Compose 自动 recreate/remove 旧容器的 `up` 命令：
+3. 停止写入并停止旧容器；**先保留旧容器，不要删除**：
 
 ```bash
 PRESERVED_CONTAINER="${OLD_CONTAINER}-pre-blob-mount-$(date +%Y%m%d%H%M%S)"
@@ -67,10 +77,21 @@ docker stop "$OLD_CONTAINER"
 docker rename "$OLD_CONTAINER" "$PRESERVED_CONTAINER"
 ```
 
-3. 从旧容器可写层复制既有业务文件到宿主机挂载目录，并核对文件数量与哈希清单。下面的 `diff` 已做全量逐文件 SHA-256 核对；若现场因文件体量改用抽样，最低要求是全量计数一致 + 抽样哈希/摘要一致，并在变更记录中写明抽样清单：
+`docker rename` 只改容器名，**不会修改 Compose 项目标签**。如果旧实例原本已由 Compose 托管，它仍属于旧 Compose 项目；同一 project/service 再次 `up` 仍可能 recreate/remove 它。因此验证实例必须使用不同的 `COMPOSE_PROJECT_NAME`，并把它持久化写入该实例使用的 `.env` / 运行配置。示例使用 `icg-prod`，现场必须确认它与旧项目名不同：
 
 ```bash
-BLOB_HOST_DIR=/var/lib/icg/blobs   # 与步骤 1 保持一致
+COMPOSE_PROJECT_NAME=icg-prod
+cd "$DEPLOY_DIR"
+if grep -q '^COMPOSE_PROJECT_NAME=' .env; then sed -i "s/^COMPOSE_PROJECT_NAME=.*/COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME/" .env; else printf '\nCOMPOSE_PROJECT_NAME=%s\n' "$COMPOSE_PROJECT_NAME" >> .env; fi
+unset COMPOSE_PROJECT_NAME
+docker compose --env-file .env config | sed -n '1s/^name: //p'
+```
+
+最后一行必须输出 `icg-prod`（或现场选择的唯一项目名）。历史文件下载验证完成前，不得用旧项目名执行 `up`，不得删除旧容器；后续发布、健康检查、回滚和交接复核都必须沿用同一个 `COMPOSE_PROJECT_NAME`。
+
+4. 从旧容器可写层复制既有业务文件到真实宿主挂载目录，并核对文件数量与哈希清单。下面的 `diff` 已做全量逐文件 SHA-256 核对；若现场因文件体量改用抽样，最低要求是全量计数一致 + 抽样哈希/摘要一致，并在变更记录中写明抽样清单：
+
+```bash
 mkdir -p "$BLOB_HOST_DIR"
 chmod 700 "$BLOB_HOST_DIR"
 docker cp "$PRESERVED_CONTAINER":/opt/icg/backend/bid-core/data/blobs/. "$BLOB_HOST_DIR"/
@@ -78,9 +99,17 @@ docker cp "$PRESERVED_CONTAINER":/opt/icg/backend/bid-core/data/blobs/. "$BLOB_H
 diff /root/icg-blob-inventory.before /root/icg-blob-inventory.after
 ```
 
-`diff` 无输出才表示文件数量和逐文件内容摘要全部一致；不一致时停止切换，保留旧容器和两份清单排查。若旧实例由 Compose 管理，为保留旧容器，首次启动新实例可使用新的 Compose project name，避免同一 project/service 的 recreate 流程接管并删除旧容器。
+`diff` 无输出才表示文件数量和逐文件内容摘要全部一致；不一致时停止切换，保留旧容器和两份清单排查。
 
-4. 启动挂载同一宿主目录的新容器，确认 `/health` 通过后，用一份**升级前已经上传**的历史文件验证下载正常；只有该下载验证通过后，才允许按保留策略清理旧容器。清理前仍需确认 MySQL 与 `$BLOB_HOST_DIR` 都在有效备份覆盖范围内。
+5. 使用上一步持久化的项目名启动挂载同一 `$BLOB_HOST_DIR` 的新实例：
+
+```bash
+cd "$DEPLOY_DIR"
+docker compose --env-file .env up -d icg
+docker compose --env-file .env ps
+```
+
+确认 `/health` 通过后，用一份**升级前已经上传**的历史文件验证下载正常；只有该下载验证通过后，才允许按保留策略清理旧容器。清理前仍需确认 MySQL 与 `$BLOB_HOST_DIR` 都在有效备份覆盖范围内。
 
 ## 3.1 端口暴露安全默认（反向代理 HTTPS）
 
@@ -207,27 +236,33 @@ docker compose --env-file .env up -d icg
 
 **禁止**在切换到持久化挂载后，通过直接 `docker start` 一个未挂载同一宿主 blob 目录的旧容器来回滚。旧容器可写层不会自动出现新版运行期间上传的原件、附件或导出快照；即使 MySQL 记录可见，下载也会因磁盘缺文件而失败。
 
+还必须先处理 Alembic 版本差：`deploy/entrypoint.sh` 默认会执行 `python -m alembic -c alembic.ini upgrade head`。`icg-app:b5debf2` 只识别到 `0014_chapter_version_meta`，而当前数据库已在 `0015_project_hotpath_indexes`；直接走默认入口会因为旧镜像找不到 `0015` 而退出。`0015` 只新增 `demo_project.last_accessed_at`、`demo_project.status` 和索引，代码核验确认旧版应用可以忽略这些新增列；因此对它允许使用下面的**受控跳过迁移启动命令**。该命令仍保留生产启动必需的环境校验，但不执行旧镜像的 Alembic。未来新增迁移不能自动套用本命令，必须重新做向后兼容核验。
+
 正确回滚顺序：
 
-1. 停止并保留当前问题容器，记录镜像标签、启动时间与失败现场。
-2. 用旧版镜像**新建**回滚容器，完整复用当前宿主 blob 挂载目录、环境变量、网络、端口绑定、restart 与安全配置。参考当前容器的 `docker inspect` 结果逐项核对；核对密钥时不要复制到工单或日志。最小模板如下，实际绑定地址、网络、restart 与安全选项必须以现场配置为准；若当前容器使用自定义网络、固定 IP、额外 `security-opt` 或宿主级代理例外，也必须逐项补齐：
+1. **停止现容器前先核验回滚路径**。在停写窗口外先准备一份已迁移数据库副本（例如按现有备份恢复流程还原到唯一命名的 `icg_rollback_verify_<timestamp>`，不要使用生产库），再按第 3 节命令重新解析真实 `$BLOB_HOST_DIR`。用未占用端口启动验证容器，并将 blob 目录只读挂载：
 
 ```bash
-HOST_BIND=127.0.0.1   # 按被替换容器实际绑定填写；不要为了省事扩大暴露
-APP_NETWORK=bridge    # 按被替换容器实际网络填写
+HOST_BIND=127.0.0.1
+APP_NETWORK=bridge
 OLD_IMAGE=icg-app:b5debf2
-docker run -d --name icg-app-rollback \
-  --restart unless-stopped \
-  --network "$APP_NETWORK" \
-  --env-file /root/icg-app/.env \
-  -v /var/lib/icg/blobs:/opt/icg/backend/bid-core/data/blobs \
-  -p "${HOST_BIND}:8710:8710" \
-  "$OLD_IMAGE"
+VERIFY_DATABASE_URL='mysql+pymysql://user:password@mysql-host:3306/icg_rollback_verify_timestamp?charset=utf8mb4'
+docker run -d --name icg-app-rollback-verify --restart no --network "$APP_NETWORK" --env-file /root/icg-app/.env -e ICG_DATABASE_URL="$VERIFY_DATABASE_URL" -v "$BLOB_HOST_DIR:/opt/icg/backend/bid-core/data/blobs:ro" -p "${HOST_BIND}:18710:8710" --entrypoint /bin/sh "$OLD_IMAGE" -c 'set -eu; test -n "${ICG_DATABASE_URL:-}" || { echo "ICG_DATABASE_URL is required" >&2; exit 1; }; test "${ICG_REQUIRE_MYSQL:-}" = "1" || { echo "ICG_REQUIRE_MYSQL=1 is required" >&2; exit 1; }; if [ "${ICG_ENV:-}" = "production" ]; then test -n "${ICG_SECRET_KEY:-}" || { echo "ICG_SECRET_KEY is required" >&2; exit 1; }; test -n "${ICG_ADMIN_INITIAL_PASSWORD:-}" || { echo "ICG_ADMIN_INITIAL_PASSWORD is required" >&2; exit 1; }; fi; exec python -m uvicorn icg_demo.main:app --app-dir /opt/icg/backend/bid-core --host 0.0.0.0 --port 8710 --workers 1'
 ```
 
-3. 如果旧镜像没有读取 `ICG_BLOB_DIR` 的能力，也必须把宿主目录挂到旧镜像实际读取的 `/opt/icg/backend/bid-core/data/blobs` 路径；不能完成同一挂载时不得回滚，应先保留现场并按备份恢复流程处理。
-4. 启动回滚容器后先查 `/health` 与 `persistent=true`，再选取**新版上线后上传**的一份附件或文件验证下载正常。只有该验证通过，才能向用户宣布回滚完成；验证不通过时立即恢复现场并升级处理，不得删除任何容器或宿主目录。
-5. Alembic `0015_project_hotpath_indexes` 是 additive 迁移，原则上不阻断旧版读取既有列；但每次回滚仍必须按当前数据库实际版本复核兼容性，不能把 additive 结论推广到未来迁移。
+`--restart no` 若被当前 Docker 拒绝，可省略该参数；关键是验证容器不得替换生产容器。验证 `/health` 为 `status=ok` 且 `persistent=true` 后，再登录该验证实例，确认一份新版上线后上传的文件仍可下载。两项任一失败都不得回滚。验证结束后删除验证容器并清理数据库副本。
+
+2. 只有上一步在已迁移数据库副本上验证通过，才停止并保留当前问题容器，记录镜像标签、启动时间与失败现场。
+
+3. 用旧版镜像**新建**正式回滚容器，完整复用当前宿主 blob 挂载目录、环境变量、网络、端口绑定、restart 与安全配置。参考当前容器的 `docker inspect` 结果逐项核对；核对密钥时不要复制到工单或日志。命令如下，实际绑定地址、网络和安全选项必须以现场配置为准；若当前容器使用自定义网络、固定 IP、额外 `security-opt` 或宿主级代理例外，也必须逐项补齐：
+
+```bash
+docker run -d --name icg-app-rollback --restart unless-stopped --network "$APP_NETWORK" --env-file /root/icg-app/.env -v "$BLOB_HOST_DIR:/opt/icg/backend/bid-core/data/blobs" -p "${HOST_BIND}:8710:8710" --entrypoint /bin/sh "$OLD_IMAGE" -c 'set -eu; test -n "${ICG_DATABASE_URL:-}" || { echo "ICG_DATABASE_URL is required" >&2; exit 1; }; test "${ICG_REQUIRE_MYSQL:-}" = "1" || { echo "ICG_REQUIRE_MYSQL=1 is required" >&2; exit 1; }; if [ "${ICG_ENV:-}" = "production" ]; then test -n "${ICG_SECRET_KEY:-}" || { echo "ICG_SECRET_KEY is required" >&2; exit 1; }; test -n "${ICG_ADMIN_INITIAL_PASSWORD:-}" || { echo "ICG_ADMIN_INITIAL_PASSWORD is required" >&2; exit 1; }; fi; exec python -m uvicorn icg_demo.main:app --app-dir /opt/icg/backend/bid-core --host 0.0.0.0 --port 8710 --workers 1'
+```
+
+4. 如果旧镜像没有读取 `ICG_BLOB_DIR` 的能力，也必须把 `$BLOB_HOST_DIR` 挂到旧镜像实际读取的 `/opt/icg/backend/bid-core/data/blobs` 路径；不能完成同一挂载时不得回滚，应先保留现场并按备份恢复流程处理。
+5. 启动回滚容器后先查 `/health` 与 `persistent=true`，再选取**新版上线后上传**的一份附件或文件验证下载正常。只有该验证通过，才能向用户宣布回滚完成；验证不通过时立即恢复现场并升级处理，不得删除任何容器或宿主目录。
+6. 不建议用 `alembic downgrade` 作为默认回滚：`0015` 的 downgrade 会删除 `status`、`last_accessed_at` 和索引，可能丢失升级后写入的列表状态。只有在停写、备份完整且明确接受该数据取舍时，才可在新版容器内执行安全降级；更稳妥的长期做法是预先构建一个“旧应用代码 + 可识别当前迁移脚本”的审查后回滚镜像。
 
 ## 6. 运维边界
 
