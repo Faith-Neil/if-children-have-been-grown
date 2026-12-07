@@ -561,7 +561,8 @@ class KnowledgeBaseService:
         return pipeline_id, changed
 
     def ensure_dataset(self, client: Any, company_id: str, kind: str = "history", *,
-                       force_new: bool = False, force_snapshot_sync: bool = False) -> dict[str, Any]:
+                       force_new: bool = False, force_snapshot_sync: bool = False,
+                       created_dataset_sink: list[str] | None = None) -> dict[str, Any]:
         """确保某类知识的数据集存在，并绑定当前 ICG 摄入流程与公司嵌入模型。"""
         state = self.repository.read()
         settings = read_settings(state, company_id)
@@ -601,6 +602,8 @@ class KnowledgeBaseService:
                 dataset_id = client.create_pipeline_dataset(name, pipeline_id, company_id=company_id,
                                                             embedding_model=settings.get("embedding_model") or None,
                                                             language=settings.get("language") or "Chinese").id
+                if created_dataset_sink is not None:
+                    created_dataset_sink.append(dataset_id)
                 pipeline_changed = False
                 created_new = True
         rebound = False

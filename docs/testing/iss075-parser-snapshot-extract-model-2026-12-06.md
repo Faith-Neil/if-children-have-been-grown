@@ -125,3 +125,7 @@ RAGFlow rc2 实际摄入日志显示 qwen3:8b 多 chunk 并发时全部 `timeout
 ## PR #68 最终收口：重建失败不丢旧绑定（2026-12-07）
 
 Devin Review 确认重建原先把本地旧绑定提前删除，随后新数据集创建成功但读取摄入流程失败时会留下孤儿新库，且管理员无法按原绑定重试。现已调整顺序：不再提前删除旧绑定；`ensure_dataset(force_new=True)` 只有在新数据集创建、流程读取/绑定与快照同步全部完成后才写本地索引。中途失败时旧绑定保持完整，并 best-effort 删除尚未启用的孤儿新数据集。故障注入回归覆盖“第二次流程读取超时 → 旧绑定仍在/孤儿清理 → 恢复后重试成功”。状态仍为 in-review。
+
+## PR #68 孤儿清理精确化补丁（2026-12-07）
+
+Devin Review 发现上一轮 best-effort 清理仍可能按列库差集或历史别名误删已有数据集。现已改为：`ensure_dataset` 在实际 `create_pipeline_dataset` 成功处通过 sink 精确记录本次 `created_dataset_id`；重建失败清理时只删除这个确切 ID，且必须与旧绑定不同。已彻底移除按 `list_datasets` 差集或 `dataset_lookup_names` 名称/别名推断删除对象的逻辑。新增故障注入覆盖：列库异常、流程读取在创建新库前失败、历史别名库 `alpha::icg-materials` 同时存在时， delete dataset 零调用且旧绑定与别名库均保留。状态仍为 in-review。

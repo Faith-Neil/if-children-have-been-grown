@@ -41,3 +41,7 @@ PRD/ROADMAP 无影响；ARCHITECTURE、TASK_BOARD、PROJECT_STATUS、DOCUMENT_IN
 ## PR #68 最终收口补充
 
 修复重建中途读取摄入流程失败导致旧绑定丢失的问题；失败时旧绑定保留、孤儿新库 best-effort 清理、恢复后可重试。任务仍保持 in-review。
+
+## PR #68 孤儿清理精确化补充
+
+已消除 best-effort 清理误删已有同名/历史别名数据集的风险；只有本次确切创建且尚未启用的新数据集 ID 会被清理。任务仍保持 in-review。

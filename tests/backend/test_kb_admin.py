@@ -540,3 +540,40 @@ def test_rebuild_failure_before_binding_keeps_old_dataset_and_cleans_orphan(clie
     assert retried.status_code == 200, retried.text
     assert retried.json()["dataset_id"] != old_dataset
     assert len(fake.docs_in(retried.json()["dataset_id"])) == 1
+
+
+def test_rebuild_failure_never_infers_orphan_delete_by_alias_or_listing(client, fake, monkeypatch):
+    """清理不得按名称/列库差集推断：未创建新库时，历史别名 alpha::icg-materials 绝不被误删。"""
+    from icg.domain.knowledge_base import read_index
+    from icg.infra.ragflow_client import RagflowRetrievalClient
+    admin = login(client, ADMIN)
+    _upload(client, admin, "materials", "运维手册.docx", "第一章 总则\n\n合成运维内容。")
+    state = client.app.state.service.repository.read()
+    old_dataset = read_index(state, "alpha")["datasets"]["materials"]["dataset_id"]
+    alias_id = "ds-historical-alias-materials"
+    fake.datasets[alias_id] = {"id": alias_id, "name": "alpha::icg-materials", "parser_id": "general",
+                               "embedding_model": "fake-embedding", "document_count": 0, "chunk_count": 0,
+                               "pipeline_id": "", "parser_config": {}}
+
+    # 即使列库在最坏时刻超时/抛错，新实现也不依赖列库推断删除对象。
+    def failing_list_datasets(self, **kwargs):
+        raise TimeoutError("synthetic dataset listing timeout")
+    monkeypatch.setattr(RagflowRetrievalClient, "list_datasets", failing_list_datasets)
+
+    kb = client.app.state.service.knowledge_base
+    def clear_pipeline_registry(idx):
+        idx["pipelines"] = {}
+    kb._update_index("alpha", clear_pipeline_registry)
+    def failing_list_agents(self, **kwargs):
+        raise TimeoutError("synthetic pipeline listing timeout")
+    monkeypatch.setattr(RagflowRetrievalClient, "list_agents", failing_list_agents)
+
+    before_delete_calls = [call for call in fake.calls if call[0] == "DELETE" and call[1] == "/api/v1/datasets"]
+    result = client.post("/api/v1/kb-admin/datasets/materials/rebuild", headers=admin, json={})
+    assert result.status_code == 502, result.text
+    state = client.app.state.service.repository.read()
+    assert read_index(state, "alpha")["datasets"]["materials"]["dataset_id"] == old_dataset
+    assert old_dataset in fake.datasets
+    assert alias_id in fake.datasets
+    after_delete_calls = [call for call in fake.calls if call[0] == "DELETE" and call[1] == "/api/v1/datasets"]
+    assert len(after_delete_calls) == len(before_delete_calls), "未创建新库时不得调用 delete_dataset 清理任何推断对象"

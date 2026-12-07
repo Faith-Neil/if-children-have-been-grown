@@ -38,3 +38,7 @@ RAGFlow rc2 的 pipeline 画布、数据集 parser_config、文档 parser_config
 ## PR #68 最终收口补充
 
 重建不再先删除本地旧绑定。`ensure_dataset` 完成新数据集创建、流程读取/绑定与快照同步后才原子写入新绑定；若此前失败，重建路径 best-effort 删除未启用的新数据集，旧数据集和旧索引绑定保持可用。
+
+## PR #68 孤儿清理精确化
+
+`ensure_dataset(..., created_dataset_sink=...)` 只在真实创建新数据集成功后记录确切 ID。重建失败清理只使用该 ID，不再列库、不再比较名称、不再处理历史别名，因此列库失败或同名/别名库并存都不会造成误删。

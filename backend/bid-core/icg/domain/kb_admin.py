@@ -439,26 +439,19 @@ class KbAdminService:
         if failed:
             raise DomainError(409, "REBUILD_BLOCKED", "以下原件无法从旧数据集取回，已停止重建：" + "、".join(failed[:10]))
 
-        before_dataset_ids: set[str] = set()
-        try:
-            before_dataset_ids = {item.id for item in client.list_datasets(company_id=company, page_size=100)}
-        except Exception:
-            before_dataset_ids = set()
+        created_dataset_ids: list[str] = []
         try:
             try:
-                new = self.kb.ensure_dataset(client, company, kind, force_new=True)
+                new = self.kb.ensure_dataset(client, company, kind, force_new=True,
+                                             created_dataset_sink=created_dataset_ids)
             except Exception:
                 # ensure_dataset 只有在流程读取、绑定和快照同步全部完成后才写本地索引。
-                # 若中途失败，旧绑定仍在；此处 best-effort 清掉刚刚创建但尚未启用的孤儿新库。
+                # 若中途失败，旧绑定仍在；只清理本次确切创建、尚未启用的新库，绝不按名称或列库差集推断。
                 current = read_index(self.repository.read(), company).get("datasets", {}).get(kind) or {}
-                if current.get("dataset_id") == old["dataset_id"]:
+                orphan_id = created_dataset_ids[0] if created_dataset_ids else ""
+                if current.get("dataset_id") == old["dataset_id"] and orphan_id and orphan_id != old["dataset_id"]:
                     try:
-                        from icg.domain.knowledge_base import dataset_lookup_names
-                        names = set(dataset_lookup_names(company, kind))
-                        orphans = [item.id for item in client.list_datasets(company_id=company, page_size=100)
-                                   if item.id != old["dataset_id"] and item.id not in before_dataset_ids and item.name in names]
-                        if orphans:
-                            client.delete_datasets(orphans)
+                        client.delete_datasets([orphan_id])
                     except Exception:
                         pass
                 raise
