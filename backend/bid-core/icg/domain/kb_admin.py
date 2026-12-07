@@ -102,12 +102,20 @@ def _migration_upload(entry: dict[str, Any], data: bytes) -> tuple[str, str, byt
         return f"{stem}.pdf", "application/pdf", data
 
     # ISSUE-074：Word 原件不再为 DeepDOC 预转 PDF；搬库与新上传一致，直接原生解析。
-    suffix = PurePosixPath(original).suffix.lower() or PurePosixPath(stored).suffix.lower()
+    # 先用入库字节魔数识别真实格式：历史 .doc 首次上传成功后，RAGFlow 里保存的本来就是转换后的 ZIP-DOCX，
+    # 不能再仅凭用户原文件名 .doc 要求它重新具备 OLE2 文件头。
+    original_suffix = PurePosixPath(original).suffix.lower()
+    stored_suffix = PurePosixPath(stored).suffix.lower()
+    suffix = original_suffix or stored_suffix
+    if suffix in {".doc", ".docx"} and data.startswith(b"PK"):
+        _validate_docx_or_raise(data)
+        stem = PurePosixPath(original).stem or "document"
+        upload_name = stored if stored_suffix == ".docx" else f"{stem}.docx"
+        return upload_name, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", data
     if suffix in {".doc", ".docx"}:
         from icg.domain.office_pdf import office_magic
-        if suffix == ".doc" and entry.get("dataset_kind") == "history":
+        if office_magic(".doc", data) and entry.get("dataset_kind") == "history":
             upload_name, prepared, _scrub = _prepare_history_bytes(original, data, dict(entry.get("user_meta") or {}))
-            _validate_docx_or_raise(prepared)
             return upload_name, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", prepared
         if suffix == ".docx":
             _validate_docx_or_raise(data)
@@ -431,14 +439,29 @@ class KbAdminService:
         if failed:
             raise DomainError(409, "REBUILD_BLOCKED", "以下原件无法从旧数据集取回，已停止重建：" + "、".join(failed[:10]))
 
-        def detach(idx: dict) -> None:
-            idx["datasets"].pop(kind, None)
-            if kind == "library":
-                idx["dataset_id"] = ""
-                idx["entries"] = {}
-        self.kb._update_index(company, detach)
+        before_dataset_ids: set[str] = set()
         try:
-            new = self.kb.ensure_dataset(client, company, kind, force_new=True)
+            before_dataset_ids = {item.id for item in client.list_datasets(company_id=company, page_size=100)}
+        except Exception:
+            before_dataset_ids = set()
+        try:
+            try:
+                new = self.kb.ensure_dataset(client, company, kind, force_new=True)
+            except Exception:
+                # ensure_dataset 只有在流程读取、绑定和快照同步全部完成后才写本地索引。
+                # 若中途失败，旧绑定仍在；此处 best-effort 清掉刚刚创建但尚未启用的孤儿新库。
+                current = read_index(self.repository.read(), company).get("datasets", {}).get(kind) or {}
+                if current.get("dataset_id") == old["dataset_id"]:
+                    try:
+                        from icg.domain.knowledge_base import dataset_lookup_names
+                        names = set(dataset_lookup_names(company, kind))
+                        orphans = [item.id for item in client.list_datasets(company_id=company, page_size=100)
+                                   if item.id != old["dataset_id"] and item.id not in before_dataset_ids and item.name in names]
+                        if orphans:
+                            client.delete_datasets(orphans)
+                    except Exception:
+                        pass
+                raise
             if kind == "library":
                 self.kb.sync_company(company)
             for key, entry in files.items():

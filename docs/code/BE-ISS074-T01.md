@@ -64,3 +64,7 @@ PDF 文件仍按 PDF 路径上传；本任务不删除 PDF 的 DeepDOC 能力，
 ## PR #68 封板补充：`.doc` 脱敏 Fail-Closed 与重建预检
 
 新增 `convert_doc_to_docx` 使用本地 LibreOffice `--convert-to docx`。历史标书老式 `.doc` 在上传和重建迁移中都必须先转换为 `.docx`，通过统一 `inspect_docx_package` 校验后进入既有 DOCX XML 脱敏链路；无转换器、转换失败或脱敏链路未实际执行时返回 422，不调用 RAGFlow。`_validate_docx_or_raise` 同时供新上传与 `_migration_upload` 使用，恢复重建前的 corrupt/over_budget 分流。
+
+## PR #68 最终收口补充
+
+`_migration_upload` 现在先按下载字节魔数判断真实格式。ZIP-DOCX 不再因为用户原文件名是 `.doc` 而误判为老式 OLE2；只有字节本身具备 OLE2 `.doc` 头时才进入历史标书转换与脱敏链路。

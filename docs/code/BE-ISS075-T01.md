@@ -34,3 +34,7 @@ RAGFlow rc2 的 pipeline 画布、数据集 parser_config、文档 parser_config
 ## PR #68 封板补充：显式部署强制核验存量快照
 
 `ensure_dataset(..., force_snapshot_sync=True)` 只由显式部署入口传入。它会计算当前画布 parser_config 快照指纹，核验远端数据集与分页文档快照；若指纹缺失/不匹配或远端仍为旧快照，则重新执行数据集回写和 `apply_parser_config`。只有两步都成功才保存 `parser_config_sync_fingerprint`；失败时清空该指纹并保留 warning，避免把半截同步误记为完成。
+
+## PR #68 最终收口补充
+
+重建不再先删除本地旧绑定。`ensure_dataset` 完成新数据集创建、流程读取/绑定与快照同步后才原子写入新绑定；若此前失败，重建路径 best-effort 删除未启用的新数据集，旧数据集和旧索引绑定保持可用。

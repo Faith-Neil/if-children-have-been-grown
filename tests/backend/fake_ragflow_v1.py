@@ -34,6 +34,7 @@ class FakeRagflowV1:
         self.fail_retrieval = False
         self.fail_deletes = False
         self.fail_parser_config_patch = False
+        self.fail_agent_reads = False
         self.agents: dict[str, dict] = {}
         self.supports_agents = True
         # 真实 v1.0.0-rc2 没有批量 apply-parser-config 路由；需要模拟更新版本时再打开。
@@ -300,6 +301,8 @@ class FakeRagflowV1:
         if agent is None:
             return self._err(102, "canvas not found")
         if method == "GET":
+            if self.fail_agent_reads:
+                return httpx.Response(500, json={"message": "synthetic agent read timeout"})
             return self._ok(agent)
         if method == "PUT":
             agent.update({k: v for k, v in body.items() if k in ("title", "dsl", "description") and v is not None})

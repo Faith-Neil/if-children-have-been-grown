@@ -90,3 +90,7 @@ RAGFlow 容器重启后，`ps` 可见 3 个 `bin/ragflow_server --ingestor` 进�
 2. 数据集重建迁移恢复对存量 `.docx` 的 `inspect_docx_package` 结构与资源预算预检；损坏或超预算文件在切换/新建数据集前即拒绝，PDF 魔数恢复逻辑不变。
 
 新增/更新回归：无转换器 `.doc` 422 且 RAGFlow 零调用；有转换器时合成采购人/项目名称不进入入库字节且出现脱敏占位符；损坏存量 DOCX 重建不切换数据集；`test_iss067_final_closure.py` 7 passed。状态仍为 in-review。
+
+## PR #68 最终收口：`.doc` 转换件可按真实字节格式重建（2026-12-07）
+
+Devin Review 确认上一轮仍有一个确定性缺陷：历史 `.doc` 首次上传时已转成 ZIP-DOCX 入库，但重建预检仍凭用户原文件名 `.doc` 要求 OLE2 文件头，导致整库无法重建。现已改为同时结合 `upload_name` 与字节魔数识别：ZIP-DOCX 直接做结构与资源预算校验并按 DOCX 迁移；只有字节确为 OLE2 `.doc` 且属于历史标书库时才重新走转换与脱敏链路。端到端回归覆盖“`.doc` 上传成功 → 立即重建 → 新库迁移成功”。状态仍为 in-review。

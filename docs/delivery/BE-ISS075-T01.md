@@ -37,3 +37,7 @@ PRD/ROADMAP 无影响；ARCHITECTURE、TASK_BOARD、PROJECT_STATUS、DOCUMENT_IN
 ## PR #68 封板补充
 
 显式“部署 / 升级四库”不再因流程 ID 与 DSL 未变而跳过存量 parser_config 快照核验；远端数据集/文档旧快照会回填同步，同步失败不会写入成功指纹。任务仍保持 in-review。
+
+## PR #68 最终收口补充
+
+修复重建中途读取摄入流程失败导致旧绑定丢失的问题；失败时旧绑定保留、孤儿新库 best-effort 清理、恢复后可重试。任务仍保持 in-review。

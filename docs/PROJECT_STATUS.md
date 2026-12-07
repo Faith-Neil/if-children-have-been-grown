@@ -31,6 +31,10 @@
 
 ISSUE-073/074/075 仍保持 in-review。已按 Devin Review 补齐：历史 `.doc` 脱敏 Fail-Closed、显式部署存量 parser_config 快照核验/回填、重建存量 DOCX 预检，以及上传占位受控分页。真实 10MB/5～10 文件吞吐与 metadata 为空限制仍未消除。
 
+## PR #68 最终收口补充（2026-12-07，in-review）
+
+修复 Devin Review 最后两项确定性缺陷：历史 `.doc` 转换件按 ZIP-DOCX 真实字节格式重建；重建流程读取失败时保留旧绑定并清理未启用孤儿新库。
+
 ## ISSUE-071 熔断事件 SSE 白名单与前端失败态重试闭环（2026-12-04，in-review）
 
 [ISSUE-071](../issues/ISSUE-071.md) 已登记并开工：真机项目目录/正文生成失败根因分析实证——主因为内网 Ollama 模型服务硬故障（三阶段同一 RemoteProtocolError 签名，现场探测端点持续 Empty reply），放大缺陷为 `volume.circuit_open` 未登记 SSE 白名单致 `format_section_sse` raise 流 500、用户看不到诚实失败原因与重试引导。任务卡 [BE-ISS071-T01](tasks/ISS071-CIRCUIT-SSE-RETRY.md#be-iss071-t01)、[FE-ISS071-T02](tasks/ISS071-CIRCUIT-SSE-RETRY.md#fe-iss071-t02) 均为 in-review：后端白名单补登+全量盘点对齐+4 项回归（红绿实证），前端 circuit_open 终结加载态/失败路径回读重试闭环+3 项单测（目录失败态核验既有实现已完整）。门禁：后端定向除存量 test_generation_session 陈旧失败（stash 实证与本分支无关）外全绿，前端 798/798+tsc+build 全绿。分支 feat/iss-071-circuit-open-sse-retry，未合并未发布；最高仅 in-review，严禁擅自标 done 或 closed。

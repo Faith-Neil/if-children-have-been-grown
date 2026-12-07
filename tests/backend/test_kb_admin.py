@@ -480,3 +480,63 @@ def test_explicit_deploy_does_not_mark_parser_sync_complete_when_patch_fails(cli
     assert "数据集重新绑定摄入流程失败" in info["warning"]
     assert not info["parser_config_sync_fingerprint"]
     assert fake.documents[doc["document_id"]]["parser_config"][extractor_key]["llm_id"] == "stale-old-model"
+
+
+def test_history_legacy_doc_uploaded_as_docx_can_rebuild(client, fake, monkeypatch):
+    """历史 .doc 首次上传已转成 ZIP-DOCX 入库；重建必须按字节魔数识别，不能再要求 OLE2 头。"""
+    import icg.domain.office_pdf as office_pdf
+    converted = _docx_bytes("采购人：合成农商行\n项目名称：合成核心运维项目")
+    monkeypatch.setattr(office_pdf, "convert_doc_to_docx", lambda data, diag=None: converted)
+    admin = login(client, ADMIN)
+    assert client.post("/api/v1/kb-admin/datasets/history/ensure", headers=admin, json={}).status_code == 200
+    legacy = bytes([0xD0, 0xCF, 0x11, 0xE0]) + b"legacy-binary-doc"
+    uploaded = client.post("/api/v1/kb-admin/datasets/history/documents", headers=admin,
+                           json={"filename": "历史标书.doc", "content_base64": base64.b64encode(legacy).decode(),
+                                 "content_type": "application/msword"})
+    assert uploaded.status_code == 200, uploaded.text
+    old_dataset = next(row["dataset_id"] for row in client.get("/api/v1/kb-admin/datasets", headers=admin).json()["items"]
+                       if row["kind"] == "history")
+    assert fake.documents[uploaded.json()["document_id"]]["raw"].startswith(b"PK\x03\x04")
+
+    rebuilt = client.post("/api/v1/kb-admin/datasets/history/rebuild", headers=admin, json={})
+    assert rebuilt.status_code == 200, rebuilt.text
+    assert rebuilt.json()["dataset_id"] != old_dataset
+    new_docs = fake.docs_in(rebuilt.json()["dataset_id"])
+    assert len(new_docs) == 1
+    assert new_docs[0]["name"] == "历史标书.docx"
+    assert new_docs[0]["raw"].startswith(b"PK\x03\x04")
+    assert "合成农商行".encode() not in new_docs[0]["raw"]
+
+
+def test_rebuild_failure_before_binding_keeps_old_dataset_and_cleans_orphan(client, fake, monkeypatch):
+    """新库已建但读取摄入流程失败时，旧绑定必须保留，未启用孤儿新库 best-effort 清理，恢复后可重试。"""
+    from icg.domain.knowledge_base import read_index
+    from icg.infra.ragflow_client import RagflowRetrievalClient
+    admin = login(client, ADMIN)
+    doc = _upload(client, admin, "history", "历史.docx", "第一章 总则\n\n合成历史内容。")
+    assert doc["document_id"] in fake.documents
+    state = client.app.state.service.repository.read()
+    old_dataset = read_index(state, "alpha")["datasets"]["history"]["dataset_id"]
+    before_ids = set(fake.datasets)
+    original_get_agent = RagflowRetrievalClient.get_agent
+    calls = {"count": 0}
+
+    def flaky_get_agent(self, agent_id):
+        calls["count"] += 1
+        if calls["count"] == 3:
+            raise TimeoutError("synthetic agent read timeout")
+        return original_get_agent(self, agent_id)
+
+    monkeypatch.setattr(RagflowRetrievalClient, "get_agent", flaky_get_agent)
+    failed = client.post("/api/v1/kb-admin/datasets/history/rebuild", headers=admin, json={})
+    assert failed.status_code == 502, failed.text
+    state = client.app.state.service.repository.read()
+    assert read_index(state, "alpha")["datasets"]["history"]["dataset_id"] == old_dataset
+    assert old_dataset in fake.datasets
+    assert set(fake.datasets) == before_ids, "未启用的新数据集应被 best-effort 删除"
+
+    monkeypatch.setattr(RagflowRetrievalClient, "get_agent", original_get_agent)
+    retried = client.post("/api/v1/kb-admin/datasets/history/rebuild", headers=admin, json={})
+    assert retried.status_code == 200, retried.text
+    assert retried.json()["dataset_id"] != old_dataset
+    assert len(fake.docs_in(retried.json()["dataset_id"])) == 1
