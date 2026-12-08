@@ -215,7 +215,16 @@ def build_global_fact_sheet(state: Any, project_id: str, workflow: dict) -> dict
     # 不进人工更新白名单，避免手工篡改后与招标原文口径脱节。
     try:
         from icg.domain.metric_slots import cadence_slots, headcount_slots, sla_slots
-        slots = sla_slots(sheet.get("sla_response") or "") + headcount_slots(sheet.get("on_site_staff") or "") + cadence_slots("；".join(str(x) for x in (sheet.get("scoring_decisions") or {}).values()))
+        sla_sources: list[str] = []
+        for item in list(prefill.get("sla_sentences") or []) + [sheet.get("sla_response") or ""]:
+            text = str(item or "").strip()
+            if text and text not in sla_sources:
+                sla_sources.append(text)
+        for value in (sheet.get("sla_terms") or {}).values():
+            text = str(value or "").strip()
+            if text and text not in sla_sources:
+                sla_sources.append(text)
+        slots = sla_slots("。".join(sla_sources)) + headcount_slots(sheet.get("on_site_staff") or "") + cadence_slots("；".join(str(x) for x in (sheet.get("scoring_decisions") or {}).values()))
         sheet["sla_slots"] = [
             {
                 "kind": slot.kind, "dimension": slot.dimension, "severity": slot.severity,
@@ -301,6 +310,8 @@ def prompt_fact_sheet_json(workflow: dict | None, *, state: Any = None, project_
         rows = _clean_list_rows(raw.get(field))
         if rows:
             out[field] = rows
+    if isinstance(raw.get("sla_slots"), list) and raw.get("sla_slots"):
+        out["sla_slots"] = list(raw.get("sla_slots") or [])
     from datetime import datetime
     # 生成期当前年份是反过时日程硬约束：2026 年项目不得排 2024/2025 重保计划。
     out["current_year"] = str(datetime.now().year)

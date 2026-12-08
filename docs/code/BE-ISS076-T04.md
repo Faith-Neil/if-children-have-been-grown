@@ -19,3 +19,17 @@
 ## 契约
 
 `GlobalFactSheet.sla_slots` 为只读派生字段，已同步 `spec/openapi/demo-v1.json`；人工更新白名单未加入该字段。
+
+## 残余闭环实现说明（2026-12-08）
+
+### 多句 SLA 派生
+
+`extract_service_profile` 仍先按编号条款切段并套用条件豁免，但不再只保留第一条 SLA。`_SLA_SENTENCE_RE` 覆盖响应、到场、解决、恢复、修复等动作，所有完整句进入 `sla_sentences`。事实表派生时合并原文句、人工/冻结 `sla_response` 与 `sla_terms` 后统一交给 `sla_slots`。
+
+### 统一刷新与消警读写一致
+
+`refresh_verification` 是写路径唯一核验入口。它按目录叶子从最新正文抽取节体、带挂载需求行重跑 `verify_sections`，写每节 `verify_warnings` 与 `verify_body_hash`。读路径任一节哈希过期即全书重算，因为跨节冲突不是单节本地事实；懒重算不写回。消警接口读取同一个 `effective_verify_warnings` 结果，因此覆盖视图看到的活跃警示与可消警集合一致。
+
+### 期限与内部目标口径
+
+服务期/质保期使用关键词就近解析。事实值为 `不少于/至少` 时构造 lower-bound 槽位，正文达到或超过不误报；事实值为精确期限时按 exact 比较，改变期限仍报警。SLA 更严目标本身不是错误；只有跨节口径分裂，或同一节已存在劣于招标冲突并触发存量兼容语义时才提示。

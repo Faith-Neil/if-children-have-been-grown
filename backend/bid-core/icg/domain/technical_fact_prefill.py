@@ -68,6 +68,10 @@ _ALIAS_PATTERNS: list[tuple[str, str, re.Pattern]] = [
 ]
 _CONDITIONAL_CLAUSE = re.compile(r"未要求驻场|不含本条|(?:如|若)(?:需|要求)驻场|(?:适用于|仅限)[^。；]{0,12}标段|视(?:情况|需要)")
 _SLA_RE = re.compile(r"\d+(?:\.\d+)?\s*(?:分钟|小时)\s*内?\s*(?:到达|到场|响应|赶到)")
+_SLA_SENTENCE_RE = re.compile(
+    r"\d+(?:\.\d+)?\s*(?:分钟|小时)\s*内?[^。；]{0,10}(?:到达|到场|响应|赶到|解决|恢复|修复)|"
+    r"(?:到达|到场|响应|赶到|解决|恢复|修复)[^。；]{0,10}\d+(?:\.\d+)?\s*(?:分钟|小时)"
+)
 
 
 def _pages(workflow: dict | None) -> list[str]:
@@ -394,7 +398,7 @@ def exempted_conditional_segments(workflow: dict | None) -> list[str]:
     return out
 
 
-def extract_service_profile(workflow: dict | None) -> dict[str, str]:
+def extract_service_profile(workflow: dict | None) -> dict[str, Any]:
     """抽取 SLA 与服务模式原文短句；合同模板里的条件排除句只进审计，绝不当承诺。
 
     ISSUE-069 T02：先按编号条款切段——段内任何位置命中整条豁免标注（不含本条/
@@ -404,6 +408,7 @@ def extract_service_profile(workflow: dict | None) -> dict[str, str]:
     audit = wf.setdefault("fact_prefill_audit", {}) if isinstance(wf, dict) else {}
     skipped = audit.setdefault("skipped_conditional", [])
     sla = ""
+    sla_sentences: list[str] = []
     modes: list[str] = []
     for blob in _file_blobs(wf):
         for clause_no, segment in split_numbered_clauses(blob):
@@ -431,9 +436,11 @@ def extract_service_profile(workflow: dict | None) -> dict[str, str]:
                 if len(sentence) > _SENTENCE_MAX:
                     # 宁缺毋滥：超过上限的长句整体放弃，严禁截出半句注入事实表。
                     continue
+                if _SLA_SENTENCE_RE.search(sentence) and sentence not in sla_sentences and len(sla_sentences) < 16:
+                    sla_sentences.append(sentence)
                 if not sla and _SLA_RE.search(sentence):
                     sla = sentence
                 mode = ("7×24" in sentence and "远程" in sentence) or "临时现场" in sentence or "驻场" in sentence
                 if mode and sentence not in modes and len(modes) < 3:
                     modes.append(sentence)
-    return {"sla_response": sla, "service_mode_snippets": "；".join(modes[:3])}
+    return {"sla_response": sla, "sla_sentences": sla_sentences, "service_mode_snippets": "；".join(modes[:3])}

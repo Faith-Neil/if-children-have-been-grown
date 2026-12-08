@@ -1749,9 +1749,9 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
         "conflicts": checked["conflicts"],
         "notice": checked["notice"],
     }
-    from icg.domain.technical_verifier import verify_sections
-    verified = verify_sections(workflow, check_sections)
-    workflow["technical_verify"] = {**verified["summary"], "summary": verified["summary"], "sections": verified["sections"]}
+    from icg.domain.technical_verifier import refresh_verification
+    verification_view = refresh_verification(workflow, chapter.content or "", outline)
+    verified_sections = verification_view.get("sections") or {}
     for item in check_sections:
         task = item["task"]
         if not isinstance(task, dict):
@@ -1763,9 +1763,7 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
             "conflicts": view.get("conflicts") or [],
             "notice": view.get("notice") or "",
         }
-        warnings = verified["sections"].get(item["key"]) or []
-        import hashlib
-        task["verify_body_hash"] = hashlib.sha256(str(item.get("body") or "").encode("utf-8")).hexdigest()
+        warnings = verified_sections.get(item["key"]) or []
         if warnings:
             task["verify_warnings"] = warnings
         elif "verify_warnings" in task:

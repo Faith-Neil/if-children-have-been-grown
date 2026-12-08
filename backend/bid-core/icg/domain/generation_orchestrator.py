@@ -616,7 +616,9 @@ class GenerationOrchestratorMixin:
             task = (workflow.get("response_tasks") or {}).get(task_id)
             if task is None:
                 raise DomainError(404, "NOT_FOUND", "没有这一节。")
-            current = list(task.get("verify_warnings") or [])
+            from icg.domain.technical_verifier import effective_verify_warnings
+            outline = workflow.get("technical_outline") or {}
+            current = list(effective_verify_warnings(workflow, chapter.content or "", outline).get(task_id) or [])
             if not current:
                 raise DomainError(409, "NO_WARNINGS", "这一节没有待复核的核验警示。")
             requested = [str(w) for w in (payload.get("warnings") or []) if str(w).strip()]

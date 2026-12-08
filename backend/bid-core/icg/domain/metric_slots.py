@@ -173,48 +173,83 @@ def _clauses(text: str) -> list[str]:
 
 
 def sla_slots(text: str) -> list[Slot]:
-    """抽取严重度 × 响应/到场/恢复 SLA 槽位；同句多级别多时限逐项抽取。"""
+    """抽取严重度 × 响应/到场/恢复 SLA 槽位。
+
+    同一句号/分号句内，逗号后的第二个时限继承前文严重度（如「严重故障2小时内到场、
+    24小时内解决」）；出现新的级别词后立即切换。未知级别只与 general 比较，不跨级误报。
+    """
     out: list[Slot] = []
-    seen: set[tuple[str, str, float, float]] = set()
-    for clause in _clauses(text):
-        severity = _severity(clause)
-        for dimension, words in SLA_DIMENSIONS.items():
-            for word in words:
-                for hit in re.finditer(re.escape(word), clause):
-                    window = clause[max(0, hit.start() - 24): hit.end() + 24]
-                    interval = parse_interval(window, "duration")
-                    if interval is None:
-                        continue
-                    key = (dimension, severity, interval.low or -1, interval.high or -1)
-                    if key in seen:
-                        continue
-                    seen.add(key)
-                    out.append(Slot("sla", dimension, severity, interval, window.strip(), direction="upper"))
+    seen: set[tuple[str, str, float | None, float | None]] = set()
+    sentences = [part.strip() for part in re.split(r"(?<=[。；;])|" + chr(10) + r"+", str(text or "")) if part.strip()]
+    for sentence in sentences:
+        inherited = "general"
+        parts = [part.strip() for part in re.split(r"，|,|、", sentence) if part.strip()]
+        for part in parts:
+            detected = _severity(part)
+            if detected != "general":
+                inherited = detected
+            severity = inherited
+            for dimension, words in SLA_DIMENSIONS.items():
+                for word in words:
+                    for hit in re.finditer(re.escape(word), part):
+                        window = part[max(0, hit.start() - 24): hit.end() + 24]
+                        interval = parse_interval(window, "duration")
+                        if interval is None:
+                            continue
+                        key = (dimension, severity, interval.low, interval.high)
+                        if key in seen:
+                            continue
+                        seen.add(key)
+                        out.append(Slot("sla", dimension, severity, interval, window.strip(), direction="upper"))
     return out
 
 
 def headcount_slots(text: str) -> list[Slot]:
-    """抽取团队总人数与驻场人数；人员配置表按岗位/人数列求和。"""
+    """抽取团队总人数与驻场人数；通用人员配置表按岗位/人数列求和。"""
     out: list[Slot] = []
     lines = [line.strip() for line in str(text or "").splitlines() if line.strip()]
+    consumed_rows: set[int] = set()
     for index, line in enumerate(lines):
-        if "|" in line and re.search(r"(?:工程师|经理|总监|专员|顾问|主管|负责人|人员)", line):
-            cells = [cell.strip() for cell in line.strip("|").split("|")]
-            header = lines[index - 1] if index else ""
-            if re.search(r"岗位|角色|职务", header + line) and re.search(r"人数|数量", header + line):
-                nums = [int(x) for cell in cells[1:] for x in re.findall(r"^(\d+)$", cell)]
-                if nums:
-                    interval = Interval(float(sum(nums)), float(sum(nums)), "person", line)
-                    out.append(Slot("headcount", "total_team_size", "general", interval, line, direction="lower"))
-                    continue
+        if "|" not in line:
+            continue
+        cells = [cell.strip() for cell in line.strip("|").split("|")]
+        header = line + (lines[index - 1] if index else "")
+        labelled_header = re.search(r"岗位|角色|职务", header) and re.search(r"人数|数量", header)
+        compact_row = bool(
+            len(cells) >= 2
+            and re.search(r"(?:工程师|经理|总监|专员|顾问|主管|负责人|人员)", cells[0] or "")
+            and re.fullmatch(r"\d+", cells[1] or "")
+        )
+        if not labelled_header and not compact_row:
+            continue
+        if compact_row:
+            total = int(cells[1])
+            consumed_rows.add(index)
+        else:
+            total = 0
+            for row_index in range(index + 1, len(lines)):
+                row = lines[row_index]
+                if "|" not in row:
+                    break
+                row_cells = [cell.strip() for cell in row.strip("|").split("|")]
+                number = next((cell for cell in row_cells[1:] if re.fullmatch(r"\d+", cell)), "")
+                if not number:
+                    break
+                total += int(number)
+                consumed_rows.add(row_index)
+        if total:
+            interval = Interval(float(total), float(total), "person", line)
+            out.append(Slot("headcount", "total_team_size", "general", interval, line, direction="lower"))
+    for index, line in enumerate(lines):
+        if index in consumed_rows:
+            continue
         for part in re.split(r"[，,。；;]", line):
             interval = parse_interval(part, "person")
             if interval is None:
                 continue
-            window = part
-            if re.search(r"驻场|现场值守|常驻|驻点|现场服务人员", window):
+            if re.search(r"驻场|现场值守|常驻|驻点|现场服务人员", part):
                 dimension = "onsite_staff_count"
-            elif re.search(r"团队|项目组|共|合计|总计|配备|组建", window):
+            elif re.search(r"团队|项目组|共|合计|总计|配备|组建", part):
                 dimension = "total_team_size"
             else:
                 continue
@@ -234,7 +269,7 @@ def cadence_slots(text: str) -> list[Slot]:
             continue
         interval = parse_frequency(clause)
         if interval is not None:
-            out.append(Slot("cadence", dimension, "general", interval, clause, direction="lower"))
+            out.append(Slot("cadence", dimension, "general", interval, clause, direction=("interval" if interval.low != interval.high else "lower")))
     return out
 
 
@@ -262,7 +297,11 @@ def compare(fact: Slot, body: Slot) -> str:
     if _same_interval(left, right):
         return "ok"
     direction = fact.normalized_direction()
-    if direction == "interval" or left.low != left.high:
+    if direction == "exact":
+        if right.low == left.low and right.high is None:
+            return "ok"
+        return "ok" if _same_interval(left, right) else "disjoint"
+    if direction == "interval":
         return "ok" if _inside(right, left) else "disjoint"
     fact_value = left.high if left.high is not None else left.low
     body_high = right.high if right.high is not None else right.low

@@ -356,34 +356,8 @@ class TechnicalSectionAssistant:
             workflow["technical_quality"] = evaluate_quality(workflow, new_content)
             key = _leaf_key(heading)
             try:
-                from icg.domain.technical_verifier import verify_sections
-                rows_by_id = {row.get("id"): row for row in _clauses(workflow)}
-                task = (workflow.get("response_tasks") or {}).get(heading.get("task_id") or "")
-                req_ids = list((task or {}).get("requirement_ids") or heading.get("requirement_ids") or [])
-                if not req_ids and heading.get("requirement_id"):
-                    req_ids = [heading["requirement_id"]]
-                verified = verify_sections(workflow, [{
-                    "key": key, "title": title, "body": after_body,
-                    "task": task if isinstance(task, dict) else None,
-                    "rows": [rows_by_id[rid] for rid in req_ids if rid in rows_by_id],
-                }])
-                warnings = list((verified.get("sections") or {}).get(key) or [])
-                if isinstance(task, dict):
-                    import hashlib
-                    task["verify_body_hash"] = hashlib.sha256(str(after_body or "").encode("utf-8")).hexdigest()
-                    if warnings:
-                        task["verify_warnings"] = warnings
-                    else:
-                        task.pop("verify_warnings", None)
-                existing = workflow.setdefault("technical_verify", {})
-                if isinstance(existing, dict):
-                    sections = existing.setdefault("sections", {})
-                    sections[key] = warnings
-                    existing["summary"] = {
-                        "checked": len(sections),
-                        "warned": sum(1 for values in sections.values() if values),
-                        "warnings": sum(len(values) for values in sections.values()),
-                    }
+                from icg.domain.technical_verifier import refresh_verification
+                refresh_verification(workflow, new_content or "", workflow.get("technical_outline") or {})
             except Exception as exc:
                 existing = workflow.setdefault("technical_verify", {})
                 if isinstance(existing, dict):

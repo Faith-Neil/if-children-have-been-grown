@@ -40,3 +40,15 @@
 - `effective_verify_warnings` 已接入覆盖视图与质量评估；消警写路径仍保留原审计语义，最终全量门禁在 T05 后统一复跑。
 
 建议 PM 标 done：暂不，需 T05 完成与最终门禁/QA 签署后再评估。
+
+## 2026-12-08 残余闭环补充
+
+本卡第二笔小步提交补齐上一阶段交接的 4 项残余缺口：
+
+- `extract_service_profile` 现在返回 `sla_sentences`，按全部招标/技术规范原文句抽取 SLA，并继续沿用条件条款整条/尾注豁免；`build_global_fact_sheet` 合并全部 SLA 原句、事实表 `sla_response` 与 `sla_terms` 派生多维度 `sla_slots`。
+- `write_volume` 与 `technical_assistant` 已统一调用 `refresh_verification`；核验异常仍显式写入 `technical_verify.error`。
+- `generation_orchestrator.dismiss_technical_task_warnings` 改读 `effective_verify_warnings`，与覆盖视图/质量面板使用同一正文哈希懒刷新口径。
+- 服务期/质保期已迁入 `metric_slots.compare`：精确期限按 `exact`，`不少于/至少` 按下限型；同句不同期限按关键词就近抽取，避免服务期串扰质保期。
+- 「内部响应目标」不再因全书一致且严于招标而刷屏；仅在同一节已存在劣于招标的 SLA 冲突时保留存量兼容提示，跨节不一致由槽位互查报警。
+
+新增验证：`tests/backend/test_iss076_t04_closure.py` 5 passed；T04 受影响套件与全部 ISS076 合成套件合并复跑 120 passed；OpenAPI `--check` OK。

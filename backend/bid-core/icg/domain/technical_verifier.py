@@ -133,9 +133,83 @@ def _sheet_commitments(value: str, field: str = "") -> set[str]:
     }
 
 
+def _keyword_windows(text: str, keyword: str, window: int = 36) -> list[str]:
+    blob = str(text or "")
+    return [
+        blob[max(0, match.start() - window): min(len(blob), match.end() + window)]
+        for match in re.finditer(re.escape(keyword), blob)
+    ]
+
+
+def _period_slot(text: str, dimension: str):
+    from icg.domain.metric_slots import Slot, parse_interval
+    interval = parse_interval(text, "period")
+    if interval is None:
+        return None
+    direction = "lower" if interval.high is None else "exact"
+    return Slot("period", dimension, "general", interval, text, direction=direction)
+
+
+def _period_body_slots(body: str, keyword: str, dimension: str) -> list:
+    """按关键词就近抽取服务期/质保期数值，避免同句前一个期限串扰。"""
+    blob = str(body or "")
+    out: list = []
+    units = r"个工作日|工作日|自然日|周|个月|月|年|天|日"
+    number = r"(?:\d+(?:\.\d+)?|[零一二两三四五六七八九十]+)"
+    value_re = re.compile(r"(?:不少于|不低于|至少|以上|不超过|以内|至多|最多)?\s*" + number + r"(?:\s*[-–—~～至]\s*" + number + r")?\s*(?:" + units + r")")
+    for hit in re.finditer(re.escape(keyword), blob):
+        start = max(blob.rfind(c, 0, hit.start()) for c in ("。", "；", ";", chr(10))) + 1
+        ends = [blob.find(c, hit.end()) for c in ("。", "；", ";", chr(10))]
+        end = min((pos for pos in ends if pos >= 0), default=len(blob))
+        sentence = blob[start:end]
+        rel = hit.start() - start
+        forward: list[tuple[int, str]] = []
+        backward: list[tuple[int, str]] = []
+        for match in value_re.finditer(sentence):
+            if match.start() >= rel:
+                forward.append((match.start() - rel, match.group(0)))
+            else:
+                backward.append((rel - match.end(), match.group(0)))
+        candidates = forward or backward
+        if candidates:
+            _distance, raw = min(candidates, key=lambda item: item[0])
+            slot = _period_slot(raw, dimension)
+            if slot is not None:
+                out.append(slot)
+    return out
+
+
+def _period_fact_conflicts(body: str, sheet: dict[str, Any]) -> list[str]:
+    """服务期/质保期单位感知比较：精确值按 exact，不少于/至少按下限型。"""
+    from icg.domain.metric_slots import compare
+    warnings: list[str] = []
+    for field, keywords, label in (("service_period", _FACT_METRICS[0][1], "服务期限"), ("warranty_period", _FACT_METRICS[1][1], "质保期")):
+        fact_val = str(sheet.get(field) or "").strip()
+        fact_slot = _period_slot(fact_val, field)
+        if not fact_val or fact_slot is None:
+            continue
+        seen: set[tuple[float | None, float | None, str]] = set()
+        for keyword in keywords:
+            for body_slot in _period_body_slots(body, keyword, field):
+                marker = (body_slot.value.low, body_slot.value.high, body_slot.value.unit)
+                if marker in seen:
+                    continue
+                seen.add(marker)
+                verdict = compare(fact_slot, body_slot)
+                if verdict in {"weaker", "disjoint"}:
+                    raw = body_slot.value.raw or str(body_slot.value.value or "")
+                    warnings.append(f"与全局事实表冲突：{label}正文取{raw}，事实表为{fact_val[:40]}")
+                    break
+            if any(label in item for item in warnings):
+                break
+    return warnings
+
+
 def _fact_conflicts(body: str, sheet: dict[str, Any]) -> list[str]:
     warnings: list[str] = []
     for field, keywords, label in _FACT_METRICS:
+        if field in ("service_period", "warranty_period"):
+            continue
         fact_val = str(sheet.get(field) or "").strip()
         if not fact_val:
             continue
@@ -193,18 +267,12 @@ def _sla_fact_conflicts(body: str, sheet: dict[str, Any]) -> list[str]:
                 if got > onsite:
                     warnings.append(f"与全局事实表冲突：{level}到场正文取{got}分钟，事实表为{onsite}分钟")
                     break
-                if got < onsite:
-                    warnings.append(f"内部响应目标：{level}到场正文取{got}分钟，严于招标硬承诺{onsite}分钟，后续章节须保持一致")
-                    break
         repair = want.get("repair_minutes")
         if repair:
             for match in re.finditer(level + r"[^。；\n]{0,42}?(\d+(?:\.\d+)?)\s*(分钟|小时)\s*(?:内)?(?:完成)?修复", body):
                 got = _minutes(match.group(1), match.group(2))
                 if got > repair:
                     warnings.append(f"与全局事实表冲突：{level}修复正文取{got}分钟，事实表为{repair}分钟")
-                    break
-                if got < repair:
-                    warnings.append(f"内部响应目标：{level}修复正文取{got}分钟，严于招标硬承诺{repair}分钟，后续章节须保持一致")
                     break
         response = want.get("response_minutes")
         if response:
@@ -213,8 +281,27 @@ def _sla_fact_conflicts(body: str, sheet: dict[str, Any]) -> list[str]:
                 if got > response:
                     warnings.append(f"与全局事实表冲突：{level}响应正文取{got}分钟，事实表为{response}分钟")
                     break
-                if got < response:
-                    warnings.append(f"内部响应目标：{level}响应正文取{got}分钟，严于招标硬承诺{response}分钟，后续章节须保持一致")
+    return warnings
+
+
+def _sla_internal_targets(body: str, sheet: dict[str, Any]) -> list[str]:
+    """兼容存量核验语义：同一节已存在劣于招标的 SLA 冲突时，提示其中更严目标需全书统一。
+
+    全书一致且仅更严时不产生该提示，避免覆盖视图刷屏；跨节不一致由槽位互查单独报警。
+    """
+    warnings: list[str] = []
+    expected = _sla_expectations(sheet)
+    labels = {"onsite_minutes": ("到场", "到达现场|到场"), "repair_minutes": ("修复", "(?:完成)?修复"), "response_minutes": ("响应", "(?:电话)?响应")}
+    for level, want in expected.items():
+        for field, (label, action) in labels.items():
+            required = want.get(field)
+            if not required:
+                continue
+            pattern = level + r"[^。；" + chr(10) + r"]{0,42}?(\d+(?:\.\d+)?)\s*(分钟|小时)\s*(?:内)?(?:" + action + r")"
+            for match in re.finditer(pattern, body):
+                got = _minutes(match.group(1), match.group(2))
+                if got < required:
+                    warnings.append(f"内部响应目标：{level}{label}正文取{got}分钟，严于招标硬承诺{required}分钟，后续章节须保持一致")
                     break
     return warnings
 
@@ -233,26 +320,27 @@ def _asset_total(sheet: dict[str, Any]) -> int | None:
 
 
 def _team_mentions(body: str) -> set[int]:
-    """提取正文中明确陈述的团队总人数/角色人数，用于跨节一致性比对（不判断哪个数正确）。"""
-    found: set[int] = set()
-    for match in re.finditer(r"项目总监\s*[+＋]\s*(\d+)\s*[人名]", body):
-        found.add(int(match.group(1)) + 1)
-    lines = [line.strip() for line in body.splitlines() if line.strip()]
-    for index, line in enumerate(lines):
-        if "|" not in line or not re.search(r"(?:工程师|经理|总监|专员|顾问|主管|负责人|人员)", line):
-            continue
-        cells = [cell.strip() for cell in line.strip("|").split("|")]
-        context = (lines[index - 1] if index else "") + line
-        labelled = re.search(r"岗位|角色|职务", context) and re.search(r"人数|数量", context)
-        compact_row = len(cells) >= 2 and re.fullmatch(r"\d+", cells[1] or "")
-        if not labelled and not compact_row:
-            continue
-        total = sum(int(cell) for cell in cells[1:] if re.fullmatch(r"\d+", cell))
-        if total:
-            found.add(total)
-    for match in re.finditer(r"(?:共|合计|团队)\s*(\d+)\s*[人名]", body):
-        found.add(int(match.group(1)))
-    return found
+    """提取正文明确陈述的团队总人数；驻场人数不再混入总人数维度。"""
+    from icg.domain.metric_slots import headcount_slots
+    return {
+        int(slot.value.low or 0)
+        for slot in headcount_slots(body)
+        if slot.dimension == "total_team_size" and slot.value.low
+    }
+
+
+def _headcount_section_conflicts(body: str) -> list[str]:
+    """节内人数维度矛盾：驻场大于总人数，或把总人数表述为全部驻场。"""
+    from icg.domain.metric_slots import headcount_slots
+    slots = headcount_slots(body)
+    totals = {int(slot.value.low or 0) for slot in slots if slot.dimension == "total_team_size" and slot.value.low}
+    onsite = {int(slot.value.low or 0) for slot in slots if slot.dimension == "onsite_staff_count" and slot.value.low}
+    warnings: list[str] = []
+    if totals and onsite and max(onsite) > min(totals):
+        warnings.append(f"人数口径冲突：驻场人数{max(onsite)}人超过团队总人数{min(totals)}人")
+    if re.search(r"(?:团队|项目组|共|合计|总计)?\s*\d+\s*[人名]?\s*(?:全部|均|全都)?驻场", str(body or "")) and totals & onsite:
+        warnings.append("人数口径冲突：团队总人数被表述为全部驻场")
+    return warnings
 
 
 def _team_capacity_conflicts(body: str, sheet: dict[str, Any]) -> list[str]:
@@ -497,7 +585,12 @@ def verify_sections(workflow: dict | None, sections: list[dict]) -> dict[str, An
         for name in foreign[:3]:
             warnings.append(f"疑似外项目实体残留：{name}")
         warnings.extend(_fact_conflicts(body, sheet))
-        warnings.extend(_sla_fact_conflicts(body, sheet))
+        warnings.extend(_period_fact_conflicts(body, sheet))
+        sla_conflicts = _sla_fact_conflicts(body, sheet)
+        warnings.extend(sla_conflicts)
+        if sla_conflicts:
+            warnings.extend(_sla_internal_targets(body, sheet))
+        warnings.extend(_headcount_section_conflicts(body))
         warnings.extend(_team_capacity_conflicts(body, sheet))
         warnings.extend(_case_year_conflicts(body, sheet))
         warnings.extend(_stack_warnings(body, wf))
@@ -529,20 +622,64 @@ def verify_sections(workflow: dict | None, sections: list[dict]) -> dict[str, An
                     f"跨节口径冲突：{label}本节取{'、'.join(sorted(nums)[:2])}，他节出现{'、'.join(others[:2])}"
                 )
 
-    # 跨节团队人数互查：不预设正确人数，只检出同一项目不同章节给出冲突人数。
-    team_map: dict[str, set[int]] = {}
+    # 跨节槽位互查：SLA 同维度同严重度、频次同维度、人数同维度才比较；
+    # 全书统一且严于招标的内部目标不报警，只有口径分裂才报警。
+    from icg.domain.metric_slots import cadence_slots, headcount_slots, sla_slots
+
+    def _slot_value(slot) -> tuple[float | None, float | None, str]:
+        return (slot.value.low, slot.value.high, slot.value.unit)
+
+    sla_map: dict[tuple[str, str], dict[str, set[tuple[float | None, float | None, str]]]] = {}
+    cadence_map: dict[str, dict[str, set[tuple[float | None, float | None, str]]]] = {}
+    headcount_map: dict[str, dict[str, set[int]]] = {}
     for sec in sections:
         key = str(sec.get("key") or "")
-        mentions = _team_mentions(str(sec.get("body") or ""))
-        if mentions:
-            team_map[key] = mentions
-    all_team = set().union(*team_map.values()) if team_map else set()
-    if len(all_team) > 1:
-        for key, nums in team_map.items():
-            others = sorted(all_team - nums)
+        body = str(sec.get("body") or "")
+        for slot in sla_slots(body):
+            group = (slot.dimension, slot.severity)
+            sla_map.setdefault(group, {}).setdefault(key, set()).add(_slot_value(slot))
+        for slot in cadence_slots(body):
+            cadence_map.setdefault(slot.dimension, {}).setdefault(key, set()).add(_slot_value(slot))
+        for slot in headcount_slots(body):
+            if slot.value.low:
+                headcount_map.setdefault(slot.dimension, {}).setdefault(key, set()).add(int(slot.value.low))
+
+    sla_labels = {"response": "SLA响应", "arrival": "故障到场", "recovery": "故障恢复"}
+    severity_labels = {"critical": "严重/一级", "major": "二级", "minor": "一般/三级", "general": "通用"}
+    for (dimension, severity), by_key in sla_map.items():
+        all_values = set().union(*by_key.values()) if by_key else set()
+        if len(all_values) < 2:
+            continue
+        for key, values in by_key.items():
+            others = sorted(all_values - values)
+            if others:
+                label = f"{severity_labels.get(severity, severity)}{sla_labels.get(dimension, dimension)}"
+                local = "、".join(str(v[0]) + v[2] for v in sorted(values)[:2])
+                other = "、".join(str(v[0]) + v[2] for v in others[:2])
+                per_section.setdefault(key, []).append(f"跨节口径冲突：{label}本节取{local}，他节出现{other}")
+
+    cadence_labels = {"inspection": "巡检频次", "backup": "备份频次", "drill": "演练频次"}
+    for dimension, by_key in cadence_map.items():
+        all_values = set().union(*by_key.values()) if by_key else set()
+        if len(all_values) < 2:
+            continue
+        for key, values in by_key.items():
+            others = sorted(all_values - values)
+            if others:
+                local = "、".join(str(v[0]) + v[2] for v in sorted(values)[:2])
+                other = "、".join(str(v[0]) + v[2] for v in others[:2])
+                per_section.setdefault(key, []).append(f"跨节口径冲突：{cadence_labels.get(dimension, dimension)}本节取{local}，他节出现{other}")
+
+    headcount_labels = {"total_team_size": "团队人数", "onsite_staff_count": "驻场人数"}
+    for dimension, by_key in headcount_map.items():
+        all_values = set().union(*by_key.values()) if by_key else set()
+        if len(all_values) < 2:
+            continue
+        for key, values in by_key.items():
+            others = sorted(all_values - values)
             if others:
                 per_section.setdefault(key, []).append(
-                    f"跨节口径冲突：团队人数本节取{'、'.join(str(x) for x in sorted(nums)[:2])}，他节出现{'、'.join(str(x) for x in others[:2])}"
+                    f"跨节口径冲突：{headcount_labels.get(dimension, dimension)}本节取{'、'.join(str(x) for x in sorted(values)[:2])}，他节出现{'、'.join(str(x) for x in others[:2])}"
                 )
 
     warned = sum(1 for warns in per_section.values() if warns)
@@ -554,39 +691,59 @@ def verify_sections(workflow: dict | None, sections: list[dict]) -> dict[str, An
 
 
 
-def _rows_for_task(workflow: dict, task_key: str) -> list[dict]:
-    rows: list[dict] = []
-    for row in ((workflow or {}).get("requirements") or {}).values():
-        if not isinstance(row, dict):
-            continue
-        mounted = {str(item) for item in (row.get("mount_ids") or row.get("mounted_task_ids") or [])}
-        if str(row.get("task_id") or "") == str(task_key) or str(task_key) in mounted:
-            rows.append(row)
-    return rows
+def _leaf_verify_key(leaf: dict) -> str:
+    return str(leaf.get("task_id") or leaf.get("requirement_id") or leaf.get("number") or leaf.get("key") or leaf.get("id") or "")
 
 
-def refresh_verification(workflow: dict, content: str, outline: dict) -> dict[str, Any]:
-    """写时全量刷新后置核验，并统一 technical_verify 为 {summary, sections, error?}。"""
+def _rows_for_leaf(workflow: dict, leaf: dict) -> list[dict]:
+    requirements = (workflow or {}).get("requirements") or {}
+    tasks = (workflow or {}).get("response_tasks") or {}
+    task = tasks.get(str(leaf.get("task_id") or "")) if leaf.get("task_id") else None
+    req_ids = list((task or {}).get("requirement_ids") or leaf.get("requirement_ids") or [])
+    if not req_ids and leaf.get("requirement_id"):
+        req_ids = [leaf.get("requirement_id")]
+    return [requirements[rid] for rid in req_ids if rid in requirements]
+
+
+def _verification_sections(workflow: dict, content: str, outline: dict) -> list[dict]:
     from icg.domain.technical_volume import section_body, outline_heading_markers
     from icg.domain.technical_volume import _leaves
 
-    workflow = workflow or {}
-    outline = outline or workflow.get("technical_outline") or {}
     markers = outline_heading_markers(outline)
     sections: list[dict] = []
-    tasks = workflow.get("response_tasks") or {}
     for leaf in _leaves(outline):
-        key = str(leaf.get("task_id") or leaf.get("key") or leaf.get("id") or "")
+        key = _leaf_verify_key(leaf)
         body = section_body(content or "", leaf.get("number") or "", leaf.get("title") or "", markers)
-        sections.append({"key": key, "title": leaf.get("title") or "", "body": body, "rows": _rows_for_task(workflow, key)})
+        sections.append({
+            "key": key,
+            "title": leaf.get("title") or "",
+            "body": body,
+            "rows": _rows_for_leaf(workflow, leaf),
+        })
+    return sections
+
+
+def refresh_verification(workflow: dict, content: str, outline: dict) -> dict[str, Any]:
+    """写时用最新正文全量刷新后置核验，并统一 technical_verify 形状。
+
+    顶层保留 checked/warned/warnings 兼容旧调用，同时嵌套 summary/sections 供新调用读取；
+    成功刷新会清除上一轮 error，失败由调用方显式写入 error，严禁静默吞错。
+    """
+    workflow = workflow or {}
+    outline = outline or workflow.get("technical_outline") or {}
+    sections = _verification_sections(workflow, content or "", outline)
     verified = verify_sections(workflow, sections)
-    by_key = verified.get("sections") or {}
+    by_key = {str(k): list(v or []) for k, v in (verified.get("sections") or {}).items()}
+    tasks = workflow.get("response_tasks") or {}
+    bodies = {str(sec.get("key")): str(sec.get("body") or "") for sec in sections}
     for key, values in by_key.items():
         task = tasks.get(key)
         if isinstance(task, dict):
             task["verify_warnings"] = list(values or [])
-            task["verify_body_hash"] = _body_hash((next((sec.get("body") for sec in sections if str(sec.get("key")) == key), "") or ""))
-    workflow["technical_verify"] = {"summary": dict(verified.get("summary") or {}), "sections": {str(k): list(v or []) for k, v in by_key.items()}}
+            task["verify_body_hash"] = _body_hash(bodies.get(key) or "")
+    summary = dict(verified.get("summary") or {})
+    workflow["technical_verify"] = {**summary, "summary": summary, "sections": by_key}
+    workflow["technical_verify"].pop("error", None)
     return workflow["technical_verify"]
 
 
@@ -596,32 +753,34 @@ def _body_hash(body: str) -> str:
 
 
 def effective_verify_warnings(workflow: dict, content: str, outline: dict) -> dict[str, list[str]]:
-    """读时按正文哈希懒刷新警示；陈旧时现算但不回写，始终排除人工消警。"""
-    from icg.domain.technical_volume import section_body, outline_heading_markers
-    from icg.domain.technical_volume import _leaves
+    """读时按正文哈希懒刷新警示；任一节过期即全书重算，保证跨节互查不失真。
 
+    懒刷新不写回落盘；返回前始终排除人工消警，消警原文仍留在 dismissed_warnings 审计。
+    """
     workflow = workflow or {}
     outline = outline or workflow.get("technical_outline") or {}
     tasks = workflow.get("response_tasks") or {}
     stored = workflow.get("technical_verify") or {}
     stored_sections = stored.get("sections") if isinstance(stored, dict) else {}
-    markers = outline_heading_markers(outline)
-    stale_sections: list[dict] = []
+    sections = _verification_sections(workflow, content or "", outline)
     out: dict[str, list[str]] = {}
-    for leaf in _leaves(outline):
-        key = str(leaf.get("task_id") or leaf.get("key") or leaf.get("id") or "")
-        body = section_body(content or "", leaf.get("number") or "", leaf.get("title") or "", markers)
+    stale = False
+    for sec in sections:
+        key = str(sec.get("key") or "")
         task = tasks.get(key) if isinstance(tasks, dict) else None
-        current_hash = _body_hash(body)
         saved_hash = str((task or {}).get("verify_body_hash") or "")
-        if saved_hash == current_hash and key in (stored_sections or {}):
+        if saved_hash != _body_hash(str(sec.get("body") or "")) or key not in (stored_sections or {}):
+            stale = True
+            break
+    if stale:
+        fresh = verify_sections(workflow, sections).get("sections") or {}
+        for sec in sections:
+            key = str(sec.get("key") or "")
+            out[key] = [str(item) for item in fresh.get(key) or []]
+    else:
+        for sec in sections:
+            key = str(sec.get("key") or "")
             out[key] = [str(item) for item in (stored_sections or {}).get(key) or []]
-        else:
-            stale_sections.append({"key": key, "title": leaf.get("title") or "", "body": body, "rows": _rows_for_task(workflow, key)})
-    if stale_sections:
-        fresh = verify_sections(workflow, stale_sections).get("sections") or {}
-        for sec in stale_sections:
-            out[str(sec.get("key"))] = [str(item) for item in fresh.get(str(sec.get("key"))) or []]
     for key, values in list(out.items()):
         task = tasks.get(key) if isinstance(tasks, dict) else None
         dismissed = set((task or {}).get("dismissed_warnings") or [])
