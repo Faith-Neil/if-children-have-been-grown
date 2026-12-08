@@ -134,9 +134,9 @@ test('simulated SSE renders stage capsule, safe markdown, smart scroll and final
   await expect(page.locator('.paper-streaming-view table')).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId('streaming-paper-view')).toContainText('重点加粗承诺');
 
-  // 交接前后 scrollTop 连续。必须先等 TextReveal 完全追平并出现「正文已写入」，
-  // 否则取样点本身仍处在滴显增长期，后续正常跟随位移会被误当成交接跳动。
-  await expect(page.getByText(/正文已写入/)).toBeVisible({ timeout: 35_000 });
+  // 交接前后 scrollTop 连续。必须等正文末尾真正滴显出来，而不是只看后台完成提示；
+  // 否则取样点本身仍处在 TextReveal 追赶期，后续正常跟随位移会被误当成交接跳动。
+  await expect(page.getByTestId('streaming-paper-view')).toContainText('结尾正式落盘内容', { timeout: 35_000 });
   const topBeforeHandoff = await scroller.evaluate(node => node.scrollTop);
   await expect(page.getByTestId('streaming-paper-view')).toHaveCount(0, { timeout: 35_000 });
   const handoff = await scroller.evaluate(node => ({ top: node.scrollTop, max: node.scrollHeight - node.clientHeight }));

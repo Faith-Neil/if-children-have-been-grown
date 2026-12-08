@@ -184,7 +184,7 @@ Issue 与任务卡继续保持 `in-review`；本记录不声称人工 PM 验收�
 
 GitHub `e2e` 失败规格为 `streaming-ux.spec.ts` 的「simulated SSE failure rolls back without a streaming canvas and explains the failure」：页面等待 `生成失败：模拟生成中断` 超时，错误快照中按钮仍是「开始生成」，说明模拟请求没有进入本次生成链路。根因不是失败分支生产逻辑失效，而是 mock workspace 直接继承共享种子项目里的真实 `technical_volume` jobs；编辑台按正确的“恢复进行中会话”逻辑先订阅旧 job，随后点击生成被 `streamLive` 守卫正确拒绝，形成只在全量顺序下出现的顺序污染。修复是在模拟流式夹具中显式清空 `workspace.jobs`，隔离无关真实会话；生产自动恢复语义未改。
 
-同时修正第一条 streaming 用例的测量竞争：先在 TextReveal 完全追平并出现「正文已写入」后取交接前 scrollTop，再断言交接偏差仍小于原阈值 80。阈值未调大，断言未删除。
+同时修正第一条 streaming 用例的测量竞争：先在流式纸面实际出现正文末尾「结尾正式落盘内容」后取交接前 scrollTop，确保 TextReveal 已追平，再断言交接偏差仍小于原阈值 80。阈值未调大，断言未删除。
 
 ### scoring_table.py 本轮收口
 
