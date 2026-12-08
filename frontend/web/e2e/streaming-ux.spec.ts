@@ -134,9 +134,9 @@ test('simulated SSE renders stage capsule, safe markdown, smart scroll and final
   await expect(page.locator('.paper-streaming-view table')).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId('streaming-paper-view')).toContainText('重点加粗承诺');
 
-  // 交接前后 scrollTop 连续。必须等正文末尾真正滴显出来，而不是只看后台完成提示；
-  // 否则取样点本身仍处在 TextReveal 追赶期，后续正常跟随位移会被误当成交接跳动。
-  await expect(page.getByTestId('streaming-paper-view')).toContainText('结尾正式落盘内容', { timeout: 35_000 });
+  // 交接前后 scrollTop 连续。「正文已写入」只在 reveal.settled() 完成后、240ms 交接延迟前出现，
+  // 是测量交接前位置的确定同步点；不能等 streaming view 内正文末尾，因为交接可能已经先发生。
+  await expect(page.getByText(/正文已写入/)).toBeVisible({ timeout: 35_000 });
   const topBeforeHandoff = await scroller.evaluate(node => node.scrollTop);
   await expect(page.getByTestId('streaming-paper-view')).toHaveCount(0, { timeout: 35_000 });
   const handoff = await scroller.evaluate(node => ({ top: node.scrollTop, max: node.scrollHeight - node.clientHeight }));
@@ -166,6 +166,8 @@ test('simulated SSE failure rolls back without a streaming canvas and explains t
     await route.fulfill({ status: 200, contentType: 'text/event-stream', body: events });
   });
   await login(page, 'alpha-manager', '/projects/alpha-project/editor');
+  // 工作区尚未装载时生成按钮处于禁用态；必须先等编辑纸面就绪，否则慢速 CI 上这次点击会被真实禁用状态吞掉。
+  await expect(page.getByTestId('paper-editor')).toBeVisible();
   await page.getByTestId('main-path-generate').click();
   await expect(page.getByText(/生成失败：模拟生成中断|生成没有完成/)).toBeVisible({ timeout: 10_000 });
   await expect(page.getByTestId('streaming-paper-view')).toHaveCount(0);
