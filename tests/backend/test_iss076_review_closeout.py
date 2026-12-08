@@ -260,3 +260,86 @@ def test_scoring_gap_accepts_same_sentence_or_same_table_row_response():
 | 数据库恢复 | 每月验证并留存记录 | 记录恢复步骤、执行人、完成时间和异常处理结果，按月复核归档 |"""
     )
     assert not any("评分点疑似未实质响应" in warning for warning in table_row)
+
+
+def test_business_title_parenthetical_technical_modifier_stays_business():
+    pages = ["""第六章 商务评分（技术人员配置）
+| 评审因素 | 评分标准 | 分值 |
+| 项目团队配置 | 人员配置完整、职责清晰 | 10 |
+"""]
+    rows, audit = parse_scoring_tables(pages)
+    assert rows == []
+    assert audit["skipped_business"] == 1
+
+
+def test_part_label_inherited_by_different_layout_header_and_cleared_after_leaving_part():
+    pages = ["""第六章 技术评审
+| 评审因素 | 评分标准 | 分值 |
+| 运维方案 | 覆盖巡检、故障处理和应急保障 | 20 |
+商务部分（10分）
+| 序号 | 评审因素 | 评分标准 | 分值 |
+| 1 | 交付计划 | 交付计划完整可执行 | 10 |
+"""]
+    rows, audit = parse_scoring_tables(pages)
+    assert [(row.item, row.score) for row in rows] == [("运维方案", 20.0)]
+    assert audit["skipped_business"] == 1
+
+    left_part = ["""第六章 技术评审
+| 评审因素 | 评分标准 | 分值 |
+| 运维方案 | 覆盖巡检、故障处理和应急保障 | 20 |
+商务部分（10分）
+这里是一段足够长的说明文字，用来结束上一张评分表而不是表格续行。
+继续用一段足够长的说明文字明确离开上一评分分区，并结束当前表格状态。
+| 评审因素 | 评分标准 | 分值 |
+| 质量保障方案 | 质量检查和应急保障完整可执行 | 10 |
+"""]
+    rows, audit = parse_scoring_tables(left_part)
+    assert ("质量保障方案", 10.0) in [(row.item, row.score) for row in rows]
+
+
+def test_llm_fallback_accepts_wrapped_decimal_score_and_generic_criteria_continuation():
+    decimal_page = """第六章 技术评分
+运维方案：覆盖巡检及故障处置，满分
+2.5分
+"""
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "运维方案", "score": "2.5", "criteria": "覆盖巡检及故障处置", "quote": "运维方案：覆盖巡检及故障处置，满分\n2.5分"},
+    ], [decimal_page])
+    assert [(row.item, row.score) for row in accepted] == [("运维方案", 2.5)]
+    assert not rejected
+
+    generic_page = """第六章 技术评分
+运维方案
+评分标准：覆盖巡检及故障处置，满分5分
+"""
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "运维方案", "score": 5, "criteria": "覆盖巡检及故障处置", "quote": "运维方案\n评分标准：覆盖巡检及故障处置，满分5分"},
+    ], [generic_page])
+    assert [(row.item, row.score) for row in accepted] == [("运维方案", 5.0)]
+    assert not rejected
+
+
+def test_llm_fallback_skips_partition_total_conflict_candidate_and_uses_exact_item_window():
+    pages = ["""第六章 技术评分
+技术部分（30分）
+运维方案
+覆盖日常巡检与应急保障，满分5分
+"""
+    ]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "运维方案", "score": 5, "criteria": "覆盖日常巡检与应急保障", "quote": "运维方案\n覆盖日常巡检与应急保障，满分5分"},
+    ], pages)
+    assert [(row.item, row.score) for row in accepted] == [("运维方案", 5.0)]
+    assert not rejected
+
+
+def test_llm_fallback_does_not_treat_table_sequence_number_as_conflicting_score():
+    pages = ["""第六章 技术评分
+| 1 | 运维方案 | 覆盖巡检及故障处置 |
+|  |  | 5 |
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "运维方案", "score": 5, "criteria": "覆盖巡检及故障处置", "quote": "| 1 | 运维方案 | 覆盖巡检及故障处置 |\n|  |  | 5 |"},
+    ], pages)
+    assert [(row.item, row.score) for row in accepted] == [("运维方案", 5.0)]
+    assert not rejected

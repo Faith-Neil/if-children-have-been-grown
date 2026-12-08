@@ -3,10 +3,12 @@
 
 import argparse
 import json
+import os
 import socket
 import subprocess
 import sys
 import time
+import traceback
 from io import BytesIO
 from pathlib import Path
 from uuid import uuid4
@@ -126,9 +128,12 @@ def main():
     if not base_url:
         port = free_port()
         base_url = f'http://127.0.0.1:{port}'
+        env = os.environ.copy()
+        # T06 明确使用合成数据做离线冒烟；只允许该子进程使用内存仓储，生产 MySQL 门禁不变。
+        env['ICG_ALLOW_MEMORY'] = '1'
         server = subprocess.Popen([sys.executable, '-m', 'uvicorn', 'icg_demo.main:app', '--app-dir', str(APP_DIR),
                                    '--host', '127.0.0.1', '--port', str(port), '--workers', '1'],
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                  stdout=subprocess.DEVNULL, stderr=None, env=env)
         for _ in range(150):
             try:
                 httpx.get(base_url + '/health', timeout=1, trust_env=False)
@@ -138,7 +143,7 @@ def main():
     try:
         result = run(base_url, args.output_dir)
     except Exception as error:  # 任一步失败即非零退出并打印原因
-        result = {'passed': False, 'error': f'{type(error).__name__}: {error}'}
+        result = {'passed': False, 'error': f'{type(error).__name__}: {error}', 'traceback': traceback.format_exc(limit=5)}
     finally:
         if server:
             server.terminate()

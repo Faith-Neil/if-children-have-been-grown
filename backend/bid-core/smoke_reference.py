@@ -85,8 +85,10 @@ def run(base_url, output_dir=None):
         for item in state()['requirements']:
             chapter = next(c for c in chapters if c['volume'] == item['volume'])
             proof = [evidence[1 if '业绩' in item['text'] else 0]['id']] if item['volume'] == 'business' else []
-            write('/requirements/' + item['id'], {'chapter_id': chapter['id'], 'response': '依据合成资料核对并按原文要求响应。',
-                                                  'evidence_ids': proof}, 'PATCH')
+            # 响应正文是生成/检索链路的 SSOT，冒烟不得沿用旧契约手写 response；
+            # 这里只完成合法的人工挂载与证据挂接，正文由后续生成链路产生。
+            write('/requirements/' + item['id'], {'chapter_id': chapter['id'], 'evidence_ids': proof,
+                                                  'response_type': 'comply'}, 'PATCH')
         # 本章来源、矩阵与证据先整理好，再由当前负责账号确认方案。
         request(client, 'POST', path + '/plan', headers={**manager,
                 'If-Match': str(state()['revision']), 'Idempotency-Key': str(uuid4())},
@@ -122,6 +124,8 @@ def run(base_url, output_dir=None):
 
         check = write('/checks', {'volume': 'all'})['check']
         check = release_releasable_check_issues(client, path, check, manager)
+        if not (check['passed'] and not check['coverage']['complete']):
+            print('SMOKE_CHECK_DETAIL ' + json.dumps(check, ensure_ascii=False))
         assert check['passed'] and not check['coverage']['complete']
         exported = write('/exports', {'check_id': check['id'], 'kind': 'internal'})['export']
         downloaded = []

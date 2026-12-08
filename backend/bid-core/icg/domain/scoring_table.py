@@ -232,28 +232,32 @@ def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
     part_context = ""
     pending_part = ""
 
-    def end_table() -> None:
-        nonlocal active_map, prev_values, prose_run, part_context
+    def end_table(clear_pending: bool = False) -> None:
+        nonlocal active_map, prev_values, prose_run, part_context, pending_part
         active_map = None
         prev_values = {}
         prose_run = 0
-        # 只清表内继承分区；结构标题声明的待生效分区由下一个新表头消费，
-        # 不能被上一张表结束动作误删。
+        # 表内继承分区随表结束；只有明确离开当前评分片段时才清独立标签的待生效状态。
         part_context = ""
+        if clear_pending:
+            pending_part = ""
 
     def title_part(text: str) -> str:
         """结构标题声明的默认分区。只有明确指向单一分区时才生效；
         「技术、商务及价格评分」这类综合标题保持中性，交由表内分区列或独立分区标签决定。"""
         value = re.sub(r"[\s|]+", "", str(text or ""))
-        broad = [bool(re.search(r"技术", value)), bool(re.search(r"商务", value)), bool(re.search(r"价格|报价", value))]
+        # 括号内只是标题修饰语（如「技术人员配置」），不参与分区并列判断；
+        # 「技术、商务及价格评分」这类括号外的明确并列仍保持中性。
+        structural = re.sub(r"（[^）]*）|\([^)]*\)", "", value)
+        broad = [bool(re.search(r"技术", structural)), bool(re.search(r"商务", structural)), bool(re.search(r"价格|报价", structural))]
         if sum(broad) > 1:
             return ""
         parts: list[str] = []
-        if re.search(r"技术部分|技术评审|技术评分|技术标", value):
+        if re.search(r"技术部分|技术评审|技术评分|技术标", structural):
             parts.append("技术部分")
-        if re.search(r"商务部分|商务评审|商务评分|商务标", value):
+        if re.search(r"商务部分|商务评审|商务评分|商务标", structural):
             parts.append("商务部分")
-        if re.search(r"价格部分|价格评审|价格评分|报价部分", value):
+        if re.search(r"价格部分|价格评审|价格评分|报价部分", structural):
             parts.append("价格部分")
         return parts[0] if len(parts) == 1 else ""
 
@@ -277,15 +281,17 @@ def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
             cells = _cells(line)
             if cells is None:
                 if _STRUCTURAL_HEAD.match(line):
-                    end_table()
+                    end_table(clear_pending=True)
+                    # 进入新的结构标题即离开上一独立分区标签；标题自身声明的分区随后重新生效。
                     pending_part = title_part(line)
                     continue
                 label_part = standalone_part(line)
                 if label_part:
                     if active_map is not None:
-                        # 共用表头下的独立分区标签立即切换当前活动分区；
-                        # 同时清空上一分区继承的合并单元格缓存，防止跨分区继承。
+                        # 独立分区标签同时服务两类后续内容：同表头续行立即切换当前分区；
+                        # 紧随其后、列结构不同的新表头也可继承同一个标签。继承缓存绝不跨分区沿用。
                         part_context = label_part
+                        pending_part = label_part
                         prev_values = {}
                         prose_run = 0
                     else:
@@ -295,7 +301,7 @@ def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
                     if len(line) > 30:
                         prose_run += 1
                         if prose_run >= 2:
-                            end_table()
+                            end_table(clear_pending=True)
                     continue
                 # 非表格行：一格一行表头探测在下方单独处理
                 continue
@@ -460,13 +466,24 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
             if value is not None:
                 found.append(value)
         cells = _cells(line) or []
-        for cell in cells:
+        numeric_positions: list[tuple[int, object]] = []
+        for position, cell in enumerate(cells):
             compact = str(cell or "").strip()
-            if _SCORE_PLAIN.match(compact) or re.fullmatch(r"满分?\s*\d+(?:\.\d+)?\s*分?", compact):
+            if re.fullmatch(r"满分?\s*\d+(?:\.\d+)?\s*分?", compact):
                 value = parse_score(compact)
                 token = decimal_token(value) if value is not None else None
                 if token is not None:
                     found.append(token)
+            elif _SCORE_PLAIN.match(compact):
+                value = parse_score(compact)
+                token = decimal_token(value) if value is not None else None
+                if token is not None:
+                    numeric_positions.append((position, token))
+        if numeric_positions:
+            # 表格首列常常是序号。多个裸数字时以最后一个作分值候选；只有一个裸数字且位于首列时，
+            # 它不足以否决同项续行中的真实分值（典型为续页 `| 1 | 运维方案 | … |`）。
+            if len(numeric_positions) > 1 or numeric_positions[0][0] != 0:
+                found.append(numeric_positions[-1][1])
         return found
 
     def starts_new_scoring_item(line: str) -> bool:
@@ -477,10 +494,16 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
         raw = str(line or "").strip()
         if raw.startswith("|"):
             cells = _cells(raw) or []
-            # Markdown 表格中第一列非空且行内带明示分值，是新评分项行；合并单元格续行第一列通常为空。
-            if cells and str(cells[0] or "").strip() and explicit_line_scores(raw):
+            # Markdown 表格中第一列非空通常是新评分项行；合并单元格续行第一列通常为空。
+            # 序号是否有分值语义不影响“换行”这个事实，不能跨行拼凑两个表格评分项。
+            if cells and str(cells[0] or "").strip():
                 return True
-        if re.match(r"^(?:\d+(?:\.\d+)*|[一二三四五六七八九十]+)[、.．)）]\s*\S+", text):
+        # 独立分值行与通用评分字段行是上一评分项续行，绝不是新评分项起点。
+        if re.fullmatch(r"(?:满分?\s*)?\d+(?:\.\d+)?\s*分?", text):
+            return False
+        if re.match(r"^(?:评分标准|评审标准|评分细则|评审细则|分值)\s*[：:]", text):
+            return False
+        if re.match(r"^(?:\d+(?:\.\d+)*|[一二三四五六七八九十]+)[、.．)）](?!\d)\s*\S+", text):
             return True
         label = re.match(r"^([^：:，。；;|]{2,30})[：:]", text)
         if label and (explicit_line_scores(text) or re.search(r"方案|计划|措施|保障|服务|配置|团队", label.group(1))):
@@ -547,7 +570,22 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
             for idx, page in enumerate(pages, start=1):
                 page_lines = [line.strip() for line in str(page or "").splitlines() if line.strip()]
                 for start, _span, candidate in windows(page):
-                    if needle in _compact(candidate):
+                    compact_candidate = _compact(candidate)
+                    match_at = compact_candidate.find(needle)
+                    if match_at < 0:
+                        continue
+                    # 只保留 quote 确实从窗口首行开始的候选。评分表窗口逐行生成，
+                    # 首行之前的分区标题/上一评分项只是无意扩入的超集，不能借它绕过或误判分值冲突。
+                    offsets: list[int] = []
+                    cursor = 0
+                    for line in candidate.splitlines():
+                        offsets.append(cursor)
+                        cursor += len(_compact(line))
+                    quote_line = 0
+                    for line_index, offset in enumerate(offsets):
+                        if offset <= match_at:
+                            quote_line = line_index
+                    if quote_line == 0:
                         candidates.append((idx, page_lines[start] if start < len(page_lines) else candidate, candidate))
         if not candidates:
             reason = "quote_not_found"
@@ -572,21 +610,19 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
                 return "criteria_not_in_source"
             return ""
 
-        if not reason and candidates and score_value is not None:
-            # 若 quote 所在起始行已经明示分值且与模型分值冲突，立即拒收；
-            # 禁止继续扩大窗口到下一评分项里找数字凑过。
-            wanted = decimal_token(score_value)
-            for _idx, first_line, _candidate in candidates:
-                explicit = explicit_line_scores(first_line)
-                if explicit and wanted is not None and wanted not in explicit:
-                    reason = "score_conflicts_source"
-                    break
         if not reason and candidates:
             # 命中 quote 的局部窗先逐项校验；只有能同时印证名称、细则和
-            # 独立分值边界的窗口才可接收，再从合格窗口中选最短，避免短窗漏掉同一项续行分值/细则。
+            # 独立分值边界的窗口才可接收，再从合格窗口中选最短。若某个候选窗起始行（例如分区总分）
+            # 与模型分值冲突，只跳过这个错误候选，不让它否决能够核实该项的准确候选；
+            # 若 quote 真正所在行自身冲突，则所有准确候选都会冲突并拒收。
+            wanted = decimal_token(score_value) if score_value is not None else None
             ordered = sorted(candidates, key=lambda pair: len(pair[2]))
             failure = ""
-            for idx, _first_line, candidate in ordered:
+            for idx, first_line, candidate in ordered:
+                explicit = explicit_line_scores(first_line)
+                if explicit and wanted is not None and wanted not in explicit:
+                    failure = "score_conflicts_source"
+                    continue
                 failure = validate_context(candidate)
                 if not failure:
                     hit_page = idx

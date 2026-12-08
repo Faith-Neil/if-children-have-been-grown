@@ -13,7 +13,21 @@ import httpx
 def request(client, method, url, *, headers=None, payload=None, expected=200):
     response = client.request(method, url, headers=headers, json=payload)
     if response.status_code != expected:
-        raise RuntimeError(f"{method} {url}: expected {expected}, got {response.status_code}")
+        try:
+            detail = response.json()
+        except ValueError:
+            detail = response.text[:500]
+
+        def scrub(value):
+            if isinstance(value, dict):
+                return {key: "<redacted>" if any(word in key.lower() for word in ("password", "secret", "token", "salt", "hash"))
+                        else scrub(item) for key, item in value.items()}
+            if isinstance(value, list):
+                return [scrub(item) for item in value]
+            return value
+
+        detail = scrub(detail)
+        raise RuntimeError(f"{method} {url}: expected {expected}, got {response.status_code}: {detail}")
     return response
 
 

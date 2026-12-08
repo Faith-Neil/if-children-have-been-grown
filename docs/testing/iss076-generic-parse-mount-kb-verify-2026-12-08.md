@@ -146,3 +146,32 @@ test_smoke_non_demo_pipeline×2、test_technical_sources×11、test_workflow_orc
 | 同账号初次取锁不再使用固定接管文案 | 自动恢复改用 `same_account_only` 安全模式；跨账号强制接管仍必须显式填写理由，锁保护语义增强而非放宽 |
 
 Issue 与任务卡继续保持 `in-review`；本记录不声称人工 PM 验收完成。
+
+## PR #69 封板追加验证（2026-12-08，smoke_t06 与评分表终轮）
+
+### scoring_table.py 五项收尾边界
+
+| 边界 | 修复口径 | 回归 |
+|---|---|---|
+| 标题括号修饰语 | 分区判断先剥离 `（...）`/`(...)` 修饰语；括号外明确并列的多分区标题仍保持中性 | 「第六章 商务评分（技术人员配置）」归商务；「第六章 技术、商务及价格评分」保持中性 |
+| 独立分区标签继承 | 活动表头下标签同时切换当前分区并记录 `pending_part`；紧随其后、列结构不同的新表头可继承；离开评分片段或新结构标题时清理 | 同表头续行、新增「序号」列表头、离开分区三种场景均覆盖 |
+| 换行小数/通用字段续行 | `2.5分` 不再被误当序号；`评分标准：`/`评审标准：`/`分值：` 等通用字段行不作为新评分项边界 | 换行 `2.5分`、名称与 `评分标准：...满分5分` 分行均可核验接收 |
+| 分区总分误否决 | quote 候选必须确实从窗口首行开始；冲突起始行只跳过该错误候选，不否决准确候选；真正 quote 行分值冲突仍拒收 | 「技术部分（30分）」不否决后续运维方案 5 分；原 5/10 分对抗用例仍拒收 |
+| 表格序号误判分值 | 裸数字单元格按位置区分序号与分值；首列唯一裸数字不足以否决同项续行真实分值 | `| 1 | 运维方案 | ... |` + `| | | 5 |` 可核验接收 |
+
+### smoke_t06 根因与契约对齐
+
+1. uvicorn 子进程 Connection refused 的真实根因同 live HTTP：合成冒烟脚本未显式声明 `ICG_ALLOW_MEMORY=1`，持久化门禁按设计拒绝普通子进程内存仓储。修复只作用于 `smoke_t06.py` 明确合成数据子进程，生产 MySQL 门禁不变。
+2. `PATCH /requirements` 422 的真实响应为 `VALIDATION_ERROR`：响应正文由知识库检索/生成链路 SSOT 产生，不能手写。冒烟已按正式契约改为挂载章节与证据后提交 `response_type: comply`，由服务端生成中性响应文本；未放宽生产校验。
+3. `POST /api/projects` 旧断言要求普通编写人 403，但现行三角色合同明确 `member` 可以新建项目并成为项目负责人（`docs/architecture/application-session-contract.md`）；冒烟已改为断言 member 建项契约，项目内写权限仍按成员分工验证。
+4. `PROJECT_LEAD_COMPANY_ROLE_REQUIRED` 旧断言属于已废弃八角色登录模型；现行合同中项目负责人是项目成员身份，不再由登录公司角色区分。保留并继续验证「最后一名负责人不可降级」等现行硬约束。
+5. smoke 错误诊断现在输出响应 JSON，但递归遮蔽 password/secret/token/salt/hash 字段，避免把凭据样字段写入日志。
+
+### 本轮验证证据
+
+| 验证 | 结果 |
+|---|---|
+| 评分/锁/表格定向后端套件 | 82 passed / 0 failed |
+| `python tests/backend/session_live_http.py` | TOTAL 15 PASS 15，exit 0 |
+| `python tests/backend/qa_error_idempotency_live_http.py` | 50/50 passed，exit 0 |
+| `cd backend/bid-core && python smoke_t06.py` | `"passed": true`，exit 0 |
