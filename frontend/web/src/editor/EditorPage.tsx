@@ -56,7 +56,7 @@ import { VariableChip } from './VariableChip.tsx';
 import { isAbort, type ApplyResult } from './selection-rewrite-core.ts';
 import { activeStreamStage, hasVisibleStreamText, runSectionVolumeStream, streamProgressNotice } from './section-stream.ts';
 import { activeVolumeSession } from '../status/generation-session.ts';
-import { isLockConflict, resolveTakeoverPlan, SAME_ACCOUNT_REASON } from './lock-takeover.ts';
+import { initialLockAcquireReason, isLockConflict, resolveTakeoverPlan, SAME_ACCOUNT_REASON } from './lock-takeover.ts';
 import { LOCK_LOST_NOTICE, planResumeSync, RESUME_ACTION_LABEL, shouldAutoAcquireLock } from './lock-recovery.ts';
 import { createTextReveal, failedStreamContent, streamFailureNotice, volumeStreamChrome, type TextReveal } from './text-reveal.ts';
 import { EditorDiffDrawer, type ChapterVersionItem } from './EditorDiffDrawer.tsx';
@@ -495,7 +495,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
     await run(async () => {
       const start = epoch.current;
       try {
-        await lock.acquireLock(reason);
+        await lock.acquireLock(reason ?? initialLockAcquireReason(chapter?.lock ?? null, user?.id, Date.now() / 1000));
       } catch (error) {
         // 上一页关掉后锁还在本人名下。负责人不能无理由接管，但回到自己的锁不应挡住自动保存。
         if (!(silent && error instanceof ApiError && isLockConflict(error))) throw error;

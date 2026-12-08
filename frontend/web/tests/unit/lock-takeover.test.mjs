@@ -2,7 +2,7 @@
 // 覆盖持锁人变更场景：他人已释放 → 普通重试；本人另一会话持有 → 同账号自动接管；他人持有 → 原样报错。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { isLockConflict, resolveTakeoverPlan, SAME_ACCOUNT_REASON } from '../../src/editor/lock-takeover.ts';
+import { initialLockAcquireReason, isLockConflict, resolveTakeoverPlan, SAME_ACCOUNT_REASON } from '../../src/editor/lock-takeover.ts';
 
 const NOW = 1_800_000_000;
 
@@ -48,4 +48,11 @@ test('ISO 字符串过期时间正确解析（服务端实际返回格式）', (
   const pastIso = new Date((NOW - 10) * 1000).toISOString();
   assert.equal(resolveTakeoverPlan({ owner_id: 'u1', expires_at: futureIso }, 'u1', NOW), 'same-account');
   assert.equal(resolveTakeoverPlan({ owner_id: 'other', expires_at: pastIso }, 'u1', NOW), 'plain');
+});
+
+test('初次自动取锁：本人另一会话持锁时直接带同账号理由，避免必然 409 噪音', () => {
+  assert.equal(initialLockAcquireReason({ owner_id: 'u1', expires_at: NOW + 600 }, 'u1', NOW), SAME_ACCOUNT_REASON);
+  assert.equal(initialLockAcquireReason({ owner_id: 'u1', expires_at: NOW - 1 }, 'u1', NOW), null);
+  assert.equal(initialLockAcquireReason({ owner_id: 'other', expires_at: NOW + 600 }, 'u1', NOW), null);
+  assert.equal(initialLockAcquireReason(null, 'u1', NOW), null);
 });

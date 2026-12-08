@@ -178,6 +178,10 @@ def test_prefer_deepdoc_env_routes_docx_through_ragflow_when_enabled(monkeypatch
     monkeypatch.setenv("ICG_TENDER_PREFER_DEEPDOC", "1")
     monkeypatch.setenv("ICG_TENDER_REMOTE_WAIT", "0")
     monkeypatch.setenv("ICG_KB_EMBEDDING_MODEL", "bge-m3:latest@qwen@OpenAI-API-Compatible")
+    # CI has no LibreOffice; stub a minimal PDF conversion result.
+    # CI has no LibreOffice; stub a minimal PDF conversion result.
+    from icg.domain import office_pdf
+    monkeypatch.setattr(office_pdf, "convert_office_to_pdf", lambda data, suffix, diag=None: b"%PDF-1.4 fake")
     fake = FakeRagflowV1()
     app = create_app()
     kb = app.state.service.knowledge_base
