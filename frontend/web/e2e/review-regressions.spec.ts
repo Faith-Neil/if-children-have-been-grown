@@ -40,30 +40,31 @@ async function dirtyEditor(page: Page) {
   return box;
 }
 
-test('failed editor-to-matrix load requires confirmation again and cancel retains the actual editor text', async ({ page }) => {
+test('same-project editor-to-matrix navigation uses cached workspace and cancel retains the actual editor text', async ({ page }) => {
   await loginManager(page);
   const box = await dirtyEditor(page);
   let workspaceReads = 0;
   await page.route('**/api/v1/projects/alpha-project/workspace', async route => {
     if (route.request().method() !== 'GET') { await route.continue(); return; }
     workspaceReads++;
-    await route.fulfill({ status: 500, json: { code: 'INTERNAL_ERROR', message: '复核用工作区读取失败', traceId: 'review-failed-workspace' } });
+    await route.continue();
   });
-  await page.getByRole('tab', { name: /覆盖视图$/ }).click();
-  await expect(leaveDialog(page)).toBeVisible();
-  await page.getByRole('button', { name: '离开页面', exact: true }).click();
-  await expect(page).toHaveURL(new RegExp(`${matrixPath}$`));
-  await expect(page.getByText(/复核用工作区读取失败/)).toBeVisible();
-  await expect(page.getByRole('tab', { name: /编辑台$/, selected: true })).toBeVisible();
-  await expect(box).toContainText(marker);
+
+  // 取消离开：不读工作区、不丢正文，且下一次切页仍必须再次确认。
   await page.getByRole('tab', { name: /覆盖视图$/ }).click();
   await expect(leaveDialog(page)).toBeVisible();
   await page.getByRole('button', { name: '继续编辑', exact: true }).click();
   await expect(leaveDialog(page)).toHaveCount(0);
   await expect(box).toContainText(marker);
   await expect(page.getByRole('tab', { name: /编辑台$/, selected: true })).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`${editorPath}$`));
+
+  await page.getByRole('tab', { name: /覆盖视图$/ }).click();
+  await expect(leaveDialog(page)).toBeVisible();
+  await page.getByRole('button', { name: '离开页面', exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`${matrixPath}$`));
-  expect(workspaceReads).toBe(1); // 取消重试没有再次读取业务数据。
+  await expect(page.getByRole('tab', { name: /覆盖视图$/, selected: true })).toBeVisible();
+  expect(workspaceReads).toBe(0); // 同一项目页签切换复用已加载工作区，避免整页闪烁与重复拉取。
 });
 
 test('an Editor history request returning 401 after another account logs in cannot log out that account', async ({ page }) => {

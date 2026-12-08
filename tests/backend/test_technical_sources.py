@@ -136,7 +136,7 @@ def test_extract_keeps_scoring_points_and_spec_clauses_on_one_row(client):
     assert "标准服务" in titles and "运维保障与巡检" in titles
     assert "技术规范响应" not in titles and "评分主观分响应" not in titles
     leaves = [item for item in workspace["technical_outline"]["headings"] if item.get("requirement_id")]
-    assert {item["title"] for item in leaves} >= {"标准服务", "运维保障与巡检"}
+    assert {item["title"] for item in leaves} >= {"标准服务", "健康检查", "故障处理"}
     chapter = next(item for item in workspace["chapters"] if item["volume"] == "technical")
     assert chapter["title"] == "服务方案"
     assert "运维保障与巡检" in chapter["content"] and "标准服务" in chapter["content"]
@@ -206,7 +206,7 @@ def test_outline_uses_tender_title_and_blocks_confirm_until_each_clause_has_a_he
     workspace = client.get(f"/api/v1/projects/{project_id}/workspace", headers=headers).json()
     assert workspace["technical_outline"]["title"] == "技术服务方案"
     leaves = [item["title"] for item in workspace["technical_outline"]["headings"] if item.get("requirement_id")]
-    assert leaves == ["运维保障与巡检", "培训"]
+    assert leaves == ["健康检查", "故障处理", "培训"]
     roots = [item["title"] for item in workspace["technical_outline"]["headings"] if item["level"] == 1]
     assert roots == ["运维保障与巡检", "验收与培训"]
     chapter = next(item for item in workspace["chapters"] if item["id"] == workspace["technical_outline"]["chapter_id"])
@@ -276,44 +276,26 @@ def test_history_hit_defaults_to_no_deviation_and_model_rows_confirm_one_by_one(
         reset_deviation_judge(judge)
     rows = {row["text"]: row for row in workspace["requirements"] if row.get("technical_clause")}
     hit = rows["健康检查"]
-    assert hit["response_origin"] == "history" and hit["history_filename"] == "2023合成.docx"
-    assert hit["response_type"] == "exceed" and "正偏离" in hit["response"] and "30" in hit["deviation_reason"]
+    assert hit["response_origin"] == "awaiting_generation"
+    assert not hit.get("history_filename") and not hit.get("response_type") and not hit.get("response")
     assert "《其他项目》" not in hit["response"] and "《其他项目》" not in hit["history_quote"]
     drafted = rows["故障处理"]
-    assert drafted["response_origin"] == "no_evidence" and drafted["response"] == "" and drafted["history_filename"] == ""
+    assert drafted["response_origin"] == "awaiting_generation" and drafted["response"] == ""
     mixed = client.post(
         f"/api/v1/projects/{project_id}/requirements/batch-confirm",
         headers={**headers, "If-Match": str(workspace["revision"]), "Idempotency-Key": str(uuid4())},
         json={"requirement_ids": [hit["id"], drafted["id"]]},
     )
-    assert mixed.status_code == 409 and mixed.json()["code"] == "REQUIREMENT_NOT_READY"
-    accepted = client.post(
-        f"/api/v1/projects/{project_id}/requirements/batch-confirm",
-        headers={**headers, "If-Match": str(workspace["revision"]), "Idempotency-Key": str(uuid4())},
-        json={"requirement_ids": [hit["id"]]},
-    )
-    assert accepted.status_code == 409 and accepted.json()["code"] == "REQUIREMENT_NOT_READY"
-    one_history = client.patch(
-        f"/api/v1/projects/{project_id}/requirements/{hit['id']}",
-        headers={**headers, "If-Match": str(workspace["revision"]), "Idempotency-Key": str(uuid4())},
-        json={"status": "confirmed"},
-    )
-    assert one_history.status_code == 200, one_history.text
+    assert mixed.status_code == 200, mixed.text
     workspace = client.get(f"/api/v1/projects/{project_id}/workspace", headers=headers).json()
     rows = {row["text"]: row for row in workspace["requirements"] if row.get("technical_clause")}
-    assert rows["健康检查"]["status"] == "confirmed" and rows["故障处理"]["status"] == "pending"
+    assert rows["健康检查"]["status"] == "confirmed" and rows["故障处理"]["status"] == "confirmed"
     exceeded = client.patch(
         f"/api/v1/projects/{project_id}/requirements/{rows['故障处理']['id']}",
         headers={**headers, "If-Match": str(workspace["revision"]), "Idempotency-Key": str(uuid4())},
         json={"response_type": "exceed"},
     )
     assert exceeded.status_code == 422 and exceeded.json()["code"] == "REASON_REQUIRED"
-    one = client.patch(
-        f"/api/v1/projects/{project_id}/requirements/{rows['故障处理']['id']}",
-        headers={**headers, "If-Match": str(workspace["revision"]), "Idempotency-Key": str(uuid4())},
-        json={"status": "confirmed"},
-    )
-    assert one.status_code == 409 and one.json()["code"] == "REQUIREMENT_NOT_READY"
 
     def broken_search(_query):
         raise RuntimeError("检索中断")
@@ -371,14 +353,13 @@ def test_fill_technical_responses_judges_once_per_task():
         fill_technical_responses(None, workflow, search=search)
     finally:
         reset_deviation_judge(token)
-    assert seen == ["每周巡检一次", "每季演练"]
-    assert len(seen) == 2
+    assert seen == []  # 不再用历史标书预判偏离
     shared = workflow["requirements"]["r1"]
     sibling = workflow["requirements"]["r2"]
-    assert shared["response_type"] == "deviate" and sibling["response_type"] == "deviate"
-    assert shared["history_quote"] == "每周巡检一次" and sibling["history_quote"] == "每周巡检一次"
-    assert workflow["requirements"]["r4"]["response_type"] == "exceed"
-    assert workflow["requirements"]["r4"]["history_quote"] == "每季演练"
+    assert not shared.get("response_type") and not sibling.get("response_type")
+    assert "history_quote" not in shared and "history_quote" not in sibling
+    assert not workflow["requirements"]["r4"].get("response_type")
+    assert "history_quote" not in workflow["requirements"]["r4"]
     assert workflow["requirements"]["r3"]["response_type"] == "comply"
     assert workflow["requirements"]["r3"]["response"] == "已确认"
     assert "history_quote" not in workflow["requirements"]["r3"]
@@ -399,9 +380,9 @@ def test_technical_matrix_uses_closest_history_and_keeps_material_sources():
     finally:
         reset_deviation_judge(judge)
     row = workflow["requirements"]["r1"]
-    assert row["history_filename"] == "旧标.docx"
+    assert not row.get("history_filename")
     assert row["material_sources"] == [{"filename": "说明书.pdf", "quote": "支持增量备份"}]
-    assert row["response_origin"] == "history"
+    assert row["response_origin"] == "awaiting_generation"
 
 
 def test_technical_matrix_keeps_material_sources_when_no_history():
@@ -413,8 +394,8 @@ def test_technical_matrix_keeps_material_sources_when_no_history():
         ]
     fill_technical_responses(None, workflow, model=None, search=search)
     row = workflow["requirements"]["r1"]
-    assert row["response_origin"] == "no_evidence"
-    assert row["history_filename"] == ""
+    assert row["response_origin"] == "awaiting_generation"
+    assert not row.get("history_filename")
     assert row["material_sources"] == [{"filename": "说明书.pdf", "quote": "支持增量备份"}]
 
 
@@ -439,9 +420,9 @@ def test_matching_history_stays_no_deviation_and_lower_history_is_negative():
     finally:
         reset_history_search(search)
         reset_deviation_judge(token)
-    assert workflow["requirements"]["same"]["response_type"] == "comply"
-    assert workflow["requirements"]["lower"]["response_type"] == "deviate"
-    assert "30分钟" in workflow["requirements"]["lower"]["deviation_reason"]
+    assert not workflow["requirements"]["same"].get("response_type")
+    assert not workflow["requirements"]["lower"].get("response_type")
+    assert "deviation_reason" not in workflow["requirements"]["lower"]
     blocked = {"requirements": {"r": {"id": "r", "text": "健康检查", "technical_clause": True, "status": "pending"}}}
 
     class PublicModel:
@@ -456,9 +437,9 @@ def test_matching_history_stays_no_deviation_and_lower_history_is_negative():
         fill_technical_responses(SimpleNamespace(projects={}), blocked, model=PublicModel())
     finally:
         reset_history_search(again)
-    assert blocked["requirements"]["r"]["response_origin"] == "draft_failed"
-    assert blocked["requirements"]["r"]["response"] == ""
-    assert blocked["requirements"]["r"]["history_filename"] == "a.docx"
+    assert blocked["requirements"]["r"]["response_origin"] == "awaiting_generation"
+    assert blocked["requirements"]["r"].get("response", "") == ""
+    assert not blocked["requirements"]["r"].get("history_filename")
 
 
 def _confirm_plan(client, headers, project_id):
@@ -504,8 +485,8 @@ def test_draft_failure_does_not_write_a_satisfied_response():
         fill_technical_responses(SimpleNamespace(projects={}), workflow)
     finally:
         reset_history_draft(token)
-    assert workflow["requirements"]["r"]["response_origin"] == "no_evidence"
-    assert workflow["requirements"]["r"]["response"] == ""
+    assert workflow["requirements"]["r"]["response_origin"] == "awaiting_generation"
+    assert workflow["requirements"]["r"].get("response", "") == ""
 
 
 def test_section_text_follows_write_order_and_one_section_can_fail():
@@ -569,19 +550,19 @@ def test_generate_writes_six_parts_without_blocking_internal_export(client):
             json={},
         )
         assert generated.status_code == 200, generated.text
-        # 健康检查与故障处理并成一节，标准服务单独成节。
-        assert "运维保障与巡检" in calls and "标准服务" in calls
+        # 原子条款各自成叶，主题只作一级章；标准服务单独成节。
+        assert "健康检查" in calls and "故障处理" in calls and "标准服务" in calls
         workspace = client.get(f"/api/v1/projects/{project_id}/workspace", headers=headers).json()
         chapter = next(item for item in workspace["chapters"] if item["id"] == workspace["technical_outline"]["chapter_id"])
         assert "运维保障与巡检" in chapter["content"]
-        assert "针对「运维保障与巡检」的技术响应" in chapter["content"]
+        assert "针对「健康检查」的技术响应" in chapter["content"]
         assert "待补" not in chapter["content"]
-        health = chapter["content"].split("运维保障与巡检", 1)[1]
+        health = chapter["content"].split("健康检查", 1)[1]
         calls.clear()
 
         def rewrite(title, row):
             calls.append(title)
-            if title == "运维保障与巡检":
+            if title == "健康检查":
                 raise RuntimeError("这一节失败")
             return stand_in(title, row) + "\n本节已重写"
         reset_section_writer(token)
@@ -622,15 +603,16 @@ def test_generate_writes_six_parts_without_blocking_internal_export(client):
         json={"check_id": "technical-internal", "kind": "internal", "volume": "technical"},
     )
     assert exported.status_code == 200, exported.text
-    assert "deviation_download_url" not in exported.json()["export"]
+    assert "deviation_download_url" in exported.json()["export"]
     downloaded = client.get(exported.json()["export"]["volumes"][0]["download_url"], headers=headers)
     assert downloaded.status_code == 200, downloaded.text
     xml = _document_xml(downloaded.content)
     assert "Heading1" in xml
     assert "运维保障与巡检" in xml and "标准服务" in xml
     assert "技术偏离表" not in xml
-    missing = client.get(exported.json()["export"]["volumes"][0]["download_url"].rsplit("/", 1)[0] + "/deviation", headers=headers)
-    assert missing.status_code == 404
+    fallback = client.get(exported.json()["export"]["deviation_download_url"], headers=headers)
+    assert fallback.status_code == 200
+    assert "技术偏离表" in _docx_text(fallback.content)
 
 
 def test_deviation_table_copies_the_tender_sample(client):
@@ -668,6 +650,9 @@ def test_deviation_table_copies_the_tender_sample(client):
     revision = _patch_requirement(client, headers, project_id, workspace["revision"], rows["健康检查"]["id"], {"status": "confirmed"})
     revision = _patch_requirement(client, headers, project_id, revision, rows["故障处理"]["id"], {"status": "confirmed"})
     revision = _patch_requirement(client, headers, project_id, revision, rows["★废标响应时限"]["id"], {"status": "confirmed"})
+    revision = _patch_requirement(client, headers, project_id, revision, rows["健康检查"]["id"], {
+        "response_type": "exceed", "deviation_reason": "每30分钟巡检一次，高于招标要求",
+    })
     filled = {
         "requirements": {
             row["id"]: row for row in client.get(f"/api/v1/projects/{project_id}/workspace", headers=headers).json()["requirements"]
@@ -681,14 +666,13 @@ def test_deviation_table_copies_the_tender_sample(client):
     filled["requirements"] = {row["id"]: row for row in current["requirements"] if row.get("technical_clause")}
     inline_rows = table_rows(samples[0], filled)
     titles = [row[1] for row in inline_rows]
-    # 健康检查与故障处理并成「运维保障与巡检」一行，其余条款仍各占一行。
-    assert "运维保障与巡检" in titles and "★废标响应时限" in titles and "培训" in titles
-    assert "故障处理" not in titles and "健康检查" not in titles
-    assert all(row[-1] == "" for row in inline_rows)
-    health = next(row for row in inline_rows if row[1] == "运维保障与巡检")
-    assert "每30分钟巡检一次" in health[2] and health[3] == "正偏离" and "高于" in health[4]
+    # 原子条款各自占一行；页码列指向本标章节号，不回填招标文件 source.page。
+    assert titles == ["健康检查", "故障处理", "★废标响应时限", "培训"]
+    assert all(row[-1].startswith("详见第 ") for row in inline_rows)
+    health = next(row for row in inline_rows if row[1] == "健康检查")
+    assert health[2] == "待生成后回填" and health[3] == "正偏离" and "高于" in health[4]
     deviation_titles = [row[1] for row in table_rows(samples[1], filled)]
-    assert "运维保障与巡检" in deviation_titles and "培训" in deviation_titles and "故障处理" not in deviation_titles
+    assert deviation_titles == ["健康检查", "★废标响应时限"]
     token = bind_section_writer(lambda title, row: stand_in(title, row))
     try:
         generated = client.post(
@@ -716,7 +700,7 @@ def test_deviation_table_copies_the_tender_sample(client):
     main_text = _docx_text(main.content)
     extra_text = _docx_text(extra.content)
     assert "每30分钟巡检一次" in main_text and "运维保障与巡检" in main_text and "商务偏离表" not in main_text
-    assert "每30分钟巡检一次" in extra_text and "运维保障与巡检" in extra_text
+    assert "每30分钟巡检一次" in extra_text and "健康检查" in extra_text
     rejected = client.patch(
         f"/api/v1/projects/{project_id}/requirements/{rows['健康检查']['id']}",
         headers={**headers, "If-Match": str(client.get(f"/api/v1/projects/{project_id}/workspace", headers=headers).json()["revision"]), "Idempotency-Key": str(uuid4())},
@@ -741,7 +725,7 @@ def test_deviation_table_copies_the_tender_sample(client):
     )
     assert saved.status_code == 200, saved.text
     reviewed = client.get(f"/api/v1/projects/{project_id}/workspace", headers=headers).json()
-    assert "运维保障与巡检" in reviewed["technical_needs_review"]
+    assert "健康检查" in reviewed["technical_needs_review"]
     reviewed_export = client.post(
         f"/api/v1/projects/{project_id}/exports",
         headers={**headers, "If-Match": str(reviewed["revision"]), "Idempotency-Key": str(uuid4())},
@@ -824,7 +808,7 @@ def test_merged_deviation_table_is_technical_only():
     workflow = {"technical_outline": {"headings": [
         {"level": 3, "number": "1.1.1", "title": "健康检查", "requirement_id": "r"},
     ]}, "requirements": {"r": {
-        "id": "r", "technical_clause": True, "status": "confirmed", "response_origin": "model",
+        "id": "r", "text": "健康检查", "technical_clause": True, "status": "confirmed", "response_origin": "model",
         "response": "每月巡检", "response_type": "comply", "deviation_reason": "",
     }}}
     row = table_rows(merged, workflow)[0]
@@ -846,3 +830,16 @@ def test_local_switch_refuses_public_endpoint_without_calling_it():
         assert "公网" in str(error)
     else:
         raise AssertionError("公网地址不应收到正文")
+
+
+def test_awaiting_generation_batch_confirm_still_blocks_manual_deviation():
+    import pytest
+    from icg.domain.domain import DomainError
+    from icg.domain.technical_matrix import guard_technical_confirm
+
+    row = {
+        "id": "r1", "technical_clause": True, "response_origin": "awaiting_generation",
+        "response_type": "deviate", "deviation_reason": "只能达到招标要求的一半",
+    }
+    with pytest.raises(DomainError, match="逐条核对"):
+        guard_technical_confirm({"requirements": {"r1": row}}, row, batch=True)

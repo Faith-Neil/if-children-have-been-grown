@@ -394,6 +394,14 @@ def guard_technical_confirm(workflow: dict, row: dict, *, batch: bool) -> None:
     if not str(row.get("response") or "").strip() and origin != "awaiting_generation":
         raise DomainError(409, "REQUIREMENT_NOT_READY", "清空的响应不能标为已确认。", {"requirement_ids": [row["id"]]})
     from icg.domain.matrix import response_type
-    if batch and (origin not in ("history", "generation_distilled", "awaiting_generation") or response_type(row) not in ("comply", "")):
+    kind = response_type(row)
+    # 等待正文生成的技术条款可以批量确认“待生成”状态，但人工一旦标成正/负偏离，
+    # 仍必须逐条核对；不能让 awaiting_generation 成为绕开偏离复核的通道。
+    if batch and (
+        (origin == "awaiting_generation" and kind not in (None, "", "comply"))
+        or (origin != "awaiting_generation" and (
+            origin not in ("history", "generation_distilled") or kind not in (None, "", "comply")
+        ))
+    ):
         raise DomainError(409, "REQUIREMENT_NOT_READY", "没有历史做法的条款，以及正偏离、偏离，须逐条核对后再标确认。",
                           {"requirement_ids": [row["id"]]})

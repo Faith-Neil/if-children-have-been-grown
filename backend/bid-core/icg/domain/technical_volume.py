@@ -2158,10 +2158,17 @@ def _cell(header: str, heading: dict, row: dict, sample: dict, *, content: str =
     return str(heading.get("title") or "")
 
 
-def _deviation_clause_key(text: str) -> str:
+def _deviation_clause_key(text: str, row: dict | None = None) -> str:
     value = re.sub(r"\s+", "", text or "")
     value = re.sub(r"[，。；;：:、（）()\[\]【】“”\"']", "", value)
     value = re.sub(r"^(?:\d+(?:\.\d+)*|[一二三四五六七八九十]+)[、.．]?", "", value)
+    # 同一句总起原文常被拆成多个原子服务条款（如若干并列服务事项）。完整句回溯后
+    # 这些行的 clause_text 相同，但响应义务并不相同；把行级短文本并入去重键，
+    # 只合并“同一原文语境 + 同一原子条款”的真重复，不误删并列要求。
+    item = re.sub(r"\s+", "", str((row or {}).get("text") or ""))
+    item = re.sub(r"[，。；;：:、（）()\[\]【】“”\"']", "", item)
+    if item and item != value:
+        return f"{value}#{item}"
     return value
 
 
@@ -2216,7 +2223,7 @@ def _deviation_entries(sample: dict, workflow: dict) -> list[tuple[dict, dict, s
                 continue
             if sample.get("mode") == "deviations" and not critical(row) and row.get("response_type") not in ("exceed", "deviate"):
                 continue
-            clause_key = _deviation_clause_key(clause_text)
+            clause_key = _deviation_clause_key(clause_text, row)
             if sample.get("scope") == "technical" and clause_key and clause_key in emitted_clauses:
                 continue
             emitted.add(str(rid))

@@ -44,7 +44,7 @@ test('a disabled company cannot log in until it is enabled again', async ({ page
     await page.getByTestId('login-username-input').fill('admin');
     await page.getByTestId('login-password-input').fill('X_2026');
     await page.getByTestId('login-submit-button').click();
-    await page.getByRole('tab', { name: /A-01/ }).click();
+    await expect(page.getByRole('tab', { name: /公司管理/, selected: true })).toBeVisible();
     await expect(page.getByTestId('company-status-beta')).toHaveText('启用');
 
     await page.getByTestId('company-disable-beta').click();
