@@ -48,6 +48,7 @@ import { ChapterTypeBadge } from './ChapterTypeBadge.tsx';
 import { ValueAddedReasonModal } from './ValueAddedReasonModal.tsx';
 import { useDataPermission } from '../shell/useDataPermission.ts';
 import { blockEnd, moveOutline } from './directory-order.ts';
+import { sortUnassignedPool } from './iss076-plan-confirm.ts';
 
 const { Text } = Typography;
 
@@ -233,7 +234,7 @@ function DirectoryList({ directory }: { directory: GeneratedDirectory }) {
     void persist(mountRequirementToHeading(headings, targetIndex, requirementId));
   }
 
-  const unassigned = directory.unassigned ?? [];
+  const unassigned = sortUnassignedPool(directory.unassigned ?? []);
 
   return (
     <div className="wps-outline" data-testid="generated-directory" onDragEnd={() => { dragFrom.current = null; setDropAt(null); }}>
@@ -260,6 +261,7 @@ function DirectoryList({ directory }: { directory: GeneratedDirectory }) {
                 style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, fontSize: 12 }}
               >
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }} title={item.text}>
+                  {item.pool_origin === 'user_removed' && <Tag color="orange" style={{ marginInlineEnd: 4, fontSize: 11 }}>已删章节</Tag>}
                   {item.digest_id ? `[${item.digest_id}] ` : ''}
                   {typeof item.score === 'number' ? `(${item.score}分) ` : ''}
                   {item.text}
@@ -333,6 +335,9 @@ function DirectoryList({ directory }: { directory: GeneratedDirectory }) {
                 {label}
                 {mountedCount(item) > 0 && (
                   <Tag style={{ marginLeft: 6, fontSize: 11, lineHeight: '16px', padding: '0 4px' }}>{mountedCount(item)}</Tag>
+                )}
+                {(item.auto_mounted_ids?.length ?? 0) > 0 && (
+                  <Tag color="geekblue" style={{ marginLeft: 4, fontSize: 11, lineHeight: '16px', padding: '0 4px' }}>自动挂载</Tag>
                 )}
               </span>
             )}

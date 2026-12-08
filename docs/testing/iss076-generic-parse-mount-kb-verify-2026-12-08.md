@@ -98,3 +98,8 @@ test_smoke_non_demo_pipeline×2、test_technical_sources×11、test_workflow_orc
 
 | T04 残余闭环新增 | `python -m pytest tests/backend/test_iss076_t04_closure.py -q` | 5 passed |
 | T04 受影响+ISS076合并复跑 | `python -m pytest tests/backend/test_iss076_*.py tests/backend/test_iss069_matrix_verifier.py tests/backend/test_tv_m0_t26_verifier_schedule.py tests/backend/test_tv_m0_t29_precision_export.py tests/backend/test_iss068_fact_prefill.py tests/backend/test_verify_warnings_dismiss.py tests/backend/test_iss068_volume_blueprint_prompt.py -q` | 120 passed |
+
+| T05 前端类型检查 | `pnpm --dir frontend/web exec tsc -b --noEmit` | 通过 |
+| T05 前端构建 | `pnpm --dir frontend/web build` | 通过 |
+| T05 前端单测 | `pnpm --dir frontend/web test` | 807 passed / 0 failed |
+| T05 前端 lint | `pnpm --dir frontend/web lint` | 通过 |
