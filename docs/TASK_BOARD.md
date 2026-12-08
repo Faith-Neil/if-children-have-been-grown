@@ -777,9 +777,9 @@
 | [FE-ISS075-T02](tasks/ISS075-PARSER-SNAPSHOT-EXTRACT-MODEL.md#fe-iss075-t02) | 知识库上传中占位反馈 | in-review | [BE-ISS075-T01](tasks/ISS075-PARSER-SNAPSHOT-EXTRACT-MODEL.md#be-iss075-t01) | [ISSUE-075](../issues/ISSUE-075.md) | [docs/delivery/FE-ISS075-T02.md](delivery/FE-ISS075-T02.md) |
 | [BE-ISS076-T01](tasks/ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY.md#be-iss076-t01) | 招标主体身份锚定、列感知评分表与零命中兜底确认门禁 | in-review | main @ 96bb055（PR #68 合入后） | [ISSUE-076](../issues/ISSUE-076.md) | [交付](delivery/BE-ISS076-T01.md) |
 | [BE-ISS076-T02](tasks/ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY.md#be-iss076-t02) | 条款清洗门禁、统一挂载口径、初始编目自动挂载与 response_type 派生 | in-review | [BE-ISS076-T01](tasks/ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY.md#be-iss076-t01) | [ISSUE-076](../issues/ISSUE-076.md) | [交付](delivery/BE-ISS076-T02.md) |
-| [AI-ISS076-T03](tasks/ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY.md#ai-iss076-t03) | 知识库匿名消费、跨行业隔离、语法无损清洗与泄露核验 | planned | [BE-ISS076-T02](tasks/ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY.md#be-iss076-t02) | [ISSUE-076](../issues/ISSUE-076.md) | 未交付 |
-| [BE-ISS076-T04](tasks/ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY.md#be-iss076-t04) | 度量槽位、核验器去误报、技术栈本体、核验刷新与写作账本口径 | planned | [AI-ISS076-T03](tasks/ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY.md#ai-iss076-t03) | [ISSUE-076](../issues/ISSUE-076.md) | 未交付 |
-| [FE-ISS076-T05](tasks/ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY.md#fe-iss076-t05) | 前端身份警示、自动归属标签、待核状态与契约同步 | planned | [BE-ISS076-T04](tasks/ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY.md#be-iss076-t04) | [ISSUE-076](../issues/ISSUE-076.md) | 未交付 |
+| [AI-ISS076-T03](tasks/ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY.md#ai-iss076-t03) | 知识库匿名消费、跨行业隔离、语法无损清洗与泄露核验 | in-review | [BE-ISS076-T02](tasks/ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY.md#be-iss076-t02) | [ISSUE-076](../issues/ISSUE-076.md) | [交付](delivery/AI-ISS076-T03.md) |
+| [BE-ISS076-T04](tasks/ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY.md#be-iss076-t04) | 度量槽位、核验器去误报、技术栈本体、核验刷新与写作账本口径 | in-review | [AI-ISS076-T03](tasks/ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY.md#ai-iss076-t03) | [ISSUE-076](../issues/ISSUE-076.md) | [交付](delivery/BE-ISS076-T04.md) |
+| [FE-ISS076-T05](tasks/ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY.md#fe-iss076-t05) | 前端身份警示、自动归属标签、待核状态与契约同步 | in-review | [BE-ISS076-T04](tasks/ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY.md#be-iss076-t04) | [ISSUE-076](../issues/ISSUE-076.md) | [交付](delivery/FE-ISS076-T05.md) |
 <!-- task-board:end -->
 
 ## 每次推进的同步顺序

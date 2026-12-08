@@ -60,7 +60,7 @@
 | 项目 | 内容 |
 |---|---|
 | Task ID | AI-ISS076-T03 |
-| 状态 | planned |
+| 状态 | in-review |
 | 输入 | BE-ISS076-T02 完成；蓝图 §2.5；边界修正 2（标题泄露防误报 + 删引用无残骸） |
 | 目标 | 喂入 Prompt 的 materials/history 切片全匿名句柄化（`【参考实践 N】`），真实文档名仅留 `rag_audit`；句级剥离异行业业务场景词、低残留整块门控；脱敏占位词不进正文；导出净化删引用无语法残骸；verifier 动态比对当前项目检索命中文档标题与占位词/内部标签 |
 | 涉及路径 | `knowledge_anonymize.py`（新）、`industry_profile.py`（新）、`taxonomy/industry_lexicon.json`（新）、`technical_rag_consume.py`、`writing_knowledge_prompt.py`、`technical_section_prompt.py`、`technical_volume.py`、`export_sanitizer.py`、`technical_verifier.py`、`tests/backend/test_iss076_kb_anonymize.py`（新） |
@@ -80,7 +80,7 @@
 | 项目 | 内容 |
 |---|---|
 | Task ID | BE-ISS076-T04 |
-| 状态 | planned |
+| 状态 | in-review |
 | 输入 | AI-ISS076-T03 完成；蓝图 §2.6～§2.8；边界修正 3（比较方向显式化） |
 | 目标 | SLA 拆响应/到场/恢复 × 严重度多维槽位同维比对；区间值（N-M/不少于/不超过）正确识别；技术栈上下位本体消未登记误报、登记版本外高版本仍告警；条号索引扫全部招标原文页支持 2–4 级；正文任何落盘/重写后核验全量刷新（惰性+写入双保险）；总人数/驻场人数分维；账本锁定团队人数/巡检/备份/演练并区分招标硬承诺与内部响应目标 |
 | 涉及路径 | `metric_slots.py`（新）、`taxonomy/stack_taxonomy.json`（新）、`technical_fact_prefill.py`、`technical_fact_sheet.py`、`technical_verifier.py`、`technical_volume.py`、`technical_assistant.py`、`technical_response_plan.py`、`technical_quality.py`、`generation_orchestrator.py`、`technical_section_prompt.py`、`workflow_schemas.py`、`tests/backend/test_iss076_verifier_ledger.py`（新） |
@@ -100,7 +100,7 @@
 | 项目 | 内容 |
 |---|---|
 | Task ID | FE-ISS076-T05 |
-| 状态 | planned |
+| 状态 | in-review |
 | 输入 | BE-ISS076-T04 完成；蓝图 §3 T05；边界修正 4（测试扩展名 + 完整构建门禁） |
 | 目标 | types.ts 同步新字段；事实表身份警示 Alert；确认目录 SCORING_EXTRACT_MISSING 409 显式确认重提；删章退回项在未挂载弹窗置顶标「已删章节」；目录树自动归属 Tag；覆盖视图 pending_review 金色「待核」、null 不再默认绿 |
 | 涉及路径 | `frontend/web/src/shared/types.ts`、`frontend/web/src/editor/EditorPage.tsx`、`frontend/web/src/project/OutlineTreeView.tsx`、`frontend/web/src/project/CoverageView.tsx`、`frontend/web/tests/unit/iss076-*.test.*`（新） |

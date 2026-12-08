@@ -9,13 +9,13 @@
 | Issue ID | ISSUE-076 |
 | 类型 | bug |
 | 优先级 | P0 |
-| 状态 | in-progress |
+| 状态 | in-review |
 | 登记日期 | 2026-12-08 |
 | 最后更新日期 | 2026-12-08 |
 | revision | generic-parse-mount-kb-verify-r1 |
 | 关联 Task | [BE-ISS076-T01](../docs/tasks/ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY.md#be-iss076-t01)、[BE-ISS076-T02](../docs/tasks/ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY.md#be-iss076-t02)、[AI-ISS076-T03](../docs/tasks/ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY.md#ai-iss076-t03)、[BE-ISS076-T04](../docs/tasks/ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY.md#be-iss076-t04)、[FE-ISS076-T05](../docs/tasks/ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY.md#fe-iss076-t05) |
 | 关联 PR | 未创建（分支 `feat/iss-076-generic-parse-mount-kb-verify`，基于 main @ 96bb055 即 PR #68 合入后） |
-| 本地验收 | 未执行 |
+| 本地验收 | 合成单测与指定门禁已执行；生产真机验收待执行 |
 | 合入 | 未合入 |
 | 发布 | 未发布 |
 | 实施蓝图 | 用户批准的 Plan `plan-14cb833f057105fb.md`（含源码级根因、通用化架构、任务卡、跨行业验证矩阵、风险边界） |
@@ -52,10 +52,10 @@
 | Task ID | 输入与目标 | 涉及路径 | 验收 | 当前状态 |
 |---|---|---|---|---|
 | [BE-ISS076-T01](../docs/tasks/ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY.md#be-iss076-t01) | 招标主体身份锚定 + 列感知评分表 + 零命中兜底与确认门禁 | `backend/bid-core/icg/domain/tender_identity.py`、`scoring_table.py`、`technical_model_extract.py`、`technical_clause_extract.py`、`technical_digest.py`、`technical_fact_sheet.py`、`tender_orchestrator.py`、`technical_outline.py`、`workflow_schemas.py` | 场景 A/B/C/D 的 T01 断言；存量评分/解析套件 0 failed | in-progress |
-| [BE-ISS076-T02](../docs/tasks/ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY.md#be-iss076-t02) | 条款清洗门禁 + 统一挂载口径 + 初始编目自动挂载 + response_type 派生 | `technical_scope.py`、`outline_auto_mount.py`、`technical_response_distill.py`、`technical_clause_cleaning.py`、`technical_response_plan.py`、`technical_outline.py`、`technical_digest_outline.py`、`technical_quality.py`、`technical_volume.py` | 场景 C 的 T02 断言；四处挂载口径一致；删章门禁 409 | planned |
-| [AI-ISS076-T03](../docs/tasks/ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY.md#ai-iss076-t03) | 知识库匿名消费 + 跨行业隔离 + 语法无损清洗 + 泄露核验 | `knowledge_anonymize.py`、`industry_profile.py`、`taxonomy/industry_lexicon.json`、`technical_rag_consume.py`、`writing_knowledge_prompt.py`、`technical_section_prompt.py`、`export_sanitizer.py`、`technical_verifier.py` | 场景 A 的 T03 断言；引用清洗无残骸；冻结面回归 | planned |
-| [BE-ISS076-T04](../docs/tasks/ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY.md#be-iss076-t04) | 度量槽位 + 核验器去误报 + 技术栈本体 + 核验刷新 + 账本口径 | `metric_slots.py`、`taxonomy/stack_taxonomy.json`、`technical_fact_prefill.py`、`technical_fact_sheet.py`、`technical_verifier.py`、`technical_volume.py`、`technical_assistant.py`、`generation_orchestrator.py` | 场景 B/C 的 T04 断言；ISS068/069/TV-M0-T26/T29 存量核验套件 0 failed | planned |
-| [FE-ISS076-T05](../docs/tasks/ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY.md#fe-iss076-t05) | 前端身份警示、自动归属标签、待核状态与契约同步 | `frontend/web/src/shared/types.ts`、`editor/EditorPage.tsx`、`project/OutlineTreeView.tsx`、`project/CoverageView.tsx` | tsc/build/test/lint 全绿；新增用例真实计入 | planned |
+| [BE-ISS076-T02](../docs/tasks/ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY.md#be-iss076-t02) | 条款清洗门禁 + 统一挂载口径 + 初始编目自动挂载 + response_type 派生 | `technical_scope.py`、`outline_auto_mount.py`、`technical_response_distill.py`、`technical_clause_cleaning.py`、`technical_response_plan.py`、`technical_outline.py`、`technical_digest_outline.py`、`technical_quality.py`、`technical_volume.py` | 场景 C 的 T02 断言；四处挂载口径一致；删章门禁 409 | in-review |
+| [AI-ISS076-T03](../docs/tasks/ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY.md#ai-iss076-t03) | 知识库匿名消费 + 跨行业隔离 + 语法无损清洗 + 泄露核验 | `knowledge_anonymize.py`、`industry_profile.py`、`taxonomy/industry_lexicon.json`、`technical_rag_consume.py`、`writing_knowledge_prompt.py`、`technical_section_prompt.py`、`export_sanitizer.py`、`technical_verifier.py` | 场景 A 的 T03 断言；引用清洗无残骸；冻结面回归 | in-review |
+| [BE-ISS076-T04](../docs/tasks/ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY.md#be-iss076-t04) | 度量槽位 + 核验器去误报 + 技术栈本体 + 核验刷新 + 账本口径 | `metric_slots.py`、`taxonomy/stack_taxonomy.json`、`technical_fact_prefill.py`、`technical_fact_sheet.py`、`technical_verifier.py`、`technical_volume.py`、`technical_assistant.py`、`generation_orchestrator.py` | 场景 B/C 的 T04 断言；ISS068/069/TV-M0-T26/T29 存量核验套件 0 failed | in-review |
+| [FE-ISS076-T05](../docs/tasks/ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY.md#fe-iss076-t05) | 前端身份警示、自动归属标签、待核状态与契约同步 | `frontend/web/src/shared/types.ts`、`editor/EditorPage.tsx`、`project/OutlineTreeView.tsx`、`project/CoverageView.tsx` | tsc/build/test/lint 全绿；新增用例真实计入 | in-review |
 
 ## 验收条目
 

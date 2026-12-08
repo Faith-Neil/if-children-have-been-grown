@@ -1592,3 +1592,9 @@
 | 2026-12-07 | ISSUE-072 / OPS-M0-T05 | PR #67 Devin Review 手册修正：登记首次启用宿主 blob 挂载迁移、禁止直接重启未挂载旧容器回滚，以及独立容器一次性交接 Compose 流程；状态 in-review |
 | 2026-12-07 | ISSUE-072 / OPS-M0-T05 | PR #67 合后手册二次修正：登记 Alembic 0015 回滚入口、强制独立 Compose project name 与真实 blob 挂载路径解析；状态 in-review |
 | 2026-12-07 | ISSUE-073/074/075 | PR #68 封板：登记 .doc 脱敏 Fail-Closed、显式部署 parser_config 快照核验、重建 DOCX 预检与受控分页上传占位；状态 in-review |
+| D-1243 | 2026-12-08 | [AI-ISS076-T03 交付](delivery/AI-ISS076-T03.md) | 交付 | generic-parse-mount-kb-verify-r1 | in-review | ISSUE-076 / AI-ISS076-T03 | 知识库匿名消费、跨行业隔离与泄露核验交付记录 |
+| D-1244 | 2026-12-08 | [AI-ISS076-T03 代码说明](code/AI-ISS076-T03.md) | 代码 | generic-parse-mount-kb-verify-r1 | in-review | ISSUE-076 / AI-ISS076-T03 | 匿名句柄与行业画像实现说明 |
+| D-1245 | 2026-12-08 | [BE-ISS076-T04 交付](delivery/BE-ISS076-T04.md) | 交付 | generic-parse-mount-kb-verify-r1 | in-review | ISSUE-076 / BE-ISS076-T04 | 度量槽位、技术栈本体与核验刷新交付记录 |
+| D-1246 | 2026-12-08 | [BE-ISS076-T04 代码说明](code/BE-ISS076-T04.md) | 代码 | generic-parse-mount-kb-verify-r1 | in-review | ISSUE-076 / BE-ISS076-T04 | metric_slots/stack_taxonomy/refresh 实现说明 |
+| D-1247 | 2026-12-08 | [FE-ISS076-T05 交付](delivery/FE-ISS076-T05.md) | 交付 | generic-parse-mount-kb-verify-r1 | in-review | ISSUE-076 / FE-ISS076-T05 | 前端契约、身份警示与待核展示交付记录 |
+| D-1248 | 2026-12-08 | [FE-ISS076-T05 代码说明](code/FE-ISS076-T05.md) | 代码 | generic-parse-mount-kb-verify-r1 | in-review | ISSUE-076 / FE-ISS076-T05 | 前端纯逻辑与页面接线说明 |
