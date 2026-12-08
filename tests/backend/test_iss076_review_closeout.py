@@ -343,3 +343,69 @@ def test_llm_fallback_does_not_treat_table_sequence_number_as_conflicting_score(
     ], pages)
     assert [(row.item, row.score) for row in accepted] == [("运维方案", 5.0)]
     assert not rejected
+
+
+def test_consumed_pending_part_does_not_leak_after_in_table_partition_switch():
+    pages = ["""第六章 技术评审
+| 评审因素 | 评分标准 | 分值 |
+| 运维方案 | 覆盖巡检、故障处理和应急保障 | 20 |
+商务部分（10分）
+| 交付计划 | 交付计划完整可执行 | 10 |
+| 技术部分（20分） | 系统集成方案 | 集成步骤与质量控制完整 | 20 |
+| 序号 | 评审因素 | 评分标准 | 分值 |
+| 1 | 数据库巡检方案 | 覆盖数据库巡检和应急保障 | 5 |
+"""]
+    rows, audit = parse_scoring_tables(pages)
+    items = [(row.item, row.score) for row in rows]
+    assert ("数据库巡检方案", 5.0) in items
+    assert audit["skipped_business"] >= 1
+
+
+def test_first_column_score_with_unit_is_not_treated_as_sequence_number():
+    pages = ["""第六章 技术评分
+| 5分 | 运维方案 | 涵盖3类故障 |
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "运维方案", "score": 3, "criteria": "涵盖3类故障", "quote": "| 5分 | 运维方案 | 涵盖3类故障 |"},
+    ], pages)
+    assert not accepted
+    assert rejected[0]["reason"] in {"score_conflicts_source", "score_not_in_source"}
+
+
+def test_repeated_part_empty_factor_row_is_continuation_in_llm_fallback_window():
+    pages = ["""第六章 技术评分
+| 技术部分 | 运维方案（5分） |  |
+| 技术部分 |  | 覆盖日常巡检与应急保障 |
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "运维方案", "score": 5, "criteria": "覆盖日常巡检与应急保障",
+         "quote": "| 技术部分 | 运维方案（5分） |  |"},
+    ], pages)
+    assert [(row.item, row.score) for row in accepted] == [("运维方案", 5.0)]
+    assert not rejected
+
+
+def test_independent_title_followed_by_generic_criteria_starts_new_item_boundary():
+    pages = ["""第六章 技术评分
+巡检方案
+2分
+数据库恢复方案
+评分标准：覆盖恢复演练，满分5分
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "巡检方案", "score": 5, "criteria": "覆盖恢复演练", "quote": "巡检方案"},
+    ], pages)
+    assert not accepted
+    assert rejected[0]["reason"] in {"score_not_in_source", "criteria_not_in_source"}
+
+
+def test_criteria_only_quote_may_expand_upward_to_same_item_name_and_score():
+    pages = ["""第六章 技术评分
+运维方案：满分5分
+须覆盖日常巡检与应急保障
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "运维方案", "score": 5, "criteria": "须覆盖日常巡检与应急保障", "quote": "须覆盖日常巡检与应急保障"},
+    ], pages)
+    assert [(row.item, row.score) for row in accepted] == [("运维方案", 5.0)]
+    assert not rejected

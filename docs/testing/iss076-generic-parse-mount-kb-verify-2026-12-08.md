@@ -177,3 +177,36 @@ Issue 与任务卡继续保持 `in-review`；本记录不声称人工 PM 验收�
 | `cd backend/bid-core && python smoke_t06.py` | `"passed": true`，exit 0 |
 
 追加：CI `e2e` 在 `streaming-ux` 仍出现交接滚动差 408。根因定位为 Chromium 滚动锚定在流式纸面与正式编辑器同帧替换时按 DOM 变化二次调整 `scrollTop`，覆盖交接锚点；已在 `.editor-scroll` 显式关闭 `overflow-anchor`，编辑器滚动由应用自身的跟随/暂停/恢复逻辑管理，未调整测试阈值。
+
+## PR #69 最终收尾验证（2026-12-08，e2e 与评分表 1 红 5 黄）
+
+### `b1fbef5` 后 e2e 唯一红点根因
+
+GitHub `e2e` 失败规格为 `streaming-ux.spec.ts` 的「simulated SSE failure rolls back without a streaming canvas and explains the failure」：页面等待 `生成失败：模拟生成中断` 超时，错误快照中按钮仍是「开始生成」，说明模拟请求没有进入本次生成链路。根因不是失败分支生产逻辑失效，而是 mock workspace 直接继承共享种子项目里的真实 `technical_volume` jobs；编辑台按正确的“恢复进行中会话”逻辑先订阅旧 job，随后点击生成被 `streamLive` 守卫正确拒绝，形成只在全量顺序下出现的顺序污染。修复是在模拟流式夹具中显式清空 `workspace.jobs`，隔离无关真实会话；生产自动恢复语义未改。
+
+同时修正第一条 streaming 用例的测量竞争：先在 TextReveal 完全追平并出现「正文已写入」后取交接前 scrollTop，再断言交接偏差仍小于原阈值 80。阈值未调大，断言未删除。
+
+### scoring_table.py 本轮收口
+
+| 项 | 收口结果 |
+|---|---|
+| R294 pending_part 泄漏 | 表内分区单元格明确切换后立即清 `pending_part`；第一批实际使用独立标签分区的数据行也消费并清理它 |
+| R248-250 标题括号修饰 | 已确认「第六章 商务评分（技术人员配置）」归商务、「第六章 技术、商务及价格评分」保持中性并有回归 |
+| R482-486 首列带单位分值 | 首列排除仅限纯数字序号；`5分` 即使位于首列仍作为真实分值证据 |
+| R497 重复分区空因素续行 | 无表头表格中首列重复同一分区且评分因素列为空的行可作为同项续行进入核验窗口 |
+| R504 独立标题边界 | 短独立标题紧随其后出现 `评分标准：`/`评审标准：` 等通用字段时构成新评分项边界 |
+| R584 细则行 quote 向上归项 | quote 只摘细则续行时，允许向上纳入同一条目的名称/分值起始行；仍不得跨分区标题或另一评分项 |
+
+### 本轮验证证据
+
+| 验证 | 结果 |
+|---|---|
+| `pytest tests/backend/test_iss076_*.py tests/backend/test_tv_m0_t22_table_parse.py tests/backend/test_tv_m0_t25_query_plan_rag.py tests/backend/test_lock_autocommit.py -q` | 112 passed / 0 failed |
+| `python backend/bid-core/smoke_t06.py` | `"passed": true`，exit 0 |
+| `python backend/bid-core/export_openapi.py --check` | 通过，零漂移 |
+| `streaming-ux.spec.ts --repeat-each=3` | 6 passed / 0 failed |
+| `responsive-audit.spec.ts` + `selection-rewrite.spec.ts` | 2 passed / 0 failed |
+| `pnpm --dir frontend/web exec tsc -b --noEmit` | 通过 |
+| `pnpm --dir frontend/web lint` | 通过 |
+| `pnpm --dir frontend/web test` | 807 passed / 0 failed |
+| `pnpm --dir frontend/web build` | 通过 |
