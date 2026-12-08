@@ -103,3 +103,46 @@ test_smoke_non_demo_pipeline×2、test_technical_sources×11、test_workflow_orc
 | T05 前端构建 | `pnpm --dir frontend/web build` | 通过 |
 | T05 前端单测 | `pnpm --dir frontend/web test` | 807 passed / 0 failed |
 | T05 前端 lint | `pnpm --dir frontend/web lint` | 通过 |
+
+## PR #69 最终封板验证记录（2026-12-08）
+
+### 本轮 Review 边界修复
+
+| 项 | 修复结论 | 回归证据 |
+|---|---|---|
+| P0 自动取锁误抢他人锁/误提交草稿 | 新增显式 `same_account_only` 取锁协议；前端自动恢复只在快照提示同账号持锁时使用，服务端在取锁事务内复核当前实际持锁人。实际持锁人为他人时直接 409，不走跨账号接管；该模式也绝不自动提交他人过期草稿。显式强制接管理由路径保持原语义 | `tests/backend/test_lock_autocommit.py` 覆盖同账号跨会话重取、过期快照下乙持锁且乙有草稿时拒绝且不提交、显式接管仍按原语义提交、乙过期草稿不被同账号模式提交；`frontend/web/tests/unit/lock-takeover.test.mjs` 8 passed |
+| 评分兜底跨相邻评分项错收分值 | quote 所在起始行已有明示分值且与模型分值冲突时立即拒收；续行窗口遇新序号、新独立评分条目或新 Markdown 评分行即截断，不再向下一评分项扩窗凑分值 | 运维方案原文 5 分、模型报 10 分且下一项 10 分的对抗用例拒收 |
+| 共用表头下独立分区标签 | 有活动表头时独立分区标签立即切换当前活动分区并清空合并单元格继承缓存；无活动表头时仍写入 `pending_part` | 技术表后另起「商务部分（10分）」并重复相同表头，商务交付计划不进入技术评分 |
+| 混合评分标题 | 「技术、商务及价格评分」类综合标题保持中性，不再被单一价格/商务词误归类；只有明确单一分区标题才设置默认分区 | 混合标题下通用评分表运维方案裸数字 20 正常抽出 |
+| 评分点核验跨句拼凑 | 二字碎片只在单个响应单元内计数：普通正文按句、表格按整行；保留表格行内对象/动作分列表达 | 「验证访客身份 / 写入数据库 / 恢复通行」三句不得拼成「验证数据库恢复」；同句与同一表格行真实响应均不误报 |
+
+### CI 根因修复记录
+
+| 红点 | 真实根因 | 修复 |
+|---|---|---|
+| GitHub backend `session_live_http.py` Connection refused | 持久化门禁收紧后，普通 uvicorn 子进程缺少 `ICG_DATABASE_URL` 会按设计拒绝内存仓储；live HTTP 脚本本已声明使用合成种子数据，却没有给该显式测试子进程设置 `ICG_ALLOW_MEMORY=1`，且 stderr 被吞掉导致 CI 只剩连接拒绝 | 两个 live HTTP 脚本只对合成测试子进程显式设置 `ICG_ALLOW_MEMORY=1`，并将 stderr 继承到 CI 日志；不放宽生产或 `ICG_REQUIRE_MYSQL=1` 门禁 |
+| E2E `selection-rewrite` 键盘选区 flake | ProseMirror 选区气泡依赖浏览器 `document.selectionchange`，键盘快速划选时事件可能滞后/丢失；编辑器自身 `selectionUpdate` 才是可靠真相源 | PaperEditor `onSelection` 回调直接同步气泡状态，浏览器事件仅作补充 |
+| E2E `streaming-ux` 交接跳动 | 程序化跟随滚动只异步等待 scroll 事件更新交接锚点，SSE 完成帧可能早于最后 scroll 事件，使恢复位置滞后一个滚动增量 | 每次程序化写入 `scrollTop` 时同步记录最后真实滚动位置，交接仍恢复用户/跟随的最后真实位置；未调大 80px 阈值 |
+
+### 最终本地验证证据
+
+| 门禁 | 结果 |
+|---|---|
+| 后端受影响套件（Review closeout、identity scoring、lock autocommit、technical quality、verifier schedule、table parse） | 62 passed / 0 failed；锁协议补充后 `test_lock_autocommit.py` 单独复跑 |
+| 后端 live session HTTP | `TOTAL 15 PASS 15` |
+| OpenAPI | `python backend/bid-core/export_openapi.py --check` 零漂移 |
+| 前端类型 | `pnpm --dir frontend/web exec tsc -b --noEmit` 通过 |
+| 前端 lint | `pnpm --dir frontend/web lint` 通过 |
+| 前端单元 | `pnpm --dir frontend/web test` 807 passed / 0 failed |
+| 前端构建 | `pnpm --dir frontend/web build` 通过 |
+| E2E 定向 | `selection-rewrite.spec.ts`、`streaming-ux.spec.ts`（2 条）、`responsive-audit.spec.ts` 全部 passed |
+| 上一轮后端全量基线 | 1917 passed / 58 skipped / 0 failed（本轮只追加定向后端变更，最终 CI 以 GitHub backend 为准） |
+
+### 存量断言变更对照
+
+| 断言 | 变更原因 |
+|---|---|
+| LLM 分值拒收原因允许 `score_conflicts_source` | 原断言只覆盖无法在原窗找到分值；新增更精确的「quote 起始行明示分值冲突」拒收原因，拒收语义未放宽 |
+| 同账号初次取锁不再使用固定接管文案 | 自动恢复改用 `same_account_only` 安全模式；跨账号强制接管仍必须显式填写理由，锁保护语义增强而非放宽 |
+
+Issue 与任务卡继续保持 `in-review`；本记录不声称人工 PM 验收完成。

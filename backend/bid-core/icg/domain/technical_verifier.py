@@ -402,10 +402,37 @@ def _scoring_gaps(body: str, rows: list[dict]) -> list[str]:
             # 已实质出现”的情形；完全缺席或只蹭到孤立泛词仍保持警示。
             compact_source = re.sub(r"[^一-鿿A-Za-z0-9]+", "", source)
             bigrams = {compact_source[index:index + 2] for index in range(max(0, len(compact_source) - 1))}
-            meaningful = {gram for gram in bigrams if gram not in {"本项目", "项目", "要求", "应当", "需要"}}
+            meaningful_set = {gram for gram in bigrams if gram not in {"本项目", "项目", "要求", "应当", "需要"}}
+            meaningful = sorted(meaningful_set, key=lambda gram: compact_source.find(gram))
             if meaningful:
-                overlap = sum(1 for gram in meaningful if gram in text)
-                hit = overlap >= 2 and overlap / len(meaningful) >= 0.3
+                # 只能在“单个响应单元”内印证核心对象与动作同时出现：普通正文按句，
+                # 表格按整行（保留分列写法）。绝不允许把散落在整节无关句子里的二字碎片跨句拼凑计分。
+                def response_units(value: str) -> list[str]:
+                    units: list[str] = []
+                    for raw in str(value or "").splitlines():
+                        line = raw.strip()
+                        if not line:
+                            continue
+                        if line.startswith("|") and line.endswith("|"):
+                            units.append(line)
+                            continue
+                        parts = [part.strip() for part in re.split(r"(?<=[。；;！？!?])", line) if part.strip()]
+                        units.extend(parts or [line])
+                    return units
+
+                positions = {gram: compact_source.find(gram) for gram in meaningful}
+                required_span = min(4, max(2, len(compact_source)))
+                unit_hit = False
+                for unit in response_units(text):
+                    matched = [positions[gram] for gram in meaningful if gram in unit]
+                    if len(set(matched)) < 2:
+                        continue
+                    overlap = len(set(matched))
+                    span = max(matched) - min(matched) + 2
+                    if overlap >= 2 and span >= required_span and overlap / len(meaningful_set) >= 0.3:
+                        unit_hit = True
+                        break
+                hit = unit_hit
         if not hit or thin:
             clip = source[:30] + ("…" if len(source) > 30 else "")
             warnings.append(f"评分点疑似未实质响应：{clip}")

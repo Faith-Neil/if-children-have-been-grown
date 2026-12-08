@@ -56,7 +56,7 @@ import { VariableChip } from './VariableChip.tsx';
 import { isAbort, type ApplyResult } from './selection-rewrite-core.ts';
 import { activeStreamStage, hasVisibleStreamText, runSectionVolumeStream, streamProgressNotice } from './section-stream.ts';
 import { activeVolumeSession } from '../status/generation-session.ts';
-import { initialLockAcquireReason, isLockConflict, resolveTakeoverPlan, SAME_ACCOUNT_REASON } from './lock-takeover.ts';
+import { isLockConflict, resolveTakeoverPlan, shouldUseSameAccountAcquire } from './lock-takeover.ts';
 import { LOCK_LOST_NOTICE, planResumeSync, RESUME_ACTION_LABEL, shouldAutoAcquireLock } from './lock-recovery.ts';
 import { createTextReveal, failedStreamContent, streamFailureNotice, volumeStreamChrome, type TextReveal } from './text-reveal.ts';
 import { EditorDiffDrawer, type ChapterVersionItem } from './EditorDiffDrawer.tsx';
@@ -203,7 +203,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
       setNotice('已将选区文本载入AI助手（合规问答模式）');
     },
   });
-  const { selectionBubble, editorWrapperRef, selection, handleTextareaSelect, handleContainerMouseUp, handleBubblePolish, handleBubbleComplianceQa, handleBubbleClear } = bubble;
+  const { selectionBubble, setSelectionBubble, editorWrapperRef, selection, handleTextareaSelect, handleContainerMouseUp, handleBubblePolish, handleBubbleComplianceQa, handleBubbleClear } = bubble;
 
   async function run(action: () => Promise<void>) { setBusy(true); try { await action(); } catch (error) { localError(error); } finally { setBusy(false); } }
 
@@ -455,7 +455,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
         const fresh = await request<Chapter>(`/api/chapters/${chapterId}`, token).catch(() => null);
         const plan = resolveTakeoverPlan(fresh?.lock ?? null, user?.id, Date.now() / 1000);
         if (plan === 'foreign') { setNotice('编辑权在其他人手中，暂不能恢复。'); return; }
-        active = await lock.acquireLock(plan === 'same-account' ? SAME_ACCOUNT_REASON : null);
+        active = await lock.acquireLock(null, plan === 'same-account');
       }
       if (!active) return;
       const latest = await request<Chapter>(`/api/chapters/${chapterId}`, token);
@@ -495,7 +495,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
     await run(async () => {
       const start = epoch.current;
       try {
-        await lock.acquireLock(reason ?? initialLockAcquireReason(chapter?.lock ?? null, user?.id, Date.now() / 1000));
+        await lock.acquireLock(reason, reason === null && shouldUseSameAccountAcquire(chapter?.lock ?? null, user?.id, Date.now() / 1000));
       } catch (error) {
         // 上一页关掉后锁还在本人名下。负责人不能无理由接管，但回到自己的锁不应挡住自动保存。
         if (!(silent && error instanceof ApiError && isLockConflict(error))) throw error;
@@ -503,7 +503,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
         const fresh = await request<Chapter>(`/api/chapters/${chapterId}`, token).catch(() => null);
         const plan = resolveTakeoverPlan(fresh?.lock ?? null, user?.id, Date.now() / 1000);
         if (plan === 'foreign') throw error;
-        await lock.acquireLock(plan === 'same-account' ? SAME_ACCOUNT_REASON : null);
+        await lock.acquireLock(null, plan === 'same-account');
       }
       if (start !== epoch.current) return;
       const latest = await request<Chapter>(`/api/chapters/${chapterId}`, token);
@@ -530,7 +530,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
       const fresh = await request<Chapter>(`/api/chapters/${chapterId}`, token).catch(() => null);
       const plan = resolveTakeoverPlan(fresh?.lock ?? null, user?.id, Date.now() / 1000);
       if (plan === 'foreign') throw error;
-      return await lock.acquireLock(plan === 'same-account' ? SAME_ACCOUNT_REASON : null);
+      return await lock.acquireLock(null, plan === 'same-account');
     }
   }
 
@@ -1545,6 +1545,24 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
                 onSelection={range => {
                   selection.current = range ? { start: range.start, end: range.end } : null;
                   setPaperSelection(range);
+                  // ProseMirror 的 selectionUpdate 是比 document.selectionchange 更可靠的纸面选区真相源。
+                  // 键盘快速划选时浏览器 selectionchange 可能滞后或丢失，气泡必须随编辑器回调同步出现。
+                  if (range?.text.trim()) {
+                    const root = editorWrapperRef.current;
+                    const winSel = window.getSelection();
+                    const rect = winSel?.rangeCount ? winSel.getRangeAt(0).getBoundingClientRect() : null;
+                    const wrapperRect = root?.getBoundingClientRect();
+                    setSelectionBubble({
+                      visible: true,
+                      position: rect && wrapperRect ? {
+                        top: Math.max(10, rect.top - wrapperRect.top - 8),
+                        left: Math.max(16, rect.left - wrapperRect.left + rect.width / 2),
+                      } : { top: 20, left: 160 },
+                      text: range.text,
+                    });
+                  } else {
+                    setSelectionBubble(prev => ({ ...prev, visible: false }));
+                  }
                 }}
               />
             </div>

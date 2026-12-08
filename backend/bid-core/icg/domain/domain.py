@@ -1066,10 +1066,12 @@ class DemoService:
 
     def acquire_lock(self, principal: Principal, chapter_id: str,
                      takeover_reason: str | None, *,
+                     same_account_only: bool = False,
                      idempotency_key: str | None = None) -> dict:
         from .idempotency import fingerprint, lookup, remember, validate_key
         key = validate_key(idempotency_key) if idempotency_key is not None else None
-        req_fp = fingerprint("chapter.lock.acquire:" + chapter_id, {"takeover_reason": takeover_reason}, None) if key else ""
+        req_fp = fingerprint("chapter.lock.acquire:" + chapter_id,
+                             {"takeover_reason": takeover_reason, "same_account_only": same_account_only}, None) if key else ""
 
         def operation(state: DemoState):
             chapter = self._chapter(state, principal, chapter_id)
@@ -1089,18 +1091,25 @@ class DemoService:
             if active:
                 from .project_access import chapter_structure
                 same_account = old_lease.owner_id == principal.user.id
-                # 同一用户账号的另一登录会话（换了浏览器/重新登录）持锁：携带接管理由时，
-                # 任何有本章写权限的角色都可接管自己的旧会话锁——锁的归属本来就是这个人，不存在越权。
-                # 无理由时维持原有契约（普通编写人 423、负责人 409）；跨账号接管的角色限制严格不变。
-                same_account_allowed = same_account and bool(takeover_reason and takeover_reason.strip())
-                if not same_account_allowed and not chapter_structure(state, chapter, principal.user.id):
-                    if takeover_reason is not None:
-                        raise DomainError(403, "FORBIDDEN", "普通编写人没有接管其他会话的权限。")
-                    raise DomainError(423, "LOCK_HELD", "其他会话正在编辑；项目负责人或本册负责人可以填写理由接管。")
-                if not takeover_reason or not takeover_reason.strip():
-                    raise DomainError(409, "TAKEOVER_REASON_REQUIRED", "接管前必须填写理由。")
+                if same_account_only:
+                    # 自动重取只能在服务端事务内核验“当前实际持锁人仍是本人”。
+                    # 前端快照可能过期：若锁刚被他人接管，必须在这里拒绝，绝不能借
+                    # 跨账号接管通道提交他人草稿或抢占他人编辑权。
+                    if not same_account:
+                        raise DomainError(409, "TAKEOVER_REASON_REQUIRED", "编辑权已由其他账号持有；如需接管，请显式确认并填写理由。")
+                else:
+                    # 同一用户账号的另一登录会话（换了浏览器/重新登录）持锁：携带接管理由时，
+                    # 任何有本章写权限的角色都可接管自己的旧会话锁——锁的归属本来就是这个人，不存在越权。
+                    # 无理由时维持原有契约（普通编写人 423、负责人 409）；跨账号接管的角色限制严格不变。
+                    same_account_allowed = same_account and bool(takeover_reason and takeover_reason.strip())
+                    if not same_account_allowed and not chapter_structure(state, chapter, principal.user.id):
+                        if takeover_reason is not None:
+                            raise DomainError(403, "FORBIDDEN", "普通编写人没有接管其他会话的权限。")
+                        raise DomainError(423, "LOCK_HELD", "其他会话正在编辑；项目负责人或本册负责人可以填写理由接管。")
+                    if not takeover_reason or not takeover_reason.strip():
+                        raise DomainError(409, "TAKEOVER_REASON_REQUIRED", "接管前必须填写理由。")
             committed = None
-            if old_lease is not None and old_lease.owner_id != principal.user.id:
+            if old_lease is not None and old_lease.owner_id != principal.user.id and not same_account_only:
                 committed = self._auto_commit_draft(state, chapter, old_lease.owner_id,
                                                     "编辑权被接管" if active else "编辑锁超时释放")
             now = self._now()
@@ -1117,7 +1126,7 @@ class DemoService:
                           record_version=1)
             chapter.lock = lease
             details = ({"reason": takeover_reason.strip(), "previous_owner_id": old_lease.owner_id}
-                       if active and old_lease else {})
+                       if active and old_lease and takeover_reason else {})
             self._audit(state, principal, chapter, "lock.takeover" if active else "lock.acquire", details)
             if active and old_lease and old_lease.owner_id != principal.user.id:
                 from .notifications import notify

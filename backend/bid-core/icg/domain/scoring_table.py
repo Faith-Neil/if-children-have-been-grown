@@ -242,14 +242,20 @@ def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
         part_context = ""
 
     def title_part(text: str) -> str:
+        """结构标题声明的默认分区。只有明确指向单一分区时才生效；
+        「技术、商务及价格评分」这类综合标题保持中性，交由表内分区列或独立分区标签决定。"""
         value = re.sub(r"[\s|]+", "", str(text or ""))
+        broad = [bool(re.search(r"技术", value)), bool(re.search(r"商务", value)), bool(re.search(r"价格|报价", value))]
+        if sum(broad) > 1:
+            return ""
+        parts: list[str] = []
         if re.search(r"技术部分|技术评审|技术评分|技术标", value):
-            return "技术部分"
+            parts.append("技术部分")
         if re.search(r"商务部分|商务评审|商务评分|商务标", value):
-            return "商务部分"
+            parts.append("商务部分")
         if re.search(r"价格部分|价格评审|价格评分|报价部分", value):
-            return "价格部分"
-        return ""
+            parts.append("价格部分")
+        return parts[0] if len(parts) == 1 else ""
 
     def standalone_part(text: str) -> str:
         """完整的独立分区标签；评分细则正文里偶然提到“商务部分”绝不切换分区。"""
@@ -276,7 +282,15 @@ def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
                     continue
                 label_part = standalone_part(line)
                 if label_part:
-                    pending_part = label_part
+                    if active_map is not None:
+                        # 共用表头下的独立分区标签立即切换当前活动分区；
+                        # 同时清空上一分区继承的合并单元格缓存，防止跨分区继承。
+                        part_context = label_part
+                        prev_values = {}
+                        prose_run = 0
+                    else:
+                        pending_part = label_part
+                    continue
                 if active_map is not None:
                     if len(line) > 30:
                         prose_run += 1
@@ -426,16 +440,66 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
             return 0
         return SequenceMatcher(None, left, right).find_longest_match(0, len(left), 0, len(right)).size
 
-    def windows(page: str) -> list[str]:
+    def decimal_token(value: object):
+        from decimal import Decimal, InvalidOperation
+        try:
+            return Decimal(str(value).strip().rstrip("分"))
+        except (InvalidOperation, AttributeError):
+            return None
+
+    def explicit_line_scores(line: str) -> list[object]:
+        """行内明示分值（括号分、区间分、得分、满分/最高分、分值单元格）；序号不作为分值。"""
+        found: list[object] = []
+        for pattern in (_SCORE_PAREN, _SCORE_GAIN, _SCORE_FULL, _SCORE_MAX):
+            for match in pattern.finditer(line):
+                value = decimal_token(match.group(1))
+                if value is not None:
+                    found.append(value)
+        for match in _SCORE_RANGE.finditer(line):
+            value = decimal_token(match.group(2))
+            if value is not None:
+                found.append(value)
+        cells = _cells(line) or []
+        for cell in cells:
+            compact = str(cell or "").strip()
+            if _SCORE_PLAIN.match(compact) or re.fullmatch(r"满分?\s*\d+(?:\.\d+)?\s*分?", compact):
+                value = parse_score(compact)
+                token = decimal_token(value) if value is not None else None
+                if token is not None:
+                    found.append(token)
+        return found
+
+    def starts_new_scoring_item(line: str) -> bool:
+        """续行边界：出现新序号，或“名称：…分/满分…”这类独立评分条目时，绝不视为上一项续行。"""
+        text = str(line or "").strip().strip("|").strip()
+        if not text:
+            return False
+        raw = str(line or "").strip()
+        if raw.startswith("|"):
+            cells = _cells(raw) or []
+            # Markdown 表格中第一列非空且行内带明示分值，是新评分项行；合并单元格续行第一列通常为空。
+            if cells and str(cells[0] or "").strip() and explicit_line_scores(raw):
+                return True
+        if re.match(r"^(?:\d+(?:\.\d+)*|[一二三四五六七八九十]+)[、.．)）]\s*\S+", text):
+            return True
+        label = re.match(r"^([^：:，。；;|]{2,30})[：:]", text)
+        if label and (explicit_line_scores(text) or re.search(r"方案|计划|措施|保障|服务|配置|团队", label.group(1))):
+            return True
+        return False
+
+    def windows(page: str) -> list[tuple[int, int, str]]:
         lines = [line.strip() for line in str(page or "").splitlines() if line.strip()]
-        out: list[str] = []
+        out: list[tuple[int, int, str]] = []
         for index, line in enumerate(lines):
-            out.append(line)
-            # 允许 quote 跨相邻行，但最多拼 4 行，避免整页宽松匹配稀释定位。
-            for span in (2, 3, 4):
-                part = "\n".join(lines[index:index + span])
-                if part and part not in out:
-                    out.append(part)
+            out.append((index, 1, line))
+            # 允许 quote 跨同一评分项的续行，但遇到下一评分项边界立即截断；
+            # 绝不为了凑模型分值把窗口扩进相邻评分项。
+            parts = [line]
+            for end in range(index + 1, min(len(lines), index + 4)):
+                if starts_new_scoring_item(lines[end]):
+                    break
+                parts.append(lines[end])
+                out.append((index, end - index + 1, "\n".join(parts)))
         return out
 
     def score_has_boundary(score: float, context: str) -> bool:
@@ -478,12 +542,13 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
         needle = _compact(quote)
         hit_page = 0
         context = ""
-        candidates: list[tuple[int, str]] = []
+        candidates: list[tuple[int, str, str]] = []
         if len(needle) >= 3:
             for idx, page in enumerate(pages, start=1):
-                for candidate in windows(page):
+                page_lines = [line.strip() for line in str(page or "").splitlines() if line.strip()]
+                for start, _span, candidate in windows(page):
                     if needle in _compact(candidate):
-                        candidates.append((idx, candidate))
+                        candidates.append((idx, page_lines[start] if start < len(page_lines) else candidate, candidate))
         if not candidates:
             reason = "quote_not_found"
         score = item.get("score")
@@ -507,12 +572,21 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
                 return "criteria_not_in_source"
             return ""
 
+        if not reason and candidates and score_value is not None:
+            # 若 quote 所在起始行已经明示分值且与模型分值冲突，立即拒收；
+            # 禁止继续扩大窗口到下一评分项里找数字凑过。
+            wanted = decimal_token(score_value)
+            for _idx, first_line, _candidate in candidates:
+                explicit = explicit_line_scores(first_line)
+                if explicit and wanted is not None and wanted not in explicit:
+                    reason = "score_conflicts_source"
+                    break
         if not reason and candidates:
-            # 命中 quote 的 1～4 行局部窗先逐项校验；只有能同时印证名称、细则和
-            # 独立分值边界的窗口才可接收，再从合格窗口中选最短，避免短窗漏掉下一行分值/细则。
-            ordered = sorted(candidates, key=lambda pair: len(pair[1]))
+            # 命中 quote 的局部窗先逐项校验；只有能同时印证名称、细则和
+            # 独立分值边界的窗口才可接收，再从合格窗口中选最短，避免短窗漏掉同一项续行分值/细则。
+            ordered = sorted(candidates, key=lambda pair: len(pair[2]))
             failure = ""
-            for idx, candidate in ordered:
+            for idx, _first_line, candidate in ordered:
                 failure = validate_context(candidate)
                 if not failure:
                     hit_page = idx

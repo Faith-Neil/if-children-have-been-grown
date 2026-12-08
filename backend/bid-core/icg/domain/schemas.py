@@ -47,6 +47,7 @@ class ProjectRequest(RequestBody):
 
 class LockRequest(RequestBody):
     takeover_reason: str | None = Field(default=None, max_length=1000)
+    same_account_only: bool = Field(default=False, description="仅允许重取同一账号另一会话持有的锁；实际持锁人不是本人时服务端必须在事务内拒绝，绝不走跨账号接管")
 
 
 class LeaseRequest(RequestBody):

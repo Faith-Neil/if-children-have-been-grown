@@ -101,7 +101,7 @@ def test_llm_scoring_verification_rejects_number_substring_and_fabricated_item()
     accepted, rejected = verify_llm_scoring_items([substring_score, fabricated, good], pages)
     assert [row.item for row in accepted] == ["运维方案"]
     reasons = {item["item"]: item["reason"] for item in rejected}
-    assert reasons["运维方案"] == "score_not_in_source"
+    assert reasons["运维方案"] in {"score_not_in_source", "score_conflicts_source"}
     assert reasons["幽灵方案"] == "item_not_in_source"
 
 
@@ -144,7 +144,7 @@ def test_llm_scoring_score_comparison_is_numeric_not_string_boundary():
         {"item": "其他方案", "score": "2", "criteria": "编号 20", "quote": "| 其他方案 | 编号 20 只是序号 | 20 |"},
     ], pages)
     assert [row.item for row in accepted] == ["运维方案"]
-    assert rejected and rejected[0]["reason"] in {"score_not_in_source", "item_not_in_source", "criteria_not_in_source"}
+    assert rejected and rejected[0]["reason"] in {"score_not_in_source", "score_conflicts_source", "item_not_in_source", "criteria_not_in_source"}
 
 
 def test_llm_scoring_fallback_validates_windows_before_choosing_shortest():
@@ -199,3 +199,64 @@ def test_superseded_file_scoring_rows_do_not_relax_current_missing_gate():
     refresh_scoring_extract_gate(workflow)
     assert workflow["scoring_extract_missing"] is True
     assert workflow["scoring_extract_audit"]["scoring_rows"] == 0
+
+
+def test_llm_scoring_fallback_never_crosses_into_next_item_for_conflicting_score():
+    pages = ["""第六章 评标办法
+运维方案：说明巡检和应急保障，满分5分
+实施方案：满分10分
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "运维方案", "score": 10, "criteria": "说明巡检和应急保障", "quote": "运维方案：说明巡检和应急保障，满分5分"},
+    ], pages)
+    assert not accepted
+    assert rejected[0]["reason"] == "score_conflicts_source"
+
+
+def test_mixed_technical_business_price_heading_stays_neutral_and_keeps_technical_rows():
+    pages = ["""第六章 技术、商务及价格评分
+| 评审因素 | 评分标准 | 分值 |
+| 运维方案 | 覆盖巡检、故障处理和应急保障 | 20 |
+"""]
+    rows, audit = parse_scoring_tables(pages)
+    assert [(row.item, row.score) for row in rows] == [("运维方案", 20.0)]
+    assert audit["skipped_business"] == 0
+
+
+def test_standalone_part_label_switches_active_table_and_repeated_header_does_not_inherit_across_parts():
+    pages = ["""第六章 技术评审
+| 评审因素 | 评分标准 | 分值 |
+| 运维方案 | 覆盖巡检、故障处理和应急保障 | 20 |
+商务部分（10分）
+| 评审因素 | 评分标准 | 分值 |
+| 交付计划 | 交付计划完整可执行 | 10 |
+"""]
+    rows, audit = parse_scoring_tables(pages)
+    assert [(row.item, row.score) for row in rows] == [("运维方案", 20.0)]
+    assert audit["skipped_business"] == 1
+
+
+def _scoring_verify_warnings(body: str) -> list[str]:
+    out = verify_sections({}, [{
+        "key": "s1", "title": "运维方案", "body": body, "task": {},
+        "rows": [{"section_kind": "scoring", "extracted_summary": "验证数据库恢复"}],
+    }])
+    return out["sections"]["s1"]
+
+
+def test_scoring_gap_does_not_join_two_character_fragments_across_unrelated_sentences():
+    warnings = _scoring_verify_warnings(
+        "值班人员验证访客身份。出入记录写入数据库。门禁故障后恢复通行。"
+    )
+    assert any("评分点疑似未实质响应" in warning for warning in warnings)
+
+
+def test_scoring_gap_accepts_same_sentence_or_same_table_row_response():
+    same_sentence = _scoring_verify_warnings("每月验证数据库恢复流程并留存验证记录，记录恢复步骤、执行人、完成时间和异常处理结果，运维负责人按月复核归档，并在月度服务报告中说明验证结论、问题整改和下一轮验证安排。")
+    assert not any("评分点疑似未实质响应" in warning for warning in same_sentence)
+    table_row = _scoring_verify_warnings(
+        """| 验证事项 | 执行要求 | 记录要求 |
+| --- | --- | --- |
+| 数据库恢复 | 每月验证并留存记录 | 记录恢复步骤、执行人、完成时间和异常处理结果，按月复核归档 |"""
+    )
+    assert not any("评分点疑似未实质响应" in warning for warning in table_row)

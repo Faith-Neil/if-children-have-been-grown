@@ -54578,6 +54578,12 @@
               }
             ],
             "title": "Takeover Reason"
+          },
+          "same_account_only": {
+            "type": "boolean",
+            "title": "Same Account Only",
+            "description": "仅允许重取同一账号另一会话持有的锁；实际持锁人不是本人时服务端必须在事务内拒绝，绝不走跨账号接管",
+            "default": false
           }
         },
         "additionalProperties": false,

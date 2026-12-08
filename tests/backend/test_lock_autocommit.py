@@ -108,3 +108,52 @@ def test_lease_length_follows_company_setting(client, clock):
     renewed = client.post(f"/api/chapters/{chapter['id']}/lock/renew", headers=flow.headers,
                           json={"lease_token": lock["lease_token"]})
     assert renewed.status_code == 200 and renewed.json()["expires_at"] == iso_time(clock.value + 20 * 60)
+
+
+def test_same_account_only_reacquires_own_cross_session_lock_without_takeover(client):
+    flow, chapter = _setup(client)
+    first_session = login(client, "alpha-tech")
+    second_session = login(client, "alpha-tech")
+    first = client.post(f"/api/chapters/{chapter['id']}/lock", headers=first_session, json={})
+    assert first.status_code == 200, first.text
+    second = client.post(f"/api/chapters/{chapter['id']}/lock", headers=second_session,
+                         json={"same_account_only": True})
+    assert second.status_code == 200, second.text
+    assert second.json()["owner_id"] == "alpha-tech"
+
+
+def test_same_account_only_never_takes_foreign_lock_or_commits_foreign_draft(client):
+    flow, chapter = _setup(client)
+    tech = login(client, "alpha-tech")
+    _, base = _draft(client, flow, chapter["id"], tech, "技术正文：乙会话保存的草稿。")
+    # 甲（项目负责人，具备显式接管权限）使用自动恢复专用的仅同账号模式；服务端实际持锁人已是乙。
+    stale_snapshot_retry = client.post(f"/api/chapters/{chapter['id']}/lock", headers=flow.headers,
+                                       json={"same_account_only": True})
+    assert stale_snapshot_retry.status_code == 409, stale_snapshot_retry.text
+    assert stale_snapshot_retry.json()["code"] == "TAKEOVER_REASON_REQUIRED"
+    after = _chapter(client, chapter["id"], flow.headers)
+    assert after["revision"] == base, "拒绝自动重取时绝不得把乙的草稿提交成正式正文"
+    assert after["content"] != "技术正文：乙会话保存的草稿。"
+    assert after["lock"]["owner_id"] == "alpha-tech"
+    # 显式跨账号接管路径保持不变：只有明确给理由时才允许，并按既有语义自动提交乙草稿。
+    explicit = client.post(f"/api/chapters/{chapter['id']}/lock", headers=flow.headers,
+                           json={"takeover_reason": "项目负责人显式接管"})
+    assert explicit.status_code == 200, explicit.text
+    committed = _chapter(client, chapter["id"], flow.headers)
+    assert committed["revision"] == base + 1
+    assert committed["content"] == "技术正文：乙会话保存的草稿。"
+
+
+def test_same_account_only_does_not_commit_expired_foreign_draft(client, clock):
+    flow, chapter = _setup(client)
+    tech = login(client, "alpha-tech")
+    _, base = _draft(client, flow, chapter["id"], tech, "技术正文：乙会话过期前保存的草稿。")
+    clock.value += 31 * 60
+    retry = client.post(f"/api/chapters/{chapter['id']}/lock", headers=flow.headers,
+                        json={"same_account_only": True})
+    assert retry.status_code == 200, retry.text
+    after = _chapter(client, chapter["id"], flow.headers)
+    assert after["revision"] == base
+    assert after["content"] != "技术正文：乙会话过期前保存的草稿。"
+    owner_view = _chapter(client, chapter["id"], tech)
+    assert owner_view["draft"]["content"] == "技术正文：乙会话过期前保存的草稿。"

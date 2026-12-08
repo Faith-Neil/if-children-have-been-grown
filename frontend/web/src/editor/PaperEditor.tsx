@@ -207,6 +207,7 @@ export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEd
       else if (caretRect.top < bandTop) delta = caretRect.top - bandTop;
       if (Math.abs(delta) > 1) scroller.scrollTop += delta;
       expectedScrollTop.current = scroller.scrollTop;
+      lastStreamingScrollTop.current = scroller.scrollTop;
     };
     pin();
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(pin);
@@ -227,6 +228,7 @@ export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEd
     if (reduced || Math.abs(target - scroller.scrollTop) < 2) {
       scroller.scrollTop = target;
       expectedScrollTop.current = scroller.scrollTop;
+      lastStreamingScrollTop.current = scroller.scrollTop;
       return;
     }
     const start = scroller.scrollTop;
@@ -238,6 +240,7 @@ export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEd
       const progress = Math.min(1, (clock() - started) / 260);
       scroller.scrollTop = start + distance * (1 - Math.pow(1 - progress, 3));
       expectedScrollTop.current = scroller.scrollTop;
+      lastStreamingScrollTop.current = scroller.scrollTop;
       if (progress < 1) followAnimation.current = requestAnimationFrame(step);
     };
     followAnimation.current = requestAnimationFrame(step);
