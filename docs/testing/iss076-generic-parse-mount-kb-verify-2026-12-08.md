@@ -210,3 +210,36 @@ GitHub `e2e` 失败规格为 `streaming-ux.spec.ts` 的「simulated SSE failure 
 | `pnpm --dir frontend/web lint` | 通过 |
 | `pnpm --dir frontend/web test` | 807 passed / 0 failed |
 | `pnpm --dir frontend/web build` | 通过 |
+
+## PR #69 最终精准封板验证（2026-12-08，selection-rewrite 与评分表 3+1 项）
+
+### `selection-rewrite.spec.ts:61` 真实根因
+
+CI artifact 显示用例超时点仍在等待 `bubble-polish-btn`，最终截图中正文已渲染但没有任何真实浏览器选区。复核 `PaperEditor`/`EditorPage` 后确认：气泡由 ProseMirror `selectionUpdate` 与正文内 `selectionchange` 同步驱动，生产组件没有在后端丢选区；失败发生在选区形成之前。原用例只等 `paper-editor-held` 与正文文本出现，随后直接点击 `.ProseMirror` 的几何中心。该元素 `min-height: 480px`，几何中心通常落在正文下方空白区域；同时慢速 CI 上文本可见并不等价于 `contenteditable=true` 已就绪。因此键盘事件可能在尚未建立真实可编辑光标的位置发出，后续 `ArrowRight`/`Shift+ArrowRight` 没有形成 DOM/ProseMirror 选区，气泡自然不会显示。
+
+修复属于用例与真实用户行为对齐：先断言 `.ProseMirror` 的 `contenteditable` 已为 `true`，再点击包含目标正文的文本节点本身建立焦点，随后用 `ControlOrMeta+Home` 与键盘 Shift 选区。未调大超时、未删断言、未修改或放宽生产锁/只读语义。
+
+### scoring_table.py 最后收口
+
+| 项 | 最终口径 | 回归 |
+|---|---|---|
+| R646-649 虚构引文 | 先要求完整规范化 quote 在原文连续命中并计算起止行；只有真实命中后才向上补同项名称/分值。移除“原文单行是 quote 子串即建候选”的放宽；quote 自身跨评分项也不建候选 | 原文只有「覆盖巡检与应急保障」、quote 拼接「须配备驻场人员」必须 `quote_not_found` 拒收 |
+| R346-349 跨表头分区继承 | `pending_part` 统一为当前评分分区的跨表头继承状态：普通数据行不消费；表内分区单元格、结构标题/独立分区标签会更新；明确离开评分区域才清空 | 商务分区换「序号」列新表头仍归商务；表内切技术后换新表头，运维方案归技术 |
+| R537-543 无表头续行例外 | 重复分区 + 评分因素空列只有在后续单元格不含新「评分项名称+分值」时才视为续行；合写与分列分值都识别 | 第 2 行 `容灾方案（3分）` 不被并入上一 `运维方案`，跨项细则引用拒收 |
+| R504-505 旧反例复核 | 独立短标题紧跟 `评分标准：` 仍构成新条目边界 | `巡检方案` 错配恢复演练 5 分拒收；真实 `数据库恢复方案` + `满分5分` 正常接收 |
+
+### 本轮验证证据
+
+| 验证 | 结果 |
+|---|---|
+| `pytest tests/backend/test_iss076_*.py tests/backend/test_tv_m0_t22_table_parse.py tests/backend/test_tv_m0_t25_query_plan_rag.py tests/backend/test_lock_autocommit.py -q` | 117 passed / 0 failed |
+| `python backend/bid-core/smoke_t06.py` | `"passed": true`，exit 0 |
+| `python backend/bid-core/export_openapi.py --check` | 通过，零漂移 |
+| `selection-rewrite.spec.ts --repeat-each=5` | 5 passed / 0 failed |
+| `selection-rewrite.spec.ts` + `streaming-ux.spec.ts` + `responsive-audit.spec.ts` | 4 passed / 0 failed |
+| `pnpm --dir frontend/web exec tsc -b --noEmit` | 通过 |
+| `pnpm --dir frontend/web lint` | 通过 |
+| `pnpm --dir frontend/web test` | 807 passed / 0 failed |
+| `pnpm --dir frontend/web build` | 通过 |
+
+Issue 与任务卡继续保持 `in-review`；本记录不声称人工 PM 验收完成。

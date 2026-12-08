@@ -171,7 +171,7 @@ def test_free_text_mention_of_business_part_does_not_switch_scoring_partition():
     assert audit["skipped_business"] == 0
 
 
-def test_structural_pending_part_is_consumed_by_new_independent_table_header():
+def test_structural_pending_part_is_inherited_by_new_independent_table_header():
     pages = ["""第五章 商务评审
 | 评审因素 | 评分标准 | 分值 |
 | 企业业绩 | 每提供一个类似合同得2分，最多6分 | 6 |
@@ -345,7 +345,7 @@ def test_llm_fallback_does_not_treat_table_sequence_number_as_conflicting_score(
     assert not rejected
 
 
-def test_consumed_pending_part_does_not_leak_after_in_table_partition_switch():
+def test_cross_header_partition_switches_with_in_table_partition_cell():
     pages = ["""第六章 技术评审
 | 评审因素 | 评分标准 | 分值 |
 | 运维方案 | 覆盖巡检、故障处理和应急保障 | 20 |
@@ -409,3 +409,71 @@ def test_criteria_only_quote_may_expand_upward_to_same_item_name_and_score():
     ], pages)
     assert [(row.item, row.score) for row in accepted] == [("运维方案", 5.0)]
     assert not rejected
+
+
+def test_llm_scoring_rejects_quote_with_fabricated_suffix_even_when_prefix_exists():
+    pages = ["""第六章 技术评分
+运维方案：满分5分
+覆盖巡检与应急保障
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "运维方案", "score": 5, "criteria": "覆盖巡检与应急保障",
+         "quote": "覆盖巡检与应急保障，须配备驻场人员"},
+    ], pages)
+    assert not accepted
+    assert rejected[0]["reason"] == "quote_not_found"
+
+
+def test_same_partition_is_inherited_across_new_header_until_explicitly_changed():
+    pages = ["""商务部分（20分）
+| 评审因素 | 评分标准 | 分值 |
+| 交付计划 | 交付计划完整可执行 | 10 |
+| 序号 | 评审因素 | 评分标准 | 分值 |
+| 1 | 项目团队配置 | 团队配置完整 | 10 |
+"""]
+    rows, audit = parse_scoring_tables(pages)
+    assert not rows
+    assert audit["skipped_business"] == 2
+
+
+def test_in_table_partition_switch_updates_cross_header_inheritance():
+    pages = ["""商务部分（10分）
+| 评审因素 | 评分标准 | 分值 |
+| 交付计划 | 交付计划完整可执行 | 10 |
+| 技术部分（20分） | 系统集成方案 | 集成步骤完整 | 20 |
+| 序号 | 评审因素 | 评分标准 | 分值 |
+| 1 | 运维方案 | 覆盖数据库巡检 | 10 |
+"""]
+    rows, audit = parse_scoring_tables(pages)
+    items = [(row.item, row.score) for row in rows]
+    assert ("运维方案", 10.0) in items
+    assert audit["skipped_business"] >= 1
+
+
+def test_repeated_part_row_with_new_named_score_is_not_continuation():
+    pages = ["""第六章 技术评分
+| 技术部分 | 5 | 运维方案 | 提供日常巡检计划 |
+| 技术部分 |  | 容灾方案（3分） | 覆盖异地恢复演练 |
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "运维方案", "score": 5, "criteria": "覆盖异地恢复演练",
+         "quote": "| 技术部分 | 5 | 运维方案 | 提供日常巡检计划 |"},
+    ], pages)
+    assert not accepted
+    assert rejected[0]["reason"] in {"criteria_not_in_source", "quote_not_found"}
+
+
+def test_independent_title_boundary_rejects_neighbor_but_accepts_real_item():
+    pages = ["""第六章 技术评分
+巡检方案
+2分
+数据库恢复方案
+评分标准：覆盖恢复演练，满分5分
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "巡检方案", "score": 5, "criteria": "覆盖恢复演练", "quote": "巡检方案"},
+        {"item": "数据库恢复方案", "score": 5, "criteria": "覆盖恢复演练",
+         "quote": "数据库恢复方案\n评分标准：覆盖恢复演练，满分5分"},
+    ], pages)
+    assert [(row.item, row.score) for row in accepted] == [("数据库恢复方案", 5.0)]
+    assert len(rejected) == 1 and rejected[0]["item"] == "巡检方案"

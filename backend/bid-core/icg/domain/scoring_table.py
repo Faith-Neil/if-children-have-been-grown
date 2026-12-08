@@ -237,7 +237,7 @@ def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
         active_map = None
         prev_values = {}
         prose_run = 0
-        # 表内继承分区随表结束；只有明确离开当前评分片段时才清独立标签的待生效状态。
+        # 表内继承分区随表结束；跨表头分区状态只在明确离开当前评分片段时清空。
         part_context = ""
         if clear_pending:
             pending_part = ""
@@ -315,8 +315,9 @@ def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
                 prev_values = {}
                 prose_run = 0
                 if not continued:
+                    # pending_part 是当前评分分区的跨表头继承状态，不是一次性标签；
+                    # 只有结构标题、表内明确切分区或离开评分区域才改变它。
                     part_context = pending_part
-                    pending_part = ""
                 audit["tables"] += 1
                 continue
             if active_map is None:
@@ -337,16 +338,13 @@ def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
                     part_context = re.search(r"技术部分|商务部分|价格部分", compact_cell).group(0)
                     part_switched = True
             if part_switched:
-                # 表内分区单元格已经给出新的明确上下文，独立标签不再向后一张表泄漏。
-                pending_part = ""
+                # 表内分区单元格明确切换后，后续换表头也应继承“当前实际分区”；
+                # 普通同表头数据行不消费这个跨表头状态。
+                pending_part = part_context
             row, prev_values = _row_from_cells(cells, active_map, prev_values, page_no, line)
             if row is None:
                 continue
             row.category = row.category or part_context
-            if part_context:
-                # 独立分区标签只服务紧随其后实际使用它的第一批数据行；
-                # 一旦被消费，不得越过后续分区切换继续污染下一张新表。
-                pending_part = ""
             if part_context in ("商务部分", "价格部分") or _is_business(row.category, row.item):
                 audit["skipped_business"] += 1
                 continue
@@ -538,26 +536,24 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
             return False
         current_part = re.sub(r"[\s|]+", "", str(current_cells[0] or ""))
         previous_part = re.sub(r"[\s|]+", "", str(previous_cells[0] or ""))
-        return (current_part == previous_part
+        if not (current_part == previous_part
                 and current_part in ("技术部分", "商务部分", "价格部分")
-                and not str(current_cells[1] or "").strip())
-
-    def windows(page: str) -> list[tuple[int, int, str]]:
-        lines = [line.strip() for line in str(page or "").splitlines() if line.strip()]
-        out: list[tuple[int, int, str]] = []
-        for index, line in enumerate(lines):
-            out.append((index, 1, line))
-            # 允许 quote 跨同一评分项的续行，但遇到下一评分项边界立即截断；
-            # 绝不为了凑模型分值把窗口扩进相邻评分项。
-            parts = [line]
-            for end in range(index + 1, min(len(lines), index + 4)):
-                following = lines[end + 1] if end + 1 < len(lines) else None
-                if (starts_new_scoring_item(lines[end], following)
-                        and not repeated_part_empty_factor_continuation(lines[end], lines[end - 1])):
-                    break
-                parts.append(lines[end])
-                out.append((index, end - index + 1, "\n".join(parts)))
-        return out
+                and not str(current_cells[1] or "").strip()):
+            return False
+        # 续行例外只适用于真正承接上文细则的行。若后续单元格已经写出
+        # 另一个“评分项名称+分值”（无论合写还是分列），它就是新条目边界。
+        remainder = [str(cell or "").strip() for cell in current_cells[1:] if str(cell or "").strip()]
+        def named_score_cell(cell: str) -> bool:
+            without_score = _SCORE_PAREN.sub("", cell)
+            if _SCORE_PAREN.search(cell) and re.search(r"[一-鿿A-Za-z]", without_score):
+                return True
+            inline = re.fullmatch(r"([^，。；;：:|\s]{2,30}?)\s*\d+(?:\.\d+)?\s*分", str(cell or "").strip())
+            return bool(inline and re.search(r"方案|计划|措施|保障|服务|配置|团队", inline.group(1)))
+        if any(named_score_cell(cell) for cell in remainder):
+            return False
+        itemish = any(re.fullmatch(r"[^，。；;：:|\s]{2,30}", cell) and re.search(r"方案|计划|措施|保障|服务|配置|团队", cell) for cell in remainder)
+        explicit_score = any(parse_score(cell) is not None or _SCORE_FULL.search(cell) or _SCORE_GAIN.search(cell) for cell in remainder)
+        return not (itemish and explicit_score)
 
     def upward_item_start(lines: list[str], quote_line_index: int) -> int | None:
         """quote 只摘细则行时，向上找同一条目的名称/分值起始行；不越过分区或结构标题。"""
@@ -571,6 +567,29 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
                     and not (index > 0 and repeated_part_empty_factor_continuation(line, lines[index - 1]))):
                 return index
         return None
+
+    def quote_line_hits(lines: list[str], needle: str) -> list[tuple[int, int]]:
+        """完整规范化 quote 在连续原文行中的命中起止行。单行是 quote 子串不等于 quote 命中。"""
+        compact_lines = [_compact(line) for line in lines]
+        joined = "".join(compact_lines)
+        ends: list[int] = []
+        cursor = 0
+        for compact in compact_lines:
+            cursor += len(compact)
+            ends.append(cursor)
+        hits: list[tuple[int, int]] = []
+        search_at = 0
+        while needle:
+            match_at = joined.find(needle, search_at)
+            if match_at < 0:
+                break
+            match_end = match_at + len(needle) - 1
+            start_line = next((index for index, end in enumerate(ends) if end > match_at), None)
+            end_line = next((index for index, end in enumerate(ends) if end > match_end), None)
+            if start_line is not None and end_line is not None:
+                hits.append((start_line, end_line))
+            search_at = match_at + 1
+        return hits
 
     def score_has_boundary(score: float, context: str) -> bool:
         # 先抽取完整数字 token 再按数值比较：2.50 与 2.5 等价，
@@ -601,7 +620,6 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
 
     accepted: list[ScoringRow] = []
     rejected: list[dict] = []
-    compact_pages = [_compact(page) for page in pages]
     for item in items:
         if not isinstance(item, dict):
             continue
@@ -624,41 +642,36 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
         if len(needle) >= 3:
             for idx, page in enumerate(pages, start=1):
                 page_lines = [line.strip() for line in str(page or "").splitlines() if line.strip()]
-                for start, _span, candidate in windows(page):
-                    compact_candidate = _compact(candidate)
-                    match_at = compact_candidate.find(needle)
-                    if match_at < 0:
+                # 先要求完整规范化 quote 在原文中连续命中。只有定位真实起止行后，
+                # 才允许从起始行向上补齐同一评分项名称/分值；原文单行只是引文子串绝不构成命中。
+                for quote_start, quote_end in quote_line_hits(page_lines, needle):
+                    following = page_lines[quote_start + 1] if quote_start + 1 < len(page_lines) else None
+                    first_is_item_boundary = (starts_new_scoring_item(page_lines[quote_start], following)
+                        and not (quote_start > 0 and repeated_part_empty_factor_continuation(page_lines[quote_start], page_lines[quote_start - 1])))
+                    start_index = quote_start
+                    if not first_is_item_boundary:
+                        item_start = upward_item_start(page_lines, quote_start)
+                        if item_start is not None and item_start < quote_start:
+                            start_index = item_start
+                    # quote 自身也不得跨进下一评分项；连续命中只是定位前提，条目边界仍然优先。
+                    crosses_item_boundary = False
+                    for line_index in range(start_index + 1, quote_end + 1):
+                        following = page_lines[line_index + 1] if line_index + 1 < len(page_lines) else None
+                        if (starts_new_scoring_item(page_lines[line_index], following)
+                                and not repeated_part_empty_factor_continuation(page_lines[line_index], page_lines[line_index - 1])):
+                            crosses_item_boundary = True
+                            break
+                    if crosses_item_boundary:
                         continue
-                    # 常规候选仍要求 quote 从窗口首行开始，防止分区标题/上一评分项超集绕过校验。
-                    offsets: list[int] = []
-                    cursor = 0
-                    for line in candidate.splitlines():
-                        offsets.append(cursor)
-                        cursor += len(_compact(line))
-                    quote_line = 0
-                    for line_index, offset in enumerate(offsets):
-                        if offset <= match_at:
-                            quote_line = line_index
-                    if quote_line == 0:
-                        add_candidate(idx, page_lines[start] if start < len(page_lines) else candidate, candidate)
-                # 例外：模型只摘取细则续行时，允许向上纳入同一条目的名称/分值起始行。
-                # 这与首行超集不同——upward_item_start 必须先找到明确条目边界，且不得跨分区标题。
-                for quote_start, line in enumerate(page_lines):
-                    compact_line = _compact(line)
-                    if not compact_line or (needle not in compact_line and compact_line not in needle):
-                        continue
-                    item_start = upward_item_start(page_lines, quote_start)
-                    if item_start is None or item_start >= quote_start:
-                        continue
-                    parts = page_lines[item_start:quote_start + 1]
-                    for end in range(quote_start + 1, min(len(page_lines), quote_start + 3)):
+                    parts = page_lines[start_index:quote_end + 1]
+                    for end in range(quote_end + 1, min(len(page_lines), start_index + 4)):
                         following = page_lines[end + 1] if end + 1 < len(page_lines) else None
                         if (starts_new_scoring_item(page_lines[end], following)
                                 and not repeated_part_empty_factor_continuation(page_lines[end], page_lines[end - 1])):
                             break
                         parts.append(page_lines[end])
                     candidate = "\n".join(parts)
-                    add_candidate(idx, page_lines[item_start], candidate)
+                    add_candidate(idx, page_lines[start_index], candidate)
         if not candidates:
             reason = "quote_not_found"
         score = item.get("score")
