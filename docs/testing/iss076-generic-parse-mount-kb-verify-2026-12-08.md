@@ -175,3 +175,5 @@ Issue 与任务卡继续保持 `in-review`；本记录不声称人工 PM 验收�
 | `python tests/backend/session_live_http.py` | TOTAL 15 PASS 15，exit 0 |
 | `python tests/backend/qa_error_idempotency_live_http.py` | 50/50 passed，exit 0 |
 | `cd backend/bid-core && python smoke_t06.py` | `"passed": true`，exit 0 |
+
+追加：CI `e2e` 在 `streaming-ux` 仍出现交接滚动差 408。根因定位为 Chromium 滚动锚定在流式纸面与正式编辑器同帧替换时按 DOM 变化二次调整 `scrollTop`，覆盖交接锚点；已在 `.editor-scroll` 显式关闭 `overflow-anchor`，编辑器滚动由应用自身的跟随/暂停/恢复逻辑管理，未调整测试阈值。
