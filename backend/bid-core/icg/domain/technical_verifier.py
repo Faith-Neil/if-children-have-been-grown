@@ -624,7 +624,7 @@ def verify_sections(workflow: dict | None, sections: list[dict]) -> dict[str, An
 
     # 跨节槽位互查：SLA 同维度同严重度、频次同维度、人数同维度才比较；
     # 全书统一且严于招标的内部目标不报警，只有口径分裂才报警。
-    from icg.domain.metric_slots import cadence_slots, headcount_slots, sla_slots
+    from icg.domain.metric_slots import cadence_slots, format_interval, headcount_slots, interval_sort_key, sla_slots
 
     def _slot_value(slot) -> tuple[float | None, float | None, str]:
         return (slot.value.low, slot.value.high, slot.value.unit)
@@ -651,11 +651,11 @@ def verify_sections(workflow: dict | None, sections: list[dict]) -> dict[str, An
         if len(all_values) < 2:
             continue
         for key, values in by_key.items():
-            others = sorted(all_values - values)
+            others = sorted(all_values - values, key=interval_sort_key)
             if others:
                 label = f"{severity_labels.get(severity, severity)}{sla_labels.get(dimension, dimension)}"
-                local = "、".join(str(v[0]) + v[2] for v in sorted(values)[:2])
-                other = "、".join(str(v[0]) + v[2] for v in others[:2])
+                local = "、".join(format_interval(v) for v in sorted(values, key=interval_sort_key)[:2])
+                other = "、".join(format_interval(v) for v in others[:2])
                 per_section.setdefault(key, []).append(f"跨节口径冲突：{label}本节取{local}，他节出现{other}")
 
     cadence_labels = {"inspection": "巡检频次", "backup": "备份频次", "drill": "演练频次"}
@@ -664,10 +664,10 @@ def verify_sections(workflow: dict | None, sections: list[dict]) -> dict[str, An
         if len(all_values) < 2:
             continue
         for key, values in by_key.items():
-            others = sorted(all_values - values)
+            others = sorted(all_values - values, key=interval_sort_key)
             if others:
-                local = "、".join(str(v[0]) + v[2] for v in sorted(values)[:2])
-                other = "、".join(str(v[0]) + v[2] for v in others[:2])
+                local = "、".join(format_interval(v) for v in sorted(values, key=interval_sort_key)[:2])
+                other = "、".join(format_interval(v) for v in others[:2])
                 per_section.setdefault(key, []).append(f"跨节口径冲突：{cadence_labels.get(dimension, dimension)}本节取{local}，他节出现{other}")
 
     headcount_labels = {"total_team_size": "团队人数", "onsite_staff_count": "驻场人数"}

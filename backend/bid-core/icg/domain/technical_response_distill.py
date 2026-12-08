@@ -32,14 +32,27 @@ def effective_response_type(row: dict, task: dict, section_body: str) -> str | N
     from icg.domain.technical_volume import _content_response_detail
     _text, status = _content_response_detail(section_body, {}, row)
     if status == "matched":
-        try:
-            from icg.domain.metric_slots import compare, sla_slots
-            fact_slots = sla_slots(str(row.get("text") or row.get("extracted_summary") or ""))
-            body_slots = sla_slots(section_body)
-            if any(compare(fact, body) == "stricter" for fact in fact_slots for body in body_slots):
-                return "exceed"
-        except Exception:
-            pass
+        from icg.domain.metric_slots import compare, sla_slots
+        fact_slots = sla_slots(str(row.get("text") or row.get("extracted_summary") or ""))
+        body_slots = sla_slots(section_body)
+        if fact_slots:
+            any_stricter = False
+            for fact in fact_slots:
+                candidates = [
+                    body for body in body_slots
+                    if body.dimension == fact.dimension
+                    and (body.severity == fact.severity or body.severity == "general" or fact.severity == "general")
+                ]
+                if not candidates:
+                    return PENDING
+                verdicts = [compare(fact, body) for body in candidates]
+                # 同一维度同严重度只要存在劣化/不可比承诺，就不能因另一句更严而标 exceed；
+                # 口径冲突由 verifier 另报，覆盖视图先进入人工待核。
+                if any(verdict in {"weaker", "disjoint"} for verdict in verdicts):
+                    return PENDING
+                if any(verdict == "stricter" for verdict in verdicts):
+                    any_stricter = True
+            return "exceed" if any_stricter else "comply"
         return "comply"
     return PENDING
 

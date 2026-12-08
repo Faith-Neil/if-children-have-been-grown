@@ -726,9 +726,12 @@ def apply_technical_extract(
     final_scoring_rows = [c for c in clauses if c.kind == "scoring"]
     from icg.domain.scoring_table import parse_scoring_tables as _parse_scoring_tables
     table_row_count = len(_parse_scoring_tables(pages)[0])
-    workflow["scoring_extract_audit"] = {
+    # 多文件聚合：每个文件独立保存信号页与评分行审计，项目级缺失门禁按全部有效文件合并。
+    # 后续上传无评分信号的技术规范书，绝不能把主文件已有的评分缺失门禁覆盖掉。
+    file_audit = {
         "signal_pages": signal_pages,
         "table_rows": table_row_count,
+        "scoring_rows": len(final_scoring_rows),
         "heuristic_rows": len(scoring_clauses) - table_row_count if len(scoring_clauses) >= table_row_count else 0,
         "model_rows": int((payload or {}).get("scoring_count") or 0) if isinstance(payload, dict) else 0,
         "llm_fallback": {
@@ -738,7 +741,22 @@ def apply_technical_extract(
             "error": str((fallback_payload or {}).get("error") or ""),
         } if fallback_payload is not None else {"attempted": False, "accepted": 0, "rejected": 0, "error": ""},
     }
-    workflow["scoring_extract_missing"] = bool(signal_pages and not final_scoring_rows)
+    per_file = workflow.setdefault("scoring_extract_files", {})
+    if isinstance(workflow.get("files"), dict) and workflow["files"]:
+        for stale_id in list(per_file):
+            if stale_id not in workflow["files"]:
+                del per_file[stale_id]
+    per_file[str(file_id)] = file_audit
+    aggregate_signal_pages = sorted({page for item in per_file.values() for page in (item.get("signal_pages") or [])})
+    aggregate_rows = sum(int(item.get("scoring_rows") or 0) for item in per_file.values())
+    workflow["scoring_extract_audit"] = {
+        "signal_pages": aggregate_signal_pages,
+        "table_rows": sum(int(item.get("table_rows") or 0) for item in per_file.values()),
+        "scoring_rows": aggregate_rows,
+        "files": per_file,
+        "llm_fallback": file_audit["llm_fallback"],
+    }
+    workflow["scoring_extract_missing"] = bool(aggregate_signal_pages and aggregate_rows == 0)
     index = {row.get("matter_key"): row for row in workflow["requirements"].values() if row.get("technical_clause")}
     for clause in clauses:
         key = _matter_key(clause.text)

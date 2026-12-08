@@ -144,7 +144,7 @@ def test_scenario_c_deterministic_zero_then_signal_exists():
 
 def test_llm_fallback_quote_verification_rejects_fabrication():
     items = [
-        {"item": "系统运维方案", "score": 10, "criteria": "方案详尽", "quote": "1.系统运维方案（10分）", "page": 4},
+        {"item": "系统运维方案", "score": 10, "criteria": "", "quote": "1.系统运维方案（10分）", "page": 4},
         {"item": "编造方案", "score": 99, "criteria": "编造", "quote": "原文根本不存在的句子", "page": 4},
     ]
     accepted, rejected = verify_llm_scoring_items(items, C_PAGES)
@@ -173,7 +173,7 @@ class _FakeModel:
 
 
 def test_llm_fallback_accepts_verifiable_items():
-    reply = '{"scoring": [{"item": "系统运维方案", "score": 10, "criteria": "方案详尽", "quote": "1.系统运维方案（10分）", "page": 4}]}'
+    reply = '{"scoring": [{"item": "系统运维方案", "score": 10, "criteria": "", "quote": "1.系统运维方案（10分）", "page": 4}]}'
     result = extract_scoring_with_model(C_PAGES, [4], _FakeModel(reply))
     assert result["attempted"] is True
     assert len(result["items"]) == 1

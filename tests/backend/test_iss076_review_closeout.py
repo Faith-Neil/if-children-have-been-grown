@@ -1,0 +1,132 @@
+# 为什么有这个文件：锁定 PR #69 Devin Review 指出的 8 个封板缺陷，防止回归。
+import sys
+sys.path.insert(0, __file__.replace("tests\backend\test_iss076_review_closeout.py", "backend\bid-core").replace("tests/backend/test_iss076_review_closeout.py", "backend/bid-core"))
+
+import pathlib
+
+import pytest
+
+from icg.domain.export_sanitizer import strip_internal_markers
+from icg.domain.knowledge_anonymize import anonymize_selected, relink_handles, scrub_names
+from icg.domain.metric_slots import sla_slots
+from icg.domain.scoring_table import parse_scoring_tables, verify_llm_scoring_items
+from icg.domain.technical_response_distill import effective_response_type
+from icg.domain.technical_verifier import verify_sections
+
+sys.path.insert(0, str(pathlib.Path(__file__).parent))
+from iss076_fixtures import C_PAGES
+
+
+TABLE_SUFFIX = "\n\n| 任务 | 时限 |\n| --- | --- |\n| 巡检 | 每日 |\n\n- 项目一"
+
+
+def assert_table_preserved(out: str):
+    assert "\n\n| 任务 | 时限 |\n" in out
+    lines = out.splitlines()
+    assert "| 任务 | 时限 |" in lines
+    assert lines[lines.index("| 任务 | 时限 |") + 1] == "| --- | --- |"
+    assert "\n\n- 项目一" in out
+
+
+def test_citation_and_name_cleanup_never_eat_table_or_list_newlines():
+    assert_table_preserved("普通段落。" + TABLE_SUFFIX)
+    relinked = relink_handles(
+        "借鉴【同类服务参考 1】中的方法。" + TABLE_SUFFIX,
+        {"【同类服务参考 1】": {"source_id": "chunk-a", "kind": "materials"}},
+    )
+    assert "[片:chunk-a]" in relinked
+    assert_table_preserved(relinked)
+    assert_table_preserved(scrub_names("参照外项目名称实施。" + TABLE_SUFFIX, ["外项目名称"]))
+    assert_table_preserved(strip_internal_markers("借鉴[片:chunk-a]中的方法。" + TABLE_SUFFIX))
+
+
+def test_unbounded_sla_intervals_sort_and_format_without_typeerror():
+    result = verify_sections({}, [
+        {"key": "a", "body": "一级故障至少30分钟响应。一级故障30分钟响应。"},
+        {"key": "b", "body": "一级故障60分钟响应。"},
+    ])
+    warnings = [item for values in result["sections"].values() for item in values]
+    assert warnings
+    assert any("不少于30minute" in item and "60minute" in item for item in warnings)
+
+
+def test_dual_action_sla_binds_each_duration_to_nearest_action():
+    slots = {(slot.dimension, slot.value.low, slot.value.unit) for slot in sla_slots("一级故障30分钟内响应并于2小时内到场。")}
+    assert ("response", 30.0, "minute") in slots
+    assert ("arrival", 120.0, "minute") in slots
+    result = verify_sections({}, [
+        {"key": "a", "body": "一级故障30分钟内响应并于2小时内到场。"},
+        {"key": "b", "body": "一级故障2小时内到场。"},
+    ])
+    assert not any("故障到场" in item for values in result["sections"].values() for item in values)
+
+
+def test_distill_marks_weaker_or_mixed_sla_pending_and_only_consistent_stricter_exceed():
+    row = {"text": "一级故障30分钟内响应。"}
+    assert effective_response_type(row, {}, "一级故障60分钟内响应。") == "pending_review"
+    assert effective_response_type(row, {}, "一级故障60分钟内响应。一级故障15分钟内响应。") == "pending_review"
+    assert effective_response_type(row, {}, "一级故障15分钟内响应。") == "exceed"
+    assert effective_response_type(row, {}, "一级故障30分钟内响应。") == "comply"
+
+
+def test_scoring_missing_aggregates_across_files_and_confirm_still_blocks():
+    from icg.domain.domain import Chapter, DomainError
+    from icg.domain.technical_clause_extract import apply_technical_extract
+    from icg.domain.technical_outline import confirm_directory
+
+    workflow = {"requirements": {}, "files": {"main": {}, "spec": {}}}
+    apply_technical_extract(workflow, "main", C_PAGES, set(), model=None)
+    assert workflow["scoring_extract_missing"] is True
+    apply_technical_extract(workflow, "spec", ["第四章 技术规范\n4.1 提供系统巡检服务。"], set(), model=None)
+    assert workflow["scoring_extract_missing"] is True
+    assert workflow["scoring_extract_audit"]["signal_pages"] == [4]
+    workflow["technical_outline"] = {"chapter_id": "c1", "headings": [], "title": "技术"}
+    chapter = Chapter("c1", "p1", "技术分册", "technical", "1 运维方案\n")
+    state = type("S", (), {"chapters": {"c1": chapter}, "projects": {}, "fact_sheets": {}})()
+    principal = type("P", (), {"user": type("U", (), {"id": "u1", "name": "测试"})()})()
+    with pytest.raises(DomainError) as excinfo:
+        confirm_directory(state, principal, "p1", workflow, now=0.0)
+    assert excinfo.value.code == "SCORING_EXTRACT_MISSING"
+
+
+def test_llm_scoring_verification_rejects_number_substring_and_fabricated_item():
+    pages = ["""第六章 评标办法
+| 序号 | 评审因素 | 评分标准 | 分值 |
+| 20 | 运维方案 | 方案内容详尽合理，能够覆盖巡检、故障处理、性能优化和应急保障要求 | 20 |
+"""]
+    quote = "| 20 | 运维方案 | 方案内容详尽合理，能够覆盖巡检、故障处理、性能优化和应急保障要求 | 20 |"
+    good = {"item": "运维方案", "score": 20, "criteria": "方案内容详尽合理，能够覆盖巡检", "quote": quote}
+    substring_score = dict(good, score=2)
+    fabricated = dict(good, item="幽灵方案")
+    accepted, rejected = verify_llm_scoring_items([substring_score, fabricated, good], pages)
+    assert [row.item for row in accepted] == ["运维方案"]
+    reasons = {item["item"]: item["reason"] for item in rejected}
+    assert reasons["运维方案"] == "score_not_in_source"
+    assert reasons["幽灵方案"] == "item_not_in_source"
+
+
+def test_part_context_resets_before_independent_technical_scoring_table():
+    pages = ["""第五章 商务评审
+| 评审因素 | 评分标准 | 分值 |
+| 企业业绩 | 每提供一个类似合同得2分，最多6分 | 6 |
+第六章 技术评审
+| 评审因素 | 评分标准 | 分值 |
+| 运维方案 | 方案内容详尽合理，能够覆盖应用系统巡检、故障处理、性能优化和应急保障要求 | 20 |
+"""]
+    rows, audit = parse_scoring_tables(pages)
+    assert [(row.item, row.score) for row in rows] == [("运维方案", 20.0)]
+    assert audit["skipped_business"] == 1
+
+
+def test_each_chunk_gets_unique_handle_and_relink_points_to_actual_chunk():
+    selected = {"materials": [
+        {"document_id": "doc", "chunk_id": "slice-a", "name": "服务资料汇编", "dataset_kind": "materials", "content": "巡检流程内容"},
+        {"document_id": "doc", "chunk_id": "slice-b", "name": "服务资料汇编", "dataset_kind": "materials", "content": "回滚处置内容"},
+    ]}
+    grouped, handle_map = anonymize_selected(selected)
+    handles = [chunk["anon_handle"] for chunk in grouped["materials"]]
+    assert len(set(handles)) == 2
+    second = handles[1]
+    linked = relink_handles(f"借鉴{second}中的回滚步骤。", handle_map)
+    assert "[片:slice-b]" in linked
+    assert "[片:slice-a]" not in linked

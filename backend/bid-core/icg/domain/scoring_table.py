@@ -232,10 +232,21 @@ def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
     part_context = ""
 
     def end_table() -> None:
-        nonlocal active_map, prev_values, prose_run
+        nonlocal active_map, prev_values, prose_run, part_context
         active_map = None
         prev_values = {}
         prose_run = 0
+        part_context = ""
+
+    def title_part(text: str) -> str:
+        value = re.sub(r"[\s|]+", "", str(text or ""))
+        if re.search(r"技术部分|技术评审|技术评分|技术标", value):
+            return "技术部分"
+        if re.search(r"商务部分|商务评审|商务评分|商务标", value):
+            return "商务部分"
+        if re.search(r"价格部分|价格评审|价格评分|报价部分", value):
+            return "价格部分"
+        return ""
 
     for page_no, raw_page in enumerate(pages, start=1):
         for raw in str(raw_page or "").splitlines():
@@ -246,10 +257,14 @@ def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
                 continue  # 页眉页脚短行忽略不计，不中断续表
             cells = _cells(line)
             if cells is None:
+                if _STRUCTURAL_HEAD.match(line):
+                    end_table()
+                    part_context = title_part(line)
+                    continue
+                standalone_part = title_part(line)
+                if standalone_part:
+                    part_context = standalone_part
                 if active_map is not None:
-                    if _STRUCTURAL_HEAD.match(line):
-                        end_table()
-                        continue
                     if len(line) > 30:
                         prose_run += 1
                         if prose_run >= 2:
@@ -262,9 +277,12 @@ def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
                 continue
             header = detect_header(cells)
             if header is not None:
+                continued = "续" in line or active_map == header
                 active_map = header
                 prev_values = {}
                 prose_run = 0
+                if not continued:
+                    part_context = ""
                 audit["tables"] += 1
                 continue
             if active_map is None:
@@ -276,12 +294,15 @@ def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
             # （常与本部分首项同行，如 `2.2.4(2) | 商务部分（20分） | 人员配置（4分） | …`）。
             joined = re.sub(r"[\s|]+", "", line)
             part_hit = re.search(r"(技术部分|商务部分|价格部分)", joined)
-            if part_hit and len(joined) <= 30:
+            if part_hit:
                 part_context = part_hit.group(1)
             for cell in cells:
-                cell_part = _PART_TOTAL.match(re.sub(r"[\s|]+", "", cell))
+                compact_cell = re.sub(r"[\s|]+", "", cell)
+                cell_part = _PART_TOTAL.match(compact_cell)
                 if cell_part:
                     part_context = cell_part.group(1)
+                elif re.fullmatch(r"[\d.\s、．()（）]*(?:技术部分|商务部分|价格部分)", compact_cell):
+                    part_context = re.search(r"技术部分|商务部分|价格部分", compact_cell).group(0)
             row, prev_values = _row_from_cells(cells, active_map, prev_values, page_no, line)
             if row is None:
                 continue
@@ -379,9 +400,51 @@ SCORING_FALLBACK_SYSTEM = (
 
 
 def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[ScoringRow], list[dict]]:
-    """逐条以 quote 回原文校验：quote 紧凑后必须是某页子串（或前 16 字命中），
-    score 数字必须出现在 quote 或该页原文；不过的进 rejected 审计，绝不静默接受。"""
+    """逐条以完整 quote 回原文定位，并核验评分项、细则与分值边界。
+
+    只接受能在原文具体行/段落中同时印证的模型结果；分值使用独立数字边界，
+    防止模型用 `2` 蹭原文编号 `20`。无法核验的项目进入 rejected 审计。
+    """
+    from difflib import SequenceMatcher
     from icg.domain.technical_model_extract import _compact
+
+    def loose(text: str) -> str:
+        return re.sub(r"[\s\W_]+", "", str(text or "")).lower()
+
+    def longest_common(left: str, right: str) -> int:
+        if not left or not right:
+            return 0
+        return SequenceMatcher(None, left, right).find_longest_match(0, len(left), 0, len(right)).size
+
+    def windows(page: str) -> list[str]:
+        lines = [line.strip() for line in str(page or "").splitlines() if line.strip()]
+        out: list[str] = []
+        for index, line in enumerate(lines):
+            out.append(line)
+            # 允许 quote 跨相邻行，但最多拼 4 行，避免整页宽松匹配稀释定位。
+            for span in (2, 3, 4):
+                part = "\n".join(lines[index:index + span])
+                if part and part not in out:
+                    out.append(part)
+        return out
+
+    def score_has_boundary(score: float, context: str) -> bool:
+        if float(score).is_integer():
+            forms = {str(int(score)), f"{score:.1f}"}
+        else:
+            forms = {f"{score:g}"}
+        return any(re.search(r"(?<!\d)" + re.escape(form) + r"(?!\d)", context) for form in forms)
+
+    def text_evidence(value: str, context: str, *, min_len: int) -> bool:
+        needle = loose(value)
+        hay = loose(context)
+        if not needle:
+            return True
+        if needle in hay:
+            return True
+        common = longest_common(needle, hay)
+        threshold = min(len(needle), min_len)
+        return common >= threshold or SequenceMatcher(None, needle, hay).ratio() >= 0.62
 
     accepted: list[ScoringRow] = []
     rejected: list[dict] = []
@@ -391,15 +454,19 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
             continue
         quote = str(item.get("quote") or "").strip()
         name = str(item.get("item") or "").strip()
+        criteria = str(item.get("criteria") or "").strip()
         reason = ""
         needle = _compact(quote)
         hit_page = 0
+        context = ""
         if len(needle) >= 3:
-            short = needle[:16]
-            for idx, hay in enumerate(compact_pages, start=1):
-                if needle in hay or (len(short) >= 4 and short in hay):
-                    hit_page = idx
-                    break
+            best_len = 10**9
+            for idx, page in enumerate(pages, start=1):
+                for candidate in windows(page):
+                    if needle in _compact(candidate) and len(candidate) < best_len:
+                        hit_page = idx
+                        context = candidate
+                        best_len = len(candidate)
         if not hit_page:
             reason = "quote_not_found"
         score = item.get("score")
@@ -409,19 +476,22 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
                 score_value = float(str(score).strip().rstrip("分"))
             except (TypeError, ValueError):
                 score_value = None
-        if not reason and score_value is not None:
-            number_compact = _compact(f"{score_value:g}")
-            page_text = compact_pages[hit_page - 1] if hit_page else ""
-            if number_compact not in needle and number_compact not in page_text:
-                reason = "score_not_in_source"
+                if not reason:
+                    reason = "invalid_score"
+        if not reason and score_value is not None and not score_has_boundary(score_value, context):
+            reason = "score_not_in_source"
         if not reason and len(name) < 2:
             reason = "empty_item"
+        if not reason and not text_evidence(name, context, min_len=4):
+            reason = "item_not_in_source"
+        if not reason and criteria and len(loose(criteria)) >= 4 and not text_evidence(criteria, context, min_len=6):
+            reason = "criteria_not_in_source"
         if reason:
             rejected.append({"item": name[:60], "quote": quote[:120], "reason": reason})
             continue
         accepted.append(ScoringRow(
             item=name[:60], score=score_value,
-            criteria=str(item.get("criteria") or "").strip()[:400],
+            criteria=criteria[:400],
             category="", page=hit_page or int(item.get("page") or 1),
             quote=quote[:400], source="llm",
         ))

@@ -53,10 +53,10 @@ def scrub_names(text: str, names: list[str] | tuple[str, ...] | set[str]) -> str
     out = str(text or "")
     for name in sorted({str(n or "").strip() for n in names or [] if str(n or "").strip()}, key=len, reverse=True):
         out = out.replace(name, "")
-    out = re.sub(r"([，、；：])\s*(?=[，。；：])", "", out)
-    out = re.sub(r"(?<=[，。；：])\s+", "", out)
+    out = re.sub(r"([，、；：])[ \t]*(?=[，。；：])", "", out)
+    out = re.sub(r"(?<=[，。；：])[ \t]+", "", out)
     out = re.sub(r" {2,}", " ", out)
-    out = re.sub(r"(?:参照|参考|借鉴|如)\s*(?=[，。；：])", "", out)
+    out = re.sub(r"(?:参照|参考|借鉴|如)[ \t]*(?=[，。；：])", "", out)
     return out
 
 
@@ -99,18 +99,17 @@ def anonymize_selected(selected: dict[str, list[dict]] | list[dict], tender_file
         for chunk in items:
             hkind = _handle_kind(chunk)
             doc_key = (hkind, str(chunk.get("document_id") or chunk.get("name") or chunk.get("chunk_id") or chunk.get("id") or len(items)))
-            handle = by_document.get(doc_key)
-            if not handle:
-                counters[hkind] += 1
-                handle = _handle_label(hkind, counters[hkind])
-                by_document[doc_key] = handle
-                source_id = str(chunk.get("chunk_id") or chunk.get("id") or chunk.get("document_id") or "")
-                handle_map[handle] = {
-                    "source_id": source_id,
-                    "document_id": str(chunk.get("document_id") or ""),
-                    "kind": hkind,
-                    "name": str(chunk.get("name") or "")[:120],
-                }
+            # 同一文档的不同切片必须分配不同句柄：模型引用哪个句柄，就只能回链到哪个切片。
+            counters[hkind] += 1
+            handle = _handle_label(hkind, counters[hkind])
+            by_document[doc_key] = handle
+            source_id = str(chunk.get("chunk_id") or chunk.get("id") or chunk.get("document_id") or "")
+            handle_map[handle] = {
+                "source_id": source_id,
+                "document_id": str(chunk.get("document_id") or ""),
+                "kind": hkind,
+                "name": str(chunk.get("name") or "")[:120],
+            }
             content = scrub_names(str(chunk.get("content") or chunk.get("text") or ""), names)
             content = re.sub(r"[ \t]+", " ", content).strip()
             chunk["content"] = content
@@ -133,9 +132,9 @@ def relink_handles(text: str, handle_map: dict[str, dict[str, str]]) -> str:
             return f"[片:{source_id}]"
         return ""
     out = _HANDLE_RE.sub(replace, out)
-    out = re.sub(r"\s+([，。；：、])", r"\1", out)
-    out = re.sub(r"([，。；：、])\s*", r"\1", out)
-    out = re.sub(r"(?:参照|参考|借鉴|如)\s*(?=[，。；：])", "", out)
+    out = re.sub(r"[ \t]+([，。；：、])", r"\1", out)
+    out = re.sub(r"([，。；：、])[ \t]*", r"\1", out)
+    out = re.sub(r"(?:参照|参考|借鉴|如)[ \t]*(?=[，。；：])", "", out)
     return out
 
 

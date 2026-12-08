@@ -175,11 +175,16 @@ def _clauses(text: str) -> list[str]:
 def sla_slots(text: str) -> list[Slot]:
     """抽取严重度 × 响应/到场/恢复 SLA 槽位。
 
-    同一句号/分号句内，逗号后的第二个时限继承前文严重度（如「严重故障2小时内到场、
-    24小时内解决」）；出现新的级别词后立即切换。未知级别只与 general 比较，不跨级误报。
+    同一句内可以出现多个动作与多个时长（如「30分钟内响应并于2小时内到场」）：
+    每个时长只按字符邻近关系绑定一个动作，禁止跨越其他动作边界复用同一时间。
     """
     out: list[Slot] = []
-    seen: set[tuple[str, str, float | None, float | None]] = set()
+    seen: set[tuple[str, str, float | None, float | None, str]] = set()
+    duration_units = r"分钟|分|小时|钟头|个工作日|工作日|自然日|天|日"
+    duration_re = re.compile(
+        r"(?:不少于|不低于|至少|以上|不超过|以内|至多|最多)?\s*"
+        + _NUM + r"\s*(?:[-–—~～至]\s*" + _NUM + r")?\s*(?:" + duration_units + r")"
+    )
     sentences = [part.strip() for part in re.split(r"(?<=[。；;])|" + chr(10) + r"+", str(text or "")) if part.strip()]
     for sentence in sentences:
         inherited = "general"
@@ -189,18 +194,60 @@ def sla_slots(text: str) -> list[Slot]:
             if detected != "general":
                 inherited = detected
             severity = inherited
+            actions: list[dict[str, object]] = []
+            occupied: list[tuple[int, int]] = []
+            word_items: list[tuple[int, str, str]] = []
             for dimension, words in SLA_DIMENSIONS.items():
                 for word in words:
-                    for hit in re.finditer(re.escape(word), part):
-                        window = part[max(0, hit.start() - 24): hit.end() + 24]
-                        interval = parse_interval(window, "duration")
-                        if interval is None:
-                            continue
-                        key = (dimension, severity, interval.low, interval.high)
-                        if key in seen:
-                            continue
-                        seen.add(key)
-                        out.append(Slot("sla", dimension, severity, interval, window.strip(), direction="upper"))
+                    word_items.append((len(word), word, dimension))
+            for _length, word, dimension in sorted(word_items, reverse=True):
+                for hit in re.finditer(re.escape(word), part):
+                    span = (hit.start(), hit.end())
+                    if any(not (span[1] <= used[0] or span[0] >= used[1]) for used in occupied):
+                        continue
+                    occupied.append(span)
+                    actions.append({"start": hit.start(), "end": hit.end(), "dimension": dimension, "word": word})
+            actions.sort(key=lambda item: int(item["start"]))
+            if not actions:
+                continue
+            durations: list[dict[str, object]] = []
+            for hit in duration_re.finditer(part):
+                interval = parse_interval(hit.group(0), "duration")
+                if interval is not None:
+                    durations.append({"start": hit.start(), "end": hit.end(), "interval": interval, "raw": hit.group(0)})
+            candidates: list[tuple[int, int, int]] = []
+            for duration_index, duration in enumerate(durations):
+                ds, de = int(duration["start"]), int(duration["end"])
+                for action_index, action in enumerate(actions):
+                    astart, aend = int(action["start"]), int(action["end"])
+                    if de <= astart:
+                        distance = astart - de
+                    elif aend <= ds:
+                        distance = ds - aend
+                    else:
+                        distance = 0
+                    if distance <= 16:
+                        candidates.append((distance, duration_index, action_index))
+            used_durations: set[int] = set()
+            used_actions: set[int] = set()
+            for _distance, duration_index, action_index in sorted(candidates):
+                if duration_index in used_durations or action_index in used_actions:
+                    continue
+                used_durations.add(duration_index)
+                used_actions.add(action_index)
+                duration = durations[duration_index]
+                action = actions[action_index]
+                interval = duration["interval"]
+                assert isinstance(interval, Interval)
+                dimension = str(action["dimension"])
+                key = (dimension, severity, interval.low, interval.high, interval.unit)
+                if key in seen:
+                    continue
+                seen.add(key)
+                left = min(int(duration["start"]), int(action["start"]))
+                right = max(int(duration["end"]), int(action["end"]))
+                quote = part[max(0, left - 8): min(len(part), right + 8)]
+                out.append(Slot("sla", dimension, severity, interval, quote.strip(), direction="upper"))
     return out
 
 
@@ -285,6 +332,44 @@ def _inside(body: Interval, fact: Interval) -> bool:
         if body.high is None or body.high > fact.high:
             return False
     return True
+
+
+def interval_sort_key(value: Interval | tuple[float | None, float | None, str]) -> tuple[str, int, float, int, float]:
+    """无界区间可安全全序排序的键；绝不直接比较 float 与 None。"""
+    if isinstance(value, Interval):
+        low, high, unit = value.low, value.high, value.unit
+    else:
+        low, high, unit = value
+    return (
+        str(unit or ""),
+        0 if low is not None else 1,
+        float(low) if low is not None else 0.0,
+        0 if high is not None else 1,
+        float(high) if high is not None else 0.0,
+    )
+
+
+def format_interval(value: Interval | tuple[float | None, float | None, str]) -> str:
+    """统一有界/无界区间展示，供跨节警示读取。"""
+    if isinstance(value, Interval):
+        low, high, unit = value.low, value.high, value.unit
+    else:
+        low, high, unit = value
+
+    def number(item: float | None) -> str:
+        if item is None:
+            return ""
+        return str(int(item)) if float(item).is_integer() else str(item)
+
+    if low is not None and high is not None and low == high:
+        return f"{number(low)}{unit}"
+    if low is not None and high is None:
+        return f"不少于{number(low)}{unit}"
+    if low is None and high is not None:
+        return f"不超过{number(high)}{unit}"
+    if low is not None and high is not None:
+        return f"{number(low)}-{number(high)}{unit}"
+    return f"不限{unit}"
 
 
 def compare(fact: Slot, body: Slot) -> str:

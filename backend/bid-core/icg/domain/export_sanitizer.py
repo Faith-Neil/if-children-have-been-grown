@@ -24,7 +24,7 @@ _INTERNAL_LABEL_PAREN = re.compile(r"[（(]\s*(?:本标切片|本标项目事实
 _CN_HANDLE = re.compile(r"【(?:参考实践|故障处置参考|同类服务参考)\s*\d+】")
 _CITATION_TOKEN = r"\[(?:标|片|证)[:：][^\]\n]{0,80}\]"
 _PREP_CITATION = re.compile(
-    r"(?:依据|根据|按照|参照|参考|借鉴|如|结合|沿用)\s*(?:" + _CITATION_TOKEN + r")+\s*"
+    r"(?:依据|根据|按照|参照|参考|借鉴|如|结合|沿用)[ \t]*(?:" + _CITATION_TOKEN + r")+[ \t]*"
     r"(?:中的|内的|所述的|所示的|所列的|中|内|所述|所示|所列|的)?"
 )
 # HTML 换行
