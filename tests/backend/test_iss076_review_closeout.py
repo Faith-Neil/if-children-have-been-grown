@@ -130,3 +130,72 @@ def test_each_chunk_gets_unique_handle_and_relink_points_to_actual_chunk():
     linked = relink_handles(f"借鉴{second}中的回滚步骤。", handle_map)
     assert "[片:slice-b]" in linked
     assert "[片:slice-a]" not in linked
+
+
+def test_llm_scoring_score_comparison_is_numeric_not_string_boundary():
+    pages = ["""第六章 评标办法
+| 评审因素 | 评分标准 | 分值 |
+| 运维方案 | 覆盖巡检、故障处理和应急保障 | 2.50 |
+| 其他方案 | 编号 20 只是序号 | 20 |
+"""]
+    quote = "| 运维方案 | 覆盖巡检、故障处理和应急保障 | 2.50 |"
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "运维方案", "score": "2.5", "criteria": "覆盖巡检", "quote": quote},
+        {"item": "其他方案", "score": "2", "criteria": "编号 20", "quote": "| 其他方案 | 编号 20 只是序号 | 20 |"},
+    ], pages)
+    assert [row.item for row in accepted] == ["运维方案"]
+    assert rejected and rejected[0]["reason"] in {"score_not_in_source", "item_not_in_source", "criteria_not_in_source"}
+
+
+def test_llm_scoring_fallback_validates_windows_before_choosing_shortest():
+    pages = ["""第六章 评标办法
+| 评审因素 | 评分标准 | 分值 |
+| 运维方案 | 覆盖巡检、故障处理、性能优化和应急保障要求，方案内容详尽合理 | 20 |
+"""]
+    quote = "运维方案"
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "运维方案", "score": 20, "criteria": "方案内容详尽合理", "quote": quote},
+    ], pages)
+    assert not rejected
+    assert len(accepted) == 1 and accepted[0].score == 20.0
+
+
+def test_free_text_mention_of_business_part_does_not_switch_scoring_partition():
+    pages = ["""第六章 技术评审
+| 评审因素 | 评分标准 | 分值 |
+| 运维方案 | 方案内容详尽合理，能够覆盖应用系统巡检、故障处理、性能优化和应急保障要求，并说明与商务部分接口 | 20 |
+| 质量方案 | 质量控制措施完整，评审维度清晰，能够支撑项目交付验收 | 10 |
+"""]
+    rows, audit = parse_scoring_tables(pages)
+    assert [(row.item, row.score) for row in rows] == [("运维方案", 20.0), ("质量方案", 10.0)]
+    assert audit["skipped_business"] == 0
+
+
+def test_structural_pending_part_is_consumed_by_new_independent_table_header():
+    pages = ["""第五章 商务评审
+| 评审因素 | 评分标准 | 分值 |
+| 企业业绩 | 每提供一个类似合同得2分，最多6分 | 6 |
+第六章 详细商务评审
+| 评审因素 | 评分标准 | 分值 |
+| 人员配置 | 项目经理具备高级资格得4分 | 4 |
+第七章 技术评审
+| 评审因素 | 评分标准 | 分值 |
+| 运维方案 | 方案内容详尽合理，能够覆盖巡检、故障处理和应急保障要求 | 20 |
+"""]
+    rows, audit = parse_scoring_tables(pages)
+    assert [(row.item, row.score) for row in rows] == [("运维方案", 20.0)]
+    assert audit["skipped_business"] == 2
+
+
+def test_superseded_file_scoring_rows_do_not_relax_current_missing_gate():
+    from icg.domain.technical_clause_extract import apply_technical_extract, refresh_scoring_extract_gate
+    from iss076_fixtures import A_PAGES
+
+    workflow = {"requirements": {}, "files": {"old": {}, "new": {}}}
+    apply_technical_extract(workflow, "old", A_PAGES, set(), model=None)
+    apply_technical_extract(workflow, "new", C_PAGES, set(), model=None)
+    assert workflow["scoring_extract_missing"] is False
+    workflow["files"]["old"]["superseded_by"] = "new"
+    refresh_scoring_extract_gate(workflow)
+    assert workflow["scoring_extract_missing"] is True
+    assert workflow["scoring_extract_audit"]["scoring_rows"] == 0

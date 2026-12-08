@@ -150,7 +150,7 @@ def test_volume_ledger_prompt_carries_baseline_tables_and_anti_fabrication_rules
     update_volume_writing_ledger(ledger, "应急处置", "故障应急机制。每年2次培训。日志留存3年。\n| 故障 | 动作 |\n| --- | --- |\n| 宕机 | 切换 |")
     workflow["volume_writing_ledger"] = ledger
     prompt = _section_user("巡检服务", [{"id": "r1", "text": "每月巡检"}], None, workflow, "")
-    assert "全书统一基准口径卡" in prompt
+    assert "招标硬承诺（全书统一基准口径，严禁跨章冲突）" in prompt
     assert "服务期：3年" in prompt and "响应/到达时限：15分钟" in prompt
     assert "故障应急表" in prompt and "用1句话承接" in prompt and "严禁重复造同类表格" not in prompt
     assert "严禁编造未登记的软硬件技术栈" in SECTION_SYSTEM
@@ -348,10 +348,10 @@ def test_independent_section_generations_rebuild_and_carry_volume_writing_ledger
     assert "volume_writing_ledger" in workflow
     assert write_volume(state, "p", workflow, None, model, sections=["t2"])["failed"] == []
     second_prompt = model.users[-1]
-    assert "前序章节已确立关键承诺" in second_prompt
-    assert "training_frequency=培训，每年2次" in second_prompt
+    assert "内部响应目标（前序章节首次锁定" in second_prompt
+    assert "培训基准频次=培训，每年2次" in second_prompt
     assert "培训计划表" in second_prompt
-    assert "用1句话承接" in second_prompt and "严禁重复造同类表格" not in second_prompt
+    assert "一句承接" in second_prompt and "严禁重复造同类表格" not in second_prompt
 
 
 def test_manual_rewrite_of_prior_section_invalidates_stale_ledger_commitments():

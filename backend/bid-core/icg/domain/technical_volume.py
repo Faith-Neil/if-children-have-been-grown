@@ -399,7 +399,9 @@ def _section_weight(rows: list[dict], task: dict | None) -> str:
     if top >= 5 or len(rows) >= 6:
         return "core"
     points = list((task or {}).get("response_points") or [])
-    if not scores and len(rows) <= 2 and len(points) <= 2:
+    # 没有写作计划任务上下文时不能把单条普通条款默认压成 brief：
+    # produce_section 的直接调用同样可能写完整正文，缺省应保持 SECTION_CALL 的 2048 档位。
+    if task is not None and not scores and len(rows) <= 2 and len(points) <= 2:
         return "brief"
     return "normal"
 

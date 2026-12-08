@@ -1494,19 +1494,7 @@ class ComplianceRulesEngine:
             # Devin Review 修复2：共享响应有效性判定——awaiting 技术行须挂载章节正文已生成
             # 有效内容才视为已响应；正文未生成继续按废标阻断，不放松关键条款把关。
             from icg.domain.technical_matrix import effective_response_present
-            if not effective_response_present(req, chapter.content if chapter is not None else ""):
-                issues.append(
-                    ComplianceRuleIssue(
-                        id=new_id("issue"),
-                        rule_id="R23",
-                        code="MATRIX_RESPONSE_MISSING",
-                        severity="blocker",
-                        message=f"废标/标星条款响应内容为空：{text[:50]}",
-                        requirement_id=req_id,
-                        details={"response": resp},
-                    )
-                )
-            elif "待补" in resp or "待完善" in resp:
+            if resp and ("待补" in resp or "待完善" in resp):
                 issues.append(
                     ComplianceRuleIssue(
                         id=new_id("issue"),
@@ -1514,6 +1502,18 @@ class ComplianceRulesEngine:
                         code="CRITICAL_RESPONSE_INVALID",
                         severity="blocker",
                         message=f"废标/标星条款响应内容包含待补瑕疵：{resp[:40]}",
+                        requirement_id=req_id,
+                        details={"response": resp},
+                    )
+                )
+            elif not effective_response_present(req, chapter.content if chapter is not None else ""):
+                issues.append(
+                    ComplianceRuleIssue(
+                        id=new_id("issue"),
+                        rule_id="R23",
+                        code="MATRIX_RESPONSE_MISSING",
+                        severity="blocker",
+                        message=f"废标/标星条款响应内容为空：{text[:50]}",
                         requirement_id=req_id,
                         details={"response": resp},
                     )

@@ -230,12 +230,15 @@ def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
     prev_values: dict[str, str] = {}
     prose_run = 0
     part_context = ""
+    pending_part = ""
 
     def end_table() -> None:
         nonlocal active_map, prev_values, prose_run, part_context
         active_map = None
         prev_values = {}
         prose_run = 0
+        # 只清表内继承分区；结构标题声明的待生效分区由下一个新表头消费，
+        # 不能被上一张表结束动作误删。
         part_context = ""
 
     def title_part(text: str) -> str:
@@ -246,6 +249,16 @@ def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
             return "商务部分"
         if re.search(r"价格部分|价格评审|价格评分|报价部分", value):
             return "价格部分"
+        return ""
+
+    def standalone_part(text: str) -> str:
+        """完整的独立分区标签；评分细则正文里偶然提到“商务部分”绝不切换分区。"""
+        compact = re.sub(r"[\s|]+", "", str(text or ""))
+        matched = _PART_TOTAL.match(compact)
+        if matched:
+            return matched.group(1)
+        if compact in ("技术部分", "商务部分", "价格部分"):
+            return compact
         return ""
 
     for page_no, raw_page in enumerate(pages, start=1):
@@ -259,11 +272,11 @@ def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
             if cells is None:
                 if _STRUCTURAL_HEAD.match(line):
                     end_table()
-                    part_context = title_part(line)
+                    pending_part = title_part(line)
                     continue
-                standalone_part = title_part(line)
-                if standalone_part:
-                    part_context = standalone_part
+                label_part = standalone_part(line)
+                if label_part:
+                    pending_part = label_part
                 if active_map is not None:
                     if len(line) > 30:
                         prose_run += 1
@@ -282,7 +295,8 @@ def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
                 prev_values = {}
                 prose_run = 0
                 if not continued:
-                    part_context = ""
+                    part_context = pending_part
+                    pending_part = ""
                 audit["tables"] += 1
                 continue
             if active_map is None:
@@ -292,10 +306,6 @@ def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
             prose_run = 0
             # 部分上下文：技术部分/商务部分/价格部分切换。逐格识别部分总分格
             # （常与本部分首项同行，如 `2.2.4(2) | 商务部分（20分） | 人员配置（4分） | …`）。
-            joined = re.sub(r"[\s|]+", "", line)
-            part_hit = re.search(r"(技术部分|商务部分|价格部分)", joined)
-            if part_hit:
-                part_context = part_hit.group(1)
             for cell in cells:
                 compact_cell = re.sub(r"[\s|]+", "", cell)
                 cell_part = _PART_TOTAL.match(compact_cell)
@@ -429,11 +439,20 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
         return out
 
     def score_has_boundary(score: float, context: str) -> bool:
-        if float(score).is_integer():
-            forms = {str(int(score)), f"{score:.1f}"}
-        else:
-            forms = {f"{score:g}"}
-        return any(re.search(r"(?<!\d)" + re.escape(form) + r"(?!\d)", context) for form in forms)
+        # 先抽取完整数字 token 再按数值比较：2.50 与 2.5 等价，
+        # 但 20 永远不等于 2，不能靠字符串边界形式凑配。
+        from decimal import Decimal, InvalidOperation
+        try:
+            wanted = Decimal(str(score).strip().rstrip("分"))
+        except (InvalidOperation, AttributeError):
+            return False
+        for token in re.findall(r"(?<!\d)(\d+(?:\.\d+)?)(?!\d)", str(context or "")):
+            try:
+                if Decimal(token) == wanted:
+                    return True
+            except InvalidOperation:
+                continue
+        return False
 
     def text_evidence(value: str, context: str, *, min_len: int) -> bool:
         needle = loose(value)
@@ -459,15 +478,13 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
         needle = _compact(quote)
         hit_page = 0
         context = ""
+        candidates: list[tuple[int, str]] = []
         if len(needle) >= 3:
-            best_len = 10**9
             for idx, page in enumerate(pages, start=1):
                 for candidate in windows(page):
-                    if needle in _compact(candidate) and len(candidate) < best_len:
-                        hit_page = idx
-                        context = candidate
-                        best_len = len(candidate)
-        if not hit_page:
+                    if needle in _compact(candidate):
+                        candidates.append((idx, candidate))
+        if not candidates:
             reason = "quote_not_found"
         score = item.get("score")
         score_value: float | None = None
@@ -478,14 +495,31 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
                 score_value = None
                 if not reason:
                     reason = "invalid_score"
-        if not reason and score_value is not None and not score_has_boundary(score_value, context):
-            reason = "score_not_in_source"
-        if not reason and len(name) < 2:
-            reason = "empty_item"
-        if not reason and not text_evidence(name, context, min_len=4):
-            reason = "item_not_in_source"
-        if not reason and criteria and len(loose(criteria)) >= 4 and not text_evidence(criteria, context, min_len=6):
-            reason = "criteria_not_in_source"
+
+        def validate_context(candidate: str) -> str:
+            if len(name) < 2:
+                return "empty_item"
+            if score_value is not None and not score_has_boundary(score_value, candidate):
+                return "score_not_in_source"
+            if not text_evidence(name, candidate, min_len=4):
+                return "item_not_in_source"
+            if criteria and len(loose(criteria)) >= 4 and not text_evidence(criteria, candidate, min_len=6):
+                return "criteria_not_in_source"
+            return ""
+
+        if not reason and candidates:
+            # 命中 quote 的 1～4 行局部窗先逐项校验；只有能同时印证名称、细则和
+            # 独立分值边界的窗口才可接收，再从合格窗口中选最短，避免短窗漏掉下一行分值/细则。
+            ordered = sorted(candidates, key=lambda pair: len(pair[1]))
+            failure = ""
+            for idx, candidate in ordered:
+                failure = validate_context(candidate)
+                if not failure:
+                    hit_page = idx
+                    context = candidate
+                    break
+            if not context:
+                reason = failure or "item_not_in_source"
         if reason:
             rejected.append({"item": name[:60], "quote": quote[:120], "reason": reason})
             continue

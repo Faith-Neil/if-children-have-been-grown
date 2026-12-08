@@ -253,32 +253,23 @@ def test_balanced_top_includes_history_end_to_end(monkeypatch):
 
 # ---------- 上传审计结构化降级诊断 ----------
 
-def test_upload_audit_records_structured_fallback_reason():
-    """降级上传的审计与索引必须带结构化 fallback_reason（converter_missing/timeout/exit_failed 之一）。"""
+def test_native_upload_audit_has_no_legacy_fallback_reason():
+    """ISSUE-074 原生 Word 快路径不再经过 PDF 转换降级，审计不得伪造 fallback_reason。"""
     app, fake = _kb_client()
-    import icg.domain.office_pdf as office_pdf
-    original = office_pdf.prepare_for_deepdoc
-    def fake_prepare(filename, data, diag=None):
-        if diag is not None:
-            diag["reason"] = "converter_missing"
-        return "转换不可用"
-    office_pdf.prepare_for_deepdoc = fake_prepare
-    try:
-        with TestClient(app) as client:
-            admin = login(client, ADMIN)
-            assert client.post("/api/v1/kb-admin/datasets/materials/ensure", headers=admin, json={}).status_code == 200
-            result = _upload(client, admin, "运维手册.docx", _valid_docx())
-            assert result.status_code == 200, result.text
-            service = app.state.service
-            from icg.domain.kb_admin import AUDIT_STORE
-            state = service.repository.read()
-            rows = (state.service_stores.get(AUDIT_STORE) or {}).get("alpha") or []
-            audit_events = [e for e in rows if e.get("action") == "document.upload"]
-            assert audit_events, "必须存在上传审计"
-            details = audit_events[-1].get("detail") or {}
-            assert details.get("fallback_reason") == "converter_missing"
-    finally:
-        office_pdf.prepare_for_deepdoc = original
+    with TestClient(app) as client:
+        admin = login(client, ADMIN)
+        assert client.post("/api/v1/kb-admin/datasets/materials/ensure", headers=admin, json={}).status_code == 200
+        result = _upload(client, admin, "运维手册.docx", _valid_docx())
+        assert result.status_code == 200, result.text
+        assert result.json()["conversion_notice"] == ""
+        service = app.state.service
+        from icg.domain.kb_admin import AUDIT_STORE
+        state = service.repository.read()
+        rows = (state.service_stores.get(AUDIT_STORE) or {}).get("alpha") or []
+        audit_events = [e for e in rows if e.get("action") == "document.upload"]
+        assert audit_events, "必须存在上传审计"
+        details = audit_events[-1].get("detail") or {}
+        assert not details.get("fallback_reason")
 
 
 def test_conversion_diag_distinguishes_missing_converter():
@@ -307,32 +298,26 @@ def _docx_with_text(text: str) -> bytes:
     return _valid_docx(text)
 
 
-def test_history_degrade_actually_replaces_sensitive_entities():
-    """降级链路的脱敏必须是真实内容替换：合成敏感机构名在入库字节中消失并留下占位符。"""
+def test_history_native_fast_path_actually_replaces_sensitive_entities():
+    """原生快路径的历史标书脱敏必须是真实内容替换：敏感机构名消失并留下占位符。"""
     app, fake = _kb_client()
-    import icg.domain.office_pdf as office_pdf
-    original = office_pdf.prepare_for_deepdoc
-    office_pdf.prepare_for_deepdoc = lambda filename, data, diag=None: "转换不可用"
-    try:
-        with TestClient(app) as client:
-            admin = login(client, ADMIN)
-            assert client.post("/api/v1/kb-admin/datasets/history/ensure", headers=admin, json={}).status_code == 200
-            secret_org = "乐山合成测试医院"
-            docx = _docx_with_text(f"{secret_org}数据库巡检方案")
-            result = client.post("/api/v1/kb-admin/datasets/history/documents", headers=admin,
-                                 json={"filename": "历史标书.docx",
-                                       "content_base64": base64.b64encode(docx).decode(),
-                                       "content_type": ""})
-            assert result.status_code == 200, result.text
-            body = result.json()
-            assert "原生 DOCX 解析" in body["conversion_notice"]
-            remote = fake.documents[body["document_id"]]
-            raw = remote["raw"]
-            assert raw != docx, "入库字节必须是脱敏改写后的版本，不是原样照搬"
-            with zipfile.ZipFile(io.BytesIO(raw)) as archive:
-                xml = archive.read("word/document.xml").decode("utf-8")
-            assert secret_org not in xml, "合成敏感机构名必须被替换"
-            assert "[某甲方]" in xml, "替换占位符必须存在"
-            assert remote["meta_fields"].get("fallback_reason") in ("converter_missing", "timeout", "exit_failed")
-    finally:
-        office_pdf.prepare_for_deepdoc = original
+    with TestClient(app) as client:
+        admin = login(client, ADMIN)
+        assert client.post("/api/v1/kb-admin/datasets/history/ensure", headers=admin, json={}).status_code == 200
+        secret_org = "乐山合成测试医院"
+        docx = _docx_with_text(f"{secret_org}数据库巡检方案")
+        result = client.post("/api/v1/kb-admin/datasets/history/documents", headers=admin,
+                             json={"filename": "历史标书.docx",
+                                   "content_base64": base64.b64encode(docx).decode(),
+                                   "content_type": ""})
+        assert result.status_code == 200, result.text
+        body = result.json()
+        assert body["conversion_notice"] == ""
+        remote = fake.documents[body["document_id"]]
+        raw = remote["raw"]
+        assert raw != docx, "入库字节必须是脱敏改写后的版本，不是原样照搬"
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            xml = archive.read("word/document.xml").decode("utf-8")
+        assert secret_org not in xml, "合成敏感机构名必须被替换"
+        assert "[某甲方]" in xml, "替换占位符必须存在"
+        assert not remote["meta_fields"].get("fallback_reason")

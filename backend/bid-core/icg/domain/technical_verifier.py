@@ -396,6 +396,16 @@ def _scoring_gaps(body: str, rows: list[dict]) -> list[str]:
             else:
                 phrases.append(tok)
         hit = any(ph in text for ph in phrases)
+        if not hit:
+            # 表格化/改写式响应常把同一义务拆成“数据库巡检 + 每月 + 巡检记录”，
+            # 不会原样命中 4 字片段。这里只补充二元片段覆盖率，识别“核心对象/动作
+            # 已实质出现”的情形；完全缺席或只蹭到孤立泛词仍保持警示。
+            compact_source = re.sub(r"[^一-鿿A-Za-z0-9]+", "", source)
+            bigrams = {compact_source[index:index + 2] for index in range(max(0, len(compact_source) - 1))}
+            meaningful = {gram for gram in bigrams if gram not in {"本项目", "项目", "要求", "应当", "需要"}}
+            if meaningful:
+                overlap = sum(1 for gram in meaningful if gram in text)
+                hit = overlap >= 2 and overlap / len(meaningful) >= 0.3
         if not hit or thin:
             clip = source[:30] + ("…" if len(source) > 30 else "")
             warnings.append(f"评分点疑似未实质响应：{clip}")

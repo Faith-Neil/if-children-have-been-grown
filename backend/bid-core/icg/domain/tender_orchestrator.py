@@ -144,6 +144,8 @@ class TenderOrchestratorMixin:
             if record.get("supersedes_id") or record.get("superseded_by"):
                 raise DomainError(409, "FILE_IN_USE", "已在版本链中的文件不能移除，避免替代关系断开。")
             del workflow["files"][file_id]
+            from icg.domain.technical_clause_extract import refresh_scoring_extract_gate
+            refresh_scoring_extract_gate(workflow)
             workflow["parse_confirmed"] = False
             workflow["plan_confirmed"] = False
             from icg.domain.technical_sources import invalidate_after_file_change
@@ -183,6 +185,7 @@ class TenderOrchestratorMixin:
         remote_parser = RemoteTenderParser(getattr(self.demo, "knowledge_base", None))
         company_id = initial.projects[project_id].company_id
         started_at = iso_time(self.demo._now())
+        prefer_deepdoc = os.environ.get("ICG_TENDER_PREFER_DEEPDOC", "").strip() == "1"
         for identity in selected:
             record = workflow["files"][identity]
             clock = monotonic()
@@ -193,8 +196,10 @@ class TenderOrchestratorMixin:
             else:
                 # 本公司同指纹、同服务、同参数解析过的直接复用（§5.2.1 规则 3，不跨公司）
                 hit = None
+                auto_candidates = ([tender_files.REMOTE_SERVICE, tender_files.LOCAL_SERVICE] if prefer_deepdoc
+                                   else [tender_files.LOCAL_SERVICE, tender_files.REMOTE_SERVICE])
                 for candidate in ([tender_files.LOCAL_SERVICE] if service == "local" else [tender_files.REMOTE_SERVICE]
-                                  if service == "ragflow" else [tender_files.LOCAL_SERVICE, tender_files.REMOTE_SERVICE]):
+                                  if service == "ragflow" else auto_candidates):
                     hit = tender_files.cached(initial, company_id, record["sha256"], candidate)
                     if hit:
                         parsed[identity], reused[identity] = hit
@@ -210,7 +215,7 @@ class TenderOrchestratorMixin:
                     used[identity] = tender_files.REMOTE_SERVICE
                 elif (
                     service == "auto"
-                    and os.environ.get("ICG_TENDER_PREFER_DEEPDOC", "").strip() == "1"
+                    and prefer_deepdoc
                     and PurePosixPath(record["filename"]).suffix.lower() in (".pdf", ".docx")
                     and getattr(remote_parser, "kb", None) is not None
                     and remote_parser.kb.enabled(company_id)

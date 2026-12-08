@@ -537,6 +537,39 @@ def _remember_scoring(row: dict, clause: TechnicalClause) -> None:
         row["score"] = clause.extra["score"]
 
 
+def refresh_scoring_extract_gate(workflow: dict) -> None:
+    """按当前有效招标文件重新聚合评分抽取缺失门禁。
+
+    被新版替代或删除的文件只保留历史审计，不得继续参与当前门禁；否则旧版已抽出的
+    评分行会错误放行新版“有评分信号但零抽出”的风险。
+    """
+    from icg.domain.tender_files import superseded
+
+    files = workflow.get("files") if isinstance(workflow.get("files"), dict) else {}
+    per_file = workflow.setdefault("scoring_extract_files", {})
+    if not isinstance(per_file, dict):
+        per_file = {}
+        workflow["scoring_extract_files"] = per_file
+    for stale_id in list(per_file):
+        record = files.get(stale_id)
+        if record is None or superseded(record):
+            del per_file[stale_id]
+    aggregate_signal_pages = sorted({page for item in per_file.values() for page in (item.get("signal_pages") or [])})
+    aggregate_rows = sum(int(item.get("scoring_rows") or 0) for item in per_file.values())
+    latest_fallback = {"attempted": False, "accepted": 0, "rejected": 0, "error": ""}
+    if per_file:
+        latest = per_file[sorted(per_file)[-1]] if sorted(per_file) else {}
+        latest_fallback = dict(latest.get("llm_fallback") or latest_fallback)
+    workflow["scoring_extract_audit"] = {
+        "signal_pages": aggregate_signal_pages,
+        "table_rows": sum(int(item.get("table_rows") or 0) for item in per_file.values()),
+        "scoring_rows": aggregate_rows,
+        "files": per_file,
+        "llm_fallback": latest_fallback,
+    }
+    workflow["scoring_extract_missing"] = bool(aggregate_signal_pages and aggregate_rows == 0)
+
+
 def apply_technical_extract(
     workflow: dict,
     file_id: str,
@@ -741,22 +774,10 @@ def apply_technical_extract(
             "error": str((fallback_payload or {}).get("error") or ""),
         } if fallback_payload is not None else {"attempted": False, "accepted": 0, "rejected": 0, "error": ""},
     }
-    per_file = workflow.setdefault("scoring_extract_files", {})
-    if isinstance(workflow.get("files"), dict) and workflow["files"]:
-        for stale_id in list(per_file):
-            if stale_id not in workflow["files"]:
-                del per_file[stale_id]
-    per_file[str(file_id)] = file_audit
-    aggregate_signal_pages = sorted({page for item in per_file.values() for page in (item.get("signal_pages") or [])})
-    aggregate_rows = sum(int(item.get("scoring_rows") or 0) for item in per_file.values())
-    workflow["scoring_extract_audit"] = {
-        "signal_pages": aggregate_signal_pages,
-        "table_rows": sum(int(item.get("table_rows") or 0) for item in per_file.values()),
-        "scoring_rows": aggregate_rows,
-        "files": per_file,
-        "llm_fallback": file_audit["llm_fallback"],
-    }
-    workflow["scoring_extract_missing"] = bool(aggregate_signal_pages and aggregate_rows == 0)
+    workflow.setdefault("scoring_extract_files", {})[str(file_id)] = file_audit
+    refresh_scoring_extract_gate(workflow)
+    if str(file_id) in (workflow.get("scoring_extract_files") or {}):
+        workflow["scoring_extract_audit"]["llm_fallback"] = file_audit["llm_fallback"]
     index = {row.get("matter_key"): row for row in workflow["requirements"].values() if row.get("technical_clause")}
     for clause in clauses:
         key = _matter_key(clause.text)

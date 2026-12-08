@@ -77,10 +77,15 @@ class ProjectFlow:
         return result.json()
 
     def write(self, path, data, method="POST", expected=200, headers=None):
+        retrieved_response = None
+        requirement_id = ""
         if isinstance(data, dict) and "response" in data and "/requirements/" in path:
             data = dict(data)
             requirement_id = path.rstrip("/").rsplit("/", 1)[-1]
-            self.store_retrieved_response(requirement_id, data.pop("response"))
+            retrieved_response = data.pop("response")
+            # 公开接口禁止手写正文；先按旧测试语义预置检索结果，PATCH 若触发
+            # 人工响应方式的中性自动生成，结束后再恢复测试明确指定的检索/空响应状态。
+            self.store_retrieved_response(requirement_id, retrieved_response)
             if not data:
                 assert expected == 200
                 return {"requirement": next(row for row in self.state()["requirements"] if row["id"] == requirement_id)}
@@ -88,6 +93,8 @@ class ProjectFlow:
         result = self.client.request(method, self.path + path, json=data,
                                      headers=headers or {**self.headers, "If-Match": str(version), "Idempotency-Key": str(uuid4())})
         assert result.status_code == expected, result.text
+        if retrieved_response is not None:
+            self.store_retrieved_response(requirement_id, retrieved_response)
         return result.json()
 
     def store_retrieved_response(self, requirement_id, response):

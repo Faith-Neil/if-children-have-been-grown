@@ -6,6 +6,7 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
+from docx_fixture import valid_docx
 from fake_ragflow_v1 import FakeRagflowV1
 from icg.domain.upload_limits import max_upload_bytes
 from icg_demo.main import create_app
@@ -67,7 +68,7 @@ def test_kb_raw_upload_uses_same_limit(monkeypatch):
         assert ensured.status_code == 200, ensured.text
         resp = test_client.post("/api/v1/kb-admin/datasets/history/documents/raw",
                                 params={"filename": "2024投标书.docx", "content_type": "application/msword"},
-                                content=b"history bid body", headers=headers)
+                                content=valid_docx("历史投标正文"), headers=headers)
         assert resp.status_code == 200, resp.text
         assert any(d["name"] == "2024投标书.docx" for d in fake.documents.values())
         monkeypatch.setenv("ICG_MAX_UPLOAD_MB", "1")
