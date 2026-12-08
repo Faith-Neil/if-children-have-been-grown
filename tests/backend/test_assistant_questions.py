@@ -13,6 +13,12 @@ from icg.app.main import create_app
 from test_reference_flow import ProjectFlow, login
 
 
+@pytest.fixture(autouse=True)
+def no_tender_hits(monkeypatch):
+    # 这些用例隔离公司知识库/模型路由行为；本标切片检索由专门套件覆盖。
+    monkeypatch.setattr("icg.domain.technical_tender_index.retrieve_tender", lambda *args, **kwargs: ([], {"tender_hits": 0, "tender_searched": True}))
+
+
 class Answering:
     name, is_real_model, is_local, model = "scripted", True, True, "scripted-qa"
 
@@ -86,9 +92,9 @@ def test_sensitive_project_queues_for_the_local_model_and_never_goes_to_cloud(mo
         hosts.append(request.url.host)
         return httpx.Response(503, json={})
     with TestClient(create_app(model_transport=httpx.MockTransport(handler))) as client:
-        admin = login(client, "alpha-company-admin")
+        admin = login(client, "admin")
         assert client.post("/api/v1/model-configs", headers=admin, json={
-            "id": "local-down", "base_url": "http://local.intranet", "model": "qwen-local", "is_local": True,
+            "id": "local-down", "company_id": "alpha", "base_url": "http://local.internal", "model": "qwen-local", "is_local": True,
             "allow_sensitive": True}).status_code == 200
         flow = ProjectFlow(client).ready()
         flow.write("", {"sensitive": True}, "PATCH")
@@ -98,7 +104,7 @@ def test_sensitive_project_queues_for_the_local_model_and_never_goes_to_cloud(mo
         assert status == 200 and "queued" in kinds and kinds[-1] == "error"
         queued = next(e for e in events if e["event"] == "queued")
         assert "不改走云端" in queued["message"]
-        assert set(hosts) == {"local.intranet"}
+        assert set(hosts) == {"local.internal"}
         notices = client.get("/api/v1/notifications", headers=flow.headers).json()["items"]
         assert any(n["type"] == "local_task_queued" for n in notices)
 
@@ -108,9 +114,9 @@ def test_selection_rewrite_also_queues_for_sensitive_projects(monkeypatch):
     monkeypatch.setattr(selection_rewrite, "LOCAL_QUEUE_SECONDS", 0.3)
     monkeypatch.setattr(selection_rewrite, "LOCAL_QUEUE_STEPS", (0.1,))
     with TestClient(create_app(model_transport=httpx.MockTransport(lambda r: httpx.Response(503, json={})))) as client:
-        admin = login(client, "alpha-company-admin")
+        admin = login(client, "admin")
         client.post("/api/v1/model-configs", headers=admin, json={
-            "id": "local-down", "base_url": "http://local.intranet", "model": "qwen-local", "is_local": True, "allow_sensitive": True})
+            "id": "local-down", "company_id": "alpha", "base_url": "http://local.internal", "model": "qwen-local", "is_local": True, "allow_sensitive": True})
         flow = ProjectFlow(client).ready()
         flow.write("", {"sensitive": True}, "PATCH")
         client.post(f"{flow.path}/model-config", headers=flow.headers, json={"model_config_id": "local-down"})

@@ -17,6 +17,12 @@ from icg.infra.openai_model import (ModelCallError, ModelCancelled, OpenAICompat
                                     OpenAICompatibleModelProvider, RetryableModelError)
 from test_reference_flow import ProjectFlow, login
 
+
+@pytest.fixture(autouse=True)
+def no_tender_hits(monkeypatch):
+    # 这些用例隔离公司知识库/模型路由行为；本标切片检索由专门套件覆盖。
+    monkeypatch.setattr("icg.domain.technical_tender_index.retrieve_tender", lambda *args, **kwargs: ([], {"tender_hits": 0, "tender_searched": True}))
+
 SENTENCE = "每月安排巡检"
 REPLIES = ["每月开展一次例行巡检", "每月巡检", "按月巡检并提交报告", "每月按计划巡检设备", "每个月去现场巡检"]
 
@@ -102,9 +108,9 @@ def routed():
 
 
 def _configs(client, *, backup_local=True):
-    admin = login(client, "alpha-company-admin")
+    admin = login(client, "admin")
     made = client.post("/api/v1/model-configs", headers=admin, json={
-        "id": "cfg-backup", "name": "备用", "base_url": "http://backup.local", "model": "qwen-backup",
+        "id": "cfg-backup", "company_id": "alpha", "name": "备用", "base_url": "http://backup.local", "model": "qwen-backup",
         "is_local": backup_local, "allow_sensitive": backup_local}).json()
     assert made["id"] == "cfg-backup", made
     return admin
@@ -124,7 +130,7 @@ def test_cloud_backup_is_refused_for_a_local_primary(routed):
     client, _ = routed
     admin = _configs(client, backup_local=False)
     refused = client.post("/api/v1/model-configs", headers=admin, json={
-        "id": "cfg-primary", "base_url": "http://primary.local", "model": "qwen-primary", "is_local": True,
+        "id": "cfg-primary", "company_id": "alpha", "base_url": "http://primary.local", "model": "qwen-primary", "is_local": True,
         "fallback_config_id": "cfg-backup"})
     assert refused.status_code == 422 and "本地主模型的备用只能是本地模型" in refused.json()["message"]
     missing = client.post("/api/v1/model-configs", headers=admin, json={"id": "cfg-x", "fallback_config_id": "nope"})
@@ -135,7 +141,7 @@ def test_stream_uses_backup_when_primary_is_down_and_marks_each_sample(routed):
     client, seen = routed
     admin = _configs(client)
     created = client.post("/api/v1/model-configs", headers=admin, json={
-        "id": "cfg-primary", "base_url": "http://primary.local", "model": "qwen-primary", "is_local": True,
+        "id": "cfg-primary", "company_id": "alpha", "base_url": "http://primary.local", "model": "qwen-primary", "is_local": True,
         "fallback_config_id": "cfg-backup"})
     assert created.status_code == 200 and created.json()["fallback_config_id"] == "cfg-backup"
     flow = ProjectFlow(client).ready()
@@ -165,11 +171,11 @@ def test_stream_uses_backup_when_primary_is_down_and_marks_each_sample(routed):
 
 def test_sensitive_projects_ignore_a_backup_that_does_not_allow_sensitive_data(routed):
     client, _ = routed
-    admin = login(client, "alpha-company-admin")
+    admin = login(client, "admin")
     client.post("/api/v1/model-configs", headers=admin, json={
-        "id": "cfg-backup", "base_url": "http://backup.local", "model": "qwen-backup", "is_local": True, "allow_sensitive": False})
+        "id": "cfg-backup", "company_id": "alpha", "base_url": "http://backup.local", "model": "qwen-backup", "is_local": True, "allow_sensitive": False})
     client.post("/api/v1/model-configs", headers=admin, json={
-        "id": "cfg-primary", "base_url": "http://primary.local", "model": "qwen-primary", "is_local": True,
+        "id": "cfg-primary", "company_id": "alpha", "base_url": "http://primary.local", "model": "qwen-primary", "is_local": True,
         "allow_sensitive": True, "fallback_config_id": "cfg-backup"})
     state = client.app.state.service.repository.read()
     from icg.infra.model_config_storage import usable_fallback
@@ -182,7 +188,7 @@ def test_stopping_saves_nothing(routed):
     client, _ = routed
     admin = _configs(client)
     client.post("/api/v1/model-configs", headers=admin, json={
-        "id": "cfg-primary", "base_url": "http://primary.local", "model": "qwen-primary", "fallback_config_id": "cfg-backup"})
+        "id": "cfg-primary", "company_id": "alpha", "base_url": "http://primary.local", "model": "qwen-primary", "fallback_config_id": "cfg-backup"})
     flow = ProjectFlow(client).ready()
     client.post(f"{flow.path}/model-config", headers=flow.headers, json={"model_config_id": "cfg-primary"})
     chapter = next(c for c in flow.state()["chapters"] if c["volume"] == "technical")

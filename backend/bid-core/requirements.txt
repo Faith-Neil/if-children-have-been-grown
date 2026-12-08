@@ -30,6 +30,7 @@ Pygments==2.21.0
 pypdf==6.19.0
 pypdfium2==5.14.0
 pytest==9.1.1
+python-docx==1.2.0
 sqlalchemy~=2.0.54
 starlette==1.7.0
 typing-inspection==0.4.4

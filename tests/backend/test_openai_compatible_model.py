@@ -401,7 +401,7 @@ def test_profiles_disable_thinking_and_default_suggest_does_not():
     assert json_body["response_format"] == {"type": "json_object"}
     assert section_body["think"] is False
     assert section_body["chat_template_kwargs"] == {"enable_thinking": False}
-    assert section_body["max_tokens"] == 1200
+    assert section_body["max_tokens"] == 2048
     assert "response_format" not in section_body
 
 
@@ -416,7 +416,7 @@ def test_section_stream_audits_section_label(tmp_path, monkeypatch):
         assert payload["think"] is False
         assert payload["chat_template_kwargs"] == {"enable_thinking": False}
         assert payload["stream"] is True
-        assert payload["max_tokens"] == 1200
+        assert payload["max_tokens"] == 2048
         return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=body)
 
     model, _calls = provider(handler)
@@ -466,7 +466,7 @@ def test_produce_section_stream_sends_section_profile(tmp_path, monkeypatch):
     assert produce_section("运维保障与巡检", row, model, on_delta=lambda _piece: None) == prose
     assert bodies[0]["think"] is False
     assert bodies[0]["chat_template_kwargs"] == {"enable_thinking": False}
-    assert bodies[0]["max_tokens"] == 1200
+    assert bodies[0]["max_tokens"] == 2048
     assert bodies[0]["stream"] is True
     assert "response_format" not in bodies[0]
     rows = [

@@ -93,25 +93,11 @@ def test_super_admin_system_capabilities(client: TestClient):
     res_jobs_masked = client.get("/api/v1/jobs/masked", headers=headers)
     assert res_jobs_masked.status_code == 200
 
-    # 2. 访问 A-03 字典配置与元数据管理（超管具备写权限）
-    res_dict_types = client.get("/api/v1/metadata/dict/types", headers=headers)
-    assert res_dict_types.status_code == 200
-    assert res_dict_types.json()["total"] >= 10
-
-    # 超管可新增系统级字典代码
-    res_create_dict = client.post(
-        "/api/v1/metadata/dict/items",
-        headers=headers,
-        json={
-            "type_code": "requirement_category",
-            "item_code": "super_admin_spec",
-            "label": "超管专属需求规范",
-            "sort_order": 99,
-        },
-    )
-    assert res_create_dict.status_code == 201
-    created_item = res_create_dict.json()
-    assert created_item["item_code"] == "super_admin_spec"
+    # 2. A-03 只写不读字典管理孤岛已下线；超管仍可读取表单/表格所需的只读字段元数据
+    assert client.get("/api/v1/metadata/dict/types", headers=headers).status_code == 404
+    res_fields = client.get("/api/v1/metadata/fields/library", headers=headers)
+    assert res_fields.status_code == 200
+    assert res_fields.json()["fields"]
 
     # 3. 调阅合规检查规则目录
     res_rules = client.get("/api/v1/compliance-rules/catalog", headers=headers)

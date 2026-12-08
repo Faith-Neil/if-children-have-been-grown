@@ -643,11 +643,17 @@ def _heading_has_inline_content(fragment: str, page_text: str) -> bool:
     needle = str(fragment or "").strip()
     if not needle:
         return False
+    flexible = re.compile(r"\s*".join(re.escape(ch) for ch in needle)) if needle else None
     for line in str(page_text or "").splitlines():
         index = line.find(needle)
+        end = index + len(needle) if index >= 0 else -1
+        if index < 0 and flexible is not None:
+            matched = flexible.search(line)
+            if matched:
+                index, end = matched.start(), matched.end()
         if index < 0:
             continue
-        raw_tail = line[index + len(needle):]
+        raw_tail = line[end:]
         if not raw_tail.lstrip().startswith(("：", ":")):
             continue
         tail = raw_tail.strip(" ：:，,、")

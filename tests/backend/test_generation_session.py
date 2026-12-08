@@ -254,7 +254,7 @@ def test_session_patches_each_task_from_generating_to_responded(client):
     client.app.state.workflow.demo.resolve_model_provider = lambda *_args, **_kwargs: model
     rows = workspace["coverage_rows"]
     exceed = next(row for row in rows if row["text"] == "健康检查")
-    assert exceed["response_type"] == "exceed"
+    assert exceed["response_type"] is None  # 生成前不作历史标书直接偏离判断，正文生成后单向提炼
 
     responses: list = []
     worker = _start(client, headers, project_id, workspace, responses)
@@ -278,10 +278,11 @@ def test_session_patches_each_task_from_generating_to_responded(client):
     exceed_patches = [item for item in events
                       if item["event"] == "task.patched" and item["task_id"] == exceed["task_id"]]
     deviate = next(item for item in exceed_patches if item.get("stage") == "deviate")
-    assert deviate["response_types"][exceed["requirement_id"]] == "exceed"
+    assert exceed["requirement_id"] not in deviate["response_types"]  # 不在写入正文前用历史标书预判偏离
 
     saved = client.get(f"/api/v1/projects/{project_id}/workspace", headers=headers).json()["coverage_rows"]
     assert {row["generation_status"] for row in saved} == {"generated"}
+    assert next(row for row in saved if row["requirement_id"] == exceed["requirement_id"])["response_type"] in {"comply", "pending_review"}
 
 
 def test_generation_writes_the_chapter_after_the_project_revision_moves(client):

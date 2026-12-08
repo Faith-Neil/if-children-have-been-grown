@@ -355,16 +355,6 @@ def fill_technical_responses(state: Any, workflow: dict, *, model: Any = None, s
                     _fail(row, "retrieval_failed")
                     continue
                 pending.append((row, clause, _material_sources(hits), _best_history_hit(hits)))
-            picked = _best_task_quote(pending)
-            judgment = None
-            judge_failed = False
-            filename, quote = "", ""
-            if picked is not None:
-                filename, quote, source_clause = picked
-                try:
-                    judgment = judge_deviation(source_clause, quote, model)
-                except Exception:
-                    judge_failed = True
             for row, clause, materials, _hit in pending:
                 # ISSUE-069 T04（裁决A）：矩阵停自动填充——历史标书命中只沉淀 material_sources
                 # 候选与相关性下限校验结果，response/response_type 留空标 awaiting_generation，

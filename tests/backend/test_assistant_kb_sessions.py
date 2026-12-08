@@ -10,6 +10,12 @@ from fastapi.testclient import TestClient
 from icg.domain.knowledge_base import KnowledgeHit
 from icg_demo.main import create_app
 from test_reference_flow import ProjectFlow, login
+
+
+@pytest.fixture(autouse=True)
+def no_tender_hits(monkeypatch):
+    # 这些用例隔离公司知识库/模型路由行为；本标切片检索由专门套件覆盖。
+    monkeypatch.setattr("icg.domain.technical_tender_index.retrieve_tender", lambda *args, **kwargs: ([], {"tender_hits": 0, "tender_searched": True}))
 from test_selection_rewrite import SENTENCE, _apply, _lease, _technical
 
 HIT = KnowledgeHit(source_type="library", source_id="lib-kb-1", name="巡检服务规范", item_type="qualification", revision=2,

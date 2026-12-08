@@ -67,6 +67,9 @@ def setup_context(repo, demo, snippet_store):
             "token-alpha-editor": "alpha-editor",
             "token-beta-editor": "beta-editor",
         })
+        from icg.domain.platform_security import remember_session
+        for token in ("token-alpha-manager", "token-alpha-editor", "token-beta-editor"):
+            remember_session(st, token)
         # 为 alpha 项目补充事实
         wf = st.workflows.setdefault("alpha-project", {})
         wf.setdefault("facts", {

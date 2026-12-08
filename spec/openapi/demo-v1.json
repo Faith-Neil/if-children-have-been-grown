@@ -48793,6 +48793,12 @@
             "description": "本公司历史内容查重连续相同字数（最小 4）",
             "default": 8
           },
+          "dup_history_months": {
+            "type": "integer",
+            "title": "Dup History Months",
+            "description": "本公司历史内容查重回溯月数（最小 1）",
+            "default": 24
+          },
           "custom_settings": {
             "additionalProperties": true,
             "type": "object",
@@ -64949,6 +64955,18 @@
             ],
             "title": "Dup Min Chars",
             "description": "本公司历史内容查重连续相同字数"
+          },
+          "dup_history_months": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dup History Months",
+            "description": "本公司历史内容查重回溯月数"
           },
           "custom_settings": {
             "anyOf": [

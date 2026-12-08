@@ -106,12 +106,13 @@ def test_failure_messages_do_not_reveal_whether_the_account_exists(client: TestC
 
 
 def test_company_password_policy_applies_on_next_change_only(client: TestClient):
+    platform_admin = login(client, "admin")
     admin = login(client, "alpha-company-admin")
-    stricter = client.patch("/api/v1/companies/alpha/settings", headers=admin,
+    stricter = client.patch("/api/v1/platform/security-settings", headers=platform_admin,
                             json={"password_min_length": 12, "password_min_char_classes": 4})
     assert stricter.status_code == 200, stricter.text
-    loose = client.patch("/api/v1/companies/alpha/settings", headers=admin, json={"password_min_length": 6})
-    assert loose.status_code == 422  # 低于平台默认的保存被服务端拒绝（验收⑧）
+    loose = client.patch("/api/v1/platform/security-settings", headers=platform_admin, json={"password_min_length": 6})
+    assert loose.status_code == 422  # 低于平台下限的保存被服务端拒绝（验收⑧）
 
     # 已有账号仍可用原密码登录（验收⑦）
     assert client.post("/api/v1/auth/login", json={"username": "alpha-manager", "password": "X_2026"}).status_code == 200
@@ -126,10 +127,10 @@ def test_company_password_policy_applies_on_next_change_only(client: TestClient)
         "password": "Four_Classes_2026"})
     assert ok.status_code in (200, 201), ok.text
 
-    # 平台级账号按平台默认（8 位 3 类）
+    # 平台级账号同样按平台当前安全策略执行
     platform = client.post("/api/v1/auth/login", json={"username": "admin", "password": "X_2026"}).json()
     policy = client.get("/api/v1/auth/password-policy", headers=_bearer(platform["access_token"])).json()
-    assert policy["scope"] == "platform" and policy["min_length"] == 8 and policy["min_char_classes"] == 3
+    assert policy["scope"] == "platform" and policy["min_length"] == 12 and policy["min_char_classes"] == 4
 
 
 def test_disabled_company_cannot_log_in_and_sessions_end(client: TestClient):
