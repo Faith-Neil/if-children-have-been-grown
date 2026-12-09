@@ -435,7 +435,7 @@ SCORING_FALLBACK_SYSTEM = (
     "只输出 JSON：{\"scoring\": [{\"item\": \"评分项名称\", \"score\": 分值数字或null, "
     "\"criteria\": \"评分标准原文\", \"quote\": \"原文逐字短句\", \"page\": 页码整数}]}。"
     "只收技术评分（技术方案、服务方案等主观分），不收报价、资质、业绩分。"
-    "quote 必须是原文逐字片段，禁止编造本块没有的评分项、分值和标准。没有的用空数组。"
+    "quote 必须是原文逐字片段，严禁复制整段 criteria；禁止编造本块没有的评分项、分值和标准；合同或通用条款块无真实分值/评分标准时必须输出空数组。"
 )
 
 
@@ -882,11 +882,20 @@ def extract_scoring_with_model(pages: list[str], signal_pages: list[int], model:
         return {"attempted": True, "items": [], "rejected": [], "error": f"{type(exc).__name__}: {str(exc).strip()[:160]}"}
     from icg.domain.technical_model_extract import _parse_payload
 
-    payload = _parse_payload(str(raw or ""))
+    from icg.domain.technical_model_extract import _parse_payload_with_meta
+
+    payload, parse_meta = _parse_payload_with_meta(str(raw or ""))
     items = payload.get("scoring") if isinstance(payload, dict) else None
     if not isinstance(items, list):
         items = []
     accepted, rejected = verify_llm_scoring_items(items, pages)
+    error = ""
+    if not str(raw or "").strip():
+        error = "empty_model_output"
+    elif not payload:
+        error = str(parse_meta.get("parse_error") or "json_parse_failed")
+    elif parse_meta.get("truncated"):
+        error = "json_truncated_recovered"
     return {
         "attempted": True,
         "items": [
@@ -894,5 +903,9 @@ def extract_scoring_with_model(pages: list[str], signal_pages: list[int], model:
             for row in accepted
         ],
         "rejected": rejected,
-        "error": "",
+        "error": error,
+        "finish_reason": str(getattr(model, "last_finish_reason", "") or ""),
+        "completion_tokens": getattr(model, "last_completion_tokens", None),
+        "raw_chars": len(str(raw or "")),
+        "truncated": bool(parse_meta.get("truncated")),
     }

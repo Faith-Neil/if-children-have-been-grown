@@ -570,6 +570,36 @@ def refresh_scoring_extract_gate(workflow: dict) -> None:
     workflow["scoring_extract_missing"] = bool(aggregate_signal_pages and aggregate_rows == 0)
 
 
+def _prune_sidecars_to_effective_files(workflow: dict) -> None:
+    """替换/删除文件后，sidecar 结构化条目只保留当前有效文件；旧版废标残留不进入后续校验。"""
+    try:
+        from icg.domain.tender_files import effective_files
+        valid_ids = {str(record.get("id") or "") for record in effective_files(workflow)}
+    except Exception:
+        valid_ids = set()
+    if not valid_ids:
+        return
+    sidecar = workflow.get("technical_sidecars")
+    if not isinstance(sidecar, dict):
+        return
+    items = sidecar.get("rejection_items")
+    if isinstance(items, list):
+        kept = []
+        removed_quotes = set()
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            file_id = str(item.get("file_id") or "")
+            if file_id and file_id not in valid_ids:
+                if item.get("quote"):
+                    removed_quotes.add(str(item.get("quote")))
+                continue
+            kept.append(item)
+        sidecar["rejection_items"] = kept
+        if removed_quotes and isinstance(sidecar.get("rejection_lines"), list):
+            sidecar["rejection_lines"] = [line for line in sidecar["rejection_lines"] if str(line) not in removed_quotes]
+
+
 def apply_technical_extract(
     workflow: dict,
     file_id: str,
@@ -609,6 +639,7 @@ def apply_technical_extract(
     workflow["technical_scoring_marker_pages"] = len(signal_pages)
     fresh = capture_pre_drop_lines(pages)
     sidecar = workflow.setdefault("technical_sidecars", {"format_lines": [], "rejection_lines": []})
+    _prune_sidecars_to_effective_files(workflow)
     for key in ("format_lines", "rejection_lines"):
         bucket = sidecar.setdefault(key, [])
         for line in fresh[key]:
@@ -772,6 +803,10 @@ def apply_technical_extract(
             "accepted": len(fallback_accepted),
             "rejected": len(fallback_rejected),
             "error": str((fallback_payload or {}).get("error") or ""),
+            "finish_reason": str((fallback_payload or {}).get("finish_reason") or ""),
+            "completion_tokens": (fallback_payload or {}).get("completion_tokens"),
+            "raw_chars": int((fallback_payload or {}).get("raw_chars") or 0),
+            "truncated": bool((fallback_payload or {}).get("truncated")),
         } if fallback_payload is not None else {"attempted": False, "accepted": 0, "rejected": 0, "error": ""},
     }
     workflow.setdefault("scoring_extract_files", {})[str(file_id)] = file_audit

@@ -4,8 +4,13 @@
 
 # 项目状态
 
-维护日期：2026-12-07（UTC+8）。
+维护日期：2026-12-09（UTC+8）。
 
+
+
+## ISSUE-077 抽取韧性、跨形态通用评分解析与重解析状态一致性（2026-12-09，in-progress）
+
+[ISSUE-077](../issues/ISSUE-077.md) 已登记并开工：PR #69 合入后的只读取证确认，主抽取 token 预算不足与截断黑盒、合同/通用条款块评分幻觉入网风险、降质与重解析状态脱节、OCR 混排长行评分表漏抽、非综合评分假 409、服务窗口误判 SLA、单遍自动挂载顺序依赖和残片/条件豁免精度不足仍需通用化根治。任务卡 [BE-ISS077-T01](tasks/ISS077-EXTRACT-RESILIENCE-GENERIC-SCORING.md#be-iss077-t01) 为 in-progress，[BE-ISS077-T02](tasks/ISS077-EXTRACT-RESILIENCE-GENERIC-SCORING.md#be-iss077-t02) 为 ready；本轮严格分 Commit 1 / Commit 2 两笔干净提交，最高仅推进 in-review，不标 done、不 closed、不自动合并 PR。
 
 ## ISSUE-072 main 764f8f1 三机内网应用机 Docker 部署（2026-12-04，in-review）
 

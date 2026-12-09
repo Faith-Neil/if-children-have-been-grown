@@ -26,9 +26,9 @@ EXTRACT_SYSTEM = (
     "item 是评分项名称，score 是分值数字（原文没有写 null），criteria 是评分标准原文，"
     "points 是评委据以给分的得分要点数组，每条不超过 30 字。"
     "rejections 是废标、否决、无效投标条件，category 只能是 技术、资格、商务、格式 之一，不要当成要单独成章回答的服务项。"
-    "text 是不超过 40 字的要点，quote 是原文逐字短句，page 是所在页码整数。"
+    "text 是不超过 40 字的要点；quote 只能是 15～45 字、可在本块逐字定位的原文短句，严禁复制整段 criteria；page 是所在页码整数。"
     "表格单元格、跨页续表、换行拆开的句子也要读。没有的字段用空字符串或空数组。"
-    "禁止编造本块没有的业主、系统名、型号、期限和分值。"
+    "禁止编造本块没有的业主、系统名、型号、期限和分值；合同、通用条款或无真实分值/评分标准的块必须输出空 scoring，严禁虚构评分项。"
 )
 
 
@@ -109,19 +109,126 @@ def usable_local_model(model: Any) -> bool:
     return not is_public_model_url(url)
 
 
-def _parse_payload(text: str) -> dict:
-    raw = (text or "").strip()
+def _structure_incomplete(raw: str) -> bool:
+    depth = 0
+    in_string = False
+    escaped = False
+    for char in raw:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char in "[{":
+            depth += 1
+        elif char in "]}":
+            depth -= 1
+    return in_string or depth > 0
+
+
+def _closed_object_span(raw: str, start: int) -> int:
+    depth = 0
+    in_string = False
+    escaped = False
+    for index in range(start, len(raw)):
+        char = raw[index]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char in "[{":
+            depth += 1
+        elif char in "]}":
+            depth -= 1
+            if depth == 0:
+                return index + 1
+    return -1
+
+
+def _salvage_array_objects(raw: str, key: str) -> tuple[list[dict], bool]:
+    match = re.search(rf'"{re.escape(key)}"\s*:\s*\[', raw)
+    if not match:
+        return [], False
+    items: list[dict] = []
+    index = match.end()
+    truncated = False
+    while index < len(raw):
+        while index < len(raw) and raw[index] in " \t\r\n,":
+            index += 1
+        if index >= len(raw):
+            truncated = True
+            break
+        if raw[index] == "]":
+            break
+        if raw[index] != "{":
+            truncated = True
+            break
+        end = _closed_object_span(raw, index)
+        if end < 0:
+            truncated = True
+            break
+        try:
+            value = json.loads(raw[index:end])
+        except json.JSONDecodeError:
+            truncated = True
+            break
+        if isinstance(value, dict):
+            items.append(value)
+        index = end
+    return items, truncated
+
+
+def _parse_payload_with_meta(text: str) -> tuple[dict, dict]:
+    original = text or ""
+    raw = original.strip()
     if "```" in raw:
         fenced = raw.split("```", 2)[1]
         raw = fenced[4:] if fenced.startswith("json") else fenced
+    meta = {"raw_chars": len(original), "truncated": False, "parse_error": "", "salvaged": {}}
+    if not raw:
+        meta["parse_error"] = "empty_model_output"
+        return {}, meta
     start, end = raw.find("{"), raw.rfind("}")
-    if start < 0 or end < 0:
-        return {}
+    if start < 0 or end < 0 or end <= start:
+        meta["truncated"] = _structure_incomplete(raw)
+        meta["parse_error"] = "json_truncated" if meta["truncated"] else "json_parse_failed"
+        return {}, meta
+    candidate = raw[start:end + 1]
     try:
-        data = json.loads(raw[start:end + 1])
-    except json.JSONDecodeError:
-        return {}
-    return data if isinstance(data, dict) else {}
+        data = json.loads(candidate)
+    except json.JSONDecodeError as exc:
+        truncated = _structure_incomplete(candidate)
+        salvaged: dict[str, int] = {}
+        data = {}
+        for key in ("requirements", "scoring", "rejections"):
+            items, array_truncated = _salvage_array_objects(candidate, key)
+            if items:
+                data[key] = items
+                salvaged[key] = len(items)
+            truncated = truncated or array_truncated
+        meta["truncated"] = truncated
+        meta["salvaged"] = salvaged
+        meta["parse_error"] = "json_truncated" if truncated else "json_parse_failed"
+        if not data:
+            meta["detail"] = f"{exc.msg}:{exc.pos}"
+        return data, meta
+    return (data if isinstance(data, dict) else {}), meta
+
+
+def _parse_payload(text: str) -> dict:
+    payload, _meta = _parse_payload_with_meta(text)
+    return payload
 
 
 def _table_cells(line: str) -> list[str] | None:
@@ -339,6 +446,46 @@ def _is_timeout(exc: BaseException) -> bool:
     return error_is_timeout(exc)
 
 
+def _call_observability(model: Any, raw: str) -> dict:
+    return {
+        "finish_reason": str(getattr(model, "last_finish_reason", "") or ""),
+        "completion_tokens": getattr(model, "last_completion_tokens", None),
+        "raw_chars": len(raw or ""),
+    }
+
+
+def _verify_main_scoring_payload(payload: dict, pages: list[str]) -> tuple[dict, list[dict]]:
+    items = payload.get("scoring")
+    if not isinstance(items, list) or not items:
+        return payload, []
+    from icg.domain.scoring_table import verify_llm_scoring_items
+
+    accepted_items: list[dict] = []
+    rejected: list[dict] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("item") or "").strip()
+        score = _score(item.get("score"))
+        if not name or score is None:
+            rejected.append({"item": name[:60], "quote": str(item.get("quote") or "")[:120],
+                "reason": "missing_score" if score is None else "empty_item"})
+            continue
+        accepted, item_rejected = verify_llm_scoring_items([item], pages)
+        if accepted:
+            verified = dict(item)
+            verified["score"] = accepted[0].score
+            verified["page"] = accepted[0].page
+            accepted_items.append(verified)
+        else:
+            reason = item_rejected[0].get("reason") if item_rejected else "score_not_in_source"
+            rejected.append({"item": name[:60], "quote": str(item.get("quote") or "")[:120],
+                "reason": str(reason or "score_not_in_source")})
+    filtered = dict(payload)
+    filtered["scoring"] = accepted_items
+    return filtered, rejected
+
+
 def extract_with_model(pages: list[str], model: Any, on_chunk=None) -> dict[str, Any]:
     """按页/块调用本地模型。失败的块跳过，不把空结果当成已读完整份标。"""
     result: dict[str, Any] = {
@@ -357,6 +504,10 @@ def extract_with_model(pages: list[str], model: Any, on_chunk=None) -> dict[str,
         "timeout_count": 0,
         "chunks_attempted": 0,
         "extract_degraded": False,
+        "truncated_chunks": 0,
+        "parse_failed_chunks": 0,
+        "chunk_failures": [],
+        "scoring_rejected": [],
         "requirement_count": 0,
         "scoring_count": 0,
         "rejection_count": 0,
@@ -380,15 +531,38 @@ def extract_with_model(pages: list[str], model: Any, on_chunk=None) -> dict[str,
             on_chunk(index, total)
         try:
             raw = call_with_profile(model.suggest, EXTRACT_SYSTEM, f"起始页码 {page_no}：\n{blob[:8000]}", profile=EXTRACT_CALL)
-            payload = _parse_payload(str(raw or ""))
+            payload, parse_meta = _parse_payload_with_meta(str(raw or ""))
         except Exception as exc:
             if _is_timeout(exc):
                 timeouts += 1
+            reason = type(exc).__name__
             if not result["skip_reason"]:
-                result["skip_reason"] = type(exc).__name__
+                result["skip_reason"] = reason
+            result["chunk_failures"].append({
+                "chunk": index, "page": page_no, "reason": reason,
+                **_call_observability(model, ""),
+            })
             continue
+        observability = _call_observability(model, str(raw or ""))
+        if parse_meta.get("truncated"):
+            result["truncated_chunks"] += 1
+            result["chunk_failures"].append({
+                "chunk": index, "page": page_no,
+                "reason": "json_truncated_recovered" if payload else "json_truncated",
+                **observability,
+            })
         if not payload:
+            result["parse_failed_chunks"] += 1
+            if not parse_meta.get("truncated"):
+                result["chunk_failures"].append({
+                    "chunk": index, "page": page_no,
+                    "reason": parse_meta.get("parse_error") or "json_parse_failed",
+                    **observability,
+                })
             continue
+        payload, scoring_rejected = _verify_main_scoring_payload(payload, pages)
+        for rejected in scoring_rejected:
+            result["scoring_rejected"].append({"chunk": index, "page": page_no, **rejected})
         result["pages_read"] += 1
         for key in ("what", "period", "warranty", "sla", "on_site", "team"):
             value = str(payload.get(key) or "").strip()
@@ -444,7 +618,7 @@ def extract_with_model(pages: list[str], model: Any, on_chunk=None) -> dict[str,
             seen[key] = entry
             result[LIST_OF_ROLE[(role, kind)]] += 1
     result["timeout_count"] = timeouts
-    result["extract_degraded"] = total > 0 and timeouts * 2 > total
+    result["extract_degraded"] = bool((total > 0 and timeouts * 2 > total) or result["truncated_chunks"] or result["parse_failed_chunks"])
     if not result["who"] and result["who_candidates"]:
         # 全部候选均命中强代理特征时仍兜底回填首个候选（旧消费者兼容）；
         # 客户名落定由 tender_identity 角色锚定裁决，不采用此值。
@@ -549,6 +723,10 @@ def absorb_model_facts(workflow: dict, payload: dict[str, Any]) -> None:
     degraded = bool(previous.get("extract_degraded")) or bool(payload.get("extract_degraded"))
     if chunks_attempted and timeout_count * 2 > chunks_attempted:
         degraded = True
+    truncated_chunks = int(previous.get("truncated_chunks") or 0) + int(payload.get("truncated_chunks") or 0)
+    parse_failed_chunks = int(previous.get("parse_failed_chunks") or 0) + int(payload.get("parse_failed_chunks") or 0)
+    if truncated_chunks or parse_failed_chunks:
+        degraded = True
     workflow["technical_extract_model"] = {
         "used": bool(payload.get("items")) or bool(previous.get("used")),
         "pages_read": pages_read,
@@ -560,6 +738,10 @@ def absorb_model_facts(workflow: dict, payload: dict[str, Any]) -> None:
         },
         "timeout_count": timeout_count,
         "chunks_attempted": chunks_attempted,
+        "truncated_chunks": truncated_chunks,
+        "parse_failed_chunks": parse_failed_chunks,
+        "chunk_failures": (list(previous.get("chunk_failures") or []) + list(payload.get("chunk_failures") or []))[-80:],
+        "scoring_rejected": (list(previous.get("scoring_rejected") or []) + list(payload.get("scoring_rejected") or []))[-80:],
         "extract_degraded": degraded,
     }
     workflow["extract_degraded"] = degraded
