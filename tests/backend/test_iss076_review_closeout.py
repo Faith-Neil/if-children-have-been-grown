@@ -546,3 +546,80 @@ def test_downward_budget_still_truncates_at_next_item():
     ], pages)
     assert not accepted
     assert rejected[0]["reason"] == "criteria_not_in_source"
+
+
+def test_conditional_full_score_sentence_is_criteria_not_new_title():
+    pages = ["""第六章 技术评分
+应急响应能力
+评分标准：具备应急指挥机制
+满足上述要求满分5分
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "应急响应能力", "score": 5, "criteria": "具备应急指挥机制", "quote": "应急响应能力"},
+    ], pages)
+    assert [(row.item, row.score) for row in accepted] == [("应急响应能力", 5.0)]
+
+
+def test_named_score_title_boundary_still_holds_after_conditional_exclusion():
+    pages = ["""第六章 技术评分
+运维方案：满分5分
+覆盖日常巡检与故障排查
+容灾演练 满分3分
+需覆盖异地恢复演练
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "容灾演练", "score": 3, "criteria": "需覆盖异地恢复演练", "quote": "容灾演练 满分3分"},
+    ], pages)
+    assert [(row.item, row.score) for row in accepted] == [("容灾演练", 3.0)]
+
+
+def test_downward_scan_stops_at_standalone_business_part_label():
+    pages = ["""第六章 技术评分
+应急响应能力：满分5分
+安排专人值守
+及时组织调度
+商务部分
+提供企业营业执照复印件
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "应急响应能力", "score": 5, "criteria": "提供企业营业执照复印件", "quote": "及时组织调度"},
+    ], pages)
+    assert not accepted
+    assert rejected[0]["reason"] in {"criteria_not_in_source", "score_conflicts_source", "score_not_in_source"}
+
+
+def test_pure_criteria_quote_cannot_validate_score_from_time_limit_digits():
+    pages = ["""第六章 技术评分
+应急响应能力：满分5分
+应急响应能力须在2小时内启动
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "应急响应能力", "score": 2, "criteria": "在2小时内启动", "quote": "应急响应能力须在2小时内启动"},
+    ], pages)
+    assert not accepted
+    assert rejected[0]["reason"] in {"score_conflicts_source", "score_not_in_source"}
+
+
+def test_three_column_score_first_table_keeps_legitimate_criteria_continuation():
+    pages = ["""第六章 技术评分
+| 技术部分 | 5 | 应急响应能力：提供应急预案 |
+| 技术部分 |  | 安排全天候专人值守 |
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "应急响应能力", "score": 5, "criteria": "安排全天候专人值守",
+         "quote": "| 技术部分 | 5 | 应急响应能力：提供应急预案 |"},
+    ], pages)
+    assert [(row.item, row.score) for row in accepted] == [("应急响应能力", 5.0)]
+
+
+def test_four_column_score_first_table_new_factor_without_repeated_score_is_boundary():
+    pages = ["""第六章 技术评分
+| 技术部分 | 5 | 应急响应能力 | 提供应急预案 |
+| 技术部分 |  | 异地恢复演练 | 提供数据库切换记录 |
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "应急响应能力", "score": 5, "criteria": "提供数据库切换记录",
+         "quote": "| 技术部分 | 5 | 应急响应能力 | 提供应急预案 |"},
+    ], pages)
+    assert not accepted
+    assert rejected[0]["reason"] in {"criteria_not_in_source", "quote_not_found"}

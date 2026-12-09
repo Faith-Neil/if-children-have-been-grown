@@ -537,11 +537,15 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
             r"([^，。；;：:|\s]{2,20}?)\s*(?:满分\s*\d+(?:\.\d+)?\s*分?|最高\s*\d+(?:\.\d+)?\s*分|[（(]\s*\d+(?:\.\d+)?\s*分\s*[）)])",
             text,
         )
+        # 「满足上述要求满分5分」这类引用上文的条件句是评分细则延续，绝不是新条目名称。
+        conditional = re.compile(r"满足|符合|达到|上述|以上要求|前述")
         if titled:
-            return not re.search(r"[得扣加减计]$|每", titled.group(1))
+            name = titled.group(1)
+            return not re.search(r"[得扣加减计]$|每", name) and not conditional.search(name)
         inline = re.fullmatch(r"([^，。；;：:|\s]{2,20}?)\s*\d+(?:\.\d+)?\s*分", text)
         return bool(inline and re.search(r"方案|计划|措施|保障|服务|配置|团队", inline.group(1))
-                    and not re.search(r"[得扣加减计]|每", inline.group(1)))
+                    and not re.search(r"[得扣加减计]|每", inline.group(1))
+                    and not conditional.search(inline.group(1)))
 
     def repeated_part_empty_factor_continuation(line: str, previous_line: str) -> bool:
         """无表头表格里，首列重复同一分区且评分因素列为空的行是当前条目续行。"""
@@ -555,10 +559,12 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
                 and current_part in ("技术部分", "商务部分", "价格部分")
                 and not str(current_cells[1] or "").strip()):
             return False
-        # 无表头时列序未知：上一行第二列是纯分值，说明该列是分值列而非评分因素列，
-        # 空分值列不能证明本行没有独立评分因素，只有评分因素列（第三列）也为空才是续行。
+        # 无表头时列序未知：上一行第二列是纯分值，说明该列是分值列而非评分因素列。
+        # 四列及以上（分区、分值、评分因素、细则）时，评分因素列填入内容即为新条目，
+        # 不因该行没重复写分值而并入上一项；三列（名称与细则合用一列）时，
+        # 空分值的短行无法区分新名称与细则续写，保留续行例外。
         if re.fullmatch(r"(?:满分?\s*)?\d+(?:\.\d+)?\s*分?", str(previous_cells[1] or "").strip()):
-            if len(current_cells) < 4 or str(current_cells[2] or "").strip():
+            if len(current_cells) >= 4 and str(current_cells[2] or "").strip():
                 return False
         # 续行例外只适用于真正承接上文细则的行。若后续单元格已经写出
         # 另一个“评分项名称+分值”（无论合写还是分列），它就是新条目边界。
@@ -574,6 +580,15 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
         itemish = any(re.fullmatch(r"[^，。；;：:|\s]{2,30}", cell) and re.search(r"方案|计划|措施|保障|服务|配置|团队", cell) for cell in remainder)
         explicit_score = any(parse_score(cell) is not None or _SCORE_FULL.search(cell) or _SCORE_GAIN.search(cell) for cell in remainder)
         return not (itemish and explicit_score)
+
+    def hard_section_boundary(line: str) -> bool:
+        """独立分区标签或章节结构标题：任何方向的补齐都绝不跨越。"""
+        text = str(line or "").strip()
+        if not text:
+            return False
+        compact = re.sub(r"[\s|]+", "", text)
+        return bool(_STRUCTURAL_HEAD.match(text) or _PART_TOTAL.match(compact)
+                    or compact in ("技术部分", "商务部分", "价格部分"))
 
     def upward_item_start(lines: list[str], quote_line_index: int) -> int | None:
         """quote 只摘细则行时，向上找同一条目的名称/分值起始行；不越过分区或结构标题。"""
@@ -677,7 +692,8 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
                     crosses_item_boundary = False
                     for line_index in range(start_index + 1, quote_end + 1):
                         following = page_lines[line_index + 1] if line_index + 1 < len(page_lines) else None
-                        if (starts_new_scoring_item(page_lines[line_index], following)
+                        if hard_section_boundary(page_lines[line_index]) or (
+                                starts_new_scoring_item(page_lines[line_index], following)
                                 and not repeated_part_empty_factor_continuation(page_lines[line_index], page_lines[line_index - 1])):
                             crosses_item_boundary = True
                             break
@@ -687,17 +703,21 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
                     following_parts: list[str] = []
                     for end in range(quote_end + 1, min(len(page_lines), quote_end + 1 + _LLM_DOWNWARD_LINES)):
                         following = page_lines[end + 1] if end + 1 < len(page_lines) else None
-                        if (starts_new_scoring_item(page_lines[end], following)
+                        if hard_section_boundary(page_lines[end]) or (
+                                starts_new_scoring_item(page_lines[end], following)
                                 and not repeated_part_empty_factor_continuation(page_lines[end], page_lines[end - 1])):
                             break
                         following_parts.append(page_lines[end])
                     add_candidate(idx, page_lines[start_index],
                                   "\n".join(page_lines[start_index:quote_end + 1] + following_parts))
                     if start_index != quote_start:
-                        # 向上补齐只是补证据；以引文自身起始行的候选必须保留，
-                        # 避免上一项标题的分值否决本可独立核实的评分项。
-                        add_candidate(idx, page_lines[quote_start],
-                                      "\n".join(page_lines[quote_start:quote_end + 1] + following_parts))
+                        # 向上补齐只是补证据；引文自身包含独立评分项的可归属明示分值时，
+                        # 以引文起始行的候选必须保留，避免上一项标题的分值否决本可独立核实的评分项。
+                        # 纯细则引文不带可归属分值，仍受同一评分项标题的分值冲突约束，
+                        # 防止「2小时」这类时限数字冒充分值。
+                        quote_window = "\n".join(page_lines[quote_start:quote_end + 1] + following_parts)
+                        if explicit_line_scores(quote_window):
+                            add_candidate(idx, page_lines[quote_start], quote_window)
         if not candidates:
             reason = "quote_not_found"
         score = item.get("score")
