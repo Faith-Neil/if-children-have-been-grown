@@ -623,3 +623,93 @@ def test_four_column_score_first_table_new_factor_without_repeated_score_is_boun
     ], pages)
     assert not accepted
     assert rejected[0]["reason"] in {"criteria_not_in_source", "quote_not_found"}
+
+
+def test_standalone_score_line_after_unnumbered_title_is_attributable():
+    pages = ["""第六章 技术评分
+运维方案：满分5分
+异地恢复演练
+3分
+需覆盖数据库切换
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "异地恢复演练", "score": 3, "criteria": "需覆盖数据库切换", "quote": "异地恢复演练\n3分"},
+    ], pages)
+    assert [(row.item, row.score) for row in accepted] == [("异地恢复演练", 3.0)]
+
+
+def test_time_limit_digits_still_not_score_after_whole_line_recognition():
+    pages = ["""第六章 技术评分
+应急响应能力：满分5分
+应急响应能力须在2小时内启动
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "应急响应能力", "score": 2, "criteria": "在2小时内启动", "quote": "应急响应能力须在2小时内启动"},
+    ], pages)
+    assert not accepted
+
+
+def test_title_containing_compliance_noun_is_still_item_boundary():
+    pages = ["""第六章 技术评分
+运维方案：满分5分
+覆盖日常巡检
+需求符合度（3分）
+提交接口兼容性报告
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "运维方案", "score": 5, "criteria": "提交接口兼容性报告", "quote": "运维方案：满分5分"},
+        {"item": "需求符合度", "score": 3, "criteria": "提交接口兼容性报告", "quote": "需求符合度（3分）"},
+    ], pages)
+    assert [(row.item, row.score) for row in accepted] == [("需求符合度", 3.0)]
+    assert len(rejected) == 1 and rejected[0]["item"] == "运维方案"
+
+
+def test_three_column_combined_name_full_score_criteria_cell_starts_new_item():
+    pages = ["""第六章 技术评分
+| 技术部分 | 5 | 运维方案：覆盖日常巡检 |
+| 技术部分 |  | 异地恢复演练 满分3分；提交数据库切换记录 |
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "运维方案", "score": 5, "criteria": "提交数据库切换记录",
+         "quote": "| 技术部分 | 5 | 运维方案：覆盖日常巡检 |"},
+    ], pages)
+    assert not accepted
+    assert rejected[0]["reason"] in {"criteria_not_in_source", "quote_not_found"}
+
+
+def test_three_column_plain_criteria_continuation_still_extends_window():
+    pages = ["""第六章 技术评分
+| 技术部分 | 5 | 应急响应能力：提供应急预案 |
+| 技术部分 |  | 安排全天候专人值守 |
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "应急响应能力", "score": 5, "criteria": "安排全天候专人值守",
+         "quote": "| 技术部分 | 5 | 应急响应能力：提供应急预案 |"},
+    ], pages)
+    assert [(row.item, row.score) for row in accepted] == [("应急响应能力", 5.0)]
+
+
+def test_trailing_score_only_table_row_is_continuation_not_partition_total():
+    pages = ["""第六章 技术评分
+| 技术部分 | 运维方案 | 提供日常巡检计划 |  |
+| 技术部分 |  |  | 5 |
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "运维方案", "score": 5, "criteria": "提供日常巡检计划",
+         "quote": "| 技术部分 | 运维方案 | 提供日常巡检计划 |  |"},
+    ], pages)
+    assert [(row.item, row.score) for row in accepted] == [("运维方案", 5.0)]
+
+
+def test_real_partition_label_still_hard_boundary_after_cell_position_fix():
+    pages = ["""第六章 技术评分
+应急响应能力：满分5分
+安排专人值守
+及时组织调度
+商务部分
+提供企业营业执照复印件
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "应急响应能力", "score": 5, "criteria": "提供企业营业执照复印件", "quote": "及时组织调度"},
+    ], pages)
+    assert not accepted

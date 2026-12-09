@@ -463,8 +463,14 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
             return None
 
     def explicit_line_scores(line: str) -> list[object]:
-        """行内明示分值（括号分、区间分、得分、满分/最高分、分值单元格）；序号不作为分值。"""
+        """行内明示分值（括号分、区间分、得分、满分/最高分、分值单元格、整行N分）；序号不作为分值。"""
         found: list[object] = []
+        for piece in str(line or "").splitlines():
+            whole = re.fullmatch(r"\s*(?:满分?\s*)?(\d+(?:\.\d+)?)\s*分\s*", piece.strip())
+            if whole:
+                token = decimal_token(whole.group(1))
+                if token is not None:
+                    found.append(token)
         for pattern in (_SCORE_PAREN, _SCORE_GAIN, _SCORE_FULL, _SCORE_MAX):
             for match in pattern.finditer(line):
                 value = decimal_token(match.group(1))
@@ -537,8 +543,9 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
             r"([^，。；;：:|\s]{2,20}?)\s*(?:满分\s*\d+(?:\.\d+)?\s*分?|最高\s*\d+(?:\.\d+)?\s*分|[（(]\s*\d+(?:\.\d+)?\s*分\s*[）)])",
             text,
         )
-        # 「满足上述要求满分5分」这类引用上文的条件句是评分细则延续，绝不是新条目名称。
-        conditional = re.compile(r"满足|符合|达到|上述|以上要求|前述")
+        # 「满足上述要求满分5分」这类引用上文的条件句是评分细则延续，绝不是新条目名称；
+        # 仅当条件动词位于句首作谓语、或出现回指词时成立——「需求符合度（3分）」这类名称不含回指。
+        conditional = re.compile(r"^(?:满足|符合|达到|全部响应|完全响应)|上述|前述|以上要求|以上条款")
         if titled:
             name = titled.group(1)
             return not re.search(r"[得扣加减计]$|每", name) and not conditional.search(name)
@@ -574,7 +581,20 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
             if _SCORE_PAREN.search(cell) and re.search(r"[一-鿿A-Za-z]", without_score):
                 return True
             inline = re.fullmatch(r"([^，。；;：:|\s]{2,30}?)\s*\d+(?:\.\d+)?\s*分", str(cell or "").strip())
-            return bool(inline and re.search(r"方案|计划|措施|保障|服务|配置|团队", inline.group(1)))
+            if inline and re.search(r"方案|计划|措施|保障|服务|配置|团队", inline.group(1)):
+                return True
+            # 三列表把名称、满分与细则合写一列：「异地恢复演练 满分3分；提交数据库切换记录」，
+            # 列首的名称+明示分值组合即为新评分项，与后续细则正文无关。
+            prefixed = re.match(
+                r"^([^，。；;：:|\s]{2,20}?)\s*(?:满分\s*\d+(?:\.\d+)?\s*分?|最高\s*\d+(?:\.\d+)?\s*分|[（(]\s*\d+(?:\.\d+)?\s*分\s*[）)])",
+                cell,
+            )
+            if prefixed:
+                name = prefixed.group(1)
+                conditional = re.compile(r"^(?:满足|符合|达到|全部响应|完全响应)|上述|前述|以上要求|以上条款")
+                if not re.search(r"[得扣加减计]$|每", name) and not conditional.search(name):
+                    return True
+            return False
         if any(named_score_cell(cell) for cell in remainder):
             return False
         itemish = any(re.fullmatch(r"[^，。；;：:|\s]{2,30}", cell) and re.search(r"方案|计划|措施|保障|服务|配置|团队", cell) for cell in remainder)
@@ -586,6 +606,11 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
         text = str(line or "").strip()
         if not text:
             return False
+        cells = _cells(text)
+        if cells is not None and len(cells) >= 2:
+            # 多列表格行靠列位置表达语义；去掉竖线后的拼接文本绝不参与分区总分判定，
+            # 避免「技术部分｜空｜空｜5」这类分值续行被误认成分区总分硬边界。
+            return bool(_STRUCTURAL_HEAD.match(text))
         compact = re.sub(r"[\s|]+", "", text)
         return bool(_STRUCTURAL_HEAD.match(text) or _PART_TOTAL.match(compact)
                     or compact in ("技术部分", "商务部分", "价格部分"))
