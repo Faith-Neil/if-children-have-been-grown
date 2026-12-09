@@ -463,7 +463,8 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
             return None
 
     def explicit_line_scores(line: str) -> list[object]:
-        """行内明示分值（括号分、区间分、得分、满分/最高分、分值单元格、整行N分）；序号不作为分值。"""
+        """行内明示分值（括号分、区间分、得分、满分/最高分、名称N分、分值单元格、整行N分）；序号不作为分值。
+        逐物理行解析，多行窗口绝不合并成一行导致分值互相挤占。"""
         found: list[object] = []
         for piece in str(line or "").splitlines():
             whole = re.fullmatch(r"\s*(?:满分?\s*)?(\d+(?:\.\d+)?)\s*分\s*", piece.strip())
@@ -471,38 +472,45 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
                 token = decimal_token(whole.group(1))
                 if token is not None:
                     found.append(token)
-        for pattern in (_SCORE_PAREN, _SCORE_GAIN, _SCORE_FULL, _SCORE_MAX):
-            for match in pattern.finditer(line):
-                value = decimal_token(match.group(1))
-                if value is not None:
-                    found.append(value)
-        for match in _SCORE_RANGE.finditer(line):
-            value = decimal_token(match.group(2))
-            if value is not None:
-                found.append(value)
-        cells = _cells(line) or []
-        numeric_positions: list[tuple[int, object]] = []
-        for position, cell in enumerate(cells):
-            compact = str(cell or "").strip()
-            if re.fullmatch(r"满分?\s*\d+(?:\.\d+)?\s*分?", compact):
-                value = parse_score(compact)
-                token = decimal_token(value) if value is not None else None
+            # 「异地恢复演练 3分」：短名称后紧跟行尾 N分 是可归属的明示分值；
+            # 每处扣2分/得2分 这类动作句名称部分以动词结尾，绝不算数。
+            inline_named = re.fullmatch(r"\s*([^，。；;：:|\s\d]{2,20}?)\s*(\d+(?:\.\d+)?)\s*分\s*", piece)
+            if inline_named and not re.search(r"[得扣加减计]$|每|满", inline_named.group(1)):
+                token = decimal_token(inline_named.group(2))
                 if token is not None:
                     found.append(token)
-            elif _SCORE_PLAIN.match(compact):
-                value = parse_score(compact)
-                token = decimal_token(value) if value is not None else None
-                if token is not None:
-                    numeric_positions.append((position, token))
-        if numeric_positions:
-            # 表格首列常常是序号。只有纯数字序号（如 `1`）才不能单独充当分值证据；
-            # 带明确单位的 `5分` 即使在首列也仍是分值。多个裸数字时以最后一个作分值候选。
-            first_position, _first_token = numeric_positions[0]
-            first_is_plain_sequence = False
-            if cells and first_position < len(cells):
-                first_is_plain_sequence = bool(re.fullmatch(r"\d+", str(cells[first_position] or "").strip()))
-            if len(numeric_positions) > 1 or first_position != 0 or not first_is_plain_sequence:
-                found.append(numeric_positions[-1][1])
+            for pattern in (_SCORE_PAREN, _SCORE_GAIN, _SCORE_FULL, _SCORE_MAX):
+                for match in pattern.finditer(piece):
+                    value = decimal_token(match.group(1))
+                    if value is not None:
+                        found.append(value)
+            for match in _SCORE_RANGE.finditer(piece):
+                value = decimal_token(match.group(2))
+                if value is not None:
+                    found.append(value)
+            cells = _cells(piece) or []
+            numeric_positions: list[tuple[int, object]] = []
+            for position, cell in enumerate(cells):
+                compact = str(cell or "").strip()
+                if re.fullmatch(r"满分?\s*\d+(?:\.\d+)?\s*分?", compact):
+                    value = parse_score(compact)
+                    token = decimal_token(value) if value is not None else None
+                    if token is not None:
+                        found.append(token)
+                elif _SCORE_PLAIN.match(compact):
+                    value = parse_score(compact)
+                    token = decimal_token(value) if value is not None else None
+                    if token is not None:
+                        numeric_positions.append((position, token))
+            if numeric_positions:
+                # 表格首列常常是序号。只有纯数字序号（如 `1`）才不能单独充当分值证据；
+                # 带明确单位的 `5分` 即使在首列也仍是分值。多个裸数字时以最后一个作分值候选。
+                first_position, _first_token = numeric_positions[0]
+                first_is_plain_sequence = False
+                if cells and first_position < len(cells):
+                    first_is_plain_sequence = bool(re.fullmatch(r"\d+", str(cells[first_position] or "").strip()))
+                if len(numeric_positions) > 1 or first_position != 0 or not first_is_plain_sequence:
+                    found.append(numeric_positions[-1][1])
         return found
 
     def starts_new_scoring_item(line: str, next_line: str | None = None) -> bool:
@@ -625,7 +633,7 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
             # 都是真实的分区切换边界，技术评分项绝不可借用其分值或后续细则。
             for cell in cells:
                 compact_cell = re.sub(r"[\s|]+", "", str(cell or ""))
-                if re.search(r"(?:技术部分|商务部分|价格部分)[（(]?\d", compact_cell):
+                if _PART_TOTAL.fullmatch(compact_cell):
                     return True
             return bool(_STRUCTURAL_HEAD.match(text))
         compact = re.sub(r"[\s|]+", "", text)

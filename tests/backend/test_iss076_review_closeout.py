@@ -776,3 +776,50 @@ def test_action_scoring_condition_cell_in_three_column_table_is_continuation():
          "quote": "| 技术部分 | 5 | 应急响应能力：提供应急预案 |"},
     ], pages)
     assert [(row.item, row.score) for row in accepted] == [("应急响应能力", 5.0)]
+
+
+def test_section_reference_in_criteria_is_not_partition_total():
+    pages = ["""第六章 技术评分
+| 技术部分 | 5 | 应急响应能力 | 提供应急预案，见招标文件技术部分2.1节 |
+| 技术部分 |  | 安排全天候专人值守 |
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "应急响应能力", "score": 5, "criteria": "安排全天候专人值守",
+         "quote": "| 技术部分 | 5 | 应急响应能力 | 提供应急预案，见招标文件技术部分2.1节 |"},
+    ], pages)
+    assert [(row.item, row.score) for row in accepted] == [("应急响应能力", 5.0)]
+
+
+def test_inline_name_score_plain_text_is_attributable():
+    pages = ["""第六章 技术评分
+运维方案：满分5分
+异地恢复演练 3分
+需提交数据库切换记录，其中记录完整性最高1分
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "异地恢复演练", "score": 3, "criteria": "需提交数据库切换记录", "quote": "异地恢复演练 3分"},
+    ], pages)
+    assert [(row.item, row.score) for row in accepted] == [("异地恢复演练", 3.0)]
+
+
+def test_multiline_window_keeps_per_line_score_cells():
+    pages = ["""第六章 技术评分
+| 技术部分 |  | 异地恢复演练 | 3 |
+| 技术部分 |  |  | 需提交数据库切换记录，低档2分 |
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "异地恢复演练", "score": 3, "criteria": "需提交数据库切换记录",
+         "quote": "| 技术部分 |  | 异地恢复演练 | 3 |"},
+    ], pages)
+    assert [(row.item, row.score) for row in accepted] == [("异地恢复演练", 3.0)]
+
+
+def test_time_limit_and_sequence_negatives_hold_after_inline_recognition():
+    pages = ["""第六章 技术评分
+应急响应能力：满分5分
+应急响应能力须在2小时内启动
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "应急响应能力", "score": 2, "criteria": "在2小时内启动", "quote": "应急响应能力须在2小时内启动"},
+    ], pages)
+    assert not accepted
