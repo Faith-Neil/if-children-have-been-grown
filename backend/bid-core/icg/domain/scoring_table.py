@@ -473,21 +473,13 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
                 if token is not None:
                     found.append(token)
             # 「异地恢复演练 3分」：短名称后紧跟行尾 N分 是可归属的明示分值；
-            # 每处扣2分/得2分 这类动作句名称部分以动词结尾，绝不算数。
+            # 给分条件句（符合要求/动作短语/得扣结构）与含“满”的写法绝不算数。
             inline_named = re.fullmatch(r"\s*([^，。；;：:|\s\d]{2,20}?)\s*(\d+(?:\.\d+)?)\s*分\s*", piece)
-            if inline_named and not re.search(r"[得扣加减计]$|每|满", inline_named.group(1)):
+            if (inline_named and "满" not in inline_named.group(1)
+                    and not scoring_condition_name(inline_named.group(1), piece)):
                 token = decimal_token(inline_named.group(2))
                 if token is not None:
                     found.append(token)
-            for pattern in (_SCORE_PAREN, _SCORE_GAIN, _SCORE_FULL, _SCORE_MAX):
-                for match in pattern.finditer(piece):
-                    value = decimal_token(match.group(1))
-                    if value is not None:
-                        found.append(value)
-            for match in _SCORE_RANGE.finditer(piece):
-                value = decimal_token(match.group(2))
-                if value is not None:
-                    found.append(value)
             cells = _cells(piece) or []
             numeric_positions: list[tuple[int, object]] = []
             for position, cell in enumerate(cells):
@@ -511,6 +503,17 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
                     first_is_plain_sequence = bool(re.fullmatch(r"\d+", str(cells[first_position] or "").strip()))
                 if len(numeric_positions) > 1 or first_position != 0 or not first_is_plain_sequence:
                     found.append(numeric_positions[-1][1])
+        # 括号/满分/得分等模式在完整窗口文本上匹配：\s 天然跨物理行，
+        # PDF 抽取断行的「（\n3分）」仍可归属，又不跨表格列位置拼分。
+        for pattern in (_SCORE_PAREN, _SCORE_GAIN, _SCORE_FULL, _SCORE_MAX):
+            for match in pattern.finditer(line):
+                value = decimal_token(match.group(1))
+                if value is not None:
+                    found.append(value)
+        for match in _SCORE_RANGE.finditer(line):
+            value = decimal_token(match.group(2))
+            if value is not None:
+                found.append(value)
         return found
 
     def starts_new_scoring_item(line: str, next_line: str | None = None) -> bool:
@@ -554,8 +557,8 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
         if titled:
             name = titled.group(1)
             return not scoring_condition_name(name, text)
-        inline = re.fullmatch(r"([^，。；;：:|\s]{2,20}?)\s*\d+(?:\.\d+)?\s*分", text)
-        return bool(inline and re.search(r"方案|计划|措施|保障|服务|配置|团队", inline.group(1))
+        inline = re.fullmatch(r"([^，。；;：:|\s\d]{2,20}?)\s*(\d+(?:\.\d+)?)\s*分", text)
+        return bool(inline and "满" not in inline.group(1)
                     and not scoring_condition_name(inline.group(1), text))
 
     def scoring_condition_name(name: str, full_text: str = "") -> bool:
@@ -634,6 +637,10 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
             for cell in cells:
                 compact_cell = re.sub(r"[\s|]+", "", str(cell or ""))
                 if _PART_TOTAL.fullmatch(compact_cell):
+                    return True
+                # 带标题附注的分区总分（「商务部分（20分，分项见下）」）同样是硬边界；
+                # 必须紧跟带“分”单位的分值，「见招标文件技术部分2.1节」这类引用绝不匹配。
+                if re.match(r"^[\d.\s、．()（）]*(?:技术部分|商务部分|价格部分)[（(]?\s*\d+(?:\.\d+)?\s*分", compact_cell):
                     return True
             return bool(_STRUCTURAL_HEAD.match(text))
         compact = re.sub(r"[\s|]+", "", text)

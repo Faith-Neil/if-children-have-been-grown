@@ -823,3 +823,61 @@ def test_time_limit_and_sequence_negatives_hold_after_inline_recognition():
         {"item": "应急响应能力", "score": 2, "criteria": "在2小时内启动", "quote": "应急响应能力须在2小时内启动"},
     ], pages)
     assert not accepted
+
+
+def test_annotated_partition_title_cell_is_hard_boundary():
+    pages = ["""第六章 技术评分
+| 1 | 应急响应能力（5分） | 提供应急预案 |
+|  | 商务部分（20分，分项见下） |  |
+|  |  | 提供近三年审计报告 |
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "应急响应能力", "score": 5, "criteria": "提供近三年审计报告",
+         "quote": "| 1 | 应急响应能力（5分） | 提供应急预案 |"},
+    ], pages)
+    assert not accepted
+    assert rejected[0]["reason"] in {"criteria_not_in_source", "quote_not_found"}
+
+
+def test_section_reference_still_not_partition_total_after_annotation_fix():
+    test_section_reference_in_criteria_is_not_partition_total()
+
+
+def test_scoring_condition_with_inline_score_is_not_score_evidence():
+    pages = ["""第六章 技术评分
+应急响应能力：满分5分
+应急响应能力符合要求3分
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "应急响应能力", "score": 3, "criteria": "符合要求", "quote": "应急响应能力符合要求3分"},
+    ], pages)
+    assert not accepted
+
+
+def test_neighbor_bare_named_score_title_is_item_boundary():
+    pages = ["""第六章 技术评分
+运维方案：满分5分
+异地恢复演练 3分
+需提交数据库切换记录
+应急响应能力 2分
+须安排全天候专人值守
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "异地恢复演练", "score": 3, "criteria": "须安排全天候专人值守", "quote": "异地恢复演练 3分"},
+        {"item": "异地恢复演练", "score": 3, "criteria": "需提交数据库切换记录", "quote": "异地恢复演练 3分"},
+    ], pages)
+    assert [(row.item, row.score) for row in accepted] == [("异地恢复演练", 3.0)]
+    assert len(rejected) == 1 and rejected[0]["reason"] == "criteria_not_in_source"
+
+
+def test_split_parenthesized_score_across_lines_is_attributable():
+    pages = ["""第六章 技术评分
+运维方案：满分5分
+异地恢复演练（
+3分）
+需提交数据库切换记录
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "异地恢复演练", "score": 3, "criteria": "需提交数据库切换记录", "quote": "异地恢复演练（\n3分）"},
+    ], pages)
+    assert [(row.item, row.score) for row in accepted] == [("异地恢复演练", 3.0)]
