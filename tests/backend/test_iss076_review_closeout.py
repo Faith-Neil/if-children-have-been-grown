@@ -950,3 +950,39 @@ def test_minutes_after_partition_name_are_not_partition_total():
          "quote": "| 1 | 现场演示 | 5 | 提供演示环境 |"},
     ], pages)
     assert [(row.item, row.score) for row in accepted] == [("现场演示", 5.0)]
+
+
+def test_quality_noun_title_is_item_boundary_not_grade():
+    pages = ["""第六章 技术评分
+应急预案 5分
+数据完整性 3分
+须校验全部备份记录
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "数据完整性", "score": 3, "criteria": "须校验全部备份记录", "quote": "数据完整性 3分"},
+        {"item": "应急预案", "score": 5, "criteria": "须校验全部备份记录", "quote": "应急预案 5分"},
+    ], pages)
+    assert [(row.item, row.score) for row in accepted] == [("数据完整性", 3.0)]
+    assert len(rejected) == 1 and rejected[0]["item"] == "应急预案"
+
+
+def test_quality_grade_continuations_still_hold_after_narrowing():
+    test_quality_grade_lines_continue_parent_scoring_item()
+
+
+def test_partition_total_with_parenthesized_annotation_after_score_is_boundary():
+    pages = ["""第六章 技术评分
+| 1 | 现场演示 | 5 | 提供演示环境 |
+|  | 商务部分20分（分项见下） |  |
+|  |  | 投标人须提交审计报告 |
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "现场演示", "score": 5, "criteria": "投标人须提交审计报告",
+         "quote": "| 1 | 现场演示 | 5 | 提供演示环境 |"},
+    ], pages)
+    assert not accepted
+    assert rejected[0]["reason"] in {"criteria_not_in_source", "quote_not_found"}
+
+
+def test_minutes_exclusion_still_holds_after_paren_annotation_fix():
+    test_minutes_after_partition_name_are_not_partition_total()

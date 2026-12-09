@@ -575,7 +575,7 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
             return True
         # 简写评分档次（内容详实5分/内容基本完整3分/其余情况0分）是上一评分项的细则，
         # 不是新的评分项名称；这些短语描述质量档次而非独立对象。
-        if re.search(r"(?:详实|完整|合理|优秀|良好|一般|较好|不足|其余情况|达到要求)", name):
+        if re.search(r"详实|完整(?!性|度)|合理(?!性|度)|优秀|良好|一般|较好|不足|其余情况|其他情况|达到要求", name):
             return True
         if re.match(r"^(?:提供|提交|具备|覆盖|建立|配备|安排|完成|实现|编制|制定|组织)", name):
             return True
@@ -645,7 +645,7 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
                     return True
                 # 带标题附注的分区总分（「商务部分（20分，分项见下）」）同样是硬边界；
                 # 必须紧跟带“分”单位的分值，「见招标文件技术部分2.1节」这类引用绝不匹配。
-                if re.match(r"^[\d.\s、．()（）]*(?:技术部分|商务部分|价格部分)[（(]?\s*\d+(?:\.\d+)?\s*分(?=$|[）)、，,；;：:])", compact_cell):
+                if re.match(r"^[\d.\s、．()（）]*(?:技术部分|商务部分|价格部分)[（(]?\s*\d+(?:\.\d+)?\s*分(?=$|[（）()、，,；;：:])", compact_cell):
                     return True
             return bool(_STRUCTURAL_HEAD.match(text))
         compact = re.sub(r"[\s|]+", "", text)
