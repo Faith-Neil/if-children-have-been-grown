@@ -12,3 +12,9 @@
 
 ## 项目进度与状态建议
 实现与本地验证已完成，建议最高仅推进 in-review；不建议 PM 标 done，待 QA/PD/人类 PM 复核。
+
+
+## 封板追加（2026-12-09）
+降质人工复核、同源重试、评分兜底截断降质和端到端 `parse_confirmed=False` 编排闭环。
+
+封板门禁：`test_iss076_*.py` + `test_iss077_*.py` 160 passed；受影响套件 238 passed；`smoke_t06.py` passed=true；OpenAPI 100% consistent；前端 tsc/lint/test/build 通过，前端测试 810 passed。任务仍仅建议保持 in-review，不建议 PM 标 done。

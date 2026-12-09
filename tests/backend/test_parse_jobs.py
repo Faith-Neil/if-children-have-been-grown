@@ -362,7 +362,7 @@ class _StageModel:
         system = system or ""
         if _is_tree_prompt(system):
             return _tree_reply(system, user)
-        if "response_mount" in system:
+        if "response_mount" in system or "requirements（技术需求清单" in system:
             return '{"items":[{"role":"response_mount","text":"数据库巡检","quote":"数据库巡检","kind":"scoring"}]}'
         return "按招标要求写巡检步骤。"
 

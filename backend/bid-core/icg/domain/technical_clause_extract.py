@@ -457,35 +457,55 @@ def _normalized_embedded_score_text(line: str) -> str:
     return re.sub(r"(?<=\d)\s+(?=\d\s*分)", "", text)
 
 
-def _extract_embedded_mixed_rows(pages: list[str]) -> list[TechnicalClause]:
-    """DeepDOC/OCR 混排长行表：一行粘连多个 `主题（N分）` 时按分值边界拆成逻辑评分项。"""
-    found: list[TechnicalClause] = []
+_SCORING_AREA_HINT = re.compile(r"评标办法|评分标准|评审标准|综合评分|详细评审|评分细则|评审因素|评分因素|评分表|评审表")
+_SCORE_GRADE_WORDS = frozenset({
+    "优秀", "良好", "一般", "较差", "差", "优", "良", "中", "合格", "不合格",
+    "基本满足", "完全满足", "部分满足", "不满足", "满足", "一档", "二档", "三档", "四档",
+})
+
+
+def _embedded_score_hits(line: str):
     pattern = re.compile(r"([一-鿿A-Za-z][一-鿿A-Za-z0-9_\- ]{1,28}?)（(\d+(?:\.\d+)?)分）")
+    hits = []
+    for hit in pattern.finditer(line):
+        raw_item = hit.group(1).strip(" ，,；;。:：|")
+        item = re.split(r"[\s|，,；;。:：]", raw_item)[-1]
+        item = re.sub(r"^(?:序号|评分因素|评审因素|评分项目|分值|评分标准|评审标准|技术部分|商务部分|价格部分)+", "", item).strip(" ，,；;。:：|")
+        item = item[-30:].strip(" ，,；;。:：|")
+        if len(item) < 2 or _objective_row(item) or item in ("技术部分", "商务部分", "价格部分"):
+            continue
+        if item in _SCORE_GRADE_WORDS or re.fullmatch(r"(?:第)?[一二三四五六七八九十]+档", item):
+            continue
+        hits.append({"match": hit, "item": item, "score": float(hit.group(2))})
+    return hits
+
+
+def _extract_embedded_mixed_rows(pages: list[str]) -> list[TechnicalClause]:
+    """DeepDOC/OCR 混排长行表：仅评分区域内按分值边界拆分 `主题（N分）` 逻辑评分项。"""
+    found: list[TechnicalClause] = []
     for page_no, raw_page in enumerate(pages, start=1):
-        for raw in str(raw_page or "").splitlines():
+        page_text = str(raw_page or "")
+        if not _SCORING_AREA_HINT.search(page_text):
+            continue
+        for raw in page_text.splitlines():
             original = raw.strip()
             if len(original) < 20:
                 continue
             line = _normalized_embedded_score_text(original)
-            hits = list(pattern.finditer(line))
+            hits = _embedded_score_hits(line)
             if len(hits) < 1 or (len(line) <= 400 and "|" in line):
                 continue
-            for hit in hits:
-                item = hit.group(1).strip(" ，,；;。:：|")
-                item = re.split(r"[\s|，,；;。:：]", item)[-1]
-                item = re.sub(r"^(?:序号|评分因素|评审因素|评分项目|分值|评分标准|评审标准|技术部分|商务部分|价格部分)+", "", item).strip(" ，,；;。:：|")
-                item = item[-30:].strip(" ，,；;。:：|")
-                if len(item) < 2 or _objective_row(item) or item in ("技术部分", "商务部分", "价格部分"):
-                    continue
-                score = float(hit.group(2))
-                quote = line[max(0, hit.start() - 20):min(len(line), hit.end() + 120)].strip()[:400]
-                criteria = line[hit.end():min(len(line), hit.end() + 240)].strip(" ，,；;|")[:400]
+            for index, hit in enumerate(hits):
+                match = hit["match"]
+                item = hit["item"]
+                score = hit["score"]
+                quote = line[max(0, match.start() - 20):min(len(line), match.end() + 120)].strip()[:400]
+                criteria_end = hits[index + 1]["match"].start() if index + 1 < len(hits) else len(line)
+                criteria = line[match.end():criteria_end].strip(" ，,；;|")[:400]
                 found.append(TechnicalClause(
                     text=item, page=page_no, quote=quote, kind="scoring", extract_source="scoring_rule",
                     extra={"score_item": item, "score": score, "criteria": criteria},
                 ))
-    return found
-
     return found
 
 
@@ -603,14 +623,20 @@ def refresh_scoring_extract_gate(workflow: dict) -> None:
     if per_file:
         latest = per_file[sorted(per_file)[-1]] if sorted(per_file) else {}
         latest_fallback = dict(latest.get("llm_fallback") or latest_fallback)
+    aggregate_fallback_truncated = any(
+        bool((item.get("llm_fallback") or {}).get("truncated"))
+        for item in per_file.values()
+    )
     workflow["scoring_extract_audit"] = {
         "signal_pages": aggregate_signal_pages,
         "table_rows": sum(int(item.get("table_rows") or 0) for item in per_file.values()),
         "scoring_rows": aggregate_rows,
         "files": per_file,
         "llm_fallback": latest_fallback,
+        "scoring_fallback_truncated": aggregate_fallback_truncated,
     }
     workflow["scoring_extract_missing"] = bool(aggregate_signal_pages and aggregate_rows == 0)
+    workflow["scoring_fallback_truncated"] = aggregate_fallback_truncated
 
 
 def _prune_sidecars_to_effective_files(workflow: dict) -> None:
@@ -897,6 +923,24 @@ def apply_technical_extract(
             if clause.extra.get("list_point") and not hit.get("list_point"):
                 hit["list_point"] = True
             continue
+        sources = []
+        seen_source_keys = set()
+        for clause_source in (clause.sources or [source]):
+            source_page = int(clause_source.get("page") or clause.page)
+            source_quote = str(clause_source.get("quote") or clause.quote)
+            source_key = (source_page, source_quote)
+            if source_key in seen_source_keys:
+                continue
+            seen_source_keys.add(source_key)
+            sources.append({
+                "file_id": file_id,
+                "page": source_page,
+                "quote": source_quote,
+                "kind": str(clause_source.get("kind") or clause.kind),
+                "chunk_id": resolve_chunk_id(workflow, file_id, pages, source_page, source_quote),
+            })
+        if (source.get("page"), source.get("quote")) not in seen_source_keys:
+            sources.insert(0, source)
         row = {
             "id": new_id("req"),
             "text": clause.text,
@@ -908,7 +952,7 @@ def apply_technical_extract(
             "reason": "",
             "evidence_ids": [],
             "source": {"file_id": file_id, "page": clause.page, "quote": clause.quote, "chunk_id": chunk_id},
-            "sources": [source],
+            "sources": sources,
             "references": [],
             "reference_status": "none",
             "section_path": [clause.number] if clause.number else [],

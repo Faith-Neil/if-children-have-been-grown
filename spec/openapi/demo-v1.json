@@ -56503,6 +56503,50 @@
             "title": "Confidence Threshold",
             "description": "低于此置信度的条目高亮（公司设置 parse_confidence_threshold）",
             "default": 0.8
+          },
+          "technical_extract_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Technical Extract Version"
+          },
+          "current_extractor_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Extractor Version"
+          },
+          "extract_degraded": {
+            "type": "boolean",
+            "title": "Extract Degraded",
+            "default": false
+          },
+          "scoring_extract_missing": {
+            "type": "boolean",
+            "title": "Scoring Extract Missing",
+            "default": false
+          },
+          "scoring_fallback_truncated": {
+            "type": "boolean",
+            "title": "Scoring Fallback Truncated",
+            "default": false
+          },
+          "reparse_hints": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reparse Hints"
           }
         },
         "additionalProperties": true,
@@ -66946,6 +66990,18 @@
             "type": "boolean",
             "title": "Extract Degraded",
             "description": "抽取条款超过一半的块超时，结果不是完整抽取",
+            "default": false
+          },
+          "scoring_extract_missing": {
+            "type": "boolean",
+            "title": "Scoring Extract Missing",
+            "description": "原文含评分表但评分项疑似未抽出",
+            "default": false
+          },
+          "scoring_fallback_truncated": {
+            "type": "boolean",
+            "title": "Scoring Fallback Truncated",
+            "description": "评分表模型兜底输出被截断，评分项可能不完整",
             "default": false
           },
           "extract_timeout_count": {

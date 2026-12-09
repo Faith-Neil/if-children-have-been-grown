@@ -709,8 +709,8 @@ def clean_requirement_row(row: dict, page_text: str = "") -> dict[str, Any]:
         # 评分点采用独立完整性判定：名词短语（如「项目组织」）是合法得分要点，
         # 只有断 punctuation/括号/表格噪声等硬碎片信号才允许进入补全或过滤。
         signals = [signal for signal in signals if signal in _SCORING_POINT_HARD_SIGNALS]
-    if row.get("list_point"):
-        # 枚举要点原则上是独立响应事项；但 2～5 字纯架构/方式名词或泛动词短语
+    if row.get("list_point") or len(row.get("sources") or []) > 1:
+        # 枚举要点与多处原文互证的独立编号事项原则上是独立响应事项；但 2～5 字纯架构/方式名词或泛动词短语
         # （无数量、无宾语、无评分属性）仍是清单残片，不享受白名单豁免。
         signals = [signal for signal in signals if signal in _SCORING_POINT_HARD_SIGNALS]
         compact_text = _compact(text)

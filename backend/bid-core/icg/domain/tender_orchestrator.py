@@ -452,7 +452,7 @@ class TenderOrchestratorMixin:
             # 在目录编排与矩阵检索前生效，碎片与商务/资格/格式条款不进技术挂载与偏离判定。
             from icg.domain.technical_clause_cleaning import clean_technical_requirements
             clean_technical_requirements(actual)
-            if actual.get("scoring_extract_missing"):
+            if actual.get("scoring_extract_missing") or actual.get("scoring_fallback_truncated"):
                 actual["extract_degraded"] = True
             if pending and not parsed:
                 job = self._job(state, project_id, "parse",
@@ -499,7 +499,11 @@ class TenderOrchestratorMixin:
                             actual["technical_outline"]["outline_reason"] = TREE_PENDING
                         # 最短路径：抽取确认不再作为用户闸门；解析成功即视为可进目录确认。
                         # 但低覆盖率/截断/评分缺失等降质信号必须保留人工复核闸门，绝不伪装成已确认。
-                        degraded = bool(actual.get("extract_degraded") or actual.get("scoring_extract_missing"))
+                        degraded = bool(
+                            actual.get("extract_degraded")
+                            or actual.get("scoring_extract_missing")
+                            or actual.get("scoring_fallback_truncated")
+                        )
                         actual["parse_confirmed"] = not degraded
                         index_tender_after[0] = not degraded
                 # 矩阵检索与偏离判断改到事务外，避免 RAG/模型 IO 再占 RLock。

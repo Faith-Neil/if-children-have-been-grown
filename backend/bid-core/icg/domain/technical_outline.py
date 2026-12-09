@@ -771,6 +771,8 @@ def workspace_fields(state: Any, project_id: str, workflow: dict) -> dict[str, A
         "writer_model": writer_model_label(workflow.get("writer_model")),
         "constraint_check": workflow.get("constraint_check"),
         "extract_degraded": bool(workflow.get("extract_degraded")),
+        "scoring_extract_missing": bool(workflow.get("scoring_extract_missing")),
+        "scoring_fallback_truncated": bool(workflow.get("scoring_fallback_truncated")),
         "chapter_summaries": dict(workflow.get("chapter_summaries") or {}),
         "technical_model_error": str(workflow.get("technical_model_error") or ""),
         "extract_timeout_count": int(workflow.get("extract_timeout_count") or 0),

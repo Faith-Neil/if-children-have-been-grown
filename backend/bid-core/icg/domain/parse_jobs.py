@@ -52,10 +52,11 @@ def completion_for(requirements: int, facts: int, signal: dict) -> tuple[str, st
     extract_degraded = bool(signal.get("extract_degraded"))
     tree_failed = bool(signal.get("tree_model_failed"))
     scoring_missing = bool(signal.get("scoring_extract_missing"))
+    scoring_truncated = bool(signal.get("scoring_fallback_truncated"))
     chunks_attempted = int(signal.get("chunks_attempted") or 0)
     pages_read = int(signal.get("pages_read") or 0)
     low_coverage = chunks_attempted >= 4 and pages_read * 2 < chunks_attempted
-    if not extract_degraded and not tree_failed and not scoring_missing and not low_coverage:
+    if not extract_degraded and not tree_failed and not scoring_missing and not scoring_truncated and not low_coverage:
         message = f"解析完成：{requirements} 条条款、{facts} 项事实，须人工逐项核对后确认。"
         return "completed", message, None
     timeout_count = int(signal.get("timeout_count") or 0)
@@ -66,10 +67,12 @@ def completion_for(requirements: int, facts: int, signal: dict) -> tuple[str, st
         parts.append(f"抽取覆盖不足：{chunks_attempted} 块只读完 {pages_read} 块，不能当作完整抽取。")
     if scoring_missing:
         parts.append("原文含评分表但评分项疑似未抽出（已尝试模型定向兜底仍未抽出），评分响应无法挂载，建议重新解析。")
+    if scoring_truncated:
+        parts.append("评分表模型兜底输出被截断，评分项可能不完整，请核对或重新解析。")
     if tree_failed:
         parts.append("编排目录的模型失败，目录是规则兜底。")
     message = "".join(parts)
-    code = "EXTRACT_DEGRADED" if (extract_degraded or scoring_missing or low_coverage) else "TREE_MODEL_FAILED"
+    code = "EXTRACT_DEGRADED" if (extract_degraded or scoring_missing or scoring_truncated or low_coverage) else "TREE_MODEL_FAILED"
     return "completed", message, {"code": code, "message": message}
 
 
@@ -325,6 +328,7 @@ class ParseJobRunner:
             "pages_read": int(model.get("pages_read") or 0),
             "chunks_attempted": int(model.get("chunks_attempted") or 0),
             "scoring_extract_missing": bool(workflow.get("scoring_extract_missing")),
+            "scoring_fallback_truncated": bool(workflow.get("scoring_fallback_truncated")),
             "tree_model_failed": bool(outline.get("tree_model_failed") or workflow.get("tree_model_failed")),
             "outline_source": outline.get("outline_source") or workflow.get("outline_source") or "",
         }

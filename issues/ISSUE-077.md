@@ -12,15 +12,15 @@
 | 状态 | in-review |
 | 登记日期 | 2026-12-09 |
 | 最后更新日期 | 2026-12-09 |
-| revision | extract-resilience-generic-scoring-r1 |
+| revision | extract-resilience-generic-scoring-r2 |
 | 关联 Task | [BE-ISS077-T01](../docs/tasks/ISS077-EXTRACT-RESILIENCE-GENERIC-SCORING.md#be-iss077-t01)、[BE-ISS077-T02](../docs/tasks/ISS077-EXTRACT-RESILIENCE-GENERIC-SCORING.md#be-iss077-t02) |
-| 关联 PR | 未创建（分支 `feat/iss-077-extract-resilience-generic-scoring`，基于 origin/main @ 09bbab8，即 PR #69 合入后） |
+| 关联 PR | [PR #70](https://github.com/Faith-Neil/if-children-have-been-grown/pull/70)（未合并；分支 `feat/iss-077-extract-resilience-generic-scoring`） |
 | 本地验收 | 已执行；按两张任务卡分别执行新增单测、受影响存量套件、冒烟、OpenAPI 与治理门禁 |
 | 合入 | 未合入 |
 | 发布 | 未发布 |
-| 交付说明 | 待补：`docs/delivery/BE-ISS077-T01.md`、`docs/delivery/BE-ISS077-T02.md` |
-| 代码 / 流程解释 | 待补：`docs/code/BE-ISS077-T01.md`、`docs/code/BE-ISS077-T02.md` |
-| 验证记录 | 待补：`docs/testing/iss077-extract-resilience-generic-scoring-2026-12-09.md` |
+| 交付说明 | [BE-ISS077-T01](../docs/delivery/BE-ISS077-T01.md)、[BE-ISS077-T02](../docs/delivery/BE-ISS077-T02.md) |
+| 代码 / 流程解释 | [BE-ISS077-T01](../docs/code/BE-ISS077-T01.md)、[BE-ISS077-T02](../docs/code/BE-ISS077-T02.md) |
+| 验证记录 | [ISSUE-077 验证记录](../docs/testing/iss077-extract-resilience-generic-scoring-2026-12-09.md) |
 
 ## 现象与证据
 
@@ -51,47 +51,48 @@ PR #69 合入后的只读取证发现以下共性缺陷仍存在，且均不依�
 
 | Task ID | 输入与目标 | 涉及路径 | 验收 | 当前状态 |
 |---|---|---|---|---|
-| [BE-ISS077-T01](../docs/tasks/ISS077-EXTRACT-RESILIENCE-GENERIC-SCORING.md#be-iss077-t01) | 抽取 token 预算、截断可观测/挽救、主抽取防编造门禁与重解析状态一致性 | `openai_model.py`、`technical_model_extract.py`、`scoring_table.py`、`technical_clause_extract.py`、`tender_orchestrator.py` 及新增/受影响测试 | AC-01～AC-04 | in-progress |
-| [BE-ISS077-T02](../docs/tasks/ISS077-EXTRACT-RESILIENCE-GENERIC-SCORING.md#be-iss077-t02) | 跨三类形态通用评分表解析、`7×24` SLA 纠偏、多遍自动挂载与残片门禁 | `scoring_table.py`、`technical_clause_extract.py`、`metric_slots.py`、`outline_auto_mount.py`、`technical_clause_cleaning.py` 及新增/受影响测试 | AC-05～AC-09 | ready |
+| [BE-ISS077-T01](../docs/tasks/ISS077-EXTRACT-RESILIENCE-GENERIC-SCORING.md#be-iss077-t01) | 抽取 token 预算、截断可观测/挽救、主抽取防编造门禁与重解析状态一致性 | `openai_model.py`、`technical_model_extract.py`、`scoring_table.py`、`technical_clause_extract.py`、`tender_orchestrator.py` 及新增/受影响测试 | AC-01～AC-04 | in-review |
+| [BE-ISS077-T02](../docs/tasks/ISS077-EXTRACT-RESILIENCE-GENERIC-SCORING.md#be-iss077-t02) | 跨三类形态通用评分表解析、`7×24` SLA 纠偏、多遍自动挂载与残片门禁 | `scoring_table.py`、`technical_clause_extract.py`、`metric_slots.py`、`outline_auto_mount.py`、`technical_clause_cleaning.py` 及新增/受影响测试 | AC-05～AC-09 | in-review |
 
 ## 验收条目
 
 | 编号 | 可检查的完成条件 | 结果与证据 |
 |---|---|---|
-| AC-01 | `EXTRACT_CALL.max_tokens` 提升且 Prompt 明确 quote 15–45 字逐字短句、禁止合同/通用条款块编造 scoring；相关断言同步 | 未执行 |
-| AC-02 | 抽取审计记录 `finish_reason`、token、逐块失败；截断 JSON 仅挽救括号闭合的完整对象并显式 `truncated=True`；fallback error 不再为空黑盒 | 未执行 |
-| AC-03 | 主抽取 scoring 合入矩阵前强制 `verify_llm_scoring_items`；未通过项进 rejected 审计不写矩阵 | 未执行 |
-| AC-04 | 降质/截断/评分缺失时 `parse_confirmed` 不误置 true；替换文件重解析后旧版 sidecar 条目清除 | 未执行 |
-| AC-05 | 标准多列表、单一来源/百分比摘要、OCR 混排合并长行表三类跨行业合成形态测试通过，且无样本硬编码 | 未执行 |
-| AC-06 | `7×24`/`5×8` 服务窗口不再误判为响应时长，真实时限解析保持准确 | 未执行 |
-| AC-07 | 自动挂载最多 3 遍不动点收敛，消除顺序依赖且无新增挂载时提前结束 | 未执行 |
-| AC-08 | 3 点目录行、裸连词/断尾残句、2–5 字纯枚举短语过滤与驻场/远程条件豁免精度测试通过，存量 6 字评分点测试全绿 | 未执行 |
-| AC-09 | 后端新增与受影响套件、`smoke_t06.py`、`export_openapi.py --check`、治理检查、治理测试、`git diff --check` 全部记录真实结果；前端门禁仅在 OpenAPI/契约变更涉及时执行 | 未执行 |
-| AC-10 | 反过拟合：生产代码 grep 不到新增 fixtures 的合成机构/项目/行业特例词 | 未执行 |
+| AC-01 | `EXTRACT_CALL.max_tokens` 提升且 Prompt 明确 quote 15–45 字逐字短句、禁止合同/通用条款块编造 scoring；相关断言同步 | 通过；`test_extract_call_token_budget_is_3200_without_thinking` |
+| AC-02 | 抽取审计记录 `finish_reason`、token、逐块失败；截断 JSON 仅挽救括号闭合的完整对象并显式 `truncated=True`；fallback error 不再为空黑盒 | 通过；截断挽救、逐块审计与空输出 error 测试 |
+| AC-03 | 主抽取 scoring 合入矩阵前强制 `verify_llm_scoring_items`；未通过项进 rejected 审计不写矩阵 | 通过；幻觉 quote/缺失分值拒收测试；封板补充分值归属正反例 |
+| AC-04 | 降质/截断/评分缺失时 `parse_confirmed` 不误置 true；替换文件重解析后旧版 sidecar 条目清除 | 通过；sidecar 清理与端到端降质确认/同源重试闭环测试 |
+| AC-05 | 标准多列表、单一来源/百分比摘要、OCR 混排合并长行表三类跨行业合成形态测试通过，且无样本硬编码 | 通过；三类形态合成测试与混排档位边界测试 |
+| AC-06 | `7×24`/`5×8` 服务窗口不再误判为响应时长，真实时限解析保持准确 | 通过；服务窗口与真实时限正反测试 |
+| AC-07 | 自动挂载最多 3 遍不动点收敛，消除顺序依赖且无新增挂载时提前结束 | 通过；二遍收敛测试 |
+| AC-08 | 3 点目录行、裸连词/断尾残句、2–5 字纯枚举短语过滤与驻场/远程条件豁免精度测试通过，存量 6 字评分点测试全绿 | 通过；清洗与条件豁免测试、受影响套件 238 passed |
+| AC-09 | 后端新增与受影响套件、`smoke_t06.py`、`export_openapi.py --check`、治理检查、治理测试、`git diff --check` 全部记录真实结果；前端门禁仅在 OpenAPI/契约变更涉及时执行 | 后端、前端、治理检查、治理测试与 `git diff --check` 均已实跑通过，证据见验证记录 |
+| AC-10 | 反过拟合：生产代码 grep 不到新增 fixtures 的合成机构/项目/行业特例词 | 通过；生产代码无新增机构/项目/行业特例词，测试均为合成跨行业样本 |
 
 ## 六份基线 impact 与同步表
 
 | 基线 | impact：有影响 / 无影响 / 待评估及原因 | 更新路径 / 章节 | revision / Issue ID / 日期 | 同步状态 |
 |---|---|---|---|---|
-| PRD | 待评估；当前判断为缺陷修复，不改变产品范围与验收口径 | `docs/PRD.md`；若确认无影响将在交付同步表写明 | extract-resilience-generic-scoring-r1 / ISSUE-077 / 2026-12-09 | 待处理 |
-| ROADMAP | 待评估；当前判断为缺陷修复，不改变阶段、依赖或发布顺序 | `docs/ROADMAP.md`；若确认无影响将在交付同步表写明 | 同上 | 待处理 |
-| ARCHITECTURE | 待评估；当前判断为解析与核验内部韧性修复，不改变模块边界或部署架构 | `docs/ARCHITECTURE.md`；若确认无影响将在交付同步表写明 | 同上 | 待处理 |
-| TASK_BOARD | 有影响；新增 BE-ISS077-T01～T02 并跟踪状态 | `docs/TASK_BOARD.md` 总看板 | 同上 | 已登记，待收尾同步 |
-| PROJECT_STATUS | 有影响；新增 ISSUE-077 当前进展与限制 | `docs/PROJECT_STATUS.md` ISSUE-077 小节 | 同上 | 已登记，待收尾同步 |
-| DOCUMENT_INDEX | 有影响；登记 Issue、任务书及后续交付/代码/验证文档 | `docs/DOCUMENT_INDEX.md` D-1243 起 | 同上 | 已登记初始条目，待补齐收尾条目 |
+| PRD | 无影响；缺陷修复不改变产品范围与验收口径 | `docs/PRD.md` 无需变更 | extract-resilience-generic-scoring-r2 / ISSUE-077 / 2026-12-09 | 已复核 |
+| ROADMAP | 无影响；缺陷修复不改变阶段、依赖或发布顺序 | `docs/ROADMAP.md` 无需变更 | 同上 | 已复核 |
+| ARCHITECTURE | 无影响；解析与核验内部韧性修复不改变模块边界或部署架构 | `docs/ARCHITECTURE.md` 无需变更 | 同上 | 已复核 |
+| TASK_BOARD | 有影响；新增 BE-ISS077-T01～T02 并跟踪状态 | `docs/TASK_BOARD.md` 总看板 | 同上 | 已同步，最高 in-review |
+| PROJECT_STATUS | 有影响；新增 ISSUE-077 当前进展与限制 | `docs/PROJECT_STATUS.md` ISSUE-077 小节 | 同上 | 已同步，最高 in-review |
+| DOCUMENT_INDEX | 有影响；登记 Issue、任务书及后续交付/代码/验证文档 | `docs/DOCUMENT_INDEX.md` D-1249～D-1255 | 同上 | 已同步 |
 
 ## 处理与复核记录
 
 | 日期 | revision / 状态 | 完成事实、问题与下一步 | 证据 / 复核人 |
 |---|---|---|---|
 | 2026-12-09 | extract-resilience-generic-scoring-r1 / in-progress | 已按用户指令登记 Issue 与两张任务卡；BE-ISS077-T01 开工，BE-ISS077-T02 待 T01 干净提交后开工 | 用户任务说明 |
+| 2026-12-09 | extract-resilience-generic-scoring-r2 / in-review | 两笔提交与 PR #70 封板追加均已实现；清零 4 个 Review Bug，补齐降质确认/同源重试端到端闭环；最高仅 in-review | 本地测试与门禁证据 |
 
 ## 本地验收与后续合入发布
 
-- 本地验收结论与日期：待执行。
-- 验证方式、通过及失败项、未覆盖范围：待填写。
-- 六份基线同步与互链复核：待执行。
-- PR 状态：未创建。
+- 本地验收结论与日期：2026-12-09 已执行，合成样本与离线门禁通过。
+- 验证方式、通过及失败项、未覆盖范围：见 `docs/testing/iss077-extract-resilience-generic-scoring-2026-12-09.md`；未执行真实招标文件与真实内网模型验证。
+- 六份基线同步与互链复核：已执行；PRD/ROADMAP/ARCHITECTURE 无影响，看板/状态/索引已同步。
+- PR 状态：PR #70 已创建，未合并。
 - 合入提交与日期：未合入。
 - 发布版本与日期：未发布。
 

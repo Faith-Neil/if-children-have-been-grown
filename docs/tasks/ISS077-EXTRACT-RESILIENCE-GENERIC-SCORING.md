@@ -8,7 +8,7 @@
 |---|---|
 | 关联 Issue | [ISSUE-077](../../issues/ISSUE-077.md) |
 | 登记日期 | 2026-12-09 |
-| 版本 | extract-resilience-generic-scoring-r1 |
+| 版本 | extract-resilience-generic-scoring-r2 |
 | 基线 | origin/main @ 09bbab8（PR #69 合入后） |
 | 分支 | `feat/iss-077-extract-resilience-generic-scoring` |
 
@@ -50,7 +50,7 @@
 | 项目 | 内容 |
 |---|---|
 | Task ID | BE-ISS077-T02 |
-| 状态 | ready |
+| 状态 | in-review |
 | 输入 | BE-ISS077-T01 已干净提交；ISSUE-077 AC-05～AC-10；用户指定的 Commit 2 范围 |
 | 目标 | 通用支持标准多列表、单一来源/百分比摘要、OCR 混排合并长行表；消除非综合评分/无细则文件假 409；纠正服务窗口 SLA 误判；自动挂载多遍收敛；补齐残片清洗与条件豁免精度 |
 | 涉及路径 | `backend/bid-core/icg/domain/scoring_table.py`、`backend/bid-core/icg/domain/technical_clause_extract.py`、`backend/bid-core/icg/domain/metric_slots.py`、`backend/bid-core/icg/domain/outline_auto_mount.py`、`backend/bid-core/icg/domain/technical_clause_cleaning.py`、`tests/backend/test_iss077_generic_scoring.py`（新）、`tests/backend/test_iss077_mount_cleaning.py`（新）及受影响既有测试 |
@@ -66,6 +66,16 @@
 4. 自动挂载：`auto_mount_remaining` 升级为最多 3 遍的不动点收敛循环，每遍仅重扫上遍 `unplaced` 条款；无新增挂载即提前结束，消除排序依赖。
 5. 残片清洗：`toc_line` 放宽到 3 个及以上省略点；过滤裸连词开头或明显断尾短残句；收紧 `list_point` 碎片白名单和 `short_no_action` 动作判定，避免 `采用`、`支持` 等泛动词在 ≤5 字纯枚举短语中误豁免，同时保住真实评分点与存量 6 字评分点测试。
 6. 条件豁免：仅在全文确实存在明确远程/非驻场标段信号，或缺乏明确驻场人数/现场值守硬要求时，才对带「未要求驻场的标段不含本条」尾注的条款启用豁免；招标明确要求驻场时绝不误豁免。
+
+
+## 封板追加修复（2026-12-09）
+
+在 PR #70 审查后，同一分支追加一笔封板提交，不回撤原两笔提交边界，仅补齐两卡遗留闭环：
+
+1. 降质解析保留 `parse_confirmed=False`；`extract_degraded` / `scoring_extract_missing` / `scoring_fallback_truncated` 允许同源重试，正常无降质解析仍保留 `SAME_SOURCE_FILES` 门禁；技术分册解析页在降质未确认时展示降质原因、「重新解析」和「我已核对，确认解析结果」。
+2. 模型分值必须落入明确给分表达或评分表分值列，SLA 时长、数量单位、条款序号与百分比权重不得冒充评分。
+3. OCR 混排拆分只在评分区域生效，过滤给分档位/等级词，`criteria` 以下一个合法评分项标题为边界。
+4. 任一有效文件评分兜底 `truncated=True` 时聚合为项目级 `scoring_fallback_truncated`，即使挽救出部分评分项仍判定降质并在任务与重解析提示中明确要求核对或重新解析。
 
 ## 两笔提交边界
 

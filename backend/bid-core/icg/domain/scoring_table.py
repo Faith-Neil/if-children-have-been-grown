@@ -499,6 +499,11 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
                 token = decimal_token(inline_named.group(2))
                 if token is not None:
                     found.append(token)
+            labelled = re.search(r"(?:分值\s*[：:]?\s*(\d+(?:\.\d+)?)\s*分?|占\s*(\d+(?:\.\d+)?)\s*分)", piece)
+            if labelled:
+                token = decimal_token(next(group for group in labelled.groups() if group is not None))
+                if token is not None:
+                    found.append(token)
             cells = _cells(piece) or []
             numeric_positions: list[tuple[int, object]] = []
             for position, cell in enumerate(cells):
@@ -828,8 +833,11 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
         def validate_context(candidate: str) -> str:
             if len(name) < 2:
                 return "empty_item"
-            if score_value is not None and not score_has_boundary(score_value, candidate):
-                return "score_not_in_source"
+            if score_value is not None:
+                wanted_score = decimal_token(score_value)
+                attributable_scores = explicit_line_scores(candidate)
+                if wanted_score is None or wanted_score not in attributable_scores:
+                    return "score_not_in_source"
             if not text_evidence(name, candidate, min_len=4):
                 return "item_not_in_source"
             if criteria and len(loose(criteria)) >= 4 and not text_evidence(criteria, candidate, min_len=6):

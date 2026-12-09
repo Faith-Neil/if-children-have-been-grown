@@ -8,9 +8,9 @@
 
 
 
-## ISSUE-077 抽取韧性、跨形态通用评分解析与重解析状态一致性（2026-12-09，in-progress）
+## ISSUE-077 抽取韧性、跨形态通用评分解析与重解析状态一致性（2026-12-09，in-review）
 
-[ISSUE-077](../issues/ISSUE-077.md) 已登记并开工：PR #69 合入后的只读取证确认，主抽取 token 预算不足与截断黑盒、合同/通用条款块评分幻觉入网风险、降质与重解析状态脱节、OCR 混排长行评分表漏抽、非综合评分假 409、服务窗口误判 SLA、单遍自动挂载顺序依赖和残片/条件豁免精度不足仍需通用化根治。任务卡 [BE-ISS077-T01](tasks/ISS077-EXTRACT-RESILIENCE-GENERIC-SCORING.md#be-iss077-t01) 为 in-progress，[BE-ISS077-T02](tasks/ISS077-EXTRACT-RESILIENCE-GENERIC-SCORING.md#be-iss077-t02) 为 ready；本轮严格分 Commit 1 / Commit 2 两笔干净提交，最高仅推进 in-review，不标 done、不 closed、不自动合并 PR。
+[ISSUE-077](../issues/ISSUE-077.md) 已完成本地实现与验证并保持 in-review：PR #70 未合并，包含两笔原始根治提交与一笔封板提交。封板清零 4 个 Review Bug：降质后人工复核确认与同源重试闭环、分值证据归属核验、混排给分档位误拆、评分兜底截断降质判定；同步补齐前端解析页降质原因、「重新解析」与「我已核对，确认解析结果」入口。任务卡 [BE-ISS077-T01](tasks/ISS077-EXTRACT-RESILIENCE-GENERIC-SCORING.md#be-iss077-t01) 与 [BE-ISS077-T02](tasks/ISS077-EXTRACT-RESILIENCE-GENERIC-SCORING.md#be-iss077-t02) 最高均为 in-review，不建议 PM 标 done。门禁实录见 [验证记录](testing/iss077-extract-resilience-generic-scoring-2026-12-09.md)；未执行真实招标文件与真实内网模型验证。
 
 ## ISSUE-072 main 764f8f1 三机内网应用机 Docker 部署（2026-12-04，in-review）
 

@@ -12,3 +12,9 @@
 
 ## 项目进度与状态建议
 实现与本地验证已完成，建议最高仅推进 in-review；不建议 PM 标 done，待 QA/PD/人类 PM 复核。
+
+
+## 封板追加（2026-12-09）
+分值证据归属、混排档位过滤与评分区域限制、混排 `criteria` 边界，以及多处原文互证条款来源保留。
+
+封板门禁：`test_iss076_*.py` + `test_iss077_*.py` 160 passed；受影响套件 238 passed；`smoke_t06.py` passed=true；OpenAPI 100% consistent；前端 tsc/lint/test/build 通过，前端测试 810 passed。任务仍仅建议保持 in-review，不建议 PM 标 done。
