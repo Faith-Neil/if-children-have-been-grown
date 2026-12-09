@@ -543,16 +543,29 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
             r"([^，。；;：:|\s]{2,20}?)\s*(?:满分\s*\d+(?:\.\d+)?\s*分?|最高\s*\d+(?:\.\d+)?\s*分|[（(]\s*\d+(?:\.\d+)?\s*分\s*[）)])",
             text,
         )
-        # 「满足上述要求满分5分」这类引用上文的条件句是评分细则延续，绝不是新条目名称；
-        # 仅当条件动词位于句首作谓语、或出现回指词时成立——「需求符合度（3分）」这类名称不含回指。
-        conditional = re.compile(r"^(?:满足|符合|达到|全部响应|完全响应)|上述|前述|以上要求|以上条款")
         if titled:
             name = titled.group(1)
-            return not re.search(r"[得扣加减计]$|每", name) and not conditional.search(name)
+            return not scoring_condition_name(name, text)
         inline = re.fullmatch(r"([^，。；;：:|\s]{2,20}?)\s*\d+(?:\.\d+)?\s*分", text)
         return bool(inline and re.search(r"方案|计划|措施|保障|服务|配置|团队", inline.group(1))
-                    and not re.search(r"[得扣加减计]|每", inline.group(1))
-                    and not conditional.search(inline.group(1)))
+                    and not scoring_condition_name(inline.group(1), text))
+
+    def scoring_condition_name(name: str, full_text: str = "") -> bool:
+        """名称实为给分条件句：「满足上述要求」「响应时间符合要求」「提供有效演练记录…未提供不得分」。
+        条件动词在句首作谓语、回指词、主语后的「符合要求/达到标准」谓语、动作动词开头的
+        动作短语、或后文带得扣分结构——均是细则延续而非新条目名称；
+        「需求符合度（3分）」这类含条件词素的名词仍是合法名称。"""
+        if re.search(r"[得扣加减计]$|每", name):
+            return True
+        if re.search(r"^(?:满足|符合|达到|全部响应|完全响应)|上述|前述|以上要求|以上条款", name):
+            return True
+        if re.search(r"(?:满足|符合|达到)(?:要求|标准)", name):
+            return True
+        if re.match(r"^(?:提供|提交|具备|覆盖|建立|配备|安排|完成|实现|编制|制定|组织|响应)", name):
+            return True
+        if full_text and re.search(r"不得分|未提供|扣\s*\d|倒扣", full_text):
+            return True
+        return False
 
     def repeated_part_empty_factor_continuation(line: str, previous_line: str) -> bool:
         """无表头表格里，首列重复同一分区且评分因素列为空的行是当前条目续行。"""
@@ -590,9 +603,7 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
                 cell,
             )
             if prefixed:
-                name = prefixed.group(1)
-                conditional = re.compile(r"^(?:满足|符合|达到|全部响应|完全响应)|上述|前述|以上要求|以上条款")
-                if not re.search(r"[得扣加减计]$|每", name) and not conditional.search(name):
+                if not scoring_condition_name(prefixed.group(1), cell):
                     return True
             return False
         if any(named_score_cell(cell) for cell in remainder):
@@ -610,6 +621,12 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
         if cells is not None and len(cells) >= 2:
             # 多列表格行靠列位置表达语义；去掉竖线后的拼接文本绝不参与分区总分判定，
             # 避免「技术部分｜空｜空｜5」这类分值续行被误认成分区总分硬边界。
+            # 但逐格写出分区及总分的单元格（如「商务部分（20分）」）无论位于哪一列，
+            # 都是真实的分区切换边界，技术评分项绝不可借用其分值或后续细则。
+            for cell in cells:
+                compact_cell = re.sub(r"[\s|]+", "", str(cell or ""))
+                if re.search(r"(?:技术部分|商务部分|价格部分)[（(]?\d", compact_cell):
+                    return True
             return bool(_STRUCTURAL_HEAD.match(text))
         compact = re.sub(r"[\s|]+", "", text)
         return bool(_STRUCTURAL_HEAD.match(text) or _PART_TOTAL.match(compact)
@@ -693,11 +710,11 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
         candidates: list[tuple[int, str, str]] = []
         seen_candidates: set[tuple[int, str]] = set()
 
-        def add_candidate(page_index: int, first_line: str, candidate: str) -> None:
+        def add_candidate(page_index: int, first_line: str, candidate: str, self_scored: bool = False) -> None:
             key = (page_index, candidate)
             if key not in seen_candidates:
                 seen_candidates.add(key)
-                candidates.append((page_index, first_line, candidate))
+                candidates.append((page_index, first_line, candidate, self_scored))
 
         if len(needle) >= 3:
             for idx, page in enumerate(pages, start=1):
@@ -742,7 +759,7 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
                         # 防止「2小时」这类时限数字冒充分值。
                         quote_window = "\n".join(page_lines[quote_start:quote_end + 1] + following_parts)
                         if explicit_line_scores(quote_window):
-                            add_candidate(idx, page_lines[quote_start], quote_window)
+                            add_candidate(idx, page_lines[quote_start], quote_window, self_scored=True)
         if not candidates:
             reason = "quote_not_found"
         score = item.get("score")
@@ -774,11 +791,18 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
             wanted = decimal_token(score_value) if score_value is not None else None
             ordered = sorted(candidates, key=lambda pair: len(pair[2]))
             failure = ""
-            for idx, first_line, candidate in ordered:
+            for idx, first_line, candidate, self_scored in ordered:
                 explicit = explicit_line_scores(first_line)
                 if explicit and wanted is not None and wanted not in explicit:
                     failure = "score_conflicts_source"
                     continue
+                if self_scored and wanted is not None:
+                    # 不含标题的候选必须带有与模型分值相等的可归属明示分值；
+                    # 仅凭窗口里存在另一处分值不能放宽校验，防止「2小时」冒充分值。
+                    window_scores = explicit_line_scores(candidate)
+                    if wanted not in window_scores:
+                        failure = "score_conflicts_source"
+                        continue
                 failure = validate_context(candidate)
                 if not failure:
                     hit_page = idx

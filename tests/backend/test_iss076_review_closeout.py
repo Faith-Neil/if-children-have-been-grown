@@ -713,3 +713,66 @@ def test_real_partition_label_still_hard_boundary_after_cell_position_fix():
         {"item": "应急响应能力", "score": 5, "criteria": "提供企业营业执照复印件", "quote": "及时组织调度"},
     ], pages)
     assert not accepted
+
+
+def test_titleless_candidate_requires_explicit_score_equal_to_model_score():
+    pages = ["""第六章 技术评分
+应急响应能力（5分）
+应急响应能力须在2小时内启动
+3分
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "应急响应能力", "score": 2, "criteria": "在2小时内启动", "quote": "应急响应能力须在2小时内启动"},
+    ], pages)
+    assert not accepted
+    assert rejected[0]["reason"] in {"score_conflicts_source", "score_not_in_source"}
+
+
+def test_unnumbered_title_with_standalone_score_line_still_verifies():
+    pages = ["""第六章 技术评分
+运维方案：满分5分
+异地恢复演练
+3分
+需覆盖数据库切换
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "异地恢复演练", "score": 3, "criteria": "需覆盖数据库切换", "quote": "异地恢复演练\n3分"},
+    ], pages)
+    assert [(row.item, row.score) for row in accepted] == [("异地恢复演练", 3.0)]
+
+
+def test_partition_total_cell_in_non_first_column_is_hard_boundary():
+    pages = ["""第六章 技术评分
+运维响应能力
+评分标准：安排专人值守
+|  | 商务部分（20分） |  |
+|  | 企业资质 | 提供营业执照 |
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "运维响应能力", "score": 20, "criteria": "安排专人值守", "quote": "运维响应能力"},
+    ], pages)
+    assert not accepted
+
+
+def test_subject_predicate_scoring_condition_is_not_new_title():
+    pages = ["""第六章 技术评分
+应急响应能力
+评分标准：具备应急指挥机制
+响应时间符合要求满分5分
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "应急响应能力", "score": 5, "criteria": "具备应急指挥机制", "quote": "应急响应能力"},
+    ], pages)
+    assert [(row.item, row.score) for row in accepted] == [("应急响应能力", 5.0)]
+
+
+def test_action_scoring_condition_cell_in_three_column_table_is_continuation():
+    pages = ["""第六章 技术评分
+| 技术部分 | 5 | 应急响应能力：提供应急预案 |
+| 技术部分 |  | 提供有效演练记录满分5分；未提供不得分 |
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "应急响应能力", "score": 5, "criteria": "提供有效演练记录",
+         "quote": "| 技术部分 | 5 | 应急响应能力：提供应急预案 |"},
+    ], pages)
+    assert [(row.item, row.score) for row in accepted] == [("应急响应能力", 5.0)]
