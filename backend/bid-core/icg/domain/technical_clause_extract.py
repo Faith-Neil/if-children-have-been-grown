@@ -370,7 +370,7 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
             else:
                 if not (_SCORING_HINT.search(line) and SCORE_VALUE.search(line)):
                     continue
-            if not is_row or len(line) > 400:
+            if not is_row:
                 continue
             if _objective_row(line):
                 continue
@@ -443,6 +443,49 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
                 extract_source="scoring_rule",
                 extra={"score_item": score_item, "score": score, "criteria": criteria},
             ))
+
+    found.extend(_extract_embedded_mixed_rows(pages))
+    return found
+
+def _normalized_embedded_score_text(line: str) -> str:
+    """规范化 OCR 分值噪声：1OO分→100分、3 0 分→30分；只处理分值括号/分字邻域。"""
+    def fix_paren(match):
+        digits = re.sub(r"[OＯ]", "0", match.group(1))
+        digits = re.sub(r"\s+", "", digits)
+        return f"（{digits}分）"
+    text = re.sub(r"[（(]\s*([0-9OＯ\s]{1,8})\s*分\s*[）)]", fix_paren, line)
+    return re.sub(r"(?<=\d)\s+(?=\d\s*分)", "", text)
+
+
+def _extract_embedded_mixed_rows(pages: list[str]) -> list[TechnicalClause]:
+    """DeepDOC/OCR 混排长行表：一行粘连多个 `主题（N分）` 时按分值边界拆成逻辑评分项。"""
+    found: list[TechnicalClause] = []
+    pattern = re.compile(r"([一-鿿A-Za-z][一-鿿A-Za-z0-9_\- ]{1,28}?)（(\d+(?:\.\d+)?)分）")
+    for page_no, raw_page in enumerate(pages, start=1):
+        for raw in str(raw_page or "").splitlines():
+            original = raw.strip()
+            if len(original) < 20:
+                continue
+            line = _normalized_embedded_score_text(original)
+            hits = list(pattern.finditer(line))
+            if len(hits) < 1 or (len(line) <= 400 and "|" in line):
+                continue
+            for hit in hits:
+                item = hit.group(1).strip(" ，,；;。:：|")
+                item = re.split(r"[\s|，,；;。:：]", item)[-1]
+                item = re.sub(r"^(?:序号|评分因素|评审因素|评分项目|分值|评分标准|评审标准|技术部分|商务部分|价格部分)+", "", item).strip(" ，,；;。:：|")
+                item = item[-30:].strip(" ，,；;。:：|")
+                if len(item) < 2 or _objective_row(item) or item in ("技术部分", "商务部分", "价格部分"):
+                    continue
+                score = float(hit.group(2))
+                quote = line[max(0, hit.start() - 20):min(len(line), hit.end() + 120)].strip()[:400]
+                criteria = line[hit.end():min(len(line), hit.end() + 240)].strip(" ，,；;|")[:400]
+                found.append(TechnicalClause(
+                    text=item, page=page_no, quote=quote, kind="scoring", extract_source="scoring_rule",
+                    extra={"score_item": item, "score": score, "criteria": criteria},
+                ))
+    return found
+
     return found
 
 

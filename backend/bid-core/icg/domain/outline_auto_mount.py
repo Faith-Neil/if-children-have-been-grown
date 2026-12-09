@@ -96,78 +96,87 @@ def auto_mount_remaining(workflow: dict, headings: list[dict], tasks: list[dict]
     cap = cap_share if cap_share is not None else leaf_share_cap(len(leaf_state))
     cap_count = max(1, int(total_rows * cap + 0.9999)) if cap < 1.0 else total_rows
 
-    already = linked_requirement_ids(headings)
-    remaining = [row for row in mount_candidates(workflow) if str(row.get("id") or "") not in already]
-    for row in remaining:
-        rid = str(row.get("id") or "")
-        text = _row_text(row)
-        row_themes = _themes_of(text + " " + str(row.get("score_item") or ""))
-        source = row.get("source") or {}
-        row_page = source.get("page") or row.get("page")
-        row_section = (row.get("section_path") or [None])[0]
-        row_score_item = str(row.get("score_item") or "")
+    result["passes"] = 0
+    for pass_no in range(3):
+        result["passes"] = pass_no + 1
+        result["unplaced"] = []
+        already = linked_requirement_ids(headings)
+        remaining = [row for row in mount_candidates(workflow) if str(row.get("id") or "") not in already]
+        if not remaining:
+            break
+        mounted_before = len(result["mounted"])
+        for row in remaining:
+            rid = str(row.get("id") or "")
+            text = _row_text(row)
+            row_themes = _themes_of(text + " " + str(row.get("score_item") or ""))
+            source = row.get("source") or {}
+            row_page = source.get("page") or row.get("page")
+            row_section = (row.get("section_path") or [None])[0]
+            row_score_item = str(row.get("score_item") or "")
 
-        scored: list[tuple[float, str, dict[str, Any], float, float, float, float, float]] = []
-        for state in leaf_state:
-            s_neighbor = max((dice(text, mounted) for mounted in state["texts"]), default=0.0)
-            s_title = dice(text, state["title_blob"])
-            leaf_themes = _themes_of(state["title_blob"] + " " + " ".join(state["texts"]))
-            s_theme = 1.0 if row_themes and row_themes & leaf_themes else 0.0
-            s_src = 0.0
-            for mounted_rid in state["rids"]:
-                mounted_row = reqs.get(mounted_rid) or {}
-                mounted_source = mounted_row.get("source") or {}
-                if row_page and (mounted_source.get("page") or mounted_row.get("page")) == row_page:
-                    s_src = 1.0
+            scored: list[tuple[float, str, dict[str, Any], float, float, float, float, float]] = []
+            for state in leaf_state:
+                s_neighbor = max((dice(text, mounted) for mounted in state["texts"]), default=0.0)
+                s_title = dice(text, state["title_blob"])
+                leaf_themes = _themes_of(state["title_blob"] + " " + " ".join(state["texts"]))
+                s_theme = 1.0 if row_themes and row_themes & leaf_themes else 0.0
+                s_src = 0.0
+                for mounted_rid in state["rids"]:
+                    mounted_row = reqs.get(mounted_rid) or {}
+                    mounted_source = mounted_row.get("source") or {}
+                    if row_page and (mounted_source.get("page") or mounted_row.get("page")) == row_page:
+                        s_src = 1.0
+                        break
+                    if row_section and (mounted_row.get("section_path") or [None])[0] == row_section:
+                        s_src = 1.0
+                        break
+                bonus = 0.5 if row_score_item and row_score_item in state["score_items"] else 0.0
+                total = 0.35 * s_neighbor + 0.25 * s_title + 0.25 * s_theme + 0.15 * s_src + bonus
+                scored.append((total, state["number"], state, s_neighbor, s_title, s_theme, s_src, bonus))
+            scored.sort(key=lambda item: (-item[0], item[1]))
+            if not scored or scored[0][0] <= 0.0:
+                result["unplaced"].append({"rid": rid, "reason": "no_signal"})
+                continue
+            chosen = None
+            for candidate in scored:
+                if len(candidate[2]["rids"]) < cap_count:
+                    chosen = candidate
                     break
-                if row_section and (mounted_row.get("section_path") or [None])[0] == row_section:
-                    s_src = 1.0
-                    break
-            bonus = 0.5 if row_score_item and row_score_item in state["score_items"] else 0.0
-            total = 0.35 * s_neighbor + 0.25 * s_title + 0.25 * s_theme + 0.15 * s_src + bonus
-            scored.append((total, state["number"], state, s_neighbor, s_title, s_theme, s_src, bonus))
-        scored.sort(key=lambda item: (-item[0], item[1]))
-        if not scored or scored[0][0] <= 0.0:
-            result["unplaced"].append({"rid": rid, "reason": "no_signal"})
-            continue
-        chosen = None
-        for candidate in scored:
-            if len(candidate[2]["rids"]) < cap_count:
-                chosen = candidate
-                break
-        if chosen is None:
-            # 全部叶子达容量上限：仍挂最优叶子（初编目宁可挂载可微调，不制造强制手拖）。
-            chosen = scored[0]
-        total, _number, state, s_neighbor, s_title, s_theme, s_src, bonus = chosen
-        confidence = "normal" if total >= 0.12 else "low"
-        leaf = state["leaf"]
-        leaf.setdefault("requirement_ids", []).append(rid)
-        leaf.setdefault("mount_ids", []).append(rid)
-        if row.get("section_kind") == "scoring":
-            leaf.setdefault("score_refs", []).append(rid)
-        leaf["requirement_id"] = leaf["requirement_ids"][0] if leaf["requirement_ids"] else leaf.get("requirement_id")
-        leaf.setdefault("auto_mounted_ids", []).append(rid)
-        task = task_by_id.get(str(leaf.get("task_id") or ""))
-        if task is not None:
-            task.setdefault("requirement_ids", [])
-            if rid not in task["requirement_ids"]:
-                task["requirement_ids"].append(rid)
-            summary = str(row.get("extracted_summary") or row.get("text") or "")
-            task.setdefault("response_points", [])
-            if summary and summary not in task["response_points"]:
-                task["response_points"].append(summary)
-        row["mount_origin"] = "auto"
-        row["auto_mount_confidence"] = confidence
-        state["rids"].append(rid)
-        state["texts"].append(text)
-        if row_score_item:
-            state["score_items"].add(row_score_item)
-        result["mounted"].append({
-            "rid": rid, "leaf_number": state["number"], "score": round(total, 4),
-            "confidence": confidence,
-            "basis": {
-                "neighbor": round(s_neighbor, 3), "title": round(s_title, 3),
-                "theme": s_theme, "source": s_src, "group_bonus": bonus,
-            },
-        })
+            if chosen is None:
+                # 全部叶子达容量上限：仍挂最优叶子（初编目宁可挂载可微调，不制造强制手拖）。
+                chosen = scored[0]
+            total, _number, state, s_neighbor, s_title, s_theme, s_src, bonus = chosen
+            confidence = "normal" if total >= 0.12 else "low"
+            leaf = state["leaf"]
+            leaf.setdefault("requirement_ids", []).append(rid)
+            leaf.setdefault("mount_ids", []).append(rid)
+            if row.get("section_kind") == "scoring":
+                leaf.setdefault("score_refs", []).append(rid)
+            leaf["requirement_id"] = leaf["requirement_ids"][0] if leaf["requirement_ids"] else leaf.get("requirement_id")
+            leaf.setdefault("auto_mounted_ids", []).append(rid)
+            task = task_by_id.get(str(leaf.get("task_id") or ""))
+            if task is not None:
+                task.setdefault("requirement_ids", [])
+                if rid not in task["requirement_ids"]:
+                    task["requirement_ids"].append(rid)
+                summary = str(row.get("extracted_summary") or row.get("text") or "")
+                task.setdefault("response_points", [])
+                if summary and summary not in task["response_points"]:
+                    task["response_points"].append(summary)
+            row["mount_origin"] = "auto"
+            row["auto_mount_confidence"] = confidence
+            state["rids"].append(rid)
+            state["texts"].append(text)
+            if row_score_item:
+                state["score_items"].add(row_score_item)
+            result["mounted"].append({
+                "rid": rid, "leaf_number": state["number"], "score": round(total, 4),
+                "confidence": confidence,
+                "basis": {
+                    "neighbor": round(s_neighbor, 3), "title": round(s_title, 3),
+                    "theme": s_theme, "source": s_src, "group_bonus": bonus,
+                },
+            })
+        if len(result["mounted"]) == mounted_before:
+            break
     return result

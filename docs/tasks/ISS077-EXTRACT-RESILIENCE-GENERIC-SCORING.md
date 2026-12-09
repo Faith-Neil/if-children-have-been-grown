@@ -26,7 +26,7 @@
 | 项目 | 内容 |
 |---|---|
 | Task ID | BE-ISS077-T01 |
-| 状态 | in-progress |
+| 状态 | in-review |
 | 输入 | origin/main @ 09bbab8；ISSUE-077 AC-01～AC-04；用户指定的 Commit 1 范围 |
 | 目标 | 提升主抽取输出预算并收紧 quote 与防编造 Prompt；消除截断/解析失败黑盒；主抽取 scoring 强制原文分值核验；修复降质状态脱节和替换文件重解析后的旧版 sidecar 残留 |
 | 涉及路径 | `backend/bid-core/icg/infra/openai_model.py`、`backend/bid-core/icg/domain/technical_model_extract.py`、`backend/bid-core/icg/domain/scoring_table.py`、`backend/bid-core/icg/domain/technical_clause_extract.py`、`backend/bid-core/icg/domain/tender_orchestrator.py`、`tests/backend/test_iss077_extract_resilience.py`（新）及受影响既有测试 |

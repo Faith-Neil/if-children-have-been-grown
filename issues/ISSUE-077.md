@@ -9,13 +9,13 @@
 | Issue ID | ISSUE-077 |
 | 类型 | bug |
 | 优先级 | P0 |
-| 状态 | in-progress |
+| 状态 | in-review |
 | 登记日期 | 2026-12-09 |
 | 最后更新日期 | 2026-12-09 |
 | revision | extract-resilience-generic-scoring-r1 |
 | 关联 Task | [BE-ISS077-T01](../docs/tasks/ISS077-EXTRACT-RESILIENCE-GENERIC-SCORING.md#be-iss077-t01)、[BE-ISS077-T02](../docs/tasks/ISS077-EXTRACT-RESILIENCE-GENERIC-SCORING.md#be-iss077-t02) |
 | 关联 PR | 未创建（分支 `feat/iss-077-extract-resilience-generic-scoring`，基于 origin/main @ 09bbab8，即 PR #69 合入后） |
-| 本地验收 | 未执行；按两张任务卡分别执行新增单测、受影响存量套件、冒烟、OpenAPI 与治理门禁 |
+| 本地验收 | 已执行；按两张任务卡分别执行新增单测、受影响存量套件、冒烟、OpenAPI 与治理门禁 |
 | 合入 | 未合入 |
 | 发布 | 未发布 |
 | 交付说明 | 待补：`docs/delivery/BE-ISS077-T01.md`、`docs/delivery/BE-ISS077-T02.md` |

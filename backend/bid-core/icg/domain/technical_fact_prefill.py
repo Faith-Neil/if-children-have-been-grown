@@ -392,7 +392,16 @@ def exempted_conditional_segments(workflow: dict | None) -> list[str]:
     """
     out: list[str] = []
     wf = workflow if isinstance(workflow, dict) else {}
-    for blob in _file_blobs(wf):
+    blobs = _file_blobs(wf)
+    corpus = "\n".join(blobs)
+    remote_signal = bool(re.search(r"远程(?:服务|支持|运维)|非驻场|无需驻场|不要求驻场", corpus))
+    hard_on_site = bool(re.search(
+        r"(?:\d+\s*(?:人|名|位)[^。；\n]{0,10}(?:驻场|现场值守))|(?:驻场人数)|(?:驻场|现场值守)[^。；\n]{0,10}\d+\s*(?:人|名|位)",
+        corpus,
+    ))
+    if hard_on_site and not remote_signal:
+        return []
+    for blob in blobs:
         for clause_no, segment in split_numbered_clauses(blob):
             out.extend(_exempted_in_segment(segment, numbered=bool(clause_no)))
     return out

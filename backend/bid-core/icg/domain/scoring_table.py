@@ -91,12 +91,13 @@ def _head_role(cell: str) -> str:
     for head in NUMBER_HEADS:
         if compact == head or compact.startswith(head):
             return "number"
-    for head in SCORE_HEADS:
-        if head in compact:
-            return "score"
+    # 「评分因素及权重」首先是因素列，不能因为含“权重”被误判成分值列。
     for head in FACTOR_HEADS:
         if head in compact:
             return "factor"
+    for head in SCORE_HEADS:
+        if head in compact:
+            return "score"
     for head in CRITERIA_HEADS:
         if head in compact:
             return "criteria"
@@ -404,6 +405,20 @@ def _parse_line_by_line(pages: list[str], audit: dict) -> list[ScoringRow]:
     return found
 
 
+_NON_COMPREHENSIVE_METHOD = re.compile(r"(?:单一来源|最低价评[标审]法|最低价评分法|最低评标价法)\s*[（(]?\s*[√●☑✓]|（√）\s*(?:单一来源|最低价)")
+_PERCENT_SUMMARY = re.compile(r"(?:价格|报价|技术|服务|商务)[^\n]{0,12}\d+(?:\.\d+)?\s*%")
+
+
+def non_detailed_scoring_method(pages: list[str]) -> bool:
+    """非综合评分/无逐项细则文件：明确单一来源或最低价，或只有须知百分比摘要。"""
+    corpus = "\n".join(str(page or "") for page in pages)
+    if _NON_COMPREHENSIVE_METHOD.search(corpus):
+        return True
+    percent_hits = len(_PERCENT_SUMMARY.findall(corpus))
+    detailed_forms = len(re.findall(r"[（(]\s*\d+(?:\.\d+)?\s*分\s*[）)]", corpus))
+    return percent_hits >= 2 and detailed_forms == 0
+
+
 def scoring_signal(pages: list[str]) -> dict:
     """评分章节信号：页内命中评标/评分章节词，且（含分值形态或表头含分值列）。
     不再要求 SCORE_VALUE 字面形态——裸数字分值列的表同样算有信号。"""
@@ -412,6 +427,7 @@ def scoring_signal(pages: list[str]) -> dict:
     signal_pages: list[int] = []
     has_table_header = False
     has_score_forms = False
+    non_detailed = non_detailed_scoring_method(pages)
     for page_no, raw_page in enumerate(pages, start=1):
         text = str(raw_page or "")
         if not SCORING_SECTION_HINT.search(text):
@@ -423,11 +439,13 @@ def scoring_signal(pages: list[str]) -> dict:
             if cells and detect_header(cells) and "score" in detect_header(cells):
                 header_form = True
                 break
+        if non_detailed and not header_form:
+            continue
         if score_form or header_form:
             signal_pages.append(page_no)
             has_table_header = has_table_header or header_form
             has_score_forms = has_score_forms or score_form
-    return {"pages": signal_pages, "has_table_header": has_table_header, "has_score_forms": has_score_forms}
+    return {"pages": signal_pages, "has_table_header": has_table_header, "has_score_forms": has_score_forms, "non_detailed": non_detailed}
 
 
 SCORING_FALLBACK_SYSTEM = (
