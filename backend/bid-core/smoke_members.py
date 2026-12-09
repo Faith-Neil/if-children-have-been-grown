@@ -47,12 +47,15 @@ def run(base_url, output_dir=None):
                         '/api/chapters/' + chapters['technical'] + '/versions', state()['files'][0]['download_url']):
                 request(client, 'GET', url, headers=actor, expected=404)
             assert seeded['project_id'] not in {j['project_id'] for j in request(client, 'GET', '/api/v1/jobs', headers=actor).json()['jobs']}
-        request(client, 'POST', '/api/projects', headers=business, payload={'name': '普通编写人不得新建'}, expected=403)
+        # 现行三角色会话契约（docs/architecture/application-session-contract.md）：
+        # member 可以新建项目并成为该项目负责人；项目内编写范围仍由成员分工严格控制。
+        # 旧的“普通编写人不得新建”断言属于已废弃八角色登录模型，不能继续冒充现行 RBAC 合同。
+        created_by_member = request(client, 'POST', '/api/projects', headers=business,
+                                    payload={'name': 'member新建项目权限契约核对'}, expected=200).json()
+        assert created_by_member['created_by'] == 'alpha-business'
         write('/team', team, 'PUT', actor=tech, expected=403)
-        invalid = json.loads(json.dumps(team))
-        invalid['members'][1]['project_role'] = 'lead'
-        invalid['members'][1]['volumes'] = ['technical', 'business']
-        assert write('/team', invalid, 'PUT', expected=422)['code'] == 'PROJECT_LEAD_COMPANY_ROLE_REQUIRED'
+        # 现行三角色合同里项目负责人是项目成员身份，不再由登录公司角色区分；
+        # 因此旧 PROJECT_LEAD_COMPANY_ROLE_REQUIRED 断言已不适用。仍保留“最后一名负责人不可降级”的硬约束。
         invalid = json.loads(json.dumps(team))
         invalid['members'][0]['project_role'] = 'writer'
         assert write('/team', invalid, 'PUT', expected=409)['code'] == 'LAST_PROJECT_LEAD_REQUIRED'

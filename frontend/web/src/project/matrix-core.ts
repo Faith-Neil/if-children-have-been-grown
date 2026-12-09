@@ -118,7 +118,7 @@ export type CoverageRequirement = {
   technical_clause?: boolean;
   status?: string;
   response?: string;
-  response_type?: ResponseType | null;
+  response_type?: ResponseType | 'pending_review' | null;
   response_origin?: string;
   chapter_id?: string | null;
 };

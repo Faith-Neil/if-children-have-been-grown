@@ -69,6 +69,8 @@ def non_demo_env(monkeypatch):
         tokens[role] = tok
         state.accounts[uid] = Account(uid, name, cid, role)
         state.sessions[tok] = uid
+        from icg.domain.platform_security import remember_session
+        remember_session(state, tok)
 
     repo = MemoryRepository(state)
     service = DemoService(repo, MockLocalModel())
@@ -241,9 +243,15 @@ def test_smoke_full_pipeline_steps_2_to_6(non_demo_env):
     ws = client.get(f"/api/v1/projects/{project_id}/workspace", headers=lead_headers).json()
     for req in ws["requirements"]:
         rev = client.get(f"/api/v1/projects/{project_id}/workspace", headers=lead_headers).json()["revision"]
+        # 标题/项目名行不是可响应义务，按真实矩阵审阅动作拒绝；其余条款确认进入响应。
+        decision = (
+            {"status": "rejected", "reason": "项目名称标题行，不是响应义务"}
+            if req["text"].startswith("合成正式招标文件")
+            else {"status": "confirmed", "reason": "冒烟确认条款"}
+        )
         client.patch(
             f"/api/v1/projects/{project_id}/requirements/{req['id']}",
-            json={"status": "confirmed", "reason": "冒烟确认条款"},
+            json=decision,
             headers={**lead_headers, "If-Match": str(rev), "Idempotency-Key": str(uuid4())},
         )
     for fact in ws["facts"]:
@@ -289,18 +297,21 @@ def test_smoke_full_pipeline_steps_2_to_6(non_demo_env):
     biz_chapter = next(c for c in chapters if c["volume"] == "business")
 
     for req in ws["requirements"]:
+        if req["status"] == "rejected":
+            continue
         rev = client.get(f"/api/v1/projects/{project_id}/workspace", headers=lead_headers).json()["revision"]
         target_chap = tech_chapter["id"] if req["volume"] == "technical" else biz_chapter["id"]
         resp_patch_req = client.patch(
             f"/api/v1/projects/{project_id}/requirements/{req['id']}",
             json={
                 "chapter_id": target_chap,
+                "response_type": "comply",
                 "evidence_ids": [evidence_id] if req["volume"] == "business" else [],
                 "reason": "矩阵逐项对齐",
             },
             headers={**lead_headers, "If-Match": str(rev), "Idempotency-Key": str(uuid4())},
         )
-        assert resp_patch_req.status_code == 200
+        assert resp_patch_req.status_code == 200, resp_patch_req.text
 
     # =========================================================================
     # Step 5: 分节大纲方案确认 & 章节生成
@@ -341,7 +352,8 @@ def test_smoke_full_pipeline_steps_2_to_6(non_demo_env):
         # 提交版本
         commit_text = (
             f"【{c['title']} 正式章节正文】本方案严格响应招标文件全部技术与商务条款。"
-            "系统已通过高可用双活容灾测试与三级等保合规核验。"
+            "系统服务可用性达到 99.99%，故障切换时间小于 30 秒，"
+            "并通过高可用双活容灾测试与三级等保合规核验。"
         )
         current_chap = client.get(f"/api/chapters/{chap_id}", headers=lead_headers).json()
         input_fp = client.get(f"/api/v1/projects/{project_id}/workspace", headers=lead_headers).json()["input_fingerprint"]
@@ -384,7 +396,7 @@ def test_smoke_full_pipeline_steps_2_to_6(non_demo_env):
         clean_check = release_releasable_check_issues(
             client, project_id, clean_check, lead_headers
         )
-    assert clean_check["passed"] is True
+    assert clean_check["passed"] is True, clean_check["issues"]
     assert not any(i.get("severity") == "blocker" for i in clean_check["issues"])
 
     # 6.2 内部评审放行导出 (kind="internal") -> 预期 200 放行，且 has_blockers=False

@@ -20,6 +20,7 @@ from icg.domain.writing_knowledge_prompt import (
     history_foreign_names,
     mask_foreign_names,
 )
+from icg.domain.knowledge_anonymize import relink_handles, scrub_names
 
 HEADING = re.compile(r"^(\d+(?:\.\d+)*)\s+(\S.*)$")
 SAMPLE_TITLE = re.compile(r"偏离(?:说明)?表|偏差(?:说明)?表")
@@ -398,7 +399,9 @@ def _section_weight(rows: list[dict], task: dict | None) -> str:
     if top >= 5 or len(rows) >= 6:
         return "core"
     points = list((task or {}).get("response_points") or [])
-    if not scores and len(rows) <= 2 and len(points) <= 2:
+    # 没有写作计划任务上下文时不能把单条普通条款默认压成 brief：
+    # produce_section 的直接调用同样可能写完整正文，缺省应保持 SECTION_CALL 的 2048 档位。
+    if task is not None and not scores and len(rows) <= 2 and len(points) <= 2:
         return "brief"
     return "normal"
 
@@ -737,6 +740,8 @@ _VOLUME_LEDGER_KEYS = (
     ("service_period", "服务期"), ("response_time", "响应/到达时限"), ("severe_recovery", "严重故障恢复目标"),
     ("normal_recovery", "一般故障恢复目标"), ("inspection_frequency", "巡检基准频次"), ("training_frequency", "培训基准频次"),
     ("service_mode", "驻场/服务模式"), ("log_retention", "日志留存基准"), ("availability_target", "可用率目标"),
+    ("total_team_size", "团队总人数"), ("onsite_staff_count", "驻场人数"), ("inspection_cadence", "巡检频次"),
+    ("backup_policy", "备份策略"), ("drill_cadence", "演练频次"),
 )
 _MISSING_BASELINE = "招标未限定，由主责章节定义后全书沿用，严禁跨章冲突"
 _TABLE_TOPICS = (
@@ -769,6 +774,11 @@ def build_volume_writing_ledger(workflow: dict | None) -> dict:
         "normal_recovery": scan(sla, "fix_level2", "一般", "level2"),
         "inspection_frequency": scan(scoring, "巡检", "inspection"),
         "training_frequency": scan(scoring, "培训", "training"),
+        "total_team_size": scan(scoring, "团队", "人数", "项目组"),
+        "onsite_staff_count": facts.get("on_site_staff") or scan(scoring, "驻场", "现场"),
+        "inspection_cadence": scan(scoring, "巡检", "inspection"),
+        "backup_policy": scan(scoring, "备份", "backup"),
+        "drill_cadence": scan(scoring, "演练", "drill"),
         "service_mode": facts.get("on_site_staff") or "",
         "log_retention": scan(sla, "日志", "log", "留存"),
         "availability_target": scan(sla, "可用", "availability"),
@@ -825,14 +835,14 @@ def volume_ledger_prompt(workflow: dict | None) -> str:
         if str(baseline.get(key) or "").strip()
     ]
     if real_lines:
-        lines.append("全书统一基准口径卡（已锁定，严禁跨章冲突）：")
+        lines.append("招标硬承诺（全书统一基准口径，严禁跨章冲突）：")
         lines.extend(real_lines)
         missing_count = sum(1 for key, _label in _VOLUME_LEDGER_KEYS if not str(baseline.get(key) or "").strip())
         if missing_count:
             lines.append("其余口径由首次写到的小节确定，后文沿用。")
     established = ledger.get("established") or {}
     if established:
-        lines.append("前序章节已确立关键承诺：" + "；".join(f"{key}={value}" for key, value in list(established.items())[:10]))
+        lines.append("内部响应目标（前序章节首次锁定，后文沿用；严于招标时不得误认为招标硬承诺）：" + "；".join(f"{labels.get(key, key)}={value}" for key, value in list(established.items())[:10]))
     topics = list(ledger.get("table_topics") or [])
     if topics:
         lines.append("前序章节已详述并建表专题：" + "、".join(topics))
@@ -956,7 +966,7 @@ def produce_section(title: str, row: dict, model: Any, *, knowledge: str = "",
         on_delta(text)
     text = scrub(str(text or ""), primary)
     if foreign_names:
-        text = mask_foreign_names(text, foreign_names)
+        text = scrub_names(text, foreign_names)
     text = strip_model_thinking(text)
     from icg.domain.export_sanitizer import normalize_written_markdown, strip_duplicate_title
     text = strip_duplicate_title(text, title)
@@ -1305,8 +1315,11 @@ def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dic
         from icg.domain.technical_rag_consume import record_usage, select_for_prompt
         blueprint_for_key = (workflow.get("writing_blueprints") or {}).get(key) or {}
         usage = workflow.setdefault("rag_usage_ledger", {"version": 1, "chunks": {}})
+        from icg.domain.industry_profile import project_profile
+        profile = project_profile(workflow)
         selected_chunks, injected_audit = select_for_prompt(
             chunks, section_key=key, entry=blueprint_for_key, usage=usage, workflow=workflow,
+            industry_profile=profile,
         )
         chunks = [item for kind in ("tender", "materials", "history") for item in selected_chunks.get(kind) or []]
         workflow["rag_usage_ledger"] = record_usage(usage, key, selected_chunks)
@@ -1336,13 +1349,16 @@ def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dic
             if name not in collected:
                 collected.append(name)
     knowledge_blocks: dict[str, str] | None = None
+    handle_map: dict[str, dict[str, str]] = {}
     if isinstance(workflow, dict) and workflow.get("rag_usage_ledger"):
-        from icg.domain.technical_rag_consume import render_knowledge_blocks
+        from icg.domain.technical_rag_consume import render_knowledge_blocks_with_handles
         grouped = {"tender": [], "materials": [], "history": []}
         from icg.domain.writing_knowledge_prompt import retrieved_chunk_dataset_kind
         for item in chunks:
             grouped.setdefault(retrieved_chunk_dataset_kind(item), []).append(item)
-        knowledge_blocks = render_knowledge_blocks(grouped, workflow)
+        knowledge_blocks, handle_map = render_knowledge_blocks_with_handles(grouped, workflow)
+        if handle_map:
+            rag_audit["handles"] = handle_map
         knowledge = "\n\n".join(knowledge_blocks.get(kind, "") for kind in ("tender", "materials", "history") if knowledge_blocks.get(kind)).strip()
     else:
         knowledge = knowledge_prompt_block(chunks, workflow)
@@ -1388,6 +1404,8 @@ def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dic
             "key": key, "title": title, "failed": True, "body": fallback, "audit": rag_audit,
             "task": task, "task_patch": task_patch, "transport_error": transport,
         }
+    if handle_map:
+        body = relink_handles(body, handle_map)
     budget = ((workflow or {}).get("_prompt_budgets") or {}).get(str((task or {}).get("task_id") or key) or title)
     if isinstance(budget, dict):
         rag_audit["prompt_budget"] = dict(budget)
@@ -1733,9 +1751,9 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
         "conflicts": checked["conflicts"],
         "notice": checked["notice"],
     }
-    from icg.domain.technical_verifier import verify_sections
-    verified = verify_sections(workflow, check_sections)
-    workflow["technical_verify"] = verified["summary"]
+    from icg.domain.technical_verifier import refresh_verification
+    verification_view = refresh_verification(workflow, chapter.content or "", outline)
+    verified_sections = verification_view.get("sections") or {}
     for item in check_sections:
         task = item["task"]
         if not isinstance(task, dict):
@@ -1747,11 +1765,15 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
             "conflicts": view.get("conflicts") or [],
             "notice": view.get("notice") or "",
         }
-        warnings = verified["sections"].get(item["key"]) or []
+        warnings = verified_sections.get(item["key"]) or []
         if warnings:
             task["verify_warnings"] = warnings
         elif "verify_warnings" in task:
             task.pop("verify_warnings", None)
+    # ISSUE-076 T02：以最新正文全量重算 response_type 派生投影（comply/pending_review，
+    # 系统永不自动 deviate），覆盖视图不再全空；正文哈希一并刷新供读时一致性判定。
+    from icg.domain.technical_response_distill import refresh_distilled_types
+    refresh_distilled_types(workflow, chapter.content or "")
     chapter.revision = int(getattr(chapter, "revision", 1) or 1) + 1
     if not failed and not section and not sections:
         workflow["needs_regeneration"] = [
@@ -1774,9 +1796,11 @@ _CLAUSE_FRAGMENT_START = re.compile(
 )
 _CLAUSE_FRAGMENT_END = re.compile(r"(?:\*|内|中|的|、|，|：|;|；)$")
 _TOKEN = re.compile(r"[A-Za-z0-9]+|[\u4e00-\u9fff]{2,}")
+# ISSUE-076 T02：停用词表只保留通用语言成分，严禁样本专名与单一项目领域词
+# （原「昆明/航空」为样本过拟合专名、「数据库/一体机」为单一项目领域词，已清除）。
 _TOKEN_STOP = {
     "项目", "服务", "要求", "招标", "投标", "文件", "内容", "提供", "进行", "相关", "本方", "甲方", "乙方",
-    "昆明", "航空", "有限公司", "数据库", "一体机",
+    "有限公司",
 }
 
 
@@ -2136,10 +2160,17 @@ def _cell(header: str, heading: dict, row: dict, sample: dict, *, content: str =
     return str(heading.get("title") or "")
 
 
-def _deviation_clause_key(text: str) -> str:
+def _deviation_clause_key(text: str, row: dict | None = None) -> str:
     value = re.sub(r"\s+", "", text or "")
     value = re.sub(r"[，。；;：:、（）()\[\]【】“”\"']", "", value)
     value = re.sub(r"^(?:\d+(?:\.\d+)*|[一二三四五六七八九十]+)[、.．]?", "", value)
+    # 同一句总起原文常被拆成多个原子服务条款（如若干并列服务事项）。完整句回溯后
+    # 这些行的 clause_text 相同，但响应义务并不相同；把行级短文本并入去重键，
+    # 只合并“同一原文语境 + 同一原子条款”的真重复，不误删并列要求。
+    item = re.sub(r"\s+", "", str((row or {}).get("text") or ""))
+    item = re.sub(r"[，。；;：:、（）()\[\]【】“”\"']", "", item)
+    if item and item != value:
+        return f"{value}#{item}"
     return value
 
 
@@ -2150,14 +2181,18 @@ def _is_deviation_ineligible(row: dict, clause: str) -> bool:
         return True
     if re.search(r"(?:招标人|招标方|甲方|业主)(?:不得|应当|须|应)", text):
         return True
-    if re.search(r"(?:如下表|如下)[:：]?$", text) or text in {"项目建设目标将覆盖以下服务范围：", "目前公司使用数据库整体情况如下表："}:
+    # 过渡引导句（「……如下表：」「……将覆盖以下服务范围：」等）不是可响应条款——
+    # 通用句型判定，严禁硬编码样本原句（ISSUE-076 T02 去过拟合）。
+    if re.search(r"(?:如下表|如下)[:：]?$", text) or re.search(r"以下[一-鿿]{0,10}(?:范围|内容|情况|方面)?[:：]?\s*$", text):
         return True
-    if re.search(r"加\s*(?:0-10|10-20|5)\s*分", text):
+    # 「加N分」档位碎片：通用数字模式，严禁内嵌样本具体分值（ISSUE-076 T02 去过拟合）。
+    if re.search(r"加\s*\d+(?:-\d+)?\s*分", text):
         return True
     # 评分表表名、公式与档位碎片不是可响应技术条款；付款协定属于商务条款。
-    if re.search(r"\bF[123]\b|×\s*A[123]|方案服务得分|商务资质得分", text):
+    # 「XX得分」「XX评分表」均为通用评分公式/表名句型，不特指任何样本项目。
+    if re.search(r"\bF[123]\b|×\s*A[123]", text) or re.search(r"[一-鿿]{2,8}得分(?![一-鿿])", text):
         return True
-    if re.match(r"^\d*[、.．]?\s*(?:方案服务评分表|方案服务评分对照表|商务资质评分表)\s*$", text):
+    if re.match(r"^\d*[、.．]?\s*[一-鿿]{2,10}评分(?:对照)?表\s*$", text):
         return True
     if re.search(r"含[)）]?[-—~][\d.]+\s*次.*加\s*\d+(?:-\d+)?\s*分", text):
         return True
@@ -2190,7 +2225,7 @@ def _deviation_entries(sample: dict, workflow: dict) -> list[tuple[dict, dict, s
                 continue
             if sample.get("mode") == "deviations" and not critical(row) and row.get("response_type") not in ("exceed", "deviate"):
                 continue
-            clause_key = _deviation_clause_key(clause_text)
+            clause_key = _deviation_clause_key(clause_text, row)
             if sample.get("scope") == "technical" and clause_key and clause_key in emitted_clauses:
                 continue
             emitted.add(str(rid))
@@ -2243,7 +2278,7 @@ def table_rows(sample: dict, workflow: dict, *, content: str = "", model: Any = 
             for header in sample["headers"]
         ]
         if foreign:
-            cells = [mask_foreign_names(cell, foreign) for cell in cells]
+            cells = [scrub_names(cell, foreign) for cell in cells]
         filled.append(cells)
     return filled
 

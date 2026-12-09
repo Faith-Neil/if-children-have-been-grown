@@ -411,6 +411,8 @@ def test_volume_finalize_in_non_demo_eight_roles_environment(monkeypatch):
         tok = f"prod-token-{uid}"
         state.accounts[uid] = Account(uid, name, comp, role)
         state.sessions[tok] = uid
+        from icg.domain.platform_security import remember_session
+        remember_session(state, tok)
         tokens[uid] = {"Authorization": f"Bearer {tok}"}
 
     repo = MemoryRepository(state)

@@ -18,16 +18,9 @@ def _leaves(outline: dict) -> list[dict]:
 
 
 def _linked_ids(headings: list[dict]) -> set[str]:
-    linked: set[str] = set()
-    for item in headings:
-        single = item.get("requirement_id")
-        if isinstance(single, str) and single:
-            linked.add(single)
-        for key in ("requirement_ids", "mount_ids", "constraint_ids"):
-            for rid in item.get(key) or []:
-                if isinstance(rid, str) and rid:
-                    linked.add(rid)
-    return linked
+    # ISSUE-076 T02：挂载集合判定委托 technical_scope 唯一口径。
+    from icg.domain.technical_scope import linked_requirement_ids
+    return linked_requirement_ids(headings)
 
 
 def _body_pending(body: str) -> bool:
@@ -267,7 +260,8 @@ def evaluate_quality(workflow: dict, content: str) -> dict[str, Any]:
     rows = _clauses(workflow)
     linked = _linked_ids(headings)
     markers = _markers(outline)
-    missing = [row for row in rows.values() if row["id"] not in linked]
+    from icg.domain.technical_scope import mount_candidates
+    missing = [row for row in mount_candidates(workflow) if str(row.get("id") or "") not in linked]
     scoring = [row for row in rows.values() if row.get("section_kind") == "scoring"]
     levels = [int(item.get("level") or 0) for item in headings]
     depth_ok = all(1 <= level <= 4 for level in levels) if levels else False
@@ -393,13 +387,17 @@ def evaluate_quality(workflow: dict, content: str) -> dict[str, Any]:
                     hits_by_rule[6].append(dict(hit))
                     hits_by_rule[8].append(dict(hit))
     verify_map: dict[str, list[str]] = {}
-    verify = workflow.get("technical_verify") or {}
-    if isinstance(verify, dict):
-        for key, values in (verify.get("sections") or {}).items():
-            verify_map[str(key)] = [str(item) for item in (values or [])]
-    for key, task in (workflow.get("response_tasks") or {}).items():
-        if isinstance(task, dict) and task.get("verify_warnings"):
-            verify_map.setdefault(str(key), []).extend(str(item) for item in task.get("verify_warnings") or [])
+    try:
+        from icg.domain.technical_verifier import effective_verify_warnings
+        verify_map = effective_verify_warnings(workflow, content, outline)
+    except Exception:
+        verify = workflow.get("technical_verify") or {}
+        if isinstance(verify, dict):
+            for key, values in (verify.get("sections") or {}).items():
+                verify_map[str(key)] = [str(item) for item in (values or [])]
+        for key, task in (workflow.get("response_tasks") or {}).items():
+            if isinstance(task, dict) and task.get("verify_warnings"):
+                verify_map.setdefault(str(key), []).extend(str(item) for item in task.get("verify_warnings") or [])
     if verify_map and not outline_only:
         for leaf in leaves:
             key = _leaf_key(workflow, leaf)

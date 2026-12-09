@@ -56,7 +56,7 @@ import { VariableChip } from './VariableChip.tsx';
 import { isAbort, type ApplyResult } from './selection-rewrite-core.ts';
 import { activeStreamStage, hasVisibleStreamText, runSectionVolumeStream, streamProgressNotice } from './section-stream.ts';
 import { activeVolumeSession } from '../status/generation-session.ts';
-import { isLockConflict, resolveTakeoverPlan, SAME_ACCOUNT_REASON } from './lock-takeover.ts';
+import { isLockConflict, resolveTakeoverPlan, shouldUseSameAccountAcquire } from './lock-takeover.ts';
 import { LOCK_LOST_NOTICE, planResumeSync, RESUME_ACTION_LABEL, shouldAutoAcquireLock } from './lock-recovery.ts';
 import { createTextReveal, failedStreamContent, streamFailureNotice, volumeStreamChrome, type TextReveal } from './text-reveal.ts';
 import { EditorDiffDrawer, type ChapterVersionItem } from './EditorDiffDrawer.tsx';
@@ -69,6 +69,7 @@ import { EditorAuxiliaryDrawers } from './EditorAuxiliaryDrawers.tsx';
 import { useEditorOperations } from './useEditorOperations.ts';
 import { IDLE_SAVE_MS, editorTimings, lockHolderLabel, savedLabel, shouldAutosave, type EditorTimings } from './autosave-core.ts';
 import { qualityHitsForSection } from '../project/coverage-quality-core.ts';
+import { isScoringExtractMissing, sortUnassignedPool, userRemovedRequirementIds, withAcknowledgeScoringMissing } from '../project/iss076-plan-confirm.ts';
 import {
   applyErrorNotice,
   applyModeLabel,
@@ -89,6 +90,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
   const [directoryCollapsed, setDirectoryCollapsed] = useState(false);
   const [unassignedModalOpen, setUnassignedModalOpen] = useState(false);
   const [factSheetOpen, setFactSheetOpen] = useState(false);
+  const [removedRequirementIds, setRemovedRequirementIds] = useState<string[]>([]);
   const [factSheetForm] = Form.useForm();
   const [assistantCollapsed, setAssistantCollapsed] = useState(false);
   const [assistantDrawerOpen, setAssistantDrawerOpen] = useState(false);
@@ -201,7 +203,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
       setNotice('已将选区文本载入AI助手（合规问答模式）');
     },
   });
-  const { selectionBubble, editorWrapperRef, selection, handleTextareaSelect, handleContainerMouseUp, handleBubblePolish, handleBubbleComplianceQa, handleBubbleClear } = bubble;
+  const { selectionBubble, setSelectionBubble, editorWrapperRef, selection, handleTextareaSelect, handleContainerMouseUp, handleBubblePolish, handleBubbleComplianceQa, handleBubbleClear } = bubble;
 
   async function run(action: () => Promise<void>) { setBusy(true); try { await action(); } catch (error) { localError(error); } finally { setBusy(false); } }
 
@@ -453,7 +455,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
         const fresh = await request<Chapter>(`/api/chapters/${chapterId}`, token).catch(() => null);
         const plan = resolveTakeoverPlan(fresh?.lock ?? null, user?.id, Date.now() / 1000);
         if (plan === 'foreign') { setNotice('编辑权在其他人手中，暂不能恢复。'); return; }
-        active = await lock.acquireLock(plan === 'same-account' ? SAME_ACCOUNT_REASON : null);
+        active = await lock.acquireLock(null, plan === 'same-account');
       }
       if (!active) return;
       const latest = await request<Chapter>(`/api/chapters/${chapterId}`, token);
@@ -493,7 +495,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
     await run(async () => {
       const start = epoch.current;
       try {
-        await lock.acquireLock(reason);
+        await lock.acquireLock(reason, reason === null && shouldUseSameAccountAcquire(chapter?.lock ?? null, user?.id, Date.now() / 1000));
       } catch (error) {
         // 上一页关掉后锁还在本人名下。负责人不能无理由接管，但回到自己的锁不应挡住自动保存。
         if (!(silent && error instanceof ApiError && isLockConflict(error))) throw error;
@@ -501,7 +503,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
         const fresh = await request<Chapter>(`/api/chapters/${chapterId}`, token).catch(() => null);
         const plan = resolveTakeoverPlan(fresh?.lock ?? null, user?.id, Date.now() / 1000);
         if (plan === 'foreign') throw error;
-        await lock.acquireLock(plan === 'same-account' ? SAME_ACCOUNT_REASON : null);
+        await lock.acquireLock(null, plan === 'same-account');
       }
       if (start !== epoch.current) return;
       const latest = await request<Chapter>(`/api/chapters/${chapterId}`, token);
@@ -528,7 +530,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
       const fresh = await request<Chapter>(`/api/chapters/${chapterId}`, token).catch(() => null);
       const plan = resolveTakeoverPlan(fresh?.lock ?? null, user?.id, Date.now() / 1000);
       if (plan === 'foreign') throw error;
-      return await lock.acquireLock(plan === 'same-account' ? SAME_ACCOUNT_REASON : null);
+      return await lock.acquireLock(null, plan === 'same-account');
     }
   }
 
@@ -792,9 +794,10 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
     confirm: boolean;
     allow_unassigned?: boolean;
     auto_mount_unassigned?: boolean;
+    acknowledge_scoring_missing?: boolean;
   }) {
     if (!outlineChapter) return;
-    await mutate(`/api/v1/projects/${workspace.project.id}/plan`, 'POST', {
+    const requestBody = {
       scope: 'technical',
       chapters: [{ id: outlineChapter.id, title: payload.title.trim() || technicalOutline?.title || outlineChapter.title, volume: 'technical', fact_ids: [], writing_points: '' }],
       outline_title: payload.title.trim() || technicalOutline?.title,
@@ -808,8 +811,39 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
       confirm_outline: payload.confirm,
       allow_unassigned: !!payload.allow_unassigned,
       auto_mount_unassigned: !!payload.auto_mount_unassigned,
-    });
-    await refreshOutlineChapter().catch(() => undefined);
+      acknowledge_scoring_missing: !!payload.acknowledge_scoring_missing,
+    };
+    const postPlan = async (body: typeof requestBody) => {
+      await request(`/api/v1/projects/${workspace.project.id}/plan`, token, 'POST', body, workspace.revision);
+      await reload().catch(() => undefined);
+      await refreshOutlineChapter().catch(() => undefined);
+    };
+    try {
+      await postPlan(requestBody);
+    } catch (error) {
+      if (isScoringExtractMissing(error)) {
+        const confirmed = await new Promise<boolean>(resolve => {
+          modal.confirm({
+            title: '评分项可能没有抽全',
+            content: '招标文件中出现评分表信号，但系统没有抽出技术评分项。继续确认目录可能漏响应评分点；请确认已人工核对。',
+            okText: '已核对，继续确认',
+            cancelText: '返回检查',
+            onOk: () => resolve(true),
+            onCancel: () => resolve(false),
+          });
+        });
+        if (confirmed) await postPlan(withAcknowledgeScoringMissing(requestBody));
+        return;
+      }
+      const removedIds = userRemovedRequirementIds(error);
+      if (removedIds.length > 0) {
+        setRemovedRequirementIds(removedIds);
+        setUnassignedModalOpen(true);
+        return;
+      }
+      report(error);
+      throw error;
+    }
   }
 
   async function saveFactSheet() {
@@ -1511,6 +1545,24 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
                 onSelection={range => {
                   selection.current = range ? { start: range.start, end: range.end } : null;
                   setPaperSelection(range);
+                  // ProseMirror 的 selectionUpdate 是比 document.selectionchange 更可靠的纸面选区真相源。
+                  // 键盘快速划选时浏览器 selectionchange 可能滞后或丢失，气泡必须随编辑器回调同步出现。
+                  if (range?.text.trim()) {
+                    const root = editorWrapperRef.current;
+                    const winSel = window.getSelection();
+                    const rect = winSel?.rangeCount ? winSel.getRangeAt(0).getBoundingClientRect() : null;
+                    const wrapperRect = root?.getBoundingClientRect();
+                    setSelectionBubble({
+                      visible: true,
+                      position: rect && wrapperRect ? {
+                        top: Math.max(10, rect.top - wrapperRect.top - 8),
+                        left: Math.max(16, rect.left - wrapperRect.left + rect.width / 2),
+                      } : { top: 20, left: 160 },
+                      text: range.text,
+                    });
+                  } else {
+                    setSelectionBubble(prev => ({ ...prev, visible: false }));
+                  }
                 }}
               />
             </div>
@@ -1716,7 +1768,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
               });
             }}
           >
-            自动归入「其他服务承诺」并确认
+            自动归入最匹配章节并确认
           </Button>
         </Space>
       }
@@ -1728,8 +1780,9 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
         message={`当前还有 ${generatedDirectory?.unassigned?.length ?? 0} 条评分点或技术要求未挂载到目录，直接生成将导致漏响应。`}
       />
       <div style={{ maxHeight: 240, overflowY: 'auto', border: '1px solid #f0f0f0', borderRadius: 6, padding: '8px 12px' }}>
-        {(generatedDirectory?.unassigned ?? []).map(item => (
+        {sortUnassignedPool(generatedDirectory?.unassigned ?? []).map(item => (
           <div key={item.requirement_id} style={{ padding: '4px 0', borderBottom: '1px dashed #f5f5f5', fontSize: 13 }}>
+            {(item.pool_origin === 'user_removed' || removedRequirementIds.includes(item.requirement_id)) && <Tag color="orange">已删章节</Tag>}
             <Tag color={item.kind === 'scoring' ? 'gold' : 'blue'}>{item.digest_id || (item.kind === 'scoring' ? '评分点' : '技术要求')}</Tag>
             {typeof item.score === 'number' && <Tag color="red">{item.score} 分</Tag>}
             <span>{item.text}</span>
@@ -1751,6 +1804,24 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
         </Button>
       }
     >
+      {(workspace.global_fact_sheet?.identity_warnings?.length ?? 0) > 0 && (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 12 }}
+          message="招标主体身份需人工复核"
+          description={(
+            <ul style={{ margin: 0, paddingInlineStart: 18 }}>
+              {(workspace.global_fact_sheet?.identity_warnings ?? []).map(item => <li key={item}>{item}</li>)}
+            </ul>
+          )}
+        />
+      )}
+      {workspace.global_fact_sheet?.agency_name && (
+        <Form.Item label="招标代理机构（只读）">
+          <Input value={workspace.global_fact_sheet.agency_name} disabled />
+        </Form.Item>
+      )}
       <Form form={factSheetForm} layout="vertical" disabled={!canEdit || combinedBusy}>
         <Form.Item name="project_name" label="项目名称"><Input placeholder="招标项目全称" /></Form.Item>
         <Form.Item name="client_name" label="采购人 / 甲方名称"><Input placeholder="业主单位全称" /></Form.Item>

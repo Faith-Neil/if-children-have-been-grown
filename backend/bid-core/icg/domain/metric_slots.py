@@ -1,0 +1,408 @@
+# 为什么有这个文件：把 SLA、人数、周期频次等量化承诺解析成可比较的通用槽位。
+# 它解决什么问题：核验器不能再用“数字不等即冲突”的粗糙逻辑，必须按维度、严重度和比较方向判断。
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+SLA_DIMENSIONS = {
+    "response": ("响应", "受理", "回应", "电话支持"),
+    "arrival": ("到场", "到达现场", "到达", "赶到", "上门"),
+    "recovery": ("恢复", "解决", "修复", "排除", "处理完毕"),
+}
+SEVERITY = {
+    "critical": ("一级", "严重", "重大", "紧急", "特急", "P1"),
+    "major": ("二级", "较大", "较严重", "P2"),
+    "minor": ("三级", "四级", "一般", "普通", "轻微", "P3", "P4"),
+}
+DIRECTIONS = {
+    "response": "upper", "arrival": "upper", "recovery": "upper",
+    "log_retention": "lower", "total_team_size": "lower", "onsite_staff_count": "lower",
+    "inspection": "lower", "backup": "lower", "drill": "lower",
+    "service_period": "lower", "warranty_period": "lower",
+}
+_CN_NUM = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
+_NUM = r"(?:\d+(?:\.\d+)?|[零一二两三四五六七八九十]+)"
+
+
+@dataclass(frozen=True)
+class Interval:
+    low: float | None
+    high: float | None
+    unit: str
+    raw: str = ""
+
+    @property
+    def value(self) -> float | None:
+        return self.high if self.low == self.high else None
+
+
+@dataclass(frozen=True)
+class Slot:
+    kind: str
+    dimension: str
+    severity: str
+    value: Interval
+    quote: str
+    scope: str = ""
+    direction: str = ""
+
+    def normalized_direction(self) -> str:
+        return self.direction or DIRECTIONS.get(self.dimension, "interval")
+
+
+def _num(text: str) -> float | None:
+    value = str(text or "").strip()
+    if not value:
+        return None
+    if re.fullmatch(r"\d+(?:\.\d+)?", value):
+        return float(value)
+    if value in _CN_NUM:
+        return float(_CN_NUM[value])
+    if value.startswith("十") and len(value) == 2 and value[1] in _CN_NUM:
+        return float(10 + _CN_NUM[value[1]])
+    if len(value) == 2 and value[0] in _CN_NUM and value[1] == "十":
+        return float(_CN_NUM[value[0]] * 10)
+    if len(value) == 3 and value[1] == "十" and value[0] in _CN_NUM and value[2] in _CN_NUM:
+        return float(_CN_NUM[value[0]] * 10 + _CN_NUM[value[2]])
+    return None
+
+
+def _duration_unit(unit: str) -> tuple[float, str] | None:
+    table = {
+        "分钟": (1.0, "minute"), "分": (1.0, "minute"), "小时": (60.0, "minute"), "钟头": (60.0, "minute"),
+        "个工作日": (1440.0, "minute"), "工作日": (1440.0, "minute"), "自然日": (1440.0, "minute"), "天": (1440.0, "minute"), "日": (1440.0, "minute"),
+    }
+    return table.get(unit)
+
+
+def _period_unit(unit: str) -> tuple[float, str] | None:
+    table = {"天": (1.0, "day"), "日": (1.0, "day"), "工作日": (1.0, "day"), "周": (7.0, "day"), "个月": (30.0, "day"), "月": (30.0, "day"), "年": (365.0, "day")}
+    return table.get(unit)
+
+
+def _bounded(low_text: str, high_text: str | None, factor: float, unit: str, raw: str, lower_bound: bool = False, upper_bound: bool = False) -> Interval | None:
+    low = _num(low_text)
+    high = _num(high_text or low_text)
+    if low is None or high is None:
+        return None
+    low *= factor
+    high *= factor
+    if upper_bound:
+        return Interval(0.0, high, unit, raw)
+    if lower_bound:
+        return Interval(low, None, unit, raw)
+    return Interval(min(low, high), max(low, high), unit, raw)
+
+
+def parse_interval(text: str, unit_class: str = "duration") -> Interval | None:
+    """解析单值、区间与不少于/不超过表达；单位归一为 minute/day/person/per_year。"""
+    value = str(text or "").strip()
+    if not value:
+        return None
+    if unit_class == "frequency":
+        return parse_frequency(value)
+    if unit_class == "person":
+        match = re.search(_NUM + r"\s*(?:[-–—~～至]\s*" + _NUM + r"\s*)?(?:人|名|位)", value)
+        if not match:
+            return None
+        nums = re.findall(_NUM, match.group(0))[:2]
+        return _bounded(nums[0], nums[1] if len(nums) > 1 else None, 1.0, "person", match.group(0))
+    converter = _duration_unit if unit_class == "duration" else _period_unit
+    units = "分钟|分|小时|钟头|个工作日|工作日|自然日|天|日" if unit_class == "duration" else "个工作日|工作日|自然日|周|个月|月|年|天|日"
+    pattern = re.compile(
+        r"(不少于|不低于|至少|以上|不超过|以内|至多|最多)?\s*(" + _NUM + r")\s*(?:[-–—~～至]\s*(" + _NUM + r"))?\s*(" + units + r")"
+    )
+    match = pattern.search(value)
+    if not match:
+        return None
+    converted = converter(match.group(4))
+    if not converted:
+        return None
+    factor, unit = converted
+    qualifier = match.group(1) or ""
+    return _bounded(
+        match.group(2), match.group(3), factor, unit, match.group(0),
+        lower_bound=qualifier in {"不少于", "不低于", "至少", "以上"},
+        upper_bound=qualifier in {"不超过", "以内", "至多", "最多"},
+    )
+
+
+def parse_frequency(text: str) -> Interval | None:
+    """把每日/每周/每月/每年 N 次归一为次/年；支持每年1-2次区间。"""
+    value = str(text or "")
+    match = re.search(r"每(日|天|周|月|季度|半年|年)\s*(" + _NUM + r")\s*(?:[-–—~～至]\s*(" + _NUM + r"))?\s*次", value)
+    if match:
+        base = {"日": 365.0, "天": 365.0, "周": 52.0, "月": 12.0, "季度": 4.0, "半年": 2.0, "年": 1.0}[match.group(1)]
+        low = _num(match.group(2))
+        high = _num(match.group(3) or match.group(2))
+        if low is None or high is None:
+            return None
+        return Interval(low * base, high * base, "per_year", match.group(0))
+    match = re.search(r"每(日|天|周|月|季度|半年|年)[^。；，,]{0,12}?(" + _NUM + r")?\s*次", value)
+    if match:
+        base = {"日": 365.0, "天": 365.0, "周": 52.0, "月": 12.0, "季度": 4.0, "半年": 2.0, "年": 1.0}[match.group(1)]
+        count = _num(match.group(2) or "一")
+        if count is not None:
+            return Interval(count * base, count * base, "per_year", match.group(0))
+    match = re.search(r"(" + _NUM + r")\s*(?:[-–—~～至]\s*(" + _NUM + r"))?\s*次\s*/\s*(日|天|周|月|季度|半年|年)", value)
+    if match:
+        base = {"日": 365.0, "天": 365.0, "周": 52.0, "月": 12.0, "季度": 4.0, "半年": 2.0, "年": 1.0}[match.group(3)]
+        low = _num(match.group(1)); high = _num(match.group(2) or match.group(1))
+        if low is not None and high is not None:
+            return Interval(low * base, high * base, "per_year", match.group(0))
+    return None
+
+
+def _severity(text: str) -> str:
+    for severity, words in SEVERITY.items():
+        if any(word in text for word in words):
+            return severity
+    return "general"
+
+
+def _dimension(text: str, table: dict[str, tuple[str, ...]]) -> str:
+    for dimension, words in table.items():
+        if any(word in text for word in words):
+            return dimension
+    return ""
+
+
+def _clauses(text: str) -> list[str]:
+    return [part.strip() for part in re.split(r"(?<=[。；;])|\n+|，|,", str(text or "")) if part.strip()]
+
+
+def sla_slots(text: str) -> list[Slot]:
+    """抽取严重度 × 响应/到场/恢复 SLA 槽位。
+
+    同一句内可以出现多个动作与多个时长（如「30分钟内响应并于2小时内到场」）：
+    每个时长只按字符邻近关系绑定一个动作，禁止跨越其他动作边界复用同一时间。
+    """
+    out: list[Slot] = []
+    seen: set[tuple[str, str, float | None, float | None, str]] = set()
+    duration_units = r"分钟|分|小时|钟头|个工作日|工作日|自然日|天|日"
+    duration_re = re.compile(
+        r"(?:不少于|不低于|至少|以上|不超过|以内|至多|最多)?\s*"
+        + _NUM + r"\s*(?:[-–—~～至]\s*" + _NUM + r")?\s*(?:" + duration_units + r")"
+    )
+    sentences = [part.strip() for part in re.split(r"(?<=[。；;])|" + chr(10) + r"+", str(text or "")) if part.strip()]
+    for sentence in sentences:
+        inherited = "general"
+        parts = [part.strip() for part in re.split(r"，|,|、", sentence) if part.strip()]
+        for part in parts:
+            detected = _severity(part)
+            if detected != "general":
+                inherited = detected
+            severity = inherited
+            actions: list[dict[str, object]] = []
+            occupied: list[tuple[int, int]] = []
+            word_items: list[tuple[int, str, str]] = []
+            for dimension, words in SLA_DIMENSIONS.items():
+                for word in words:
+                    word_items.append((len(word), word, dimension))
+            for _length, word, dimension in sorted(word_items, reverse=True):
+                for hit in re.finditer(re.escape(word), part):
+                    span = (hit.start(), hit.end())
+                    if any(not (span[1] <= used[0] or span[0] >= used[1]) for used in occupied):
+                        continue
+                    occupied.append(span)
+                    actions.append({"start": hit.start(), "end": hit.end(), "dimension": dimension, "word": word})
+            actions.sort(key=lambda item: int(item["start"]))
+            if not actions:
+                continue
+            durations: list[dict[str, object]] = []
+            for hit in duration_re.finditer(part):
+                interval = parse_interval(hit.group(0), "duration")
+                if interval is not None:
+                    durations.append({"start": hit.start(), "end": hit.end(), "interval": interval, "raw": hit.group(0)})
+            candidates: list[tuple[int, int, int]] = []
+            for duration_index, duration in enumerate(durations):
+                ds, de = int(duration["start"]), int(duration["end"])
+                for action_index, action in enumerate(actions):
+                    astart, aend = int(action["start"]), int(action["end"])
+                    if de <= astart:
+                        distance = astart - de
+                    elif aend <= ds:
+                        distance = ds - aend
+                    else:
+                        distance = 0
+                    if distance <= 16:
+                        candidates.append((distance, duration_index, action_index))
+            used_durations: set[int] = set()
+            used_actions: set[int] = set()
+            for _distance, duration_index, action_index in sorted(candidates):
+                if duration_index in used_durations or action_index in used_actions:
+                    continue
+                used_durations.add(duration_index)
+                used_actions.add(action_index)
+                duration = durations[duration_index]
+                action = actions[action_index]
+                interval = duration["interval"]
+                assert isinstance(interval, Interval)
+                dimension = str(action["dimension"])
+                key = (dimension, severity, interval.low, interval.high, interval.unit)
+                if key in seen:
+                    continue
+                seen.add(key)
+                left = min(int(duration["start"]), int(action["start"]))
+                right = max(int(duration["end"]), int(action["end"]))
+                quote = part[max(0, left - 8): min(len(part), right + 8)]
+                out.append(Slot("sla", dimension, severity, interval, quote.strip(), direction="upper"))
+    return out
+
+
+def headcount_slots(text: str) -> list[Slot]:
+    """抽取团队总人数与驻场人数；通用人员配置表按岗位/人数列求和。"""
+    out: list[Slot] = []
+    lines = [line.strip() for line in str(text or "").splitlines() if line.strip()]
+    consumed_rows: set[int] = set()
+    for index, line in enumerate(lines):
+        if "|" not in line:
+            continue
+        cells = [cell.strip() for cell in line.strip("|").split("|")]
+        header = line + (lines[index - 1] if index else "")
+        labelled_header = re.search(r"岗位|角色|职务", header) and re.search(r"人数|数量", header)
+        compact_row = bool(
+            len(cells) >= 2
+            and re.search(r"(?:工程师|经理|总监|专员|顾问|主管|负责人|人员)", cells[0] or "")
+            and re.fullmatch(r"\d+", cells[1] or "")
+        )
+        if not labelled_header and not compact_row:
+            continue
+        if compact_row:
+            total = int(cells[1])
+            consumed_rows.add(index)
+        else:
+            total = 0
+            for row_index in range(index + 1, len(lines)):
+                row = lines[row_index]
+                if "|" not in row:
+                    break
+                row_cells = [cell.strip() for cell in row.strip("|").split("|")]
+                number = next((cell for cell in row_cells[1:] if re.fullmatch(r"\d+", cell)), "")
+                if not number:
+                    break
+                total += int(number)
+                consumed_rows.add(row_index)
+        if total:
+            interval = Interval(float(total), float(total), "person", line)
+            out.append(Slot("headcount", "total_team_size", "general", interval, line, direction="lower"))
+    for index, line in enumerate(lines):
+        if index in consumed_rows:
+            continue
+        for part in re.split(r"[，,。；;]", line):
+            interval = parse_interval(part, "person")
+            if interval is None:
+                continue
+            if re.search(r"驻场|现场值守|常驻|驻点|现场服务人员", part):
+                dimension = "onsite_staff_count"
+            elif re.search(r"团队|项目组|共|合计|总计|配备|组建", part):
+                dimension = "total_team_size"
+            else:
+                continue
+            out.append(Slot("headcount", dimension, "general", interval, part, direction="lower"))
+    for match in re.finditer(r"项目总监\s*[+＋]\s*(\d+)\s*[人名]", str(text or "")):
+        total = int(match.group(1)) + 1
+        out.append(Slot("headcount", "total_team_size", "general", Interval(float(total), float(total), "person", match.group(0)), match.group(0), direction="lower"))
+    return out
+
+
+def cadence_slots(text: str) -> list[Slot]:
+    table = {"inspection": ("巡检", "健康检查"), "backup": ("备份",), "drill": ("演练", "应急演练")}
+    out: list[Slot] = []
+    for clause in _clauses(text):
+        dimension = _dimension(clause, table)
+        if not dimension:
+            continue
+        interval = parse_frequency(clause)
+        if interval is not None:
+            out.append(Slot("cadence", dimension, "general", interval, clause, direction=("interval" if interval.low != interval.high else "lower")))
+    return out
+
+
+def _same_interval(left: Interval, right: Interval) -> bool:
+    return left.unit == right.unit and left.low == right.low and left.high == right.high
+
+
+def _inside(body: Interval, fact: Interval) -> bool:
+    if fact.low is not None:
+        if body.low is None or body.low < fact.low:
+            return False
+    if fact.high is not None:
+        if body.high is None or body.high > fact.high:
+            return False
+    return True
+
+
+def interval_sort_key(value: Interval | tuple[float | None, float | None, str]) -> tuple[str, int, float, int, float]:
+    """无界区间可安全全序排序的键；绝不直接比较 float 与 None。"""
+    if isinstance(value, Interval):
+        low, high, unit = value.low, value.high, value.unit
+    else:
+        low, high, unit = value
+    return (
+        str(unit or ""),
+        0 if low is not None else 1,
+        float(low) if low is not None else 0.0,
+        0 if high is not None else 1,
+        float(high) if high is not None else 0.0,
+    )
+
+
+def format_interval(value: Interval | tuple[float | None, float | None, str]) -> str:
+    """统一有界/无界区间展示，供跨节警示读取。"""
+    if isinstance(value, Interval):
+        low, high, unit = value.low, value.high, value.unit
+    else:
+        low, high, unit = value
+
+    def number(item: float | None) -> str:
+        if item is None:
+            return ""
+        return str(int(item)) if float(item).is_integer() else str(item)
+
+    if low is not None and high is not None and low == high:
+        return f"{number(low)}{unit}"
+    if low is not None and high is None:
+        return f"不少于{number(low)}{unit}"
+    if low is None and high is not None:
+        return f"不超过{number(high)}{unit}"
+    if low is not None and high is not None:
+        return f"{number(low)}-{number(high)}{unit}"
+    return f"不限{unit}"
+
+
+def compare(fact: Slot, body: Slot) -> str:
+    """比较招标事实槽位与正文承诺槽位：ok/stricter/weaker/disjoint。"""
+    if fact.dimension != body.dimension or fact.value.unit != body.value.unit:
+        return "disjoint"
+    if fact.severity != body.severity and fact.severity != "general" and body.severity != "general":
+        return "disjoint"
+    left, right = fact.value, body.value
+    if _same_interval(left, right):
+        return "ok"
+    direction = fact.normalized_direction()
+    if direction == "exact":
+        if right.low == left.low and right.high is None:
+            return "ok"
+        return "ok" if _same_interval(left, right) else "disjoint"
+    if direction == "interval":
+        return "ok" if _inside(right, left) else "disjoint"
+    fact_value = left.high if left.high is not None else left.low
+    body_high = right.high if right.high is not None else right.low
+    body_low = right.low if right.low is not None else right.high
+    if fact_value is None or body_high is None or body_low is None:
+        return "disjoint"
+    if direction == "upper":
+        if body_high < fact_value:
+            return "stricter"
+        if body_low > fact_value:
+            return "weaker"
+        return "ok"
+    if direction == "lower":
+        if body_low > fact_value:
+            return "stricter"
+        if body_high < fact_value:
+            return "weaker"
+        return "ok"
+    return "ok" if _inside(right, left) else "disjoint"

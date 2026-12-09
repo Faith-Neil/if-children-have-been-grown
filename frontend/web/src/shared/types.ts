@@ -198,8 +198,9 @@ export type ProjectTeam = { volume_mode?: VolumeMode;
 };
 export type ProjectPermissions = { manage_team: boolean; manage_project: boolean; manage_structure: boolean; prepare_sources: boolean; manage_sla: boolean; edit_facts: boolean; confirm_facts: boolean; check_all: boolean; export_internal: boolean; check_volumes: Volume[]; export_volumes: Volume[] };
 export type ChapterPermissions = { edit: boolean; confirm_plan: boolean; generate: boolean; manage_structure: boolean; assign: boolean; takeover: boolean };
+export type LockAcquireRequest = { takeover_reason?: string | null; same_account_only?: boolean };
 export type Source = { file_id: string; page: number; quote: string; filename?: string; sha256?: string; pagination?: string };
-export type Requirement = { id: string; text: string; category: string; volume: Volume; chapter_id: string | null; status: 'pending' | 'confirmed' | 'rejected'; response: string; reason: string; evidence_ids: string[]; source: Source; technical_clause?: boolean; response_origin?: '' | 'history' | 'model' | 'retrieval_failed' | 'draft_failed' | 'no_evidence'; response_type?: 'comply' | 'exceed' | 'deviate' | 'not_applicable' | null; history_filename?: string; history_quote?: string; material_sources?: { filename: string; quote: string }[]; permissions?: { edit: boolean; response: boolean; route: boolean }; proof_requirements?: string; section_path?: string[]; section_kind?: string; score?: number | null; volume_confirmed_at?: string | null; is_cross_volume?: boolean; shared_chapter_id?: string | null; references?: string[]; reference_status?: 'none' | 'unresolved' | 'resolved'; manually_edited?: boolean; out_of_scope?: boolean; confidence?: number | null; unreadable?: boolean; unreadable_reason?: string; merge_status?: 'independent' | 'primary' | 'merged' | null; merged_ids?: string[]; sources?: RequirementSource[]; importance?: string | null; effective_status?: 'effective' | 'superseded' | null; superseded_by?: string | null; amends?: string | null; source_stale?: string | null };
+export type Requirement = { id: string; text: string; category: string; volume: Volume; chapter_id: string | null; status: 'pending' | 'confirmed' | 'rejected'; response: string; reason: string; evidence_ids: string[]; source: Source; technical_clause?: boolean; response_origin?: '' | 'history' | 'model' | 'retrieval_failed' | 'draft_failed' | 'no_evidence'; response_type?: 'comply' | 'exceed' | 'deviate' | 'not_applicable' | 'pending_review' | null; history_filename?: string; history_quote?: string; material_sources?: { filename: string; quote: string }[]; permissions?: { edit: boolean; response: boolean; route: boolean }; proof_requirements?: string; section_path?: string[]; section_kind?: string; score?: number | null; volume_confirmed_at?: string | null; is_cross_volume?: boolean; shared_chapter_id?: string | null; references?: string[]; reference_status?: 'none' | 'unresolved' | 'resolved'; manually_edited?: boolean; out_of_scope?: boolean; confidence?: number | null; unreadable?: boolean; unreadable_reason?: string; merge_status?: 'independent' | 'primary' | 'merged' | null; merged_ids?: string[]; sources?: RequirementSource[]; importance?: string | null; effective_status?: 'effective' | 'superseded' | null; superseded_by?: string | null; amends?: string | null; source_stale?: string | null };
 export type RequirementSource = { file_id?: string; page?: number; quote?: string; requirement_id?: string; filename?: string };
 export type Fact = { id: string; key: string; value: string; status: 'pending' | 'confirmed' | 'rejected' | 'needs_review'; reason: string; source: Source | null; source_type?: string; sla_var_key?: string; unit?: string; required?: boolean; confidence?: number | null; unreadable?: boolean; unreadable_reason?: string; manually_edited?: boolean };
 export type SlaScalar = string | number | null;
@@ -313,7 +314,18 @@ export type UnassignedRequirementItem = {
   score_item?: string;
   score?: number | null;
   source_page?: number | null;
+  pool_origin?: string;
 };
+export type SlaSlot = {
+  kind?: string;
+  dimension?: string;
+  severity?: string;
+  scope?: string;
+  direction?: string;
+  raw?: string;
+  value?: { low?: number | null; high?: number | null; unit?: string; raw?: string };
+};
+
 export type GlobalFactSheet = {
   project_name: string;
   client_name: string;
@@ -325,6 +337,9 @@ export type GlobalFactSheet = {
   target_models: string[];
   tech_route: string;
   frozen_at?: string | null;
+  agency_name?: string;
+  identity_warnings?: string[];
+  sla_slots?: SlaSlot[];
 };
 export type TechnicalHeading = {
   level: number;
@@ -333,6 +348,7 @@ export type TechnicalHeading = {
   requirement_id?: string | null;
   task_id?: string | null;
   requirement_ids?: string[];
+  auto_mounted_ids?: string[];
 };
 export type TechnicalOutline = {
   title: string;
@@ -357,7 +373,7 @@ export type CoverageRow = {
   outline_title?: string | null;
   response_status: string;
   generation_status: string;
-  response_type?: 'comply' | 'exceed' | 'deviate' | 'not_applicable' | null;
+  response_type?: 'comply' | 'exceed' | 'deviate' | 'not_applicable' | 'pending_review' | null;
   digest_id?: string;
   kind?: 'tech' | 'scoring';
   score_item?: string;

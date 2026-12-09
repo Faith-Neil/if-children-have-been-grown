@@ -56,7 +56,7 @@ def client(secret_key):
         yield test_client
 
 
-def make_principal(user_id: str, company_id: str, role: str = "company_admin") -> Principal:
+def make_principal(user_id: str, company_id: str, role: str = "platform_admin") -> Principal:
     user = Account(
         id=user_id,
         company_id=company_id,
@@ -355,7 +355,17 @@ def test_service_sync_cross_tenant_isolation(client, fake_ragflow_fixture):
 # ---------------------------------------------------------------------------
 
 def test_ragflow_sync_api_endpoints_integration(client, fake_ragflow_fixture):
-    headers = login(client, "alpha-company-admin")
+    # RAGFlow 连接密钥属于平台级安全配置；用 alpha 租户内的平台管理员测试租户前缀，不放开公司管理员写密钥。
+    repository = client.app.state.service.repository
+
+    def seed_platform_admin(state):
+        state.accounts["alpha-platform-admin"] = Account("alpha-platform-admin", "Alpha 平台管理员", "alpha", "platform_admin")
+        state.sessions["token-alpha-platform-admin"] = "alpha-platform-admin"
+        from icg.domain.platform_security import remember_session
+        remember_session(state, "token-alpha-platform-admin")
+
+    repository.transaction(seed_platform_admin)
+    headers = {"Authorization": "Bearer token-alpha-platform-admin"}
 
     # 1. 配置基础地址
     client.put(

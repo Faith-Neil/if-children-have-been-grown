@@ -641,12 +641,19 @@ def build_from_mounts(workflow: dict, digest: dict, skeleton: list[dict], mounts
                 "verification_status": "unchecked", "outline_number": node["number"], "chapter_id": None,
             })
         headings.append(heading)
+    # ISSUE-076 T02：初始编目确定性自动兜底挂载——模型挂载后残余合法条款按语义/词面/主题
+    # 打分归入最匹配叶子（标注 mount_origin=auto），在 validate_plan 之前消除未挂载残余。
+    from icg.domain.outline_auto_mount import auto_mount_remaining
+    auto = auto_mount_remaining(workflow, headings, tasks)
     missing_rids = sorted({rid for ref in missing_refs for rid in (index.get(ref) or [])})
     rows = [
         row for row in reqs.values()
         if row.get("technical_clause") and row.get("status") != "rejected" and not row.get("merged_into")
     ]
     check = validate_plan(rows, tasks, headings)
+    check["auto_mounted"] = auto["mounted"]
+    if auto["unplaced"]:
+        check["auto_unplaced"] = auto["unplaced"]
     from icg.domain.technical_blueprint import attach_outline_warnings
     check = attach_outline_warnings(check, headings)
     check["unmounted_digest_refs"] = missing_refs

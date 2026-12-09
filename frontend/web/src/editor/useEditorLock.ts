@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ApiError, request } from '../shared/api.ts';
 import { expiryWarning, shouldHeartbeat } from './autosave-core.ts';
+import type { LockAcquireRequest } from '../shared/types.ts';
 
 export interface Lease {
   lease_token: string;
@@ -107,10 +108,12 @@ export function useEditorLock({
   }, [lease?.lease_token, chapterId, token, epoch, reload, report, setNotice, heartbeatMs]);
 
   // 3. 取得编辑锁
-  const acquireLock = async (reason: string | null = null): Promise<Lease> => {
-    const result = await request<Lease>(`/api/chapters/${chapterId}/lock`, token, 'POST', {
+  const acquireLock = async (reason: string | null = null, sameAccountOnly = false): Promise<Lease> => {
+    const payload: LockAcquireRequest = {
       takeover_reason: reason,
-    });
+      same_account_only: sameAccountOnly,
+    };
+    const result = await request<Lease>(`/api/chapters/${chapterId}/lock`, token, 'POST', payload);
     currentLease.current = result;
     setLease(result);
     setLockLost(false);

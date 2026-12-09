@@ -133,9 +133,83 @@ def _sheet_commitments(value: str, field: str = "") -> set[str]:
     }
 
 
+def _keyword_windows(text: str, keyword: str, window: int = 36) -> list[str]:
+    blob = str(text or "")
+    return [
+        blob[max(0, match.start() - window): min(len(blob), match.end() + window)]
+        for match in re.finditer(re.escape(keyword), blob)
+    ]
+
+
+def _period_slot(text: str, dimension: str):
+    from icg.domain.metric_slots import Slot, parse_interval
+    interval = parse_interval(text, "period")
+    if interval is None:
+        return None
+    direction = "lower" if interval.high is None else "exact"
+    return Slot("period", dimension, "general", interval, text, direction=direction)
+
+
+def _period_body_slots(body: str, keyword: str, dimension: str) -> list:
+    """按关键词就近抽取服务期/质保期数值，避免同句前一个期限串扰。"""
+    blob = str(body or "")
+    out: list = []
+    units = r"个工作日|工作日|自然日|周|个月|月|年|天|日"
+    number = r"(?:\d+(?:\.\d+)?|[零一二两三四五六七八九十]+)"
+    value_re = re.compile(r"(?:不少于|不低于|至少|以上|不超过|以内|至多|最多)?\s*" + number + r"(?:\s*[-–—~～至]\s*" + number + r")?\s*(?:" + units + r")")
+    for hit in re.finditer(re.escape(keyword), blob):
+        start = max(blob.rfind(c, 0, hit.start()) for c in ("。", "；", ";", chr(10))) + 1
+        ends = [blob.find(c, hit.end()) for c in ("。", "；", ";", chr(10))]
+        end = min((pos for pos in ends if pos >= 0), default=len(blob))
+        sentence = blob[start:end]
+        rel = hit.start() - start
+        forward: list[tuple[int, str]] = []
+        backward: list[tuple[int, str]] = []
+        for match in value_re.finditer(sentence):
+            if match.start() >= rel:
+                forward.append((match.start() - rel, match.group(0)))
+            else:
+                backward.append((rel - match.end(), match.group(0)))
+        candidates = forward or backward
+        if candidates:
+            _distance, raw = min(candidates, key=lambda item: item[0])
+            slot = _period_slot(raw, dimension)
+            if slot is not None:
+                out.append(slot)
+    return out
+
+
+def _period_fact_conflicts(body: str, sheet: dict[str, Any]) -> list[str]:
+    """服务期/质保期单位感知比较：精确值按 exact，不少于/至少按下限型。"""
+    from icg.domain.metric_slots import compare
+    warnings: list[str] = []
+    for field, keywords, label in (("service_period", _FACT_METRICS[0][1], "服务期限"), ("warranty_period", _FACT_METRICS[1][1], "质保期")):
+        fact_val = str(sheet.get(field) or "").strip()
+        fact_slot = _period_slot(fact_val, field)
+        if not fact_val or fact_slot is None:
+            continue
+        seen: set[tuple[float | None, float | None, str]] = set()
+        for keyword in keywords:
+            for body_slot in _period_body_slots(body, keyword, field):
+                marker = (body_slot.value.low, body_slot.value.high, body_slot.value.unit)
+                if marker in seen:
+                    continue
+                seen.add(marker)
+                verdict = compare(fact_slot, body_slot)
+                if verdict in {"weaker", "disjoint"}:
+                    raw = body_slot.value.raw or str(body_slot.value.value or "")
+                    warnings.append(f"与全局事实表冲突：{label}正文取{raw}，事实表为{fact_val[:40]}")
+                    break
+            if any(label in item for item in warnings):
+                break
+    return warnings
+
+
 def _fact_conflicts(body: str, sheet: dict[str, Any]) -> list[str]:
     warnings: list[str] = []
     for field, keywords, label in _FACT_METRICS:
+        if field in ("service_period", "warranty_period"):
+            continue
         fact_val = str(sheet.get(field) or "").strip()
         if not fact_val:
             continue
@@ -190,22 +264,44 @@ def _sla_fact_conflicts(body: str, sheet: dict[str, Any]) -> list[str]:
         if onsite:
             for match in re.finditer(level + r"[^。；\n]{0,36}?(\d+(?:\.\d+)?)\s*(分钟|小时)\s*(?:内)?(?:到达现场|到场)", body):
                 got = _minutes(match.group(1), match.group(2))
-                if got != onsite:
+                if got > onsite:
                     warnings.append(f"与全局事实表冲突：{level}到场正文取{got}分钟，事实表为{onsite}分钟")
                     break
         repair = want.get("repair_minutes")
         if repair:
             for match in re.finditer(level + r"[^。；\n]{0,42}?(\d+(?:\.\d+)?)\s*(分钟|小时)\s*(?:内)?(?:完成)?修复", body):
                 got = _minutes(match.group(1), match.group(2))
-                if got != repair:
+                if got > repair:
                     warnings.append(f"与全局事实表冲突：{level}修复正文取{got}分钟，事实表为{repair}分钟")
                     break
         response = want.get("response_minutes")
         if response:
             for match in re.finditer(level + r"[^。；\n]{0,36}?(\d+(?:\.\d+)?)\s*(分钟|小时)\s*(?:内)?(?:电话)?响应", body):
                 got = _minutes(match.group(1), match.group(2))
-                if got != response:
+                if got > response:
                     warnings.append(f"与全局事实表冲突：{level}响应正文取{got}分钟，事实表为{response}分钟")
+                    break
+    return warnings
+
+
+def _sla_internal_targets(body: str, sheet: dict[str, Any]) -> list[str]:
+    """兼容存量核验语义：同一节已存在劣于招标的 SLA 冲突时，提示其中更严目标需全书统一。
+
+    全书一致且仅更严时不产生该提示，避免覆盖视图刷屏；跨节不一致由槽位互查单独报警。
+    """
+    warnings: list[str] = []
+    expected = _sla_expectations(sheet)
+    labels = {"onsite_minutes": ("到场", "到达现场|到场"), "repair_minutes": ("修复", "(?:完成)?修复"), "response_minutes": ("响应", "(?:电话)?响应")}
+    for level, want in expected.items():
+        for field, (label, action) in labels.items():
+            required = want.get(field)
+            if not required:
+                continue
+            pattern = level + r"[^。；" + chr(10) + r"]{0,42}?(\d+(?:\.\d+)?)\s*(分钟|小时)\s*(?:内)?(?:" + action + r")"
+            for match in re.finditer(pattern, body):
+                got = _minutes(match.group(1), match.group(2))
+                if got < required:
+                    warnings.append(f"内部响应目标：{level}{label}正文取{got}分钟，严于招标硬承诺{required}分钟，后续章节须保持一致")
                     break
     return warnings
 
@@ -224,18 +320,27 @@ def _asset_total(sheet: dict[str, Any]) -> int | None:
 
 
 def _team_mentions(body: str) -> set[int]:
-    """提取正文中明确陈述的团队总人数/角色人数，用于跨节一致性比对（不判断哪个数正确）。"""
-    found: set[int] = set()
-    for match in re.finditer(r"项目总监\s*[+＋]\s*(\d+)\s*[人名]", body):
-        found.add(int(match.group(1)) + 1)
-    for line in body.splitlines():
-        if "DBA工程师" in line and "|" in line:
-            cells = [cell.strip() for cell in line.strip("|").split("|")]
-            if len(cells) >= 2 and re.fullmatch(r"\d+", cells[1]):
-                found.add(int(cells[1]))
-    for match in re.finditer(r"(?:共|合计|团队)\s*(\d+)\s*[人名]", body):
-        found.add(int(match.group(1)))
-    return found
+    """提取正文明确陈述的团队总人数；驻场人数不再混入总人数维度。"""
+    from icg.domain.metric_slots import headcount_slots
+    return {
+        int(slot.value.low or 0)
+        for slot in headcount_slots(body)
+        if slot.dimension == "total_team_size" and slot.value.low
+    }
+
+
+def _headcount_section_conflicts(body: str) -> list[str]:
+    """节内人数维度矛盾：驻场大于总人数，或把总人数表述为全部驻场。"""
+    from icg.domain.metric_slots import headcount_slots
+    slots = headcount_slots(body)
+    totals = {int(slot.value.low or 0) for slot in slots if slot.dimension == "total_team_size" and slot.value.low}
+    onsite = {int(slot.value.low or 0) for slot in slots if slot.dimension == "onsite_staff_count" and slot.value.low}
+    warnings: list[str] = []
+    if totals and onsite and max(onsite) > min(totals):
+        warnings.append(f"人数口径冲突：驻场人数{max(onsite)}人超过团队总人数{min(totals)}人")
+    if re.search(r"(?:团队|项目组|共|合计|总计)?\s*\d+\s*[人名]?\s*(?:全部|均|全都)?驻场", str(body or "")) and totals & onsite:
+        warnings.append("人数口径冲突：团队总人数被表述为全部驻场")
+    return warnings
 
 
 def _team_capacity_conflicts(body: str, sheet: dict[str, Any]) -> list[str]:
@@ -291,6 +396,43 @@ def _scoring_gaps(body: str, rows: list[dict]) -> list[str]:
             else:
                 phrases.append(tok)
         hit = any(ph in text for ph in phrases)
+        if not hit:
+            # 表格化/改写式响应常把同一义务拆成“数据库巡检 + 每月 + 巡检记录”，
+            # 不会原样命中 4 字片段。这里只补充二元片段覆盖率，识别“核心对象/动作
+            # 已实质出现”的情形；完全缺席或只蹭到孤立泛词仍保持警示。
+            compact_source = re.sub(r"[^一-鿿A-Za-z0-9]+", "", source)
+            bigrams = {compact_source[index:index + 2] for index in range(max(0, len(compact_source) - 1))}
+            meaningful_set = {gram for gram in bigrams if gram not in {"本项目", "项目", "要求", "应当", "需要"}}
+            meaningful = sorted(meaningful_set, key=lambda gram: compact_source.find(gram))
+            if meaningful:
+                # 只能在“单个响应单元”内印证核心对象与动作同时出现：普通正文按句，
+                # 表格按整行（保留分列写法）。绝不允许把散落在整节无关句子里的二字碎片跨句拼凑计分。
+                def response_units(value: str) -> list[str]:
+                    units: list[str] = []
+                    for raw in str(value or "").splitlines():
+                        line = raw.strip()
+                        if not line:
+                            continue
+                        if line.startswith("|") and line.endswith("|"):
+                            units.append(line)
+                            continue
+                        parts = [part.strip() for part in re.split(r"(?<=[。；;！？!?])", line) if part.strip()]
+                        units.extend(parts or [line])
+                    return units
+
+                positions = {gram: compact_source.find(gram) for gram in meaningful}
+                required_span = min(4, max(2, len(compact_source)))
+                unit_hit = False
+                for unit in response_units(text):
+                    matched = [positions[gram] for gram in meaningful if gram in unit]
+                    if len(set(matched)) < 2:
+                        continue
+                    overlap = len(set(matched))
+                    span = max(matched) - min(matched) + 2
+                    if overlap >= 2 and span >= required_span and overlap / len(meaningful_set) >= 0.3:
+                        unit_hit = True
+                        break
+                hit = unit_hit
         if not hit or thin:
             clip = source[:30] + ("…" if len(source) > 30 else "")
             warnings.append(f"评分点疑似未实质响应：{clip}")
@@ -312,19 +454,28 @@ def _registered_stack_corpus(workflow: dict) -> str:
 
 
 def _stack_warnings(body: str, workflow: dict) -> list[str]:
-    from icg.domain.technical_fact_prefill import find_stack_terms
-    corpus = _registered_stack_corpus(workflow)
-    unknown = []
+    from icg.domain.technical_fact_prefill import find_stack_terms, registered_stack, split_stack_token, stack_entailed, unregistered_version
+    registered = registered_stack(workflow)
+    unknown: list[str] = []
+    bad_versions: list[str] = []
     for token in find_stack_terms(body):
-        canonical = token.split()[0].lower()
-        if canonical not in corpus and token.lower() not in corpus:
+        if not stack_entailed(token, registered):
             unknown.append(token)
-    return ["出现本标未登记技术栈：" + "、".join(unknown[:6])] if unknown else []
+        elif unregistered_version(token, registered):
+            canonical, version = split_stack_token(token)
+            known = "、".join(sorted(registered.get(canonical) or []))
+            bad_versions.append(f"{canonical}{version}（已登记{known}）")
+    warnings: list[str] = []
+    if unknown:
+        warnings.append("出现本标未登记技术栈：" + "、".join(unknown[:6]))
+    if bad_versions:
+        warnings.append("出现未登记软件版本号：" + "、".join(bad_versions[:6]))
+    return warnings
 
 
 # ---- ISSUE-069 T04：条款号引用双检测（虚构引用 + 真条号张冠李戴） ----
-_CLAUSE_REF = re.compile(r"(?:招标文件)?第?(\d{1,2}\.\d{1,2})条")
-_CLAUSE_NO_IN_TEXT = re.compile(r"(?<![\d.])(\d{1,2}\.\d{1,2})(?![\d.])")
+_CLAUSE_REF = re.compile(r"(?:招标文件)?第?(\d{1,2}(?:\.\d{1,2}){1,3})条")
+_CLAUSE_NO_IN_TEXT = re.compile(r"(?<![\d.])(\d{1,2}(?:\.\d{1,2}){1,3})(?![\d.])")
 _CLAUSE_TOPICS: dict[str, tuple[str, ...]] = {
     "保密": ("保密", "秘密", "外泄", "泄露"),
     "巡检": ("巡检", "健康检查", "巡查"),
@@ -336,18 +487,46 @@ _CLAUSE_TOPICS: dict[str, tuple[str, ...]] = {
 
 
 def _tender_clause_texts(workflow: dict | None) -> dict[str, str]:
-    """全书真实编号条款集合：条号 → 条款原文（从解析出的条款行 text/quote 提取）。"""
+    """全书真实编号条款集合：扫描 tender/tech_spec 全部原文页的 2–4 级条号锚点。"""
     out: dict[str, str] = {}
+    files = (workflow or {}).get("files") or {}
+    records = files.values() if isinstance(files, dict) else files
+    for record in records or []:
+        if not isinstance(record, dict) or record.get("file_role") not in ("tender", "tech_spec"):
+            continue
+        for page in record.get("pages") or []:
+            text = str(page.get("text") if isinstance(page, dict) else page or "")
+            for line in text.splitlines():
+                for match in re.finditer(r"^\s*(\d{1,2}(?:\.\d{1,2}){1,3})(?=[\s、.．条款])", line):
+                    no = match.group(1)
+                    if no not in out:
+                        out[no] = line.strip()[:200]
+                for match in re.finditer(r"第?(\d{1,2}(?:\.\d{1,2}){1,3})条", line):
+                    no = match.group(1)
+                    if no not in out:
+                        out[no] = line.strip()[:200]
+    # 解析条款 text/quote 作为补充语料；仍不限制旧工作流形状。
     for row in ((workflow or {}).get("requirements") or {}).values():
         if not isinstance(row, dict):
             continue
         blob = f"{row.get('text') or ''} {(row.get('source') or {}).get('quote') or ''}"
         for match in _CLAUSE_NO_IN_TEXT.finditer(blob):
             no = match.group(1)
-            # 以行首/开头条号为准：条号出现在片段前 12 字内才认作该条原文
             if match.start() <= 12 and no not in out:
                 out[no] = blob.strip()[:200]
     return out
+
+
+def _clause_exists(no: str, clause_texts: dict[str, str]) -> bool:
+    """自身、父级前缀或任一子项存在都视为真实条号，避免页内层级拆行误报。"""
+    if no in clause_texts:
+        return True
+    parts = no.split(".")
+    for cut in range(2, len(parts)):
+        if ".".join(parts[:cut]) in clause_texts:
+            return True
+    prefix = no + "."
+    return any(key.startswith(prefix) for key in clause_texts)
 
 
 def _topics_in(text: str) -> set[str]:
@@ -367,7 +546,7 @@ def _clause_reference_warnings(body: str, clause_texts: dict[str, str]) -> list[
     for sentence in sentences:
         for match in _CLAUSE_REF.finditer(sentence):
             no = match.group(1)
-            if clause_texts and no not in clause_texts:
+            if clause_texts and not _clause_exists(no, clause_texts):
                 warnings.append(f"疑似虚构条款引用：招标文件{no}条在招标原文中不存在")
                 continue
             original = clause_texts.get(no) or ""
@@ -380,6 +559,37 @@ def _clause_reference_warnings(body: str, clause_texts: dict[str, str]) -> list[
                 warnings.append(f"疑似条款引用错配：招标文件{no}条原文不涉及{'、'.join(sorted(conflict))}")
     return warnings
 
+
+
+def _leak_warnings(body: str, workflow: dict) -> list[str]:
+    """知识库匿名消费泄露核验：内部标签、脱敏占位词、非通用资料标题不得进正文。"""
+    from icg.domain.knowledge_anonymize import DESENSITIZED_PLACEHOLDERS, known_kb_titles
+    warnings: list[str] = []
+    text = str(body or "")
+    if re.search(r"\[kb-|【(?:参考实践|故障处置参考|同类服务参考)\s*\d+】|本标切片|知识库|历史标书|素材库|根据检索", text):
+        warnings.append("疑似内部知识库标签残留：正文含检索/句柄/内部块名")
+    for token in DESENSITIZED_PLACEHOLDERS:
+        if token and token in text:
+            warnings.append(f"疑似脱敏占位词残留：{token}")
+            break
+    for title in known_kb_titles(workflow):
+        if title and title in text:
+            warnings.append(f"疑似知识库资料标题泄露：{title[:30]}")
+            break
+    return warnings
+
+
+def _cross_domain_warnings(body: str, workflow: dict) -> list[str]:
+    """正文异行业业务词提示；本标已出现的词不算外来语境。"""
+    try:
+        from icg.domain.industry_profile import foreign_domain_terms, project_profile
+        profile = project_profile(workflow)
+        terms = foreign_domain_terms(body, profile)
+    except Exception:
+        return []
+    if not terms:
+        return []
+    return [f"疑似跨行业业务词残留：{'、'.join(terms[:4])}"]
 
 def verify_sections(workflow: dict | None, sections: list[dict]) -> dict[str, Any]:
     """对 sections=[{key,title,body,task,rows}] 做后置核验。
@@ -412,12 +622,19 @@ def verify_sections(workflow: dict | None, sections: list[dict]) -> dict[str, An
         for name in foreign[:3]:
             warnings.append(f"疑似外项目实体残留：{name}")
         warnings.extend(_fact_conflicts(body, sheet))
-        warnings.extend(_sla_fact_conflicts(body, sheet))
+        warnings.extend(_period_fact_conflicts(body, sheet))
+        sla_conflicts = _sla_fact_conflicts(body, sheet)
+        warnings.extend(sla_conflicts)
+        if sla_conflicts:
+            warnings.extend(_sla_internal_targets(body, sheet))
+        warnings.extend(_headcount_section_conflicts(body))
         warnings.extend(_team_capacity_conflicts(body, sheet))
         warnings.extend(_case_year_conflicts(body, sheet))
         warnings.extend(_stack_warnings(body, wf))
         warnings.extend(_scoring_gaps(body, sec.get("rows") or []))
         warnings.extend(_clause_reference_warnings(body, clause_texts))
+        warnings.extend(_leak_warnings(body, wf))
+        warnings.extend(_cross_domain_warnings(body, wf))
         per_section[key] = [w for w in warnings if not _SELF_NEGATED.search(w)]
 
     # 第二遍：跨节同一指标数字口径互查（SLA、服务期、质保等前后矛盾）
@@ -442,20 +659,64 @@ def verify_sections(workflow: dict | None, sections: list[dict]) -> dict[str, An
                     f"跨节口径冲突：{label}本节取{'、'.join(sorted(nums)[:2])}，他节出现{'、'.join(others[:2])}"
                 )
 
-    # 跨节团队人数互查：不预设正确人数，只检出同一项目不同章节给出冲突人数。
-    team_map: dict[str, set[int]] = {}
+    # 跨节槽位互查：SLA 同维度同严重度、频次同维度、人数同维度才比较；
+    # 全书统一且严于招标的内部目标不报警，只有口径分裂才报警。
+    from icg.domain.metric_slots import cadence_slots, format_interval, headcount_slots, interval_sort_key, sla_slots
+
+    def _slot_value(slot) -> tuple[float | None, float | None, str]:
+        return (slot.value.low, slot.value.high, slot.value.unit)
+
+    sla_map: dict[tuple[str, str], dict[str, set[tuple[float | None, float | None, str]]]] = {}
+    cadence_map: dict[str, dict[str, set[tuple[float | None, float | None, str]]]] = {}
+    headcount_map: dict[str, dict[str, set[int]]] = {}
     for sec in sections:
         key = str(sec.get("key") or "")
-        mentions = _team_mentions(str(sec.get("body") or ""))
-        if mentions:
-            team_map[key] = mentions
-    all_team = set().union(*team_map.values()) if team_map else set()
-    if len(all_team) > 1:
-        for key, nums in team_map.items():
-            others = sorted(all_team - nums)
+        body = str(sec.get("body") or "")
+        for slot in sla_slots(body):
+            group = (slot.dimension, slot.severity)
+            sla_map.setdefault(group, {}).setdefault(key, set()).add(_slot_value(slot))
+        for slot in cadence_slots(body):
+            cadence_map.setdefault(slot.dimension, {}).setdefault(key, set()).add(_slot_value(slot))
+        for slot in headcount_slots(body):
+            if slot.value.low:
+                headcount_map.setdefault(slot.dimension, {}).setdefault(key, set()).add(int(slot.value.low))
+
+    sla_labels = {"response": "SLA响应", "arrival": "故障到场", "recovery": "故障恢复"}
+    severity_labels = {"critical": "严重/一级", "major": "二级", "minor": "一般/三级", "general": "通用"}
+    for (dimension, severity), by_key in sla_map.items():
+        all_values = set().union(*by_key.values()) if by_key else set()
+        if len(all_values) < 2:
+            continue
+        for key, values in by_key.items():
+            others = sorted(all_values - values, key=interval_sort_key)
+            if others:
+                label = f"{severity_labels.get(severity, severity)}{sla_labels.get(dimension, dimension)}"
+                local = "、".join(format_interval(v) for v in sorted(values, key=interval_sort_key)[:2])
+                other = "、".join(format_interval(v) for v in others[:2])
+                per_section.setdefault(key, []).append(f"跨节口径冲突：{label}本节取{local}，他节出现{other}")
+
+    cadence_labels = {"inspection": "巡检频次", "backup": "备份频次", "drill": "演练频次"}
+    for dimension, by_key in cadence_map.items():
+        all_values = set().union(*by_key.values()) if by_key else set()
+        if len(all_values) < 2:
+            continue
+        for key, values in by_key.items():
+            others = sorted(all_values - values, key=interval_sort_key)
+            if others:
+                local = "、".join(format_interval(v) for v in sorted(values, key=interval_sort_key)[:2])
+                other = "、".join(format_interval(v) for v in others[:2])
+                per_section.setdefault(key, []).append(f"跨节口径冲突：{cadence_labels.get(dimension, dimension)}本节取{local}，他节出现{other}")
+
+    headcount_labels = {"total_team_size": "团队人数", "onsite_staff_count": "驻场人数"}
+    for dimension, by_key in headcount_map.items():
+        all_values = set().union(*by_key.values()) if by_key else set()
+        if len(all_values) < 2:
+            continue
+        for key, values in by_key.items():
+            others = sorted(all_values - values)
             if others:
                 per_section.setdefault(key, []).append(
-                    f"跨节口径冲突：团队人数本节取{'、'.join(str(x) for x in sorted(nums)[:2])}，他节出现{'、'.join(str(x) for x in others[:2])}"
+                    f"跨节口径冲突：{headcount_labels.get(dimension, dimension)}本节取{'、'.join(str(x) for x in sorted(values)[:2])}，他节出现{'、'.join(str(x) for x in others[:2])}"
                 )
 
     warned = sum(1 for warns in per_section.values() if warns)
@@ -464,3 +725,101 @@ def verify_sections(workflow: dict | None, sections: list[dict]) -> dict[str, An
         "sections": per_section,
         "summary": {"checked": len(sections), "warned": warned, "warnings": total},
     }
+
+
+
+def _leaf_verify_key(leaf: dict) -> str:
+    return str(leaf.get("task_id") or leaf.get("requirement_id") or leaf.get("number") or leaf.get("key") or leaf.get("id") or "")
+
+
+def _rows_for_leaf(workflow: dict, leaf: dict) -> list[dict]:
+    requirements = (workflow or {}).get("requirements") or {}
+    tasks = (workflow or {}).get("response_tasks") or {}
+    task = tasks.get(str(leaf.get("task_id") or "")) if leaf.get("task_id") else None
+    req_ids = list((task or {}).get("requirement_ids") or leaf.get("requirement_ids") or [])
+    if not req_ids and leaf.get("requirement_id"):
+        req_ids = [leaf.get("requirement_id")]
+    return [requirements[rid] for rid in req_ids if rid in requirements]
+
+
+def _verification_sections(workflow: dict, content: str, outline: dict) -> list[dict]:
+    from icg.domain.technical_volume import section_body, outline_heading_markers
+    from icg.domain.technical_volume import _leaves
+
+    markers = outline_heading_markers(outline)
+    sections: list[dict] = []
+    for leaf in _leaves(outline):
+        key = _leaf_verify_key(leaf)
+        body = section_body(content or "", leaf.get("number") or "", leaf.get("title") or "", markers)
+        sections.append({
+            "key": key,
+            "title": leaf.get("title") or "",
+            "body": body,
+            "rows": _rows_for_leaf(workflow, leaf),
+        })
+    return sections
+
+
+def refresh_verification(workflow: dict, content: str, outline: dict) -> dict[str, Any]:
+    """写时用最新正文全量刷新后置核验，并统一 technical_verify 形状。
+
+    顶层保留 checked/warned/warnings 兼容旧调用，同时嵌套 summary/sections 供新调用读取；
+    成功刷新会清除上一轮 error，失败由调用方显式写入 error，严禁静默吞错。
+    """
+    workflow = workflow or {}
+    outline = outline or workflow.get("technical_outline") or {}
+    sections = _verification_sections(workflow, content or "", outline)
+    verified = verify_sections(workflow, sections)
+    by_key = {str(k): list(v or []) for k, v in (verified.get("sections") or {}).items()}
+    tasks = workflow.get("response_tasks") or {}
+    bodies = {str(sec.get("key")): str(sec.get("body") or "") for sec in sections}
+    for key, values in by_key.items():
+        task = tasks.get(key)
+        if isinstance(task, dict):
+            task["verify_warnings"] = list(values or [])
+            task["verify_body_hash"] = _body_hash(bodies.get(key) or "")
+    summary = dict(verified.get("summary") or {})
+    workflow["technical_verify"] = {**summary, "summary": summary, "sections": by_key}
+    workflow["technical_verify"].pop("error", None)
+    return workflow["technical_verify"]
+
+
+def _body_hash(body: str) -> str:
+    import hashlib
+    return hashlib.sha256(str(body or "").encode("utf-8")).hexdigest()
+
+
+def effective_verify_warnings(workflow: dict, content: str, outline: dict) -> dict[str, list[str]]:
+    """读时按正文哈希懒刷新警示；任一节过期即全书重算，保证跨节互查不失真。
+
+    懒刷新不写回落盘；返回前始终排除人工消警，消警原文仍留在 dismissed_warnings 审计。
+    """
+    workflow = workflow or {}
+    outline = outline or workflow.get("technical_outline") or {}
+    tasks = workflow.get("response_tasks") or {}
+    stored = workflow.get("technical_verify") or {}
+    stored_sections = stored.get("sections") if isinstance(stored, dict) else {}
+    sections = _verification_sections(workflow, content or "", outline)
+    out: dict[str, list[str]] = {}
+    stale = False
+    for sec in sections:
+        key = str(sec.get("key") or "")
+        task = tasks.get(key) if isinstance(tasks, dict) else None
+        saved_hash = str((task or {}).get("verify_body_hash") or "")
+        if saved_hash != _body_hash(str(sec.get("body") or "")) or key not in (stored_sections or {}):
+            stale = True
+            break
+    if stale:
+        fresh = verify_sections(workflow, sections).get("sections") or {}
+        for sec in sections:
+            key = str(sec.get("key") or "")
+            out[key] = [str(item) for item in fresh.get(key) or []]
+    else:
+        for sec in sections:
+            key = str(sec.get("key") or "")
+            out[key] = [str(item) for item in (stored_sections or {}).get(key) or []]
+    for key, values in list(out.items()):
+        task = tasks.get(key) if isinstance(tasks, dict) else None
+        dismissed = set((task or {}).get("dismissed_warnings") or [])
+        out[key] = [item for item in values if item not in dismissed]
+    return out

@@ -66,6 +66,7 @@ export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEd
   const [followPaused, setFollowPaused] = useState(false);
   const autoFollow = useRef(true);
   const expectedScrollTop = useRef<number | null>(null);
+  const lastStreamingScrollTop = useRef<number | null>(null);
   const followAnimation = useRef(0);
   const syncPageLayout = useCallback(() => {
     const sheet = sheetRef.current;
@@ -120,10 +121,15 @@ export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEd
   // 流式期间不重建 ProseMirror；完成交接时在绘制前一次性写入正式正文并恢复滚动位置。
   useLayoutEffect(() => {
     if (!editor || generating) return;
+    const handoffScrollTop = lastStreamingScrollTop.current;
+    lastStreamingScrollTop.current = null;
     const current = docToMarkdown(editor.getJSON() as PaperNode);
     if (sameMarkdown(current, markdown)) return;
     const scroller = sheetRef.current?.closest('.editor-scroll');
-    const top = scroller instanceof HTMLElement ? scroller.scrollTop : 0;
+    // React 先把流式纸面卸载、再把正式编辑器挂回；卸载瞬间 scrollHeight 变化可能已经
+    // 让浏览器钳制/移动 scrollTop。这里不能使用布局副作用里读到的“事后位置”，
+    // 必须使用流式期间最后一次真实滚动位置作为交接锚点。
+    const top = handoffScrollTop ?? (scroller instanceof HTMLElement ? scroller.scrollTop : 0);
     editor.commands.setContent(markdownToDoc(markdown), false);
     if (!(scroller instanceof HTMLElement)) return;
     const restore = () => {
@@ -139,6 +145,7 @@ export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEd
       autoFollow.current = true;
       setFollowPaused(false);
       expectedScrollTop.current = null;
+      lastStreamingScrollTop.current = null;
     }
     return () => cancelAnimationFrame(followAnimation.current);
   }, [generating]);
@@ -150,6 +157,7 @@ export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEd
     // 会话开始且容器就绪即初始化预期滚动基准，不等写作光标出现；
     // 否则等待首字期间用户拖动滚动条会被误判偏差之外的“无基线”情况，无法暂停跟随。
     if (expectedScrollTop.current === null) expectedScrollTop.current = scroller.scrollTop;
+    lastStreamingScrollTop.current = scroller.scrollTop;
     const pause = () => {
       if (!autoFollow.current) return;
       autoFollow.current = false;
@@ -163,6 +171,7 @@ export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEd
       if (canScrollUp || canScrollDown) pause();
     };
     const onScroll = () => {
+      lastStreamingScrollTop.current = scroller.scrollTop;
       // 程序化滚动总会落在预期位置；出现偏差说明是用户拖动滚动条或键盘滚动。
       const expected = expectedScrollTop.current;
       if (expected !== null && Math.abs(scroller.scrollTop - expected) > 2) pause();
@@ -198,6 +207,7 @@ export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEd
       else if (caretRect.top < bandTop) delta = caretRect.top - bandTop;
       if (Math.abs(delta) > 1) scroller.scrollTop += delta;
       expectedScrollTop.current = scroller.scrollTop;
+      lastStreamingScrollTop.current = scroller.scrollTop;
     };
     pin();
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(pin);
@@ -218,6 +228,7 @@ export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEd
     if (reduced || Math.abs(target - scroller.scrollTop) < 2) {
       scroller.scrollTop = target;
       expectedScrollTop.current = scroller.scrollTop;
+      lastStreamingScrollTop.current = scroller.scrollTop;
       return;
     }
     const start = scroller.scrollTop;
@@ -229,6 +240,7 @@ export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEd
       const progress = Math.min(1, (clock() - started) / 260);
       scroller.scrollTop = start + distance * (1 - Math.pow(1 - progress, 3));
       expectedScrollTop.current = scroller.scrollTop;
+      lastStreamingScrollTop.current = scroller.scrollTop;
       if (progress < 1) followAnimation.current = requestAnimationFrame(step);
     };
     followAnimation.current = requestAnimationFrame(step);

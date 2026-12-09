@@ -10,6 +10,7 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
+from docx_fixture import valid_docx
 from fake_ragflow_v1 import FAIL_MARKER, FakeRagflowV1
 from icg.app.main import create_app
 from icg.domain.generation_context import build_generation_context  # noqa: F401  (保证导入路径可用)
@@ -71,10 +72,12 @@ def _upload_kb_file(client, headers, fake, kind: str, filename: str, text: str, 
     if kind in ("history", "materials"):
         ensured = client.post(f"/api/v1/kb-admin/datasets/{kind}/ensure", headers=headers, json={})
         assert ensured.status_code == 200, ensured.text
+    import base64
+    raw = valid_docx(text, searchable=True) if filename.lower().endswith(".docx") else text.encode("utf-8")
     uploaded = client.post(
         f"/api/v1/kb-admin/datasets/{kind}/documents",
         headers=headers,
-        json={"filename": filename, "content_base64": _b64(text), "content_type": "text/markdown", "metadata": meta},
+        json={"filename": filename, "content_base64": base64.b64encode(raw).decode(), "content_type": "text/markdown", "metadata": meta},
     )
     assert uploaded.status_code == 200, uploaded.text
     fake.finish_parsing()

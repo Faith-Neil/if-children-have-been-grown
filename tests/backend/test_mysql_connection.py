@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
+from icg_demo.database import create_mysql_engine, database_url
 from icg_demo.main import create_app
 
 
@@ -61,9 +62,11 @@ def test_alembic_downgrade_to_base_then_upgrade_restores_tables():
     _alembic("upgrade", "head")
     try:
         _alembic("downgrade", "base")
-        repository = create_app().state.service.repository
-        with repository.engine.connect() as connection:
+        # downgrade 后业务表不存在，不能启动应用做孤儿任务恢复；这里只验证迁移本身。
+        engine = create_mysql_engine(database_url())
+        with engine.connect() as connection:
             remaining = _table_names(connection)
+        engine.dispose()
         assert "idempotency_receipt" not in remaining
         assert "user_session" not in remaining
         assert "demo_project" not in remaining

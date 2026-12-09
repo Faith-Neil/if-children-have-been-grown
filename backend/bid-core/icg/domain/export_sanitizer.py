@@ -18,6 +18,15 @@ _RISK_TAG = re.compile(r"\[(?:high|medium|low)\]", re.IGNORECASE)
 _HEX_ID = re.compile(r"(?<![0-9a-fA-F])[0-9a-f]{32}(?![0-9a-fA-F])")
 # 核验标记行
 _REVIEW_MARK = re.compile(r"^\s*需要核对\s*$")
+_REVIEW_INLINE = re.compile(r"[（(]?需要核对[）)]?")
+# Prompt 内部标签括注与中文匿名句柄：导出前必须完全清除
+_INTERNAL_LABEL_PAREN = re.compile(r"[（(]\s*(?:本标切片|本标项目事实|企业资料|企业权威资料|检索切片|参考实践|同类服务参考|故障处置参考)\s*\d*\s*[:：]?[^）)]{0,80}[）)]")
+_CN_HANDLE = re.compile(r"【(?:参考实践|故障处置参考|同类服务参考)\s*\d+】")
+_CITATION_TOKEN = r"\[(?:标|片|证)[:：][^\]\n]{0,80}\]"
+_PREP_CITATION = re.compile(
+    r"(?:依据|根据|按照|参照|参考|借鉴|如|结合|沿用)[ \t]*(?:" + _CITATION_TOKEN + r")+[ \t]*"
+    r"(?:中的|内的|所述的|所示的|所列的|中|内|所述|所示|所列|的)?"
+)
 # HTML 换行
 _BR = re.compile(r"<br\s*/?>", re.IGNORECASE)
 # 数学块/孤立美元符号
@@ -89,11 +98,22 @@ def inject_scoring_scorecard(markdown: str, scoring_rules: list[dict] | None) ->
     return markdown
 
 
+def _strip_citation_phrases(match) -> str:
+    token = match.group(0)
+    return "招标文件" if "[标" in token or "[标：" in token else ""
+
+
 def strip_internal_markers(text: str) -> str:
     """清除引用、风险标签、hex ID、核验标记。保留占位符【待确认】/[待人工补充]（那是给用户看的）。"""
-    out = _CITATION.sub("", text)
+    out = _PREP_CITATION.sub(_strip_citation_phrases, str(text or ""))
+    out = _INTERNAL_LABEL_PAREN.sub("", out)
+    out = _CN_HANDLE.sub("", out)
+    out = _CITATION.sub("", out)
     out = _RISK_TAG.sub("", out)
     out = _HEX_ID.sub("", out)
+    out = _REVIEW_INLINE.sub("", out)
+    out = re.sub(r"[ 	]+([，。；：、])", lambda m: m.group(1), out)
+    out = re.sub(r"([，。；：、])[ 	]*", lambda m: m.group(1), out)
     return out
 
 

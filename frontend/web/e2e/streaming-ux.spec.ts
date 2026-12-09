@@ -30,6 +30,10 @@ function withStreamingOutline(workspace: any) {
   chapter.permissions = { ...(chapter.permissions ?? {}), generate: true, edit: true };
   workspace.plan_confirmed = true;
   workspace.parse_confirmed = true;
+  // 模拟流式用例必须与服务端真实遗留任务隔离；否则编辑台会按正确的
+  // “恢复进行中会话”逻辑先订阅旧 job，点击生成被 streamLive 守卫正确拒绝，
+  // 形成只在全量顺序下出现的假失败。
+  workspace.jobs = [];
   workspace.technical_outline = {
     chapter_id: chapter.id,
     title: '技术方案',
@@ -130,8 +134,9 @@ test('simulated SSE renders stage capsule, safe markdown, smart scroll and final
   await expect(page.locator('.paper-streaming-view table')).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId('streaming-paper-view')).toContainText('重点加粗承诺');
 
-  // 交接前后 scrollTop 连续：取样点至交接间滴显仍会产生正常位移，容忍一个段落高度内偏差；
-  // 真正的契约是不得跳回页顶或纸面底部。
+  // 交接前后 scrollTop 连续。「正文已写入」只在 reveal.settled() 完成后、240ms 交接延迟前出现，
+  // 是测量交接前位置的确定同步点；不能等 streaming view 内正文末尾，因为交接可能已经先发生。
+  await expect(page.getByText(/正文已写入/)).toBeVisible({ timeout: 35_000 });
   const topBeforeHandoff = await scroller.evaluate(node => node.scrollTop);
   await expect(page.getByTestId('streaming-paper-view')).toHaveCount(0, { timeout: 35_000 });
   const handoff = await scroller.evaluate(node => ({ top: node.scrollTop, max: node.scrollHeight - node.clientHeight }));
@@ -161,6 +166,8 @@ test('simulated SSE failure rolls back without a streaming canvas and explains t
     await route.fulfill({ status: 200, contentType: 'text/event-stream', body: events });
   });
   await login(page, 'alpha-manager', '/projects/alpha-project/editor');
+  // 工作区尚未装载时生成按钮处于禁用态；必须先等编辑纸面就绪，否则慢速 CI 上这次点击会被真实禁用状态吞掉。
+  await expect(page.getByTestId('paper-editor')).toBeVisible();
   await page.getByTestId('main-path-generate').click();
   await expect(page.getByText(/生成失败：模拟生成中断|生成没有完成/)).toBeVisible({ timeout: 10_000 });
   await expect(page.getByTestId('streaming-paper-view')).toHaveCount(0);

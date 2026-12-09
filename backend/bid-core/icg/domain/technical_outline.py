@@ -276,17 +276,9 @@ def _leaf_titles(content: str) -> set[str]:
 
 
 def _mountable_clauses(workflow: dict) -> list[dict]:
-    from icg.domain.technical_constraint_context import is_business_clause
-    from icg.domain.technical_clause_cleaning import row_excluded_from_technical
-    return [
-        row for row in _clauses(workflow)
-        if row.get("clause_role") != "rejection_constraint"
-        and row.get("section_kind") not in ("business", "qualification")
-        and row.get("requirement_type") not in ("qualification", "rejection_item")
-        and not is_business_clause(row)
-        and not row.get("clause_fragment")
-        and not row_excluded_from_technical(row)
-    ]
+    # ISSUE-076 T02：可挂载判定唯一口径委托 technical_scope，严禁本地再写一份过滤条件。
+    from icg.domain.technical_scope import mount_candidates
+    return mount_candidates(workflow)
 
 
 def unassigned_pool(workflow: dict, headings: list[dict] | None = None) -> list[dict]:
@@ -313,27 +305,37 @@ def unassigned_pool(workflow: dict, headings: list[dict] | None = None) -> list[
             "score_item": str(row.get("score_item") or ""),
             "score": row.get("score") if isinstance(row.get("score"), (int, float)) else None,
             "source_page": source.get("page") or row.get("page"),
+            "pool_origin": str(row.get("pool_origin") or ""),
         })
     return out
 
 
 def uncovered(state: Any, project_id: str, workflow: dict) -> list[dict]:
-    """目录正文和保存的条目一致时，改名仍算覆盖。正文被改掉后，以正文里的标题为准。"""
+    """未覆盖条款的精确差集（ISSUE-076 T02）。
+
+    旧实现用条款原文去匹配短章节标题，几乎全量假阳性。统一口径：
+    - 正文与目录文本一致（含改名后仍一致）：目录全部节点的挂载集合为 linked；
+    - 正文被改过：逐个目录节点判定其「编号 标题」行是否仍存在于正文——存在的节点
+      挂载计入 linked（用户在编辑台删掉标题行 → 该节条款重新算缺失，保留原意）；
+    - missing = 可挂载条款（technical_scope 唯一口径）中 id 不在 linked 的行。
+    """
+    from icg.domain.technical_scope import linked_requirement_ids
     outline = workflow.get("technical_outline") or {}
     chapter = state.chapters.get(outline.get("chapter_id") or "")
     content = chapter.content if chapter is not None else ""
     stored = (outline.get("text") or "").strip()
     clauses = _mountable_clauses(workflow)
+    headings = outline.get("headings") or []
     if content.strip() == stored and stored:
-        linked: set[str] = set()
-        for item in outline.get("headings") or []:
-            if item.get("requirement_id"):
-                linked.add(item["requirement_id"])
-            for rid in item.get("requirement_ids") or []:
-                linked.add(rid)
-        return [row for row in clauses if row.get("id") not in linked]
-    titles = _leaf_titles(content)
-    return [row for row in clauses if (row.get("text") or "") not in titles]
+        linked = linked_requirement_ids(headings)
+        return [row for row in clauses if str(row.get("id") or "") not in linked]
+    content_lines = {line.strip() for line in (content or "").splitlines() if line.strip()}
+    surviving = [
+        item for item in headings
+        if f"{item.get('number')} {item.get('title')}".strip() in content_lines
+    ]
+    linked = linked_requirement_ids(surviving)
+    return [row for row in clauses if str(row.get("id") or "") not in linked]
 
 
 def _sync_response_tasks(workflow: dict, headings: list[dict], chapter_id: str) -> None:
@@ -443,6 +445,24 @@ def replace_outline(state: Any, project_id: str, workflow: dict, headings: list[
     if not drafted:
         raise DomainError(422, "VALIDATION_ERROR", "目录至少留一条。")
     cleaned = assign_numbers(drafted)
+    # ISSUE-076 T02 删章退回门禁：被删/换节章节退回未挂载池的条款打 pool_origin=user_removed，
+    # 自动兜底挂载绝不再次挂走（confirm_directory 保持 409）；人工新挂/换节的挂载标 mount_origin=manual。
+    from icg.domain.technical_scope import linked_requirement_ids
+    previous_linked = linked_requirement_ids((previous_outline_headings := (workflow.get("technical_outline") or {}).get("headings") or []))
+    next_linked = linked_requirement_ids(cleaned)
+    removed_ids = previous_linked - next_linked
+    added_ids = next_linked - previous_linked
+    reqs = workflow.get("requirements") or {}
+    for rid in removed_ids:
+        row = reqs.get(rid)
+        if isinstance(row, dict):
+            row["pool_origin"] = "user_removed"
+            row.pop("mount_origin", None)
+    for rid in added_ids:
+        row = reqs.get(rid)
+        if isinstance(row, dict) and row.get("mount_origin") != "auto":
+            row["mount_origin"] = "manual"
+            row.pop("pool_origin", None)
     _sync_response_tasks(workflow, cleaned, chapter.id)
     if title and title.strip():
         chapter.title = title.strip()
@@ -513,6 +533,7 @@ def confirm_directory(
     now: float,
     allow_unassigned: bool = False,
     auto_mount_unassigned: bool = False,
+    acknowledge_scoring_missing: bool = False,
 ) -> Chapter:
     if not _clauses(workflow):
         raise DomainError(409, "REQUIREMENTS_EMPTY", "还没有抽出技术条款，不能确认目录。")
@@ -521,40 +542,44 @@ def confirm_directory(
     if chapter is None:
         raise DomainError(409, "REQUIREMENT_NOT_READY", "目录还没有排出来。")
 
+    # ISSUE-076：评分表零命中门禁——原文存在评标/评分章节信号但结构化抽取（含 LLM 兜底）仍为 0 行时，
+    # 绝不静默以 0 评分点进入写作；人工显式确认后放行。
+    if workflow.get("scoring_extract_missing") and not acknowledge_scoring_missing:
+        audit = workflow.get("scoring_extract_audit") or {}
+        raise DomainError(
+            409,
+            "SCORING_EXTRACT_MISSING",
+            "原文含评标/评分章节但评分项未能抽出（已尝试模型定向兜底），请重新解析或显式确认后继续。",
+            {"signal_pages": list(audit.get("signal_pages") or []), "scoring_extract_audit": audit},
+        )
+
     pool = unassigned_pool(workflow, outline.get("headings") or [])
     if pool:
-        if auto_mount_unassigned:
-            from icg.domain.technical_digest_outline import FALLBACK_TITLE
+        # ISSUE-076 T02：用户删章退回项（pool_origin=user_removed）是防误删漏响安全门禁——
+        # 自动挂载绝不再次挂走，保持 409 由人工显式处理；其余池内条款走确定性自动挂载。
+        reqs = workflow.get("requirements") or {}
+        user_removed_ids = [
+            item["requirement_id"] for item in pool
+            if str((reqs.get(item["requirement_id"]) or {}).get("pool_origin") or "") == "user_removed"
+        ]
+        if auto_mount_unassigned and not user_removed_ids:
+            from icg.domain.outline_auto_mount import auto_mount_remaining
 
-            rids_to_mount = [item["requirement_id"] for item in pool]
             current_headings = [dict(h) for h in (outline.get("headings") or [])]
-            target_idx = next(
-                (i for i in range(len(current_headings) - 1, -1, -1) if current_headings[i].get("title") == FALLBACK_TITLE),
-                None,
-            )
-            if target_idx is not None:
-                merged = list(current_headings[target_idx].get("requirement_ids") or [])
-                for rid in rids_to_mount:
-                    if rid not in merged:
-                        merged.append(rid)
-                current_headings[target_idx]["requirement_ids"] = merged
-                current_headings[target_idx]["requirement_id"] = merged[0] if merged else None
-            else:
-                current_headings.append({
-                    "level": 1,
-                    "title": FALLBACK_TITLE,
-                    "requirement_id": rids_to_mount[0],
-                    "task_id": None,
-                    "requirement_ids": rids_to_mount,
-                })
+            tasks = list((workflow.get("response_tasks") or {}).values())
+            auto_mount_remaining(workflow, current_headings, tasks, cap_share=1.0)
             chapter = replace_outline(state, project_id, workflow, current_headings, outline.get("title"))
             outline = workflow.get("technical_outline") or {}
-        elif not allow_unassigned:
+            pool = unassigned_pool(workflow, outline.get("headings") or [])
+        if pool and not allow_unassigned:
+            details: dict = {"unassigned_requirements": pool}
+            if user_removed_ids:
+                details["user_removed_requirement_ids"] = user_removed_ids
             raise DomainError(
                 409,
                 "MATRIX_MAPPING_MISSING",
-                f"还有 {len(pool)} 条评分点或技术要求未挂载到目录，请先挂载到章节、自动归入「其他服务承诺」或确认忽略。",
-                {"unassigned_requirements": pool},
+                f"还有 {len(pool)} 条评分点或技术要求未挂载到目录，请先挂载到章节或确认忽略。",
+                details,
             )
 
     from icg.domain.technical_fact_sheet import freeze_global_fact_sheet

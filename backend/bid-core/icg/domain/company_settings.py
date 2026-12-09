@@ -63,6 +63,7 @@ class CompanySettingsModel(BaseModel):
     # 会话与查重扩展
     session_timeout_minutes: int = Field(default=120, description="会话超时时长（分钟，范围 30～480）")
     dup_min_chars: int = Field(default=8, description="本公司历史内容查重连续相同字数（最小 4）")
+    dup_history_months: int = Field(default=24, description="本公司历史内容查重回溯月数（最小 1）")
     custom_settings: dict[str, Any] = Field(default_factory=dict, description="企业自定义合规扩展项")
     # 审计与扩展
     updated_at: str | None = Field(default=None, description="最后更新时间（ISO 8601）")
@@ -77,6 +78,7 @@ class UpdateCompanySettingsRequest(BaseModel):
     loop_max_rounds: int | None = Field(default=None, description="章节生成最大循环轮数（范围 1～5）")
     session_timeout_minutes: int | None = Field(default=None, description="会话超时时长（分钟，范围 30～480）")
     dup_min_chars: int | None = Field(default=None, description="本公司历史内容查重连续相同字数")
+    dup_history_months: int | None = Field(default=None, description="本公司历史内容查重回溯月数")
     custom_settings: dict[str, Any] | None = Field(default=None, description="企业自定义合规扩展项")
     edit_lock_timeout_minutes: int | None = Field(default=None, description="编辑锁超时时间（分钟，只能调严 <= 60，下限 6）")
     edit_lock_heartbeat_seconds: int | None = Field(default=None, description="编辑锁心跳间隔（秒，范围 15～120）")

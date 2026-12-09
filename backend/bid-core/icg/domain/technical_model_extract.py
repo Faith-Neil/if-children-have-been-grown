@@ -12,7 +12,8 @@ from icg.domain.technical_clause_extract import TechnicalClause, _matter_key, _s
 EXTRACT_SYSTEM = (
     "你在读一份招标文件的一页或一块原文（块内带 [第 P 页] 页锚，表格用 Markdown 表呈现）。"
     "只根据这一块输出 JSON，不要解释。"
-    "字段：who（招标人/业主）、what（要采购或运维什么）、period（服务期/维保期原文）、"
+    "字段：who（招标人/采购人/业主，严禁填招标代理机构）、agency（招标代理机构/采购代理机构，没有留空）、"
+    "what（要采购或运维什么，严禁填招标代理服务或服务费等条目）、period（服务期/维保期原文）、"
     "warranty（质保期原文，没有留空）、sla（故障响应或到场时限）、"
     "on_site（驻场人数或驻场要求，没有留空）、team（项目经理或核心团队要求，没有留空）、"
     "models（投标或运维涉及的核心产品/系统型号数组，没有用空数组）、"
@@ -359,6 +360,10 @@ def extract_with_model(pages: list[str], model: Any, on_chunk=None) -> dict[str,
         "requirement_count": 0,
         "scoring_count": 0,
         "rejection_count": 0,
+        # ISSUE-076：who 累积全部候选供角色锚定复核（首个非空块胜出的旧逻辑会把先出现的代理机构锁死）；
+        # agency 承接模型识别到的招标代理机构。who 保留为首个不命中强代理特征的候选，兼容旧缓存。
+        "who_candidates": [],
+        "agency": "",
     }
     if not usable_local_model(model):
         result["skip_reason"] = "no local model"
@@ -385,10 +390,21 @@ def extract_with_model(pages: list[str], model: Any, on_chunk=None) -> dict[str,
         if not payload:
             continue
         result["pages_read"] += 1
-        for key in ("who", "what", "period", "warranty", "sla", "on_site", "team"):
+        for key in ("what", "period", "warranty", "sla", "on_site", "team"):
             value = str(payload.get(key) or "").strip()
             if value and not result[key]:
                 result[key] = value
+        who_value = str(payload.get("who") or "").strip()
+        if who_value and who_value not in result["who_candidates"]:
+            result["who_candidates"].append(who_value)
+        agency_value = str(payload.get("agency") or "").strip()
+        if agency_value and not result["agency"]:
+            result["agency"] = agency_value
+        # who 保留为首个不命中强代理特征的候选（代理特征候选留给 tender_identity 复核排除）。
+        if who_value and not result["who"]:
+            from icg.domain.tender_identity import AGENCY_STRONG
+            if not AGENCY_STRONG.search(who_value):
+                result["who"] = who_value
         for model_name in payload.get("models") or []:
             clean_model = str(model_name or "").strip()
             if clean_model and clean_model not in result["models"]:
@@ -429,6 +445,10 @@ def extract_with_model(pages: list[str], model: Any, on_chunk=None) -> dict[str,
             result[LIST_OF_ROLE[(role, kind)]] += 1
     result["timeout_count"] = timeouts
     result["extract_degraded"] = total > 0 and timeouts * 2 > total
+    if not result["who"] and result["who_candidates"]:
+        # 全部候选均命中强代理特征时仍兜底回填首个候选（旧消费者兼容）；
+        # 客户名落定由 tender_identity 角色锚定裁决，不采用此值。
+        result["who"] = result["who_candidates"][0]
     if not result["items"] and not result["skip_reason"]:
         result["skip_reason"] = "model returned no items"
     return result
@@ -481,8 +501,19 @@ def _replace_placeholder(target: dict, key: str, value: Any) -> None:
 def absorb_model_facts(workflow: dict, payload: dict[str, Any]) -> None:
     facts = workflow.setdefault("technical_facts", {})
     promises = workflow.setdefault("technical_promises", {})
-    if payload.get("who"):
-        _replace_placeholder(facts, "客户名", payload["who"])
+    if payload.get("who_candidates") or payload.get("who"):
+        # ISSUE-076：模型 who 不再直写客户名——公告首页先出现代理机构时旧逻辑会把代理误锁为业主。
+        # 候选清单交由 tender_identity 角色锚定裁决后写入 technical_identity，事实表从那里取。
+        candidates = list(payload.get("who_candidates") or []) or [payload.get("who")]
+        existing = list(facts.get("客户名候选") or [])
+        for value in candidates:
+            clean = str(value or "").strip()
+            if clean and clean not in existing:
+                existing.append(clean)
+        if existing:
+            facts["客户名候选"] = existing
+    if payload.get("agency"):
+        _replace_placeholder(facts, "代理机构候选", payload["agency"])
     if payload.get("what"):
         _replace_placeholder(facts, "项目理解", payload["what"])
     if payload.get("period"):

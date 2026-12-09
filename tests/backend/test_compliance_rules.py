@@ -116,3 +116,32 @@ def test_evaluate_p0_rules_includes_prd_and_ext():
         "R35",
         "R37",
     ]
+
+
+def test_r26_scoring_assignment_uses_mount_edges_not_writing_plan_storage():
+    from icg.domain.compliance_prd_checks import prd_check_r26
+
+    state = DemoState()
+    project = Project("p1", "评分覆盖项目", "alpha", 1)
+    row = {
+        "id": "req-score", "text": "巡检方案完整性 10 分", "volume": "technical",
+        "section_kind": "scoring", "score_item": "巡检服务方案", "status": "confirmed",
+    }
+    workflow = {
+        "requirements": {"req-score": dict(row)},
+        "writing_plan": {"chapters": {"c1": {"confirmed_at": "2026-12-08T00:00:00+00:00"}}},
+        "technical_outline": {"headings": [{"level": 2, "title": "巡检服务", "requirement_ids": ["req-score"]}]},
+    }
+    mounted = prd_check_r26(state, project, workflow)
+    assert not any(issue["code"] == "SCORING_ITEM_UNASSIGNED" for issue in mounted.issues)
+
+    unassigned = prd_check_r26(state, project, {**workflow, "technical_outline": {"headings": []}})
+    assert any(issue["code"] == "SCORING_ITEM_UNASSIGNED" for issue in unassigned.issues)
+
+    state.chapters["c1"] = Chapter("c1", "p1", "技术方案", "technical", "")
+    mapped = prd_check_r26(state, project, {
+        **workflow,
+        "technical_outline": {"headings": []},
+        "requirements": {"req-score": {**row, "chapter_id": "c1"}},
+    })
+    assert not any(issue["code"] == "SCORING_ITEM_UNASSIGNED" for issue in mapped.issues)

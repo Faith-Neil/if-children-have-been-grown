@@ -2,6 +2,7 @@
 # 它解决什么问题：避免只依赖TestClient或仓库外临时验证器；不被pytest默认收集，CI可显式运行。
 """Run: python tests/backend/session_live_http.py  (starts uvicorn on a free 127.0.0.1 port, synthetic seed data only)."""
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -63,9 +64,13 @@ def run_checks(base_url):
 
 def main():
     port = free_port()
+    env = os.environ.copy()
+    # 该脚本明确声明使用合成种子数据做本机 HTTP 验收；只允许这个子进程使用内存仓储，
+    # 不改变生产/CI MySQL 门禁本身。stderr 直接继承 CI 日志，服务启动失败时暴露真实 traceback。
+    env["ICG_ALLOW_MEMORY"] = "1"
     server = subprocess.Popen([sys.executable, "-m", "uvicorn", "icg_demo.main:app", "--app-dir", str(APP_DIR),
                                "--host", "127.0.0.1", "--port", str(port), "--workers", "1"],
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                              stdout=subprocess.DEVNULL, stderr=None, text=True, env=env)
     base_url = f"http://127.0.0.1:{port}"
     try:
         for _ in range(100):

@@ -612,21 +612,31 @@ def prd_check_r26(
     plan = workflow.get("writing_plan") or {}
     chapters_plan = plan.get("chapters") or {}
     matrix = workflow.get("requirements") or {}
-    for ch_id, ch_plan in chapters_plan.items():
-        if volume != "all":
-            ch = state.chapters.get(ch_id)
-            if ch and ch.volume != volume:
-                continue
-        assigned = set(ch_plan.get("requirement_ids") or ch_plan.get("matrix_row_ids") or [])
-        if not assigned and ch_plan.get("confirmed_at"):
+    # 评分项分配的唯一事实源不是 writing_plan 快照字段（当前方案只保存事实/写作配置），
+    # 而是技术目录挂载边或矩阵行到有效分册章节的映射。旧口径把未冗余存储 requirement_ids
+    # 的已确认章节一律误报为未分配。
+    from icg.domain.technical_scope import linked_requirement_ids
+    linked = linked_requirement_ids((workflow.get("technical_outline") or {}).get("headings") or [])
+    for row in matrix.values():
+        if row.get("status") == "rejected":
+            continue
+        if not (row.get("section_kind") == "scoring" or row.get("score_item")):
+            continue
+        chapter = state.chapters.get(row.get("chapter_id") or "")
+        mapped = bool(
+            chapter is not None and chapter.project_id == project.id and chapter.volume == row.get("volume")
+        )
+        if str(row.get("id") or "") in linked:
+            mapped = True
+        if not mapped and volume in ("all", row.get("volume")):
             issues.append(
                 ComplianceRuleIssue(
                     id=new_id("issue"),
                     rule_id="R26",
                     code="SCORING_ITEM_UNASSIGNED",
                     severity="warning",
-                    message=f"写作方案章节 {ch_id} 未分配评分项/矩阵行",
-                    chapter_id=ch_id,
+                    message=f"评分项/矩阵行未分配到有效章节：{str(row.get('text') or '')[:50]}",
+                    requirement_id=row.get("id"),
                 )
             )
     for ch in _chapters(state, project.id, volume):

@@ -67,8 +67,10 @@ test('select a sentence, get three rewrites, replace the selection after confirm
   await expect(page.getByTestId('paper-editor-held')).toBeVisible();
   const box = paper(page);
   await expect(box).toContainText(BODY);
-  // 像用户一样用键盘选中“每月安排巡检”
-  await box.click();
+  // 慢速 CI 上纸面文字可能先于可编辑状态出现；必须像真实用户一样等 ProseMirror 真正可编辑，
+  // 再点击正文本身聚焦。否则键盘选区会打进尚未 editable 的纸面，后续即使编辑器就绪也不会补发气泡。
+  await expect(box).toHaveAttribute('contenteditable', 'true');
+  await box.getByText(BODY).click();
   await page.keyboard.press('ControlOrMeta+Home');
   for (let i = 0; i < BODY.indexOf(PICK); i += 1) await page.keyboard.press('ArrowRight');
   for (let i = 0; i < PICK.length; i += 1) await page.keyboard.press('Shift+ArrowRight');

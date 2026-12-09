@@ -664,6 +664,7 @@ html,body,#root{font-family:"Noto Sans SC","PingFang SC","Source Han Sans SC","M
 .parse-layout{display:grid;height:100%;overflow:hidden;background:var(--desk);grid-template-columns:minmax(420px,1.15fr) 200px minmax(320px,1fr)}
 .parse-layout>.original-preview,.parse-layout>.parse-category,.parse-layout>.parse-cards{display:flex;flex-direction:column;min-width:0;min-height:0;background:#fff;overscroll-behavior:contain}
 .parse-layout>.parse-category,.parse-layout>.parse-cards,.paper-wrap,.chapter-directory,.editor-scroll,.editor-right .ant-tabs-content-holder,.checks-layout>*,.library-layout>*,.settings-layout>*{overflow:auto;overscroll-behavior:contain;min-height:0}
+.editor-scroll{overflow-anchor:none}
 .parse-layout>.original-preview{overflow:hidden}
 .paper-wrap{flex:1}
 .original-preview{background:var(--desk)}

@@ -15,6 +15,7 @@ export interface ApiCompanySettings {
   session_timeout_minutes?: number;
   loop_max_rounds?: number;
   dup_min_chars?: number;
+  dup_history_months?: number;
   custom_settings?: Record<string, unknown>;
   edit_lock_timeout_minutes: number;
   edit_lock_heartbeat_seconds: number;
@@ -37,6 +38,7 @@ export interface ApiUpdateCompanySettingsPayload {
   session_timeout_minutes?: number;
   loop_max_rounds?: number;
   dup_min_chars?: number;
+  dup_history_months?: number;
   custom_settings?: Record<string, unknown>;
   edit_lock_timeout_minutes?: number;
   edit_lock_heartbeat_seconds?: number;

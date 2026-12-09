@@ -111,29 +111,44 @@ def parse_score_table_row(row: dict) -> tuple[str, float | None, str]:
 
 
 def recover_scoring_table_rows(workflow: dict) -> list[dict]:
-    """从已解析招标文件全文中回补漏抽的“方案服务评分表”整行。
+    """从已解析招标文件全文中回补漏抽的评分表整行（ISSUE-076 通用化）。
 
-    条款抽取器可能漏掉评分表第一行，但正文导出必须完整看到 30/30/20/20 四项技术评分。
-    回补行只作为评分清单事实，不伪造 requirement_id。
+    旧实现硬编码「方案服务评分表/商务资质评分表」样本标题做段落切片，属单样本过拟合。
+    通用口径：只在命中评标/评分章节词（SCORING_SECTION_HINT）的页内，
+    回补 `序号 | 内容 | 分值 | 满分` 形态的管道行；另并入列感知解析（scoring_table）
+    命中的行。回补行只作为评分清单事实，不伪造 requirement_id。
     """
     recovered: list[dict] = []
     import re
+    from icg.domain.scoring_table import SCORING_SECTION_HINT, parse_scoring_tables
+    all_pages: list[str] = []
     for file in (workflow.get("files") or {}).values():
         pages = file.get("pages") or []
-        text = "\n".join((page.get("text") or "") if isinstance(page, dict) else str(page) for page in pages)
-        if "方案服务评分表" not in text:
-            continue
-        start = text.find("方案服务评分表")
-        end = text.find("商务资质评分表", start)
-        segment = text[start:end if end > start else start + 8000]
-        for line in segment.splitlines():
-            if not re.match(r"^\s*\d+\s*\|", line):
+        for page in pages:
+            text = (page.get("text") or "") if isinstance(page, dict) else str(page)
+            all_pages.append(text)
+            if not SCORING_SECTION_HINT.search(text):
                 continue
-            fake = {"id": "", "text": line.strip(), "section_kind": "scoring", "source": {"quote": line.strip()}}
-            name, score, criteria = parse_score_table_row(fake)
-            if name and score is not None:
-                fake.update({"score_item": name, "score": score, "criteria": criteria})
-                recovered.append(fake)
+            for line in text.splitlines():
+                if not re.match(r"^\s*\d+\s*\|", line):
+                    continue
+                fake = {"id": "", "text": line.strip(), "section_kind": "scoring", "source": {"quote": line.strip()}}
+                name, score, criteria = parse_score_table_row(fake)
+                if name and score is not None:
+                    fake.update({"score_item": name, "score": score, "criteria": criteria})
+                    recovered.append(fake)
+    # 列感知解析命中的行同样作为回补候选（表头变体/跨页续表形态）。
+    table_rows, _audit = parse_scoring_tables(all_pages)
+    known = {str(row.get("score_item") or "") for row in recovered}
+    for scoring_row in table_rows:
+        if not scoring_row.item or scoring_row.item in known:
+            continue
+        known.add(scoring_row.item)
+        recovered.append({
+            "id": "", "text": scoring_row.item, "section_kind": "scoring",
+            "score_item": scoring_row.item, "score": scoring_row.score, "criteria": scoring_row.criteria,
+            "source": {"quote": scoring_row.quote or scoring_row.item, "page": scoring_row.page},
+        })
     return recovered
 
 

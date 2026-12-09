@@ -46,13 +46,15 @@ const RISK_LABEL: Record<string, string> = {
 
 const ENDED = new Set(['volume.done', 'volume.cancelled', 'volume.failed']);
 
-function stateColor(row: CoverageRow): string {
+export function stateColor(row: CoverageRow): string {
   const state = coverageState(row);
   if (state === 'failed') return 'error';
   if (state === 'generating') return 'processing';
   if (state === 'pending') return 'default';
   if (row.response_type === 'deviate') return 'orange';
   if (row.response_type === 'exceed') return 'blue';
+  if (row.response_type === 'pending_review') return 'gold';
+  if (!row.response_type) return 'default';
   return 'success';
 }
 

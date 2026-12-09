@@ -11,6 +11,12 @@ from icg.app.main import create_app
 from icg.domain.paste_detection import coverage, detect
 from test_reference_flow import ProjectFlow, login
 
+
+@pytest.fixture(autouse=True)
+def no_tender_hits(monkeypatch):
+    # 本文件隔离助手粘贴/复查链路；本标切片检索由专门套件覆盖。
+    monkeypatch.setattr("icg.domain.technical_tender_index.retrieve_tender", lambda *args, **kwargs: ([], {"tender_hits": 0, "tender_searched": True}))
+
 SAMPLE = "我方每月安排专业工程师开展一次例行巡检并提交巡检报告"
 
 

@@ -7,7 +7,7 @@ import re
 from typing import Any
 
 from icg.domain.text_normalization import collapse_cjk_spaces
-from icg.domain.writing_knowledge_prompt import HISTORY_HEADING, MATERIALS_HEADING, TENDER_HEADING, foreign_entity_names, mask_foreign_names, retrieved_chunk_dataset_kind
+from icg.domain.writing_knowledge_prompt import HISTORY_HEADING, MATERIALS_HEADING, TENDER_HEADING, foreign_entity_names, retrieved_chunk_dataset_kind
 
 HISTORY_CONSUME_HEADING = "公司过往同类服务响应参考：优先复用其中成熟的响应方案、服务流程与保障机制；〔指标〕〔日期〕〔本标对应平台〕不得照填，具体甲方名称、数量、工期与技术指标一律以本标全局项目事实为准；不得作为正式附着证据。"
 TENDER_CONSUME_HEADING = TENDER_HEADING
@@ -79,7 +79,7 @@ def _trim(text: str, cap: int) -> str:
     return value[:cap].rstrip() if len(value) > cap else value
 
 
-def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | None, usage: dict | None, workflow: dict | None) -> tuple[dict[str, list[dict]], list[dict]]:
+def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | None, usage: dict | None, workflow: dict | None, industry_profile: dict | None = None) -> tuple[dict[str, list[dict]], list[dict]]:
     """按 fragment → gate → cooldown → 故障一次性 → 主题 → 去事实化 → 字数/条数上限消费切片。"""
     from icg.domain.technical_rag import is_generic_product_intro_chunk
     from icg.domain.writing_knowledge_prompt import neutralize_history_excerpt
@@ -124,13 +124,22 @@ def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | Non
                 decision = "cooldown"
         if decision == "used" and raw_kind == "fault_cases" and sections:
             decision = "cooldown"
+        cross_domain = None
+        if decision == "used" and kind in ("materials", "history") and industry_profile is not None:
+            from icg.domain.industry_profile import strip_foreign_domain
+            cross_domain = strip_foreign_domain(content, industry_profile)
+            content = str(cross_domain.get("content") or "")
+            chunk["content"] = content
+            if cross_domain.get("decision") == "cross_domain":
+                decision = "cross_domain"
         if decision == "used" and kind == "history" and not _theme_match(content + " " + name, entry):
             decision = "gated"
         if decision == "used" and kind == "history":
             from icg.domain.writing_knowledge_prompt import allowed_identity_names
             foreign = [name for name in foreign_entity_names([content], allowed_identity_names(workflow)) if name]
             if foreign:
-                content = mask_foreign_names(content, foreign)
+                from icg.domain.knowledge_anonymize import scrub_names
+                content = scrub_names(content, foreign)
             content = neutralize_history_excerpt(content, workflow=workflow)
             chunk["content"] = content
             placeholders = len(re.findall(r"〔(?:指标|日期|本标对应平台)〕", content))
@@ -138,6 +147,9 @@ def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | Non
                 decision = "low_value"
         if decision == "used" and kind == "history":
             # materials 的未用额度在主线程消费阶段动态让渡给 history，先把候选保住再统一配比。
+            if cross_domain and cross_domain.get("stripped"):
+                chunk["_cross_domain_stripped"] = len(cross_domain.get("stripped") or [])
+                chunk["_foreign_terms"] = list(cross_domain.get("removed_terms") or [])[:8]
             history_pending.append((chunk, name, cid, content))
             continue
         if decision == "used":
@@ -149,7 +161,11 @@ def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | Non
         if decision == "used":
             selected[kind].append(chunk)
             group_chars[kind] += len(str(chunk.get("content") or ""))
-        injected.append({"kind": kind, "name": name, "chunk_id": cid[:8], "chars": len(content), "decision": decision})
+        audit_row = {"kind": kind, "name": name, "chunk_id": cid[:8], "chars": len(content), "decision": decision}
+        if cross_domain and cross_domain.get("stripped"):
+            audit_row["cross_domain_stripped"] = len(cross_domain.get("stripped") or [])
+            audit_row["foreign_terms"] = list(cross_domain.get("removed_terms") or [])[:8]
+        injected.append(audit_row)
 
     role = str((entry or {}).get("role") or "")
     service_like = role in {"core_solution", "governance", "delivery_acceptance"} or bool((entry or {}).get("owned_themes"))
@@ -166,7 +182,11 @@ def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | Non
         else:
             selected["history"].append(chunk)
             group_chars["history"] += len(content)
-        injected.append({"kind": "history", "name": name, "chunk_id": cid[:8], "chars": len(content), "decision": decision})
+        audit_row = {"kind": "history", "name": name, "chunk_id": cid[:8], "chars": len(content), "decision": decision}
+        if chunk.get("_cross_domain_stripped"):
+            audit_row["cross_domain_stripped"] = chunk.get("_cross_domain_stripped")
+            audit_row["foreign_terms"] = list(chunk.get("_foreign_terms") or [])
+        injected.append(audit_row)
     return selected, injected
 
 
@@ -199,23 +219,30 @@ def usage_without(usage: dict | None, keys: list[str] | set[str] | tuple[str, ..
     return ledger
 
 
-def render_knowledge_blocks(selected: dict[str, list[dict]], workflow: dict | None = None) -> dict[str, str]:
+def render_knowledge_blocks_with_handles(selected: dict[str, list[dict]], workflow: dict | None = None) -> tuple[dict[str, str], dict[str, dict[str, str]]]:
+    """渲染匿名知识块并返回 handle_map。文件名、内部 chunk/document id 不进 Prompt。"""
+    from icg.domain.knowledge_anonymize import anonymize_selected
+    grouped, handle_map = anonymize_selected(selected or {})
     blocks: dict[str, str] = {}
     headings = {"tender": TENDER_CONSUME_HEADING, "materials": MATERIALS_CONSUME_HEADING, "history": HISTORY_CONSUME_HEADING}
-    for kind, items in (selected or {}).items():
+    for kind, items in (grouped or {}).items():
         if not items:
             continue
         lines = [HISTORY_HEADING + "\n" + headings[kind]] if kind == "history" else [headings[kind]]
         for chunk in items:
-            name = str(chunk.get("name") or "").strip()
             content = str(chunk.get("content") or "").strip()
+            if not content:
+                continue
             if kind == "tender":
                 tag = str(chunk.get("cite_tag") or chunk.get("tag") or "[标:]")
-                lines.append(f"{tag} {name + '：' if name else ''}{content}")
-            elif kind == "materials":
-                tag = str(chunk.get("cite_tag") or chunk.get("tag") or "[片]")
-                lines.append(f"{tag} {name + '：' if name else ''}{content}")
+                lines.append(f"{tag} {content}")
             else:
-                lines.append(content)
-        blocks[kind] = "\n".join(lines)
+                lines.append(f"{chunk.get('anon_handle') or ''} {content}".strip())
+        if len(lines) > 1:
+            blocks[kind] = "\n".join(lines)
+    return blocks, handle_map
+
+
+def render_knowledge_blocks(selected: dict[str, list[dict]], workflow: dict | None = None) -> dict[str, str]:
+    blocks, _handles = render_knowledge_blocks_with_handles(selected, workflow)
     return blocks

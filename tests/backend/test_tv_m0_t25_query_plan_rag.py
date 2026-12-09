@@ -6,6 +6,7 @@ import json
 
 from fastapi.testclient import TestClient
 
+from docx_fixture import valid_docx
 from fake_ragflow_v1 import FakeRagflowV1
 from icg.app.main import create_app
 from icg.domain.technical_query_plan import plan_section_queries
@@ -15,6 +16,10 @@ from test_reference_flow import login
 
 def _b64(text: str) -> str:
     return base64.b64encode(text.encode("utf-8")).decode()
+
+
+def _b64_docx(text: str) -> str:
+    return base64.b64encode(valid_docx(text, searchable=True)).decode()
 
 
 def test_query_plan_llm_and_rule_fallback_build_model_and_history_filters():
@@ -87,7 +92,7 @@ def test_four_library_concurrent_retrieval_filters_metadata_and_enforces_quota()
             headers=admin,
             json={
                 "filename": "优质历史应急方案.docx",
-                "content_base64": _b64("# 技术服务方案\n\n## 故障分级与应急响应\n按实施步骤建立一级、二级、三级故障分级响应流程，突发宕机应急处置预案，重大故障快速切换。" + "历史模板参考段落。" * 80),
+                "content_base64": _b64_docx("# 技术服务方案\n\n## 故障分级与应急响应\n按实施步骤建立一级、二级、三级故障分级响应流程，突发宕机应急处置预案，重大故障快速切换。" + "历史模板参考段落。" * 80),
                 "metadata": {"reusability": "high", "content_role": "bidder_response"},
             },
         )
@@ -96,7 +101,7 @@ def test_four_library_concurrent_retrieval_filters_metadata_and_enforces_quota()
             headers=admin,
             json={
                 "filename": "废弃不可复用历史稿.docx",
-                "content_base64": _b64("# 废弃稿\n\n## 5.1 故障分级\n故障分级响应废弃无效内容[[BAD_HISTORY]]。"),
+                "content_base64": _b64_docx("# 废弃稿\n\n## 5.1 故障分级\n故障分级响应废弃无效内容[[BAD_HISTORY]]。"),
                 "metadata": {"reusability": "not_reusable", "content_role": "bidder_response"},
             },
         )

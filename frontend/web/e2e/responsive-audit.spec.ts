@@ -45,11 +45,16 @@ test('core pages are clean at 1920/1440/1280/960', async ({ page }) => {
         signedInAs = neededUser;
       }
       const consoleProblems: string[] = [];
+      const failedResponses: string[] = [];
       const listener = (msg: { type(): string; text(): string }) => {
         const text = msg.text();
         if (msg.type() === 'error' || /deprecated|deprecation|Warning: /.test(text)) consoleProblems.push(text);
       };
+      const responseListener = (response: { status(): number; url(): string }) => {
+        if (response.status() >= 400) failedResponses.push(`${response.status()} ${response.url()}`);
+      };
       page.on('console', listener);
+      page.on('response', responseListener);
       await page.evaluate(next => { window.history.pushState({}, '', next); window.dispatchEvent(new PopStateEvent('popstate')); }, path);
       await page.waitForLoadState('networkidle').catch(() => undefined);
       await page.waitForTimeout(700);
@@ -82,8 +87,10 @@ test('core pages are clean at 1920/1440/1280/960', async ({ page }) => {
       if (viewport.width !== 1920) await page.screenshot({ path: join(shots, `${name}-${viewport.width}x${viewport.height}.png`), fullPage: true });
       report.push({ viewport, page: name, path, ...geometry, consoleProblems });
       page.off('console', listener);
+      page.off('response', responseListener);
       expect(geometry.horizontalOverflow, `${name}@${viewport.width} horizontal overflow`).toBeLessThanOrEqual(1);
       expect(geometry.clipped, `${name}@${viewport.width} clipped controls`).toEqual([]);
+      expect(failedResponses, `${name}@${viewport.width} failed responses`).toEqual([]);
       expect(consoleProblems, `${name}@${viewport.width} console problems`).toEqual([]);
     }
     await page.getByRole('button', { name: '退出' }).click().catch(() => undefined);

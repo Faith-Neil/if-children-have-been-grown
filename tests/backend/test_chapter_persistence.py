@@ -14,6 +14,7 @@ from sqlalchemy import text
 from icg_demo.adapters import MemoryRepository
 from icg_demo.database import (
     commit_chapter_version,
+    create_mysql_engine,
     database_url,
     mysql_gate,
     read_chapter,
@@ -244,9 +245,12 @@ def test_alembic_downgrade_base_and_upgrade_head_roundtrip(ensure_mysql):
     _upgrade()
     try:
         _downgrade("base")
-        repository = create_app().state.service.repository
-        with repository.engine.connect() as connection:
+        # schema 已降回 base 时不能启动应用：启动时的孤儿任务恢复会合法访问业务表。
+        # 本断言只核对迁移结果，直接用原始 engine 读 information schema。
+        engine = create_mysql_engine(database_url())
+        with engine.connect() as connection:
             remaining = sorted(connection.execute(text("SHOW TABLES")).scalars().all())
+        engine.dispose()
         assert "demo_chapter" not in remaining
         assert "demo_chapter_version" not in remaining
     finally:

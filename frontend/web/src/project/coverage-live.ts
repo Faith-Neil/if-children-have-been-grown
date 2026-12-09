@@ -22,6 +22,7 @@ const DEVIATION_LABEL: Record<ResponseType, string> = {
   exceed: '正偏离',
   deviate: '负偏离',
   not_applicable: '',
+  pending_review: '待核',
 };
 
 const STATE_LABEL: Record<CoverageState, string> = {

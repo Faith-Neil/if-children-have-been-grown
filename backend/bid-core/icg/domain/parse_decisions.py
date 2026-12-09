@@ -424,6 +424,8 @@ class ParseDecisionMixin:
                 raise DomainError(422, "VALIDATION_ERROR", "不支持的处理方式。", {"fields": {"action": "invalid"}})
             handler(workflow, conflict, payload, reason or "已核对补遗处理结果。", principal, now)
             refresh_fact_conflicts(workflow, now)
+            from icg.domain.technical_clause_extract import refresh_scoring_extract_gate
+            refresh_scoring_extract_gate(workflow)
             workflow["parse_confirmed"] = False
             workflow["plan_confirmed"] = False
             return {"conflict": public_conflict(workflow, conflict), "facts": list(workflow["facts"].values())}

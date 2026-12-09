@@ -14,6 +14,12 @@ from icg.domain import paragraph_keys
 from icg.domain.chapter_issues import annotate_check_issues, locate
 from test_reference_flow import ProjectFlow, client, login  # noqa: F401
 
+
+@pytest.fixture(autouse=True)
+def no_tender_hits(monkeypatch):
+    # 本文件隔离助手粘贴/复查链路；本标切片检索由专门套件覆盖。
+    monkeypatch.setattr("icg.domain.technical_tender_index.retrieve_tender", lambda *args, **kwargs: ([], {"tender_hits": 0, "tender_searched": True}))
+
 DEFECTIVE = "\n".join([
     "第一段：每月安排巡检并提交巡检报告。",
     "",

@@ -28,7 +28,11 @@ export function resolveTakeoverPlan(freshLock: LockSnapshot | null | undefined, 
   return freshLock.owner_id === userId ? 'same-account' : 'foreign';
 }
 
-export const SAME_ACCOUNT_REASON = '同一账号回到本节';
+/** 页面初次自动取锁的预决策：快照显示锁属于同一账号时，使用服务端“仅同账号重取”模式，
+ * 避免先发一次必然 409 的普通取锁；该模式绝不借用跨账号接管理由通道，服务端会在事务内复核实际持锁人。 */
+export function shouldUseSameAccountAcquire(lock: LockSnapshot | null | undefined, userId: string | null | undefined, nowSeconds?: number): boolean {
+  return resolveTakeoverPlan(lock, userId, nowSeconds) === 'same-account';
+}
 
 // 撞锁错误是否值得进入刷新重判流程：409 接管需理由 / 423 锁被持有。
 export function isLockConflict(error: unknown): boolean {

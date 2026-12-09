@@ -35,7 +35,8 @@ _NON_TECH_RULES: list[tuple[re.Pattern[str], str]] = [
     # 资格/合规门槛：不是技术方案要展开响应的服务能力，进非技术查阅区。
     (re.compile(r"独立法人资格|独立承担民事责任|(?:投标人|供应商|服务商).{0,10}(?:专业技术能力|专业资质|从业资格)"), "qualification"),
     (re.compile(r"利害关系|控股关系|重大质量或安全事故|重大违法违规|违法、?违纪|不良纪录|不良记录"), "qualification"),
-    (re.compile(r"烟草行业不良行为名单|责令停业|招标代理|相关咨询方|标底编制|取消投标资格|暂停投标资格"), "qualification"),
+    # 「不良行为名单」行业前缀泛化（ISSUE-076 T02）：任意行业 2-6 字前缀可选，不再特指烟草。
+    (re.compile(r"(?:[一-鿿]{2,6}行业)?不良行为(?:记录)?名单|责令停业|招标代理|相关咨询方|标底编制|取消投标资格|暂停投标资格"), "qualification"),
     # 投标程序与文件组成/备选方案：属于投标形式约束，不进入技术方案目录。
     (re.compile(r"备选技术方案|备选方案|实质性内容响应|投标文件需包含|投标文件须包含"), "format"),
     (re.compile(r"产品质量安全指标检测报告|第三方质量检测机构检测|标的物出现质量问题"), "business_or_packaging"),
@@ -134,6 +135,34 @@ _CHINESE_SECTION_HEADING = re.compile(r"^[一二三四五六七八九十]+[、.�
 _GENERIC_HEADINGS = frozenset({"运维服务范围", "运维服务要求"})
 _TABLE_NOISE = re.compile(r"^[\s|★\-—–_.…·]*$|^\|")
 _MOSTLY_PUNCT = re.compile(r"[\u4e00-\u9fff]")
+# ISSUE-076 T02 清洗门禁三信号：目录页码行、无约束动作极短残片、纯表头碎片。
+# 目录页码行：点线引导符收尾页码（第一章 招标公告…………3），或多章节名连排的目录压缩行。
+_TOC_DOT_PAGE = re.compile(r"[.…·]{4,}\s*\d{1,4}\s*$")
+_TOC_CHAPTERS = re.compile(r"第[0-9一二三四五六七八九十百]+[章节篇]")
+# 数字+单位是量化承诺特征（如 每年1-2次、5人），短残片带它不按无动作残片过滤。
+_NUMBER_UNIT = re.compile(r"\d+(?:\.\d+)?\s*(?:人|名|次|台|套|项|个|年|月|日|天|小时|分钟|%)")
+# 表头词表：纯表格栏目名，不是可响应要求。
+_TABLE_HEADER_WORDS = (
+    "序号", "名称", "内容", "要求", "备注", "数量", "单位", "单价", "金额", "合计", "分值",
+    "评分因素", "评审因素", "评分标准", "评审标准", "条款号", "条款名称", "编列内容", "编号",
+    "项目", "指标", "说明", "参数", "规格", "型号", "品牌", "产地", "制造商",
+)
+
+
+def _table_header_fragment(blob: str) -> bool:
+    """去除 |/空白后全部由表头栏目词组成（如「序号 名称 数量 单位 备注」），即纯表头碎片。"""
+    text = re.sub(r"[\s|｜⎮]+", "", str(blob or ""))
+    if len(text) < 2 or len(text) > 60:
+        return False
+    rest = text
+    matched = 0
+    while rest:
+        hit = next((word for word in _TABLE_HEADER_WORDS if rest.startswith(word)), "")
+        if not hit:
+            return False
+        rest = rest[len(hit):]
+        matched += 1
+    return matched >= 2
 _ACTION_WORD = re.compile(
     r"提供|执行|完成|响应|支持|服务|保障|实施|提交|满足|不得|应当|应|须|需|进行|出具|编写|"
     r"配备|部署|培训|巡检|维保|达到|符合|包含|覆盖|采用|具备|建立|制定|承诺"
@@ -189,7 +218,21 @@ def fragment_signals(text: str) -> list[str]:
         signals.append("table_noise")
     if not _MOSTLY_PUNCT.search(blob):
         signals.append("no_cjk_content")
-    if len(compact) <= 4 and not SERVICE.search(blob) and not _ACTION_WORD.search(blob):
+    if _TOC_DOT_PAGE.search(blob) or (len(_TOC_CHAPTERS.findall(blob)) >= 2 and len(blob) <= 80):
+        signals.append("toc_line")
+    if _table_header_fragment(blob):
+        signals.append("table_header_fragment")
+    # ISSUE-076 T02：无约束动作的极短残片升级——紧凑 ≤5（2～5 字纯名词短语，蓝图口径）、
+    # 无强动作、无数字+单位量化特征、非★实质性条款；去掉旧 SERVICE 弱词豁免。
+    # 评分点/list_point 的独立完整性判定（硬信号白名单）不受影响；
+    # 6 字及以上名词短语（如「备份恢复演练」）不按本信号过滤。
+    if (
+        len(compact) <= 5
+        and not _STRONG_ACTION.search(blob)
+        and not _NUMBER_UNIT.search(blob)
+        and "★" not in blob
+        and not _ACTION_WORD.search(blob)
+    ):
         signals.append("short_no_action")
     if _DANGLING_ENUMERATION.search(blob) and not _STRONG_ACTION.search(blob):
         signals.append("dangling_enumeration")
@@ -600,11 +643,17 @@ def _heading_has_inline_content(fragment: str, page_text: str) -> bool:
     needle = str(fragment or "").strip()
     if not needle:
         return False
+    flexible = re.compile(r"\s*".join(re.escape(ch) for ch in needle)) if needle else None
     for line in str(page_text or "").splitlines():
         index = line.find(needle)
+        end = index + len(needle) if index >= 0 else -1
+        if index < 0 and flexible is not None:
+            matched = flexible.search(line)
+            if matched:
+                index, end = matched.start(), matched.end()
         if index < 0:
             continue
-        raw_tail = line[index + len(needle):]
+        raw_tail = line[end:]
         if not raw_tail.lstrip().startswith(("：", ":")):
             continue
         tail = raw_tail.strip(" ：:，,、")

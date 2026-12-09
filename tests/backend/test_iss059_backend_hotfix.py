@@ -11,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
+from docx_fixture import valid_docx
 from fake_ragflow_v1 import FakeRagflowV1
 from icg.app.main import create_app as create_icg_app
 from icg.domain.domain import DemoState, Project
@@ -69,73 +70,87 @@ def kb_client():
         yield client, fake
 
 
-def _upload_converted_doc(client, fake, monkeypatch):
-    import icg.domain.office_pdf as office_pdf
-    monkeypatch.setattr(office_pdf, "prepare_for_deepdoc", lambda filename, data, diag=None: ("合成资料.pdf", b"%PDF-1.4\nconverted"))
+def _ole_doc() -> bytes:
+    return bytes([0xD0, 0xCF, 0x11, 0xE0]) + b"legacy-doc"
+
+
+def _upload_native_material_doc(client):
+    """ISSUE-074：非历史库 .doc 直接原生上传，不再预转 PDF。"""
     admin = login(client, ADMIN)
     ensured = client.post("/api/v1/kb-admin/datasets/materials/ensure", headers=admin, json={})
     assert ensured.status_code == 200, ensured.text
-    ole = bytes([0xD0, 0xCF, 0x11, 0xE0]) + b"legacy-doc"
     result = client.post("/api/v1/kb-admin/datasets/materials/documents", headers=admin,
-                         json={"filename": "合成资料.doc", "content_base64": base64.b64encode(ole).decode(),
+                         json={"filename": "合成资料.doc", "content_base64": base64.b64encode(_ole_doc()).decode(),
                                "content_type": "application/msword"})
     assert result.status_code == 200, result.text
     return admin, result.json()
 
 
-def test_word_conversion_failure_is_422_on_upload(kb_client, monkeypatch):
+def _upload_history_doc_with_converted_docx(client, monkeypatch):
+    """历史库老式 .doc 必须先转 DOCX 完成脱敏，再原生入库。"""
+    import icg.domain.office_pdf as office_pdf
+    monkeypatch.setattr(office_pdf, "convert_doc_to_docx", lambda data, diag=None: valid_docx("历史标书脱敏正文"))
+    admin = login(client, ADMIN)
+    ensured = client.post("/api/v1/kb-admin/datasets/history/ensure", headers=admin, json={})
+    assert ensured.status_code == 200, ensured.text
+    result = client.post("/api/v1/kb-admin/datasets/history/documents", headers=admin,
+                         json={"filename": "合成历史.doc", "content_base64": base64.b64encode(_ole_doc()).decode(),
+                               "content_type": "application/msword"})
+    assert result.status_code == 200, result.text
+    return admin, result.json()
+
+
+def test_history_word_conversion_failure_is_422_on_upload(kb_client, monkeypatch):
+    """history 库老式 .doc 转换失败绝不能绕过强制脱敏链入库。"""
     client, fake = kb_client
     import icg.domain.office_pdf as office_pdf
-    monkeypatch.setattr(office_pdf, "prepare_for_deepdoc", lambda filename, data, diag=None: "合成转换失败")
+    monkeypatch.setattr(office_pdf, "convert_doc_to_docx", lambda data, diag=None: None)
     admin = login(client, ADMIN)
-    assert client.post("/api/v1/kb-admin/datasets/materials/ensure", headers=admin, json={}).status_code == 200
-    ole = bytes([0xD0, 0xCF, 0x11, 0xE0]) + b"legacy-doc"
-    result = client.post("/api/v1/kb-admin/datasets/materials/documents", headers=admin,
-                         json={"filename": "合成资料.doc", "content_base64": base64.b64encode(ole).decode(),
+    assert client.post("/api/v1/kb-admin/datasets/history/ensure", headers=admin, json={}).status_code == 200
+    result = client.post("/api/v1/kb-admin/datasets/history/documents", headers=admin,
+                         json={"filename": "合成历史.doc", "content_base64": base64.b64encode(_ole_doc()).decode(),
                                "content_type": "application/msword"})
     assert result.status_code == 422 and result.json()["code"] == "FILE_CONVERSION_FAILED"
     assert fake.documents == {}
 
 
-def test_rebuild_reuploads_converted_pdf_identity(kb_client, monkeypatch):
+def test_rebuild_reuploads_native_legacy_doc_identity(kb_client):
+    """非历史库重建保持 ISSUE-074 原生 .doc 身份，不再伪造 PDF 转换结果。"""
     client, fake = kb_client
-    admin, doc = _upload_converted_doc(client, fake, monkeypatch)
+    admin, doc = _upload_native_material_doc(client)
     old_dataset = fake.documents[doc["document_id"]]["dataset_id"]
     rebuilt = client.post("/api/v1/kb-admin/datasets/materials/rebuild", headers=admin)
     assert rebuilt.status_code == 200, rebuilt.text
     new_dataset = rebuilt.json()["dataset_id"]
     migrated = fake.docs_in(new_dataset)[0]
     assert new_dataset != old_dataset and old_dataset not in fake.datasets
-    assert migrated["name"] == "合成资料.pdf"
-    assert migrated["raw"].startswith(b"%PDF-")
-    assert migrated["meta_fields"]["converted_from"] == "doc"
-    assert migrated["meta_fields"]["original_filename"] == "合成资料.doc"
-    assert not migrated["name"].lower().endswith((".doc", ".docx"))
+    assert migrated["name"] == "合成资料.doc"
+    assert migrated["raw"] == _ole_doc()
 
 
-def test_rebuild_converts_legacy_word_bytes_before_reupload(kb_client, monkeypatch):
+def test_rebuild_history_doc_uses_converted_docx_bytes(kb_client, monkeypatch):
+    """历史库老式 .doc 上传时已转为 DOCX；重建继续以脱敏后的 DOCX 原生入库。"""
     client, fake = kb_client
-    admin, doc = _upload_converted_doc(client, fake, monkeypatch)
-    remote = fake.documents[doc["document_id"]]
-    old_dataset = remote["dataset_id"]
-    remote["raw"] = bytes([0xD0, 0xCF, 0x11, 0xE0]) + b"legacy-doc"
-    rebuilt = client.post("/api/v1/kb-admin/datasets/materials/rebuild", headers=admin)
+    admin, doc = _upload_history_doc_with_converted_docx(client, monkeypatch)
+    old_dataset = fake.documents[doc["document_id"]]["dataset_id"]
+    rebuilt = client.post("/api/v1/kb-admin/datasets/history/rebuild", headers=admin)
     assert rebuilt.status_code == 200, rebuilt.text
     migrated = fake.docs_in(rebuilt.json()["dataset_id"])[0]
-    assert migrated["name"] == "合成资料.pdf" and migrated["raw"].startswith(b"%PDF-")
+    assert migrated["name"] == "合成历史.docx"
+    assert migrated["raw"].startswith(b"PK")
     assert old_dataset not in fake.datasets
 
 
-def test_rebuild_conversion_failure_is_422_before_dataset_move(kb_client, monkeypatch):
+def test_rebuild_history_conversion_failure_is_422_before_dataset_move(kb_client, monkeypatch):
+    """存量 history .doc 若取回未转换 OLE 字节，重建必须先补转换；失败则不得搬库。"""
     client, fake = kb_client
-    admin, doc = _upload_converted_doc(client, fake, monkeypatch)
+    admin, doc = _upload_history_doc_with_converted_docx(client, monkeypatch)
     remote = fake.documents[doc["document_id"]]
     old_dataset = remote["dataset_id"]
-    # 模拟存量条目实际取回的是未转换 Word 原件；重建必须先补转换，失败则不能搬库。
-    remote["raw"] = bytes([0xD0, 0xCF, 0x11, 0xE0]) + b"legacy-doc"
+    remote["raw"] = _ole_doc()
     import icg.domain.office_pdf as office_pdf
-    monkeypatch.setattr(office_pdf, "prepare_for_deepdoc", lambda filename, data, diag=None: "合成转换失败")
-    result = client.post("/api/v1/kb-admin/datasets/materials/rebuild", headers=admin)
+    monkeypatch.setattr(office_pdf, "convert_doc_to_docx", lambda data, diag=None: None)
+    result = client.post("/api/v1/kb-admin/datasets/history/rebuild", headers=admin)
     assert result.status_code == 422, result.text
     assert result.json()["code"] == "FILE_CONVERSION_FAILED"
     assert old_dataset in fake.datasets

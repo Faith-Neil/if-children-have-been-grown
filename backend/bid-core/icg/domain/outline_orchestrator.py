@@ -122,6 +122,7 @@ class OutlineOrchestratorMixin:
                         now=self.demo._now(),
                         allow_unassigned=bool(payload.get("allow_unassigned")),
                         auto_mount_unassigned=bool(payload.get("auto_mount_unassigned")),
+                        acknowledge_scoring_missing=bool(payload.get("acknowledge_scoring_missing")),
                     )
                 result = plan_result(state, project_id, workflow, chapter, principal, self._chapter_summary)
                 result["plan_confirmed"] = bool(workflow.get("plan_confirmed"))

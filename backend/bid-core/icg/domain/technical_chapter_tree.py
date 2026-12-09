@@ -733,13 +733,27 @@ def stand_in_chapter_tree(tasks: list[dict], reqs: dict[str, dict]) -> list[dict
     return _fold_dirty_leaves(nodes, reqs)
 
 
+def _valid_compact_leaf(node: dict, reqs: dict[str, dict]) -> bool:
+    """两字/三字的服务事项（列表原子条款）不是残句碎片；仅在其与唯一挂载条款
+    的短标题精确一致时保留，避免把真正脏标题放宽进目录。"""
+    title = str(node.get("title") or "").strip()
+    if not 2 <= len(title) < 4 or not title.isalnum():
+        return False
+    mounts = list(node.get("mount_ids") or node.get("requirement_ids") or [])
+    if len(mounts) != 1:
+        return False
+    row = reqs.get(str(mounts[0])) or {}
+    point = strip_heading_number(str(row.get("extracted_summary") or row.get("text") or "").strip())
+    return bool(point) and title == point
+
+
 def _fold_dirty_leaves(nodes: list[dict], reqs: dict[str, dict]) -> list[dict]:
     """规则目录不留下脏章名。要求并进上一片服务叶子；没有上一片就留在任务上，不进目录。"""
     leaves = {index for index in range(len(nodes)) if not _has_child(nodes, index)}
     kept: list[dict] = []
     orphans: list[dict] = []
     for index, node in enumerate(nodes):
-        if index in leaves and clean_heading(str(node.get("title") or "")) is None:
+        if index in leaves and clean_heading(str(node.get("title") or "")) is None and not _valid_compact_leaf(node, reqs):
             task = node.get("_task")
             previous = next((item for item in reversed(kept) if item.get("_task")), None)
             if previous is not None and task is not None:

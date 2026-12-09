@@ -3,6 +3,7 @@
 """Run: python tests/backend/qa_error_idempotency_live_http.py  (uvicorn on a free 127.0.0.1 port, synthetic data only)."""
 import http.client
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -84,8 +85,12 @@ def raw_get(port, path):
 
 def main():
     port = free_port()
+    env = os.environ.copy()
+    # 该 live HTTP 验收使用合成种子数据；只允许这个子进程使用内存仓储，
+    # 不改变生产/CI MySQL 门禁本身。stderr 直接继承 CI 日志，服务启动失败时暴露真实 traceback。
+    env["ICG_ALLOW_MEMORY"] = "1"
     proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "icg_demo.main:app", "--host", "127.0.0.1", "--port", str(port)],
-                            cwd=ROOT / "backend" / "bid-core", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                            cwd=ROOT / "backend" / "bid-core", stdout=subprocess.DEVNULL, stderr=None, text=True, env=env)
     base = f"http://127.0.0.1:{port}"
     try:
         for _ in range(100):

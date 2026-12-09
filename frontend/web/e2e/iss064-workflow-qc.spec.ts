@@ -82,7 +82,7 @@ function classifyModelCall(system: string, user: string): string {
   if (system.includes('挂载响应要点')) return 'mount';
   if (system.includes('目录骨架')) return 'skeleton';
   if (system.includes('知识库检索规划器')) return 'query';
-  if (system.includes('按服务方案写本节')) return user.includes('【修改要求】') ? 'rewrite' : 'section';
+  if (system.includes('按服务方案写本节') || system.includes('按本节要点写正文')) return user.includes('【修改要求】') ? 'rewrite' : 'section';
   if (system.includes('技术偏离表')) return 'deviation';
   return 'unknown';
 }

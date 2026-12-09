@@ -112,14 +112,37 @@ def build_global_fact_sheet(state: Any, project_id: str, workflow: dict) -> dict
         return ""
 
     prefill = extract_service_profile(workflow)
+    # ISSUE-076：角色锚定身份优先——technical_identity 按业主/代理标签与句式锚定打分，
+    # 不再可能被公告首页先出现的招标代理机构锁死。模型 who 候选仅在无锚定结果且
+    # 不命中强代理特征时兜底；项目理解（模型 what）命中代理服务费特征时禁用。
+    from icg.domain.tender_identity import AGENCY_STRONG, PROJECT_VALUE_BAD, identity_warnings
+    identity = workflow.get("technical_identity") or {}
+    identity_client = str(identity.get("client_name") or "").strip()
+    identity_project = str(identity.get("project_name") or "").strip()
+    model_who_fallback = ""
+    for candidate in list(tech_facts.get("客户名候选") or []):
+        clean = str(candidate or "").strip()
+        if clean and not AGENCY_STRONG.search(clean):
+            model_who_fallback = clean
+            break
+    # 旧缓存兼容：ISSUE-076 前解析落盘的「客户名」未做角色复核，仅在非强代理特征时兜底。
+    legacy_client = str(tech_facts.get("客户名") or "").strip()
+    if legacy_client and AGENCY_STRONG.search(legacy_client):
+        legacy_client = ""
+    project_understanding = str(tech_facts.get("项目理解") or "").strip()
+    if project_understanding and PROJECT_VALUE_BAD.search(project_understanding):
+        project_understanding = ""
     auto_values = {
         "project_name": _first_nonempty(
+            identity_project,
             _fact_lookup(workflow, ("项目名称", "采购项目名称", "招标项目名称", "project_name")),
-            tech_facts.get("项目理解"),
+            project_understanding,
             project_title,
         ),
         "client_name": _first_nonempty(
-            tech_facts.get("客户名"),
+            identity_client,
+            model_who_fallback,
+            legacy_client,
             _fact_lookup(workflow, ("采购人", "招标人", "业主", "采购单位", "客户名称", "customer_name")),
         ),
         "service_period": _first_nonempty(
@@ -183,7 +206,37 @@ def build_global_fact_sheet(state: Any, project_id: str, workflow: dict) -> dict
             sheet[field] = rows
     snapshot = workflow.get("global_fact_sheet_snapshot")
     sheet["frozen_at"] = snapshot.get("frozen_at") if isinstance(snapshot, dict) else None
+    # ISSUE-076：身份派生只读字段——代理机构名与人工复核警示随事实表上浮前端，
+    # 不进 update_global_fact_sheet 人工白名单（不可手工编辑，由解析驱动刷新）。
+    sheet["agency_name"] = str(identity.get("agency_name") or "").strip()
+    warnings = identity_warnings(sheet.get("client_name") or "", sheet.get("project_name") or "", identity)
+    sheet["identity_warnings"] = warnings
+    # ISSUE-076 T04：SLA 槽位为只读派生视图，供核验器、账本与前端展示统一消费；
+    # 不进人工更新白名单，避免手工篡改后与招标原文口径脱节。
+    try:
+        from icg.domain.metric_slots import cadence_slots, headcount_slots, sla_slots
+        sla_sources: list[str] = []
+        for item in list(prefill.get("sla_sentences") or []) + [sheet.get("sla_response") or ""]:
+            text = str(item or "").strip()
+            if text and text not in sla_sources:
+                sla_sources.append(text)
+        for value in (sheet.get("sla_terms") or {}).values():
+            text = str(value or "").strip()
+            if text and text not in sla_sources:
+                sla_sources.append(text)
+        slots = sla_slots("。".join(sla_sources)) + headcount_slots(sheet.get("on_site_staff") or "") + cadence_slots("；".join(str(x) for x in (sheet.get("scoring_decisions") or {}).values()))
+        sheet["sla_slots"] = [
+            {
+                "kind": slot.kind, "dimension": slot.dimension, "severity": slot.severity,
+                "scope": slot.scope, "direction": slot.normalized_direction(), "raw": slot.quote,
+                "value": {"low": slot.value.low, "high": slot.value.high, "unit": slot.value.unit, "raw": slot.value.raw},
+            }
+            for slot in slots
+        ]
+    except Exception:
+        sheet["sla_slots"] = []
     return sheet
+
 
 
 def update_global_fact_sheet(state: Any, project_id: str, workflow: dict, patch: dict[str, Any]) -> dict[str, Any]:
@@ -257,6 +310,8 @@ def prompt_fact_sheet_json(workflow: dict | None, *, state: Any = None, project_
         rows = _clean_list_rows(raw.get(field))
         if rows:
             out[field] = rows
+    if isinstance(raw.get("sla_slots"), list) and raw.get("sla_slots"):
+        out["sla_slots"] = list(raw.get("sla_slots") or [])
     from datetime import datetime
     # 生成期当前年份是反过时日程硬约束：2026 年项目不得排 2024/2025 重保计划。
     out["current_year"] = str(datetime.now().year)

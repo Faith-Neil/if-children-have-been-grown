@@ -195,7 +195,8 @@ class PlanRequest(RequestBody):
     outline_headings: list[OutlineHeadingInput] | None = None
     confirm_outline: bool = False
     allow_unassigned: bool = Field(default=False, description="未挂载池非空时显式确认忽略")
-    auto_mount_unassigned: bool = Field(default=False, description="未挂载池非空时自动归入「其他服务承诺」并确认")
+    auto_mount_unassigned: bool = Field(default=False, description="未挂载池非空时自动归入最匹配章节并确认（不含用户删章退回项）")
+    acknowledge_scoring_missing: bool = Field(default=False, description="评分表信号存在但评分项未抽出时显式确认继续")
     global_fact_sheet: GlobalFactSheetUpdate | None = Field(default=None, description="确认目录前同步保存的全局项目事实表")
 
 
@@ -967,6 +968,7 @@ class TechnicalHeading(ResponseBody):
     requirement_id: str | None = None
     task_id: str | None = None
     requirement_ids: list[str] = Field(default_factory=list)
+    auto_mounted_ids: list[str] = Field(default_factory=list, description="初始编目确定性自动挂载归入本节的条款（允许用户可选微调）")
 
 
 class UnassignedRequirementItem(ResponseBody):
@@ -977,6 +979,7 @@ class UnassignedRequirementItem(ResponseBody):
     score_item: str = ""
     score: float | None = None
     source_page: int | None = None
+    pool_origin: str = Field(default="", description="退回原因：user_removed=用户删章退回（自动挂载绝不再挂走）")
 
 
 class GlobalFactSheet(ResponseBody):
@@ -996,6 +999,9 @@ class GlobalFactSheet(ResponseBody):
     asset_inventory: list[dict[str, str]] | None = None
     scoring_rules: list[dict[str, str]] | None = None
     frozen_at: str | None = None
+    sla_slots: list[dict[str, Any]] = Field(default_factory=list, description="SLA/人数/频次量化承诺槽位（只读派生）")
+    agency_name: str = Field(default="", description="角色锚定抽取的招标代理机构（只读派生）")
+    identity_warnings: list[str] = Field(default_factory=list, description="采购人/项目名疑似代理特征的人工复核警示（只读派生）")
 
 
 class TechnicalOutline(ResponseBody):
@@ -1022,7 +1028,7 @@ class CoverageRow(ResponseBody):
     outline_title: str | None = None
     response_status: str = "not_started"
     generation_status: str = "pending"
-    response_type: Literal["comply", "exceed", "deviate", "not_applicable"] | None = None
+    response_type: Literal["comply", "exceed", "deviate", "not_applicable", "pending_review"] | None = None
     digest_id: str = Field(default="", description="清单编号：T-01 技术需求、S-01-1 评分要点")
     kind: Literal["tech", "scoring"] = "tech"
     score_item: str = ""

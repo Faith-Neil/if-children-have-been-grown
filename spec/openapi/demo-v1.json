@@ -48793,6 +48793,12 @@
             "description": "本公司历史内容查重连续相同字数（最小 4）",
             "default": 8
           },
+          "dup_history_months": {
+            "type": "integer",
+            "title": "Dup History Months",
+            "description": "本公司历史内容查重回溯月数（最小 1）",
+            "default": 24
+          },
           "custom_settings": {
             "additionalProperties": true,
             "type": "object",
@@ -50048,7 +50054,8 @@
                   "comply",
                   "exceed",
                   "deviate",
-                  "not_applicable"
+                  "not_applicable",
+                  "pending_review"
                 ]
               },
               {
@@ -52105,6 +52112,29 @@
               }
             ],
             "title": "Frozen At"
+          },
+          "sla_slots": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Sla Slots",
+            "description": "SLA/人数/频次量化承诺槽位（只读派生）"
+          },
+          "agency_name": {
+            "type": "string",
+            "title": "Agency Name",
+            "description": "角色锚定抽取的招标代理机构（只读派生）",
+            "default": ""
+          },
+          "identity_warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Identity Warnings",
+            "description": "采购人/项目名疑似代理特征的人工复核警示（只读派生）"
           }
         },
         "additionalProperties": true,
@@ -54548,6 +54578,12 @@
               }
             ],
             "title": "Takeover Reason"
+          },
+          "same_account_only": {
+            "type": "boolean",
+            "title": "Same Account Only",
+            "description": "仅允许重取同一账号另一会话持有的锁；实际持锁人不是本人时服务端必须在事务内拒绝，绝不走跨账号接管",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -56678,7 +56714,13 @@
           "auto_mount_unassigned": {
             "type": "boolean",
             "title": "Auto Mount Unassigned",
-            "description": "未挂载池非空时自动归入「其他服务承诺」并确认",
+            "description": "未挂载池非空时自动归入最匹配章节并确认（不含用户删章退回项）",
+            "default": false
+          },
+          "acknowledge_scoring_missing": {
+            "type": "boolean",
+            "title": "Acknowledge Scoring Missing",
+            "description": "评分表信号存在但评分项未抽出时显式确认继续",
             "default": false
           },
           "global_fact_sheet": {
@@ -63707,6 +63749,14 @@
             },
             "type": "array",
             "title": "Requirement Ids"
+          },
+          "auto_mounted_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Auto Mounted Ids",
+            "description": "初始编目确定性自动挂载归入本节的条款（允许用户可选微调）"
           }
         },
         "additionalProperties": true,
@@ -64759,6 +64809,12 @@
               }
             ],
             "title": "Source Page"
+          },
+          "pool_origin": {
+            "type": "string",
+            "title": "Pool Origin",
+            "description": "退回原因：user_removed=用户删章退回（自动挂载绝不再挂走）",
+            "default": ""
           }
         },
         "additionalProperties": true,
@@ -64905,6 +64961,18 @@
             ],
             "title": "Dup Min Chars",
             "description": "本公司历史内容查重连续相同字数"
+          },
+          "dup_history_months": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dup History Months",
+            "description": "本公司历史内容查重回溯月数"
           },
           "custom_settings": {
             "anyOf": [
@@ -65546,6 +65614,7 @@
               "ROLLBACK_NOOP",
               "RULES_INCOMPLETE",
               "SAME_SOURCE_FILES",
+              "SCORING_EXTRACT_MISSING",
               "SECRET_KEY_UNAVAILABLE",
               "SENSITIVE_PROJECT_REQUIRES_LOCAL_MODEL",
               "SESSION_ROLE_UNSUPPORTED",
@@ -67932,6 +68001,7 @@
           "ROLLBACK_NOOP",
           "RULES_INCOMPLETE",
           "SAME_SOURCE_FILES",
+          "SCORING_EXTRACT_MISSING",
           "SLA_COMMITMENT_BLOCKED",
           "SLA_FACT_INVALID",
           "SLA_FACT_READ_ONLY",

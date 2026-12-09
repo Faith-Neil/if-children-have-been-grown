@@ -516,4 +516,9 @@ def test_required_non_sla_fact_confirmation_is_manager_only(context_client):
             **login(client, 'alpha-editor'), 'If-Match': str(before['revision']),
             'Idempotency-Key': str(uuid4())})
     assert response.status_code == 403 and response.json()['code'] == 'PROJECT_LEAD_REQUIRED'
-    assert flow.state() == before and provider.calls == []
+    after = flow.state()
+    before_project = {**before["project"], "last_accessed_at": None}
+    after_project = {**after["project"], "last_accessed_at": None}
+    assert after_project == before_project
+    assert {k: v for k, v in after.items() if k != "project"} == {k: v for k, v in before.items() if k != "project"}
+    assert provider.calls == []

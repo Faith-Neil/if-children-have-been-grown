@@ -20,6 +20,29 @@ STACK_VOCAB: dict[str, tuple[str, ...]] = {
     "IBM Power": ("IBM Power", "IBM小机", "IBM 小机"), "VMware": ("VMware",), "虚拟机": ("虚拟机",),
 }
 
+# ISSUE-076 T04：技术栈词表真相源迁移到 taxonomy JSON；Python 常量保留作空配置兜底。
+def _load_stack_taxonomy() -> dict:
+    import json
+    from pathlib import Path
+    path = Path(__file__).resolve().parent / "taxonomy" / "stack_taxonomy.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+_STACK_TAXONOMY = _load_stack_taxonomy()
+for canonical, aliases in (_STACK_TAXONOMY.get("aliases") or {}).items():
+    if isinstance(aliases, list) and aliases:
+        STACK_VOCAB[str(canonical)] = tuple(str(item) for item in aliases if str(item).strip())
+HYPERNYMS: dict[str, tuple[str, ...]] = {
+    str(parent): tuple(str(child) for child in children)
+    for parent, children in (_STACK_TAXONOMY.get("hypernyms") or {}).items()
+    if isinstance(children, list)
+}
+
+
 _ALIASES: list[tuple[str, str]] = sorted(
     ((alias, canonical) for canonical, aliases in STACK_VOCAB.items() for alias in aliases),
     key=lambda item: len(item[0]), reverse=True,
@@ -45,6 +68,10 @@ _ALIAS_PATTERNS: list[tuple[str, str, re.Pattern]] = [
 ]
 _CONDITIONAL_CLAUSE = re.compile(r"未要求驻场|不含本条|(?:如|若)(?:需|要求)驻场|(?:适用于|仅限)[^。；]{0,12}标段|视(?:情况|需要)")
 _SLA_RE = re.compile(r"\d+(?:\.\d+)?\s*(?:分钟|小时)\s*内?\s*(?:到达|到场|响应|赶到)")
+_SLA_SENTENCE_RE = re.compile(
+    r"\d+(?:\.\d+)?\s*(?:分钟|小时)\s*内?[^。；]{0,10}(?:到达|到场|响应|赶到|解决|恢复|修复)|"
+    r"(?:到达|到场|响应|赶到|解决|恢复|修复)[^。；]{0,10}\d+(?:\.\d+)?\s*(?:分钟|小时)"
+)
 
 
 def _pages(workflow: dict | None) -> list[str]:
@@ -123,6 +150,57 @@ def find_stack_terms(text: str) -> list[str]:
         if token not in found:
             found.append(token)
     return found
+
+
+def split_stack_token(token: str) -> tuple[str, str]:
+    """把 find_stack_terms 输出拆成规范名与版本；兼容含空格产品名。"""
+    text = str(token or "").strip()
+    for canonical in sorted(STACK_VOCAB, key=len, reverse=True):
+        if text == canonical:
+            return canonical, ""
+        if text.startswith(canonical + " "):
+            return canonical, text[len(canonical):].strip()
+    parts = text.split(None, 1)
+    return parts[0], (parts[1].strip() if len(parts) > 1 else "")
+
+
+def registered_stack(workflow: dict | None) -> dict[str, set[str]]:
+    """招标原文、事实表技术路线与目标型号中已登记的技术栈及版本集合。"""
+    corpus: list[str] = []
+    for blob in _file_blobs(workflow):
+        corpus.append(blob)
+    try:
+        from icg.domain.technical_fact_sheet import prompt_fact_sheet_json
+        sheet = prompt_fact_sheet_json(workflow) if workflow else {}
+        corpus.append(str(sheet.get("tech_route") or ""))
+        corpus.extend(str(item or "") for item in sheet.get("target_models") or [])
+    except Exception:
+        pass
+    out: dict[str, set[str]] = {}
+    for token in find_stack_terms(chr(10).join(corpus)):
+        canonical, version = split_stack_token(token)
+        versions = out.setdefault(canonical, set())
+        if version:
+            versions.add(version.lower())
+    return out
+
+
+def stack_entailed(token: str, registered: dict[str, set[str]]) -> bool:
+    """正文技术栈是否被已登记栈蕴涵：自身或登记下位词的上位概括可放行，未登记下位词不放行。"""
+    canonical, _version = split_stack_token(token)
+    if canonical in registered:
+        return True
+    children = HYPERNYMS.get(canonical) or ()
+    return any(child in registered for child in children)
+
+
+def unregistered_version(token: str, registered: dict[str, set[str]]) -> bool:
+    """同规范技术栈已登记版本，而正文写了集合外版本。"""
+    canonical, version = split_stack_token(token)
+    if not version or canonical not in registered:
+        return False
+    versions = {str(item or "").lower() for item in registered.get(canonical) or set() if str(item or "").strip()}
+    return bool(versions) and version.lower() not in versions
 
 
 def extract_tech_stack(workflow: dict | None) -> list[str]:
@@ -320,7 +398,7 @@ def exempted_conditional_segments(workflow: dict | None) -> list[str]:
     return out
 
 
-def extract_service_profile(workflow: dict | None) -> dict[str, str]:
+def extract_service_profile(workflow: dict | None) -> dict[str, Any]:
     """抽取 SLA 与服务模式原文短句；合同模板里的条件排除句只进审计，绝不当承诺。
 
     ISSUE-069 T02：先按编号条款切段——段内任何位置命中整条豁免标注（不含本条/
@@ -330,6 +408,7 @@ def extract_service_profile(workflow: dict | None) -> dict[str, str]:
     audit = wf.setdefault("fact_prefill_audit", {}) if isinstance(wf, dict) else {}
     skipped = audit.setdefault("skipped_conditional", [])
     sla = ""
+    sla_sentences: list[str] = []
     modes: list[str] = []
     for blob in _file_blobs(wf):
         for clause_no, segment in split_numbered_clauses(blob):
@@ -357,9 +436,11 @@ def extract_service_profile(workflow: dict | None) -> dict[str, str]:
                 if len(sentence) > _SENTENCE_MAX:
                     # 宁缺毋滥：超过上限的长句整体放弃，严禁截出半句注入事实表。
                     continue
+                if _SLA_SENTENCE_RE.search(sentence) and sentence not in sla_sentences and len(sla_sentences) < 16:
+                    sla_sentences.append(sentence)
                 if not sla and _SLA_RE.search(sentence):
                     sla = sentence
                 mode = ("7×24" in sentence and "远程" in sentence) or "临时现场" in sentence or "驻场" in sentence
                 if mode and sentence not in modes and len(modes) < 3:
                     modes.append(sentence)
-    return {"sla_response": sla, "service_mode_snippets": "；".join(modes[:3])}
+    return {"sla_response": sla, "sla_sentences": sla_sentences, "service_mode_snippets": "；".join(modes[:3])}

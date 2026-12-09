@@ -69,7 +69,7 @@ def include_chapter_routes(application, service: DemoService, current_user) -> N
                       responses=error_responses(401, 403, 404, 409, 423, 428))
     def acquire_lock(chapter_id: str, body: LockRequest, user: User,
                      idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key", description=IDEMPOTENCY_HEADER_DESCRIPTION)] = None):
-        return service.acquire_lock(user, chapter_id, body.takeover_reason, idempotency_key=idempotency_key)
+        return service.acquire_lock(user, chapter_id, body.takeover_reason, same_account_only=body.same_account_only, idempotency_key=idempotency_key)
 
     @application.post("/api/chapters/{chapter_id}/lock/renew", response_model=LeaseResponse,
                       operation_id="renewLegacyLock",
@@ -91,7 +91,7 @@ def include_chapter_routes(application, service: DemoService, current_user) -> N
                       responses=v1_error_responses(401, 403, 404, 409, 423, 428))
     def acquire_v1_lock(chapter_id: str, body: LockRequest, user: User,
                         idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key", description=IDEMPOTENCY_HEADER_DESCRIPTION)] = None):
-        return service.acquire_lock(user, chapter_id, body.takeover_reason, idempotency_key=idempotency_key)
+        return service.acquire_lock(user, chapter_id, body.takeover_reason, same_account_only=body.same_account_only, idempotency_key=idempotency_key)
 
     @application.post("/api/v1/chapters/{chapter_id}/lock/renew", response_model=LeaseResponse,
                       operation_id="renewChapterLock",
