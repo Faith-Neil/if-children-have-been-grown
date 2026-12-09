@@ -881,3 +881,72 @@ def test_split_parenthesized_score_across_lines_is_attributable():
         {"item": "异地恢复演练", "score": 3, "criteria": "需提交数据库切换记录", "quote": "异地恢复演练（\n3分）"},
     ], pages)
     assert [(row.item, row.score) for row in accepted] == [("异地恢复演练", 3.0)]
+
+
+def test_quality_grade_lines_continue_parent_scoring_item():
+    pages = ["""第六章 技术评分
+应急预案 5分
+内容详实5分
+内容基本完整3分
+其余情况0分
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "应急预案", "score": 5, "criteria": "内容基本完整3分", "quote": "应急预案 5分"},
+    ], pages)
+    assert [(row.item, row.score) for row in accepted] == [("应急预案", 5.0)]
+
+
+def test_adjacent_independent_bare_score_items_still_boundary_after_grade_fix():
+    pages = ["""第六章 技术评分
+应急预案 5分
+内容详实
+响应时效 3分
+须在2小时内启动
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "应急预案", "score": 5, "criteria": "须在2小时内启动", "quote": "应急预案 5分"},
+    ], pages)
+    assert not accepted
+
+
+def test_response_timeliness_title_score_is_not_condition():
+    pages = ["""第六章 技术评分
+响应时效 5分
+须在2小时内启动
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "响应时效", "score": 5, "criteria": "须在2小时内启动", "quote": "响应时效 5分"},
+    ], pages)
+    assert [(row.item, row.score) for row in accepted] == [("响应时效", 5.0)]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "响应时效", "score": 2, "criteria": "须在2小时内启动", "quote": "响应时效 5分"},
+    ], pages)
+    assert not accepted
+
+
+def test_split_max_quantity_is_not_score():
+    pages = ["""第六章 技术评分
+备份恢复能力：满分5分
+备份恢复能力须支持副本数最高
+3份
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "备份恢复能力", "score": 3, "criteria": "支持副本数最高3份", "quote": "备份恢复能力须支持副本数最高\n3份"},
+    ], pages)
+    assert not accepted
+
+
+def test_split_parenthesized_score_remains_valid_after_strict_max():
+    test_split_parenthesized_score_across_lines_is_attributable()
+
+
+def test_minutes_after_partition_name_are_not_partition_total():
+    pages = ["""第六章 技术评分
+| 1 | 现场演示 | 5 | 提供演示环境 |
+|  |  | 技术部分20分钟内完成演示 |  |
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "现场演示", "score": 5, "criteria": "技术部分20分钟内完成演示",
+         "quote": "| 1 | 现场演示 | 5 | 提供演示环境 |"},
+    ], pages)
+    assert [(row.item, row.score) for row in accepted] == [("现场演示", 5.0)]

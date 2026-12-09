@@ -22,6 +22,7 @@ _SCORE_GAIN = re.compile(r"得\s*(\d+(?:\.\d+)?)\s*分")
 _SCORE_PLAIN = re.compile(r"^(\d+(?:\.\d+)?)\s*分?$")
 _SCORE_FULL = re.compile(r"满分\s*(\d+(?:\.\d+)?)")
 _SCORE_MAX = re.compile(r"最高\s*(\d+(?:\.\d+)?)\s*分?")
+_SCORE_MAX_STRICT = re.compile(r"最高\s*(\d+(?:\.\d+)?)\s*分")
 _PART_TOTAL = re.compile(r"^[\d.\s、．()（）]*(技术部分|商务部分|价格部分)[（(]?\s*\d+(?:\.\d+)?\s*分?\s*[）)]?$")
 _BUSINESS_HINT = re.compile(r"商务|价格|报价|资信|资质|业绩")
 _SUBJECTIVE_HINT = re.compile(r"详尽|合理|针对|完善|优劣|方案|保障|承诺|措施|理解|巡检|应急|服务")
@@ -505,7 +506,7 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
                     found.append(numeric_positions[-1][1])
         # 括号/满分/得分等模式在完整窗口文本上匹配：\s 天然跨物理行，
         # PDF 抽取断行的「（\n3分）」仍可归属，又不跨表格列位置拼分。
-        for pattern in (_SCORE_PAREN, _SCORE_GAIN, _SCORE_FULL, _SCORE_MAX):
+        for pattern in (_SCORE_PAREN, _SCORE_GAIN, _SCORE_FULL, _SCORE_MAX_STRICT):
             for match in pattern.finditer(line):
                 value = decimal_token(match.group(1))
                 if value is not None:
@@ -572,7 +573,11 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
             return True
         if re.search(r"(?:满足|符合|达到)(?:要求|标准)", name):
             return True
-        if re.match(r"^(?:提供|提交|具备|覆盖|建立|配备|安排|完成|实现|编制|制定|组织|响应)", name):
+        # 简写评分档次（内容详实5分/内容基本完整3分/其余情况0分）是上一评分项的细则，
+        # 不是新的评分项名称；这些短语描述质量档次而非独立对象。
+        if re.search(r"(?:详实|完整|合理|优秀|良好|一般|较好|不足|其余情况|达到要求)", name):
+            return True
+        if re.match(r"^(?:提供|提交|具备|覆盖|建立|配备|安排|完成|实现|编制|制定|组织)", name):
             return True
         if full_text and re.search(r"不得分|未提供|扣\s*\d|倒扣", full_text):
             return True
@@ -640,7 +645,7 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
                     return True
                 # 带标题附注的分区总分（「商务部分（20分，分项见下）」）同样是硬边界；
                 # 必须紧跟带“分”单位的分值，「见招标文件技术部分2.1节」这类引用绝不匹配。
-                if re.match(r"^[\d.\s、．()（）]*(?:技术部分|商务部分|价格部分)[（(]?\s*\d+(?:\.\d+)?\s*分", compact_cell):
+                if re.match(r"^[\d.\s、．()（）]*(?:技术部分|商务部分|价格部分)[（(]?\s*\d+(?:\.\d+)?\s*分(?=$|[）)、，,；;：:])", compact_cell):
                     return True
             return bool(_STRUCTURAL_HEAD.match(text))
         compact = re.sub(r"[\s|]+", "", text)
