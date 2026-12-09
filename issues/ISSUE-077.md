@@ -12,7 +12,7 @@
 | 状态 | in-review |
 | 登记日期 | 2026-12-09 |
 | 最后更新日期 | 2026-12-09 |
-| revision | extract-resilience-generic-scoring-r2 |
+| revision | extract-resilience-generic-scoring-r3 |
 | 关联 Task | [BE-ISS077-T01](../docs/tasks/ISS077-EXTRACT-RESILIENCE-GENERIC-SCORING.md#be-iss077-t01)、[BE-ISS077-T02](../docs/tasks/ISS077-EXTRACT-RESILIENCE-GENERIC-SCORING.md#be-iss077-t02) |
 | 关联 PR | [PR #70](https://github.com/Faith-Neil/if-children-have-been-grown/pull/70)（未合并；分支 `feat/iss-077-extract-resilience-generic-scoring`） |
 | 本地验收 | 已执行；按两张任务卡分别执行新增单测、受影响存量套件、冒烟、OpenAPI 与治理门禁 |
@@ -73,7 +73,7 @@ PR #69 合入后的只读取证发现以下共性缺陷仍存在，且均不依�
 
 | 基线 | impact：有影响 / 无影响 / 待评估及原因 | 更新路径 / 章节 | revision / Issue ID / 日期 | 同步状态 |
 |---|---|---|---|---|
-| PRD | 无影响；缺陷修复不改变产品范围与验收口径 | `docs/PRD.md` 无需变更 | extract-resilience-generic-scoring-r2 / ISSUE-077 / 2026-12-09 | 已复核 |
+| PRD | 无影响；缺陷修复不改变产品范围与验收口径 | `docs/PRD.md` 无需变更 | extract-resilience-generic-scoring-r3 / ISSUE-077 / 2026-12-09 | 已复核 |
 | ROADMAP | 无影响；缺陷修复不改变阶段、依赖或发布顺序 | `docs/ROADMAP.md` 无需变更 | 同上 | 已复核 |
 | ARCHITECTURE | 无影响；解析与核验内部韧性修复不改变模块边界或部署架构 | `docs/ARCHITECTURE.md` 无需变更 | 同上 | 已复核 |
 | TASK_BOARD | 有影响；新增 BE-ISS077-T01～T02 并跟踪状态 | `docs/TASK_BOARD.md` 总看板 | 同上 | 已同步，最高 in-review |
@@ -86,6 +86,7 @@ PR #69 合入后的只读取证发现以下共性缺陷仍存在，且均不依�
 |---|---|---|---|
 | 2026-12-09 | extract-resilience-generic-scoring-r1 / in-progress | 已按用户指令登记 Issue 与两张任务卡；BE-ISS077-T01 开工，BE-ISS077-T02 待 T01 干净提交后开工 | 用户任务说明 |
 | 2026-12-09 | extract-resilience-generic-scoring-r2 / in-review | 两笔提交与 PR #70 封板追加均已实现；清零 4 个 Review Bug，补齐降质确认/同源重试端到端闭环；最高仅 in-review | 本地测试与门禁证据 |
+| 2026-12-09 | extract-resilience-generic-scoring-r3 / in-review | 最后精准封板：修正两条旧测试夹具以适配防编造核验，清零混排标题偏移、跨页续评、连接词给分表达 3 个边界 Bug，并复核降质人工确认实通；最高仅 in-review | 本地测试与门禁证据 |
 
 ## 本地验收与后续合入发布
 

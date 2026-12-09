@@ -7,3 +7,5 @@
 
 ## 封板追加实现
 降质人工复核、同源重试、评分兜底截断降质和端到端 `parse_confirmed=False` 编排闭环。 OpenAPI 增加工作区与 parse review 的降质/评分截断透出字段，前端同步类型；未触碰知识库、RAGFlow 或核心检索冻结面，未加入机构、项目或行业特例硬编码。
+
+最后精准封板复核确认链路：`parse_review` 在人工处理完阻断项后返回 `can_confirm=True`，`confirm_parse` 只负责把已人工复核的解析标记为确认，合规检查不再保留 `PARSE_NOT_CONFIRMED`。本轮只修正 `test_technical_digest.py` 的合成原文夹具与 quote，使旧测试适配主抽取防编造核验；生产核验门禁未放宽。

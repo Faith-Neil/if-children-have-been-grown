@@ -23,6 +23,8 @@ def test_numeric_sla_quantities_and_clause_numbers_are_not_score_evidence():
          {"item": "设备保障", "score": 30, "criteria": "存储不少于30MB", "quote": "乙方应安排5人提供130台设备，存储不少于30MB。", "page": 1}),
         (["须知摘要\n价格占35%、服务方案占20%。"],
          {"item": "服务方案", "score": 20, "criteria": "服务方案占20%", "quote": "价格占35%、服务方案占20%。", "page": 1}),
+        (["合同条款\n乙方预计8分钟内响应。"],
+         {"item": "故障响应", "score": 8, "criteria": "8分钟内响应", "quote": "乙方预计8分钟内响应。", "page": 1}),
     ]
     for pages, item in negative_cases:
         accepted, rejected = verify_llm_scoring_items([item], pages)
@@ -61,6 +63,52 @@ def test_mixed_rows_ignore_grade_tiers_bound_next_item_and_require_scoring_area(
 
     plain_page = "合同条款\n服务方案（10分）：优秀（10分），良好（8分），一般（5分）。应急保障（6分）：响应及时得6分。"
     assert extract_scoring_rows([plain_page]) == []
+
+
+def test_mixed_rows_use_real_title_offset_and_continue_scoring_area_across_pages():
+    from icg.domain.technical_clause_extract import extract_scoring_rows
+
+    rows = extract_scoring_rows([
+        "评标办法\n服务方案（10分）：每月巡检并提交报告 运维保障（8分）：须提供备件。"
+    ])
+    assert [(row.text, row.extra.get("score")) for row in rows] == [("服务方案", 10.0), ("运维保障", 8.0)]
+    assert rows[0].extra.get("criteria") == "每月巡检并提交报告"
+
+    continuation_line = (
+        "应急保障（6分）：须提供备件并建立应急响应机制，明确值班安排、处置流程、升级路径和恢复确认要求，"
+        "确保重大故障发生时能够持续跟踪并闭环处理。 运维方案（8分）：方案完整且可执行，覆盖巡检、备份、监控、"
+        "演练、报告、人员分工与质量控制安排，并说明服务目标、实施步骤、验收方式、风险控制措施和持续改进措施等内容。"
+    )
+    assert len(continuation_line) > 150
+    pages = [
+        "评标办法\n服务方案（10分）：优秀（10分），良好（8分），一般（5分）。",
+        continuation_line,
+        "第四章 合同条款\n运维保障（8分）：须提供备件。",
+    ]
+    rows = extract_scoring_rows(pages)
+    assert [(row.text, row.page, row.extra.get("score")) for row in rows] == [
+        ("服务方案", 1, 10.0), ("应急保障", 2, 6.0), ("运维方案", 2, 8.0),
+    ]
+
+
+def test_connected_explicit_score_expressions_verify_and_rule_extract():
+    from icg.domain.scoring_table import verify_llm_scoring_items
+    from icg.domain.technical_clause_extract import extract_scoring_rows
+
+    cases = [
+        ("服务方案：分值为5分，根据方案完整性和可行性综合评审。", "服务方案", 5, "服务方案：分值为5分"),
+        ("应急方案：计8分，根据响应能力评审。", "应急方案", 8, "应急方案：计8分"),
+        ("运维方案：本项为6分，根据运维覆盖完整性评审。", "运维方案", 6, "运维方案：本项为6分"),
+    ]
+    for line, item, score, quote in cases:
+        pages = [f"评标办法\n{line}"]
+        accepted, rejected = verify_llm_scoring_items(
+            [{"item": item, "score": score, "criteria": line, "quote": quote, "page": 1}], pages,
+        )
+        assert not rejected
+        assert accepted and accepted[0].score == float(score)
+        rows = extract_scoring_rows(pages)
+        assert [(row.text, row.extra.get("score")) for row in rows] == [(item, float(score))]
 
 
 def test_scoring_fallback_truncation_is_project_degraded_signal():
@@ -130,6 +178,13 @@ def test_degraded_parse_allows_same_source_retry_manual_confirm_and_clears_parse
         assert workspace["scoring_fallback_truncated"] is True
         assert workspace["parse_confirmed"] is False
         assert any(row.get("score_item") == "技术服务方案" or row.get("text") == "技术服务方案" for row in workspace["requirements"])
+        review = api.get(f"/api/v1/projects/{project_id}/parse/review", headers=headers)
+        assert review.status_code == 200, review.text
+        review_body = review.json()
+        assert review_body["parse_confirmed"] is False
+        assert review_body["extract_degraded"] is True
+        assert review_body["scoring_fallback_truncated"] is True
+        assert any("评分表模型兜底输出被截断" in hint for hint in review_body["reparse_hints"])
 
         retry = api.post(
             f"/api/v1/projects/{project_id}/parse",
@@ -158,6 +213,9 @@ def test_degraded_parse_allows_same_source_retry_manual_confirm_and_clears_parse
                 assert patched.status_code == 200, patched.text
 
         workspace = api.get(f"/api/v1/projects/{project_id}/workspace", headers=headers).json()
+        preconfirm_review = api.get(f"/api/v1/projects/{project_id}/parse/review", headers=headers).json()
+        assert preconfirm_review["can_confirm"] is True
+        assert preconfirm_review["parse_confirmed"] is False
         confirmed = api.post(
             f"/api/v1/projects/{project_id}/parse/confirm",
             headers={**headers, "If-Match": str(workspace["revision"]), "Idempotency-Key": str(uuid4())}, json={},

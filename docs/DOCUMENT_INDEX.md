@@ -10,8 +10,8 @@
 
 | 编号 | 更新日期 | 文档 | 层级/模块 | 版本 | 状态 | 关联 Issue/任务 | 说明 |
 |---|---|---|---|---|---|---|---|
-| D-1249 | 2026-12-09 | [ISSUE-077：抽取韧性、跨形态通用评分解析与重解析状态一致性根治](../issues/ISSUE-077.md) | Issue | extract-resilience-generic-scoring-r2 | in-review | ISSUE-077 / BE-ISS077-T01、BE-ISS077-T02 | PR #69 后只读取证缺陷的两笔提交根治登记 |
-| D-1250 | 2026-12-09 | [ISS077-EXTRACT-RESILIENCE-GENERIC-SCORING 任务卡](tasks/ISS077-EXTRACT-RESILIENCE-GENERIC-SCORING.md) | 任务 | extract-resilience-generic-scoring-r2 | in-review | ISSUE-077 / BE-ISS077-T01、BE-ISS077-T02 | 两张任务卡对应 Commit 1 与 Commit 2，最高仅 in-review |
+| D-1249 | 2026-12-09 | [ISSUE-077：抽取韧性、跨形态通用评分解析与重解析状态一致性根治](../issues/ISSUE-077.md) | Issue | extract-resilience-generic-scoring-r3 | in-review | ISSUE-077 / BE-ISS077-T01、BE-ISS077-T02 | PR #69 后只读取证缺陷的两笔提交根治登记 |
+| D-1250 | 2026-12-09 | [ISS077-EXTRACT-RESILIENCE-GENERIC-SCORING 任务卡](tasks/ISS077-EXTRACT-RESILIENCE-GENERIC-SCORING.md) | 任务 | extract-resilience-generic-scoring-r3 | in-review | ISSUE-077 / BE-ISS077-T01、BE-ISS077-T02 | 两张任务卡对应 Commit 1 与 Commit 2，最高仅 in-review |
 | D-1183 | 2026-12-03 | [ISSUE-068：整卷贯通写作、RAG 消费重构、事实表预填与 Word/格式根治](../issues/ISSUE-068.md) | Issue | volume-coherence-rag-docx-r1 | closed | ISSUE-068 / BE-ISS068-T01、FE-ISS068-T02、BE-ISS068-T03、BE-ISS068-T05、BE-ISS068-T04 | 双份正文、整卷割裂、RAG 污染、事实预填、Word 双序号与表格退化治理；PR #64 已合入 |
 | D-1184 | 2026-12-03 | [ISS068-VOLUME-COHERENCE-RAG-DOCX 任务卡](tasks/ISS068-VOLUME-COHERENCE-RAG-DOCX.md) | 任务 | volume-coherence-rag-docx-r1 | done | ISSUE-068 / BE-ISS068-T01、FE-ISS068-T02、BE-ISS068-T03、BE-ISS068-T05、BE-ISS068-T04 | 五张任务卡按 T01→T02→T03→T05→T04 顺序执行并随 PR #64 合后收口为 done |
 | D-1185 | 2026-12-04 | [ISSUE-069：重庆中烟主链路生成稿缺陷合并治理](../issues/ISSUE-069.md) | Issue | iss069-cq-mainchain-r1 | in-review | ISSUE-069 / BE-ISS069-T01、BE-ISS069-T02、BE-ISS069-T03、BE-ISS069-T04 | 解析评分表丢失、驻场条件条款穿透、机器记号泄漏、矩阵编造治理；分支 feat/iss-069-cq-mainchain-fixes |
@@ -1601,9 +1601,9 @@
 | D-1247 | 2026-12-08 | [FE-ISS076-T05 交付](delivery/FE-ISS076-T05.md) | 交付 | generic-parse-mount-kb-verify-r1 | in-review | ISSUE-076 / FE-ISS076-T05 | 前端契约、身份警示与待核展示交付记录 |
 | D-1248 | 2026-12-08 | [FE-ISS076-T05 代码说明](code/FE-ISS076-T05.md) | 代码 | generic-parse-mount-kb-verify-r1 | in-review | ISSUE-076 / FE-ISS076-T05 | 前端纯逻辑与页面接线说明 |
 
-| D-1251 | 2026-12-09 | [BE-ISS077-T01 交付说明](delivery/BE-ISS077-T01.md) | 交付 | extract-resilience-generic-scoring-r2 | in-review | ISSUE-077 / BE-ISS077-T01 | Commit 1 交付与验收证据 |
-| D-1252 | 2026-12-09 | [BE-ISS077-T02 交付说明](delivery/BE-ISS077-T02.md) | 交付 | extract-resilience-generic-scoring-r2 | in-review | ISSUE-077 / BE-ISS077-T02 | Commit 2 交付与验收证据 |
-| D-1253 | 2026-12-09 | [ISSUE-077 验证记录](testing/iss077-extract-resilience-generic-scoring-2026-12-09.md) | 测试 | extract-resilience-generic-scoring-r2 | in-review | ISSUE-077 | 新增、存量、冒烟、OpenAPI 门禁实跑记录 |
+| D-1251 | 2026-12-09 | [BE-ISS077-T01 交付说明](delivery/BE-ISS077-T01.md) | 交付 | extract-resilience-generic-scoring-r3 | in-review | ISSUE-077 / BE-ISS077-T01 | Commit 1 与封板追加交付验收证据 |
+| D-1252 | 2026-12-09 | [BE-ISS077-T02 交付说明](delivery/BE-ISS077-T02.md) | 交付 | extract-resilience-generic-scoring-r3 | in-review | ISSUE-077 / BE-ISS077-T02 | Commit 2 与封板追加交付验收证据 |
+| D-1253 | 2026-12-09 | [ISSUE-077 验证记录](testing/iss077-extract-resilience-generic-scoring-2026-12-09.md) | 测试 | extract-resilience-generic-scoring-r3 | in-review | ISSUE-077 | 新增、存量、冒烟、OpenAPI 门禁实跑记录 |
 
-| D-1254 | 2026-12-09 | [BE-ISS077-T01 代码说明](code/BE-ISS077-T01.md) | 代码 | extract-resilience-generic-scoring-r2 | in-review | ISSUE-077 / BE-ISS077-T01 | Commit 1 实现说明 |
-| D-1255 | 2026-12-09 | [BE-ISS077-T02 代码说明](code/BE-ISS077-T02.md) | 代码 | extract-resilience-generic-scoring-r2 | in-review | ISSUE-077 / BE-ISS077-T02 | Commit 2 实现说明 |
+| D-1254 | 2026-12-09 | [BE-ISS077-T01 代码说明](code/BE-ISS077-T01.md) | 代码 | extract-resilience-generic-scoring-r3 | in-review | ISSUE-077 / BE-ISS077-T01 | Commit 1 与封板追加实现说明 |
+| D-1255 | 2026-12-09 | [BE-ISS077-T02 代码说明](code/BE-ISS077-T02.md) | 代码 | extract-resilience-generic-scoring-r3 | in-review | ISSUE-077 / BE-ISS077-T02 | Commit 2 与封板追加实现说明 |

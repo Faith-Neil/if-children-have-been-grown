@@ -499,7 +499,12 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
                 token = decimal_token(inline_named.group(2))
                 if token is not None:
                     found.append(token)
-            labelled = re.search(r"(?:分值\s*[：:]?\s*(\d+(?:\.\d+)?)\s*分?|占\s*(\d+(?:\.\d+)?)\s*分)", piece)
+            labelled = re.search(
+                r"(?:分值\s*[：:]?\s*(\d+(?:\.\d+)?)\s*分?"
+                r"|(?:(?:分值|本项|该项)\s*(?:为|计|占)|(?<!\w)(?:为|计)|占)"
+                r"\s*(\d+(?:\.\d+)?)\s*分(?![\d钟半秒]))",
+                piece,
+            )
             if labelled:
                 token = decimal_token(next(group for group in labelled.groups() if group is not None))
                 if token is not None:

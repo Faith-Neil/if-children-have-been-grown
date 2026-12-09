@@ -47,7 +47,15 @@ def test_extract_reads_three_lists_and_keeps_scoring_meta():
                      "quote": "服务方案15分"}],
         "rejections": [{"text": "未盖章无效", "quote": "投标文件未盖章的作无效投标", "category": "格式"}],
     }, ensure_ascii=False)
-    payload = extract_with_model(["第一页"], FakeModel([reply]))
+    pages = ["\n".join([
+        "评标办法",
+        "服务方案15分",
+        "方案完整。",
+        "巡检计划、应急预案。",
+        "招标要求：提供7×24小时值守。",
+        "投标文件未盖章的作无效投标。",
+    ])]
+    payload = extract_with_model(pages, FakeModel([reply]))
     by_text = {item["text"]: item for item in payload["items"]}
     assert by_text["巡检计划"]["score_item"] == "服务方案" and by_text["巡检计划"]["score"] == 15.0
     assert by_text["7×24小时值守"]["kind"] == "spec" and by_text["7×24小时值守"]["star"] is True
@@ -117,9 +125,16 @@ def test_section_prompt_carries_scoring_and_rejection_list():
 def test_extract_merges_scoring_meta_into_duplicate_requirement():
     reply = json.dumps({
         "requirements": [{"text": "季度健康检查并出具报告", "quote": "季度健康检查"}],
-        "scoring": [{"item": "健康检查", "score": 8, "criteria": "季度检查得8分", "points": ["季度健康检查并出具报告"]}],
+        "scoring": [{"item": "健康检查", "score": 8, "criteria": "季度检查得8分", "points": ["季度健康检查并出具报告"],
+                     "quote": "健康检查8分"}],
     }, ensure_ascii=False)
-    payload = extract_with_model(["第一页"], FakeModel([reply]))
+    pages = ["\n".join([
+        "评标办法",
+        "健康检查8分",
+        "季度检查得8分。",
+        "招标要求：季度健康检查并出具报告。",
+    ])]
+    payload = extract_with_model(pages, FakeModel([reply]))
     assert len(payload["items"]) == 1
     item = payload["items"][0]
     assert (item["kind"], item["score_item"], item["score"], item["criteria"]) == ("scoring", "健康检查", 8.0, "季度检查得8分")

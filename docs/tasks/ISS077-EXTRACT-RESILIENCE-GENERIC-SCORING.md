@@ -8,7 +8,7 @@
 |---|---|
 | 关联 Issue | [ISSUE-077](../../issues/ISSUE-077.md) |
 | 登记日期 | 2026-12-09 |
-| 版本 | extract-resilience-generic-scoring-r2 |
+| 版本 | extract-resilience-generic-scoring-r3 |
 | 基线 | origin/main @ 09bbab8（PR #69 合入后） |
 | 分支 | `feat/iss-077-extract-resilience-generic-scoring` |
 
@@ -76,6 +76,16 @@
 2. 模型分值必须落入明确给分表达或评分表分值列，SLA 时长、数量单位、条款序号与百分比权重不得冒充评分。
 3. OCR 混排拆分只在评分区域生效，过滤给分档位/等级词，`criteria` 以下一个合法评分项标题为边界。
 4. 任一有效文件评分兜底 `truncated=True` 时聚合为项目级 `scoring_fallback_truncated`，即使挽救出部分评分项仍判定降质并在任务与重解析提示中明确要求核对或重新解析。
+
+## 最后精准封板（2026-12-09）
+
+在 PR #70 持续审查与 `backend` CI 结果后，同一分支再追加最后一笔精准封板提交：
+
+1. 仅修正 `test_technical_digest.py` 两条旧夹具：补入含评分项、分值、criteria 与 quote 的合成原文，保持原业务断言不变，绝不放宽主抽取防编造核验。
+2. 混排评分项使用清洗后标题的真实起始偏移切分，前项 `criteria` 不被下一个匹配的正则起点截空。
+3. 混排评分区域跨物理页延续，遇明确非评分章节结构标题退出；评分状态机同步遵守该结构边界。
+4. `分值为N分`、`本项为N分`、`计N分` 等连接词给分表达接入模型核验与规则抽取，继续拒绝时长、数量、条款序号和百分比权重冒充评分。
+5. 复核旧 Review 线程：降质未确认解析在人工逐条处理后 `can_confirm=True`，`confirm_parse` 实通并清除 `PARSE_NOT_CONFIRMED`。
 
 ## 两笔提交边界
 
