@@ -477,3 +477,72 @@ def test_independent_title_boundary_rejects_neighbor_but_accepts_real_item():
     ], pages)
     assert [(row.item, row.score) for row in accepted] == [("数据库恢复方案", 5.0)]
     assert len(rejected) == 1 and rejected[0]["item"] == "巡检方案"
+
+
+def test_named_score_title_is_item_boundary_and_quote_start_candidate_survives_neighbor_score():
+    pages = ["""第六章 技术评分
+运维方案：满分5分
+覆盖日常巡检与故障排查
+容灾演练 满分3分
+需覆盖异地恢复演练
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "容灾演练", "score": 3, "criteria": "需覆盖异地恢复演练", "quote": "容灾演练 满分3分"},
+    ], pages)
+    assert [(row.item, row.score) for row in accepted] == [("容灾演练", 3.0)]
+
+
+def test_named_score_title_line_rejects_neighbor_item_borrowing_its_score():
+    pages = ["""第六章 技术评分
+运维方案：满分5分
+覆盖日常巡检与故障排查
+容灾演练 满分3分
+需覆盖异地恢复演练
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "运维方案", "score": 3, "criteria": "需覆盖异地恢复演练", "quote": "覆盖日常巡检与故障排查"},
+    ], pages)
+    assert not accepted
+    assert rejected[0]["reason"] in {"score_conflicts_source", "score_not_in_source", "criteria_not_in_source"}
+
+
+def test_score_column_before_factor_column_empty_is_not_continuation():
+    pages = ["""第六章 技术评分
+| 技术部分 | 5 | 运维方案 | 提供日常巡检计划 |
+| 技术部分 |  | 容灾方案 | 覆盖异地恢复演练 |
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "运维方案", "score": 5, "criteria": "覆盖异地恢复演练",
+         "quote": "| 技术部分 | 5 | 运维方案 | 提供日常巡检计划 |"},
+    ], pages)
+    assert not accepted
+    assert rejected[0]["reason"] in {"criteria_not_in_source", "quote_not_found"}
+
+
+def test_mid_quote_keeps_downward_lines_after_upward_title_completion():
+    pages = ["""第六章 技术评分
+运维方案：满分5分
+覆盖故障排查
+提交每月巡检报告
+开展季度培训
+配备应急联系人员
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "运维方案", "score": 5, "criteria": "配备应急联系人员", "quote": "提交每月巡检报告"},
+    ], pages)
+    assert [(row.item, row.score) for row in accepted] == [("运维方案", 5.0)]
+
+
+def test_downward_budget_still_truncates_at_next_item():
+    pages = ["""第六章 技术评分
+运维方案：满分5分
+覆盖故障排查
+提交每月巡检报告
+数据库恢复方案
+评分标准：覆盖恢复演练
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "运维方案", "score": 5, "criteria": "覆盖恢复演练", "quote": "提交每月巡检报告"},
+    ], pages)
+    assert not accepted
+    assert rejected[0]["reason"] == "criteria_not_in_source"
