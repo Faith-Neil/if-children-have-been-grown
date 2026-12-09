@@ -575,7 +575,10 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
             return True
         # 简写评分档次（内容详实5分/内容基本完整3分/其余情况0分）是上一评分项的细则，
         # 不是新的评分项名称；这些短语描述质量档次而非独立对象。
-        if re.search(r"详实|完整(?!性|度)|合理(?!性|度)|优秀|良好|一般|较好|不足|其余情况|其他情况|达到要求", name):
+        # 只识别完整的档次表达；名词性评分维度（数据完整性、其他情况说明）必须保留为标题。
+        if re.search(r"详实|基本完整|内容完整|优秀|良好|较好|不足|其余情况$|其他情况$|达到要求", name):
+            return True
+        if re.search(r"(?:完整性|合理性)(?:高|强|好|不足)$", name):
             return True
         if re.match(r"^(?:提供|提交|具备|覆盖|建立|配备|安排|完成|实现|编制|制定|组织)", name):
             return True
@@ -645,8 +648,20 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
                     return True
                 # 带标题附注的分区总分（「商务部分（20分，分项见下）」）同样是硬边界；
                 # 必须紧跟带“分”单位的分值，「见招标文件技术部分2.1节」这类引用绝不匹配。
-                if re.match(r"^[\d.\s、．()（）]*(?:技术部分|商务部分|价格部分)[（(]?\s*\d+(?:\.\d+)?\s*分(?=$|[（）()、，,；;：:])", compact_cell):
-                    return True
+                partition_prefix = re.match(
+                    r"^[\d.\s、．()（）]*(?:技术部分|商务部分|价格部分)[（(]?\s*\d+(?:\.\d+)?\s*分",
+                    compact_cell,
+                )
+                if partition_prefix:
+                    suffix = compact_cell[partition_prefix.end():]
+                    # 「分（含20分）以上」仍是细则比较条件，不是独立分区标题；
+                    # 注释收尾（分项见下）和句末标点才构成分区边界。
+                    valid_annotation = bool(re.match(r"[（）(),，,；;：:]", suffix))
+                    comparison_condition = bool(re.match(
+                        r"(?:（含|\(含|以上|以下|方可|才可|方能|才能)", suffix
+                    ))
+                    if not suffix or (valid_annotation and not comparison_condition):
+                        return True
             return bool(_STRUCTURAL_HEAD.match(text))
         compact = re.sub(r"[\s|]+", "", text)
         return bool(_STRUCTURAL_HEAD.match(text) or _PART_TOTAL.match(compact)

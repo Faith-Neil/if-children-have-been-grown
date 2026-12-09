@@ -986,3 +986,43 @@ def test_partition_total_with_parenthesized_annotation_after_score_is_boundary()
 
 def test_minutes_exclusion_still_holds_after_paren_annotation_fix():
     test_minutes_after_partition_name_are_not_partition_total()
+
+
+def test_quality_grade_with_evaluative_suffix_stays_continuation():
+    pages = ["""第六章 技术评分
+应急预案 5分
+方案完整性高5分
+内容基本完整3分
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "应急预案", "score": 5, "criteria": "内容基本完整3分", "quote": "应急预案 5分"},
+    ], pages)
+    assert [(row.item, row.score) for row in accepted] == [("应急预案", 5.0)]
+
+
+def test_other_situation_noun_title_is_boundary():
+    pages = ["""第六章 技术评分
+应急预案 5分
+其他情况说明 3分
+须说明未覆盖的实施风险
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "其他情况说明", "score": 3, "criteria": "须说明未覆盖的实施风险", "quote": "其他情况说明 3分"},
+    ], pages)
+    assert [(row.item, row.score) for row in accepted] == [("其他情况说明", 3.0)]
+
+
+def test_partition_comparison_condition_is_not_boundary():
+    pages = ["""第六章 技术评分
+| 1 | 现场演示 | 5 | 提供演示环境 |
+|  |  | 技术部分20分（含20分）以上方可获得演示资格 |  |
+"""]
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "现场演示", "score": 5, "criteria": "技术部分20分（含20分）以上方可获得演示资格",
+         "quote": "| 1 | 现场演示 | 5 | 提供演示环境 |"},
+    ], pages)
+    assert [(row.item, row.score) for row in accepted] == [("现场演示", 5.0)]
+
+
+def test_annotated_partition_suffix_remains_boundary():
+    test_partition_total_with_parenthesized_annotation_after_score_is_boundary()
