@@ -139,7 +139,7 @@ def test_extract_merges_scoring_meta_into_duplicate_requirement():
     assert len(payload["items"]) == 1
     item = payload["items"][0]
     assert item["kind"] == "scoring" and item["score_item"] == "健康检查" and item["score"] == 8.0
-    assert item["criteria"].startswith("季度检查得8分") and "季度健康检查并出具报告" in item["criteria"]
+    assert item["criteria"] == "季度检查得8分"
     assert (payload["requirement_count"], payload["scoring_count"]) == (0, 1)
 
 

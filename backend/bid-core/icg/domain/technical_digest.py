@@ -178,13 +178,17 @@ def build_digest(workflow: dict) -> dict[str, Any]:
     groups: dict[str, dict] = {}
     for row in _rows(workflow):
         if row.get("section_kind") == "scoring" and is_score_table_row(row):
-            parsed_name, parsed_score, parsed_criteria = parse_score_table_row(row)
-            if parsed_name and not row.get("score_item"):
-                row["score_item"] = parsed_name
-            if parsed_score is not None and row.get("score") is None:
-                row["score"] = parsed_score
-            if parsed_criteria and not row.get("criteria"):
-                row["criteria"] = parsed_criteria
+            if row.get("score_point") is True:
+                # score_point 是无分值业务要点；即便历史数据曾被父行分值污染，也必须恢复为空。
+                row["score"] = None
+            else:
+                parsed_name, parsed_score, parsed_criteria = parse_score_table_row(row)
+                if parsed_name and not row.get("score_item"):
+                    row["score_item"] = parsed_name
+                if parsed_score is not None and row.get("score") is None:
+                    row["score"] = parsed_score
+                if parsed_criteria and not row.get("criteria"):
+                    row["criteria"] = parsed_criteria
             name = str(row.get("score_item") or row.get("text") or "").strip()
             group = groups.get(name)
             if group is None:
@@ -270,7 +274,7 @@ def scoring_criteria(rows: list[dict]) -> list[str]:
         name = str(row.get("score_item") or "").strip()
         if not name or row.get("section_kind") != "scoring":
             continue
-        if row.get("score_point") is True and row.get("score") is None:
+        if row.get("score_point") is True:
             continue
         score = row.get("score")
         criteria = str(row.get("criteria") or "").strip()

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import re
+from difflib import SequenceMatcher
 from typing import Any
 
 from icg.domain.technical_clause_extract import TechnicalClause, _matter_key, _same
@@ -66,10 +67,6 @@ def _payload_items(payload: dict) -> list[dict]:
         name = str(rule.get("item") or "").strip()
         points = [str(point).strip() for point in rule.get("points") or [] if str(point or "").strip()]
         criteria = str(rule.get("criteria") or "").strip()
-        if points:
-            detail = "；".join(points)
-            if detail not in criteria:
-                criteria = (criteria + "；" + detail).strip("；")
         meta = {
             "score_item": name, "score": _score(rule.get("score")),
             "criteria": criteria[:400],
@@ -472,6 +469,29 @@ def _call_observability(model: Any, raw: str) -> dict:
     }
 
 
+def _compact_point_evidence(text: str) -> str:
+    return re.sub(r"[\s、，,；;。.：:（）()【】\[\]/|｜-]+", "", str(text or ""))
+
+
+def _point_supported_in_evidence(point: str, evidence: str) -> bool:
+    """短得分要点必须能在同页证据中有序定位；改写幅度过大时宁可不挂载，不伪造溯源。"""
+    needle = _compact_point_evidence(point)
+    haystack = _compact_point_evidence(evidence)
+    if len(needle) < 2 or not haystack:
+        return False
+    if needle in haystack:
+        return True
+    if len(needle) <= 5:
+        return False
+    matcher = SequenceMatcher(None, needle, haystack, autojunk=False)
+    blocks = [block for block in matcher.get_matching_blocks() if block.size >= 3]
+    if not blocks:
+        return False
+    coverage = sum(block.size for block in blocks) / len(needle)
+    longest = max(block.size for block in blocks)
+    return coverage >= 0.75 and longest >= 4
+
+
 _SCORING_INSTRUCTION_NAME = __import__("re").compile(
     r"^(?:完全符合|完全满足|满足要求|得满分|每条|每少|每缺|扣完为止|最高\s*\d|满分|需提供|须提供|提供.*(?:合同|证明).*(?:复印件|盖章))"
 )
@@ -526,6 +546,19 @@ def _verify_main_scoring_payload(payload: dict, pages: list[str]) -> tuple[dict,
             verified = dict(item)
             verified["score"] = accepted[0].score
             verified["page"] = accepted[0].page
+            raw_points = verified.get("points") if isinstance(verified.get("points"), list) else []
+            page_text = ""
+            if isinstance(verified.get("page"), int) and 1 <= verified["page"] <= len(pages):
+                page_text = str(pages[verified["page"] - 1] or "")
+            evidence = chr(10).join([
+                str(verified.get("quote") or ""),
+                str(verified.get("criteria") or ""),
+                page_text,
+            ])
+            verified["points"] = [
+                str(point or "").strip() for point in raw_points
+                if str(point or "").strip() and _point_supported_in_evidence(str(point or "").strip(), evidence)
+            ]
             accepted_items.append(verified)
         else:
             reason = item_rejected[0].get("reason") if item_rejected else "score_not_in_source"
@@ -634,25 +667,35 @@ def extract_with_model(pages: list[str], model: Any, on_chunk=None) -> dict[str,
             payload, parse_meta = _parse_payload_with_meta(str(raw or ""))
             observability = _call_observability(model, str(raw or ""))
             length_finish = observability.get("finish_reason") == "length"
+            split_recovered = False
+            split_observability: list[dict] = []
             if (parse_meta.get("truncated") or length_finish) and len(blob) > 800:
                 split_payloads: list[dict] = []
                 split_complete = True
                 split_raw_chars = 0
                 for part in _split_extract_blob(blob[:8000]):
                     try:
-                        part_raw = call_with_profile(model.suggest, EXTRACT_SYSTEM, f"起始页码 {page_no}：\n{part}", profile=EXTRACT_CALL)
+                        part_prompt = "起始页码 {}：".format(page_no) + chr(10) + part
+                        part_raw = call_with_profile(model.suggest, EXTRACT_SYSTEM, part_prompt, profile=EXTRACT_CALL)
+                        part_observability = _call_observability(model, str(part_raw or ""))
+                        split_observability.append(part_observability)
                         part_payload, part_meta = _parse_payload_with_meta(str(part_raw or ""))
                         split_raw_chars += len(str(part_raw or ""))
                     except Exception:
                         split_complete = False
                         break
-                    if part_meta.get("truncated") or not part_payload:
+                    part_length_finish = part_observability.get("finish_reason") == "length"
+                    if part_meta.get("truncated") or part_length_finish or not part_payload:
                         split_complete = False
-                        break
+                        continue
                     split_payloads.append(part_payload)
                 if split_complete and len(split_payloads) == 2:
                     payload = _merge_extract_payloads([payload, *split_payloads])
+                    split_recovered = True
                     parse_meta = {"raw_chars": split_raw_chars, "truncated": False, "parse_error": "", "salvaged": {}}
+            if length_finish and not split_recovered:
+                # finish_reason=length 即使 JSON 语法闭合也代表输出被截断；拆分未完整恢复时不得误标完整。
+                parse_meta["truncated"] = True
         except Exception as exc:
             if _is_timeout(exc):
                 timeouts += 1
@@ -666,10 +709,14 @@ def extract_with_model(pages: list[str], model: Any, on_chunk=None) -> dict[str,
             continue
         if parse_meta.get("truncated"):
             result["truncated_chunks"] += 1
+            failure_observability = dict(observability)
+            if split_observability:
+                failure_observability["split_finish_reasons"] = [item.get("finish_reason") or "" for item in split_observability]
+                failure_observability["split_completion_tokens"] = [item.get("completion_tokens") for item in split_observability]
             result["chunk_failures"].append({
                 "chunk": index, "page": page_no,
                 "reason": "json_truncated_recovered" if payload else "json_truncated",
-                **observability,
+                **failure_observability,
             })
         if not payload:
             result["parse_failed_chunks"] += 1
@@ -725,7 +772,21 @@ def extract_with_model(pages: list[str], model: Any, on_chunk=None) -> dict[str,
             key = _matter_key(text)
             if not key:
                 continue
-            existing = next((entry for old, entry in seen.items() if _same(key, old)), None)
+            existing = None
+            for old, candidate in seen.items():
+                if key == old:
+                    existing = candidate
+                    break
+                if not _same(key, old):
+                    continue
+                candidate_is_point = candidate.get("score_point") is True
+                item_is_point = item.get("score_point") is True
+                candidate_is_representative = candidate.get("kind") == "scoring" and candidate.get("score") not in (None, "") and not candidate_is_point
+                item_is_representative = item.get("kind") == "scoring" and item.get("score") not in (None, "") and not item_is_point
+                if (candidate_is_point and item_is_representative) or (item_is_point and candidate_is_representative):
+                    continue
+                existing = candidate
+                break
             if existing is not None:
                 _merge_duplicate(existing, item, result)
                 continue

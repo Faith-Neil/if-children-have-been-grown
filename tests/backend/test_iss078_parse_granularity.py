@@ -282,3 +282,164 @@ def test_scoreless_scoring_points_enter_digest_under_parent_without_score_inflat
     assert sum(float(group["score"] or 0) for group in digest["scoring"]) == 15.0
     from icg.domain.technical_digest import scoring_criteria
     assert len(scoring_criteria(list(workflow["requirements"].values()))) == 1
+
+
+def test_score_point_rows_never_backfill_parent_score_from_numbered_table_quote():
+    from icg.domain.technical_digest import build_digest, scoring_criteria
+    table_quote = "2 | 服务方案（15分），巡检计划、应急预案 | 15分 | 100分"
+
+    class TablePointModel(SplitModel):
+        def suggest(self, system, user):
+            return json.dumps({"scoring": [{
+                "item": "服务方案", "score": 15,
+                "criteria": "服务方案（15分），巡检计划、应急预案",
+                "points": ["巡检计划", "应急预案"],
+                "quote": table_quote, "page": 1,
+            }]}, ensure_ascii=False)
+
+    extracted = extract_with_model([table_quote], TablePointModel())
+    requirements = {}
+    for index, item in enumerate(extracted["items"], start=1):
+        rid = f"req-{index}"
+        requirements[rid] = {
+            "id": rid, "technical_clause": True, "status": "confirmed",
+            "section_kind": item["kind"], "text": item["text"],
+            "score_item": item.get("score_item"), "score": item.get("score"),
+            "score_point": item.get("score_point"), "criteria": item.get("criteria"),
+            "source": {"quote": item.get("quote"), "page": item.get("page")},
+        }
+    workflow = {"requirements": requirements}
+    digest = build_digest(workflow)
+    point_rows = [row for row in requirements.values() if row.get("score_point") is True]
+    assert len(point_rows) == 2
+    assert all(row.get("score") is None for row in point_rows)
+    assert len(digest["scoring"]) == 1
+    group = digest["scoring"][0]
+    assert group["score"] == 15.0
+    assert {point["text"] for point in group["points"]} == {"服务方案", "巡检计划", "应急预案"}
+    assert sum(float(group["score"] or 0) for group in digest["scoring"]) == 15.0
+    assert len(scoring_criteria(list(requirements.values()))) == 1
+
+
+def test_digest_clears_legacy_parent_score_contamination_on_score_point_rows():
+    from icg.domain.technical_digest import build_digest, scoring_criteria
+    workflow = {"requirements": {
+        "point": {
+            "id": "point", "technical_clause": True, "status": "confirmed", "section_kind": "scoring",
+            "text": "巡检计划", "score_item": "服务方案", "score": 15.0, "score_point": True,
+            "criteria": "方案完整", "source": {"quote": "2 | 服务方案（15分），巡检计划 | 15分 | 100分", "page": 1},
+        },
+        "parent": {
+            "id": "parent", "technical_clause": True, "status": "confirmed", "section_kind": "scoring",
+            "text": "服务方案", "score_item": "服务方案", "score": 15.0,
+            "criteria": "方案完整", "source": {"quote": "2 | 服务方案（15分），巡检计划 | 15分 | 100分", "page": 1},
+        },
+    }}
+    digest = build_digest(workflow)
+    assert workflow["requirements"]["point"]["score"] is None
+    assert len(digest["scoring"]) == 1 and digest["scoring"][0]["score"] == 15.0
+    assert len(scoring_criteria(list(workflow["requirements"].values()))) == 1
+
+
+def test_transposed_header_scan_never_overrides_inline_project_value():
+    pages = ["""| 项目名称：数据中心升级 | 项目编号 |
+| 采购服务器及存储设备 | SYN-001 |"""]
+    result = extract_identity(pages)
+    assert result["project_name"] == "数据中心升级"
+
+
+def test_unverified_scoring_point_is_not_mounted_or_written_into_criteria():
+    class HallucinatedPointModel(SplitModel):
+        def suggest(self, system, user):
+            return json.dumps({"scoring": [{
+                "item": "服务方案", "score": 15,
+                "criteria": "服务方案（15分），覆盖巡检要求",
+                "points": ["巡检要求", "每漏一次扣2分", "灾难恢复演练"],
+                "quote": "服务方案（15分），覆盖巡检要求", "page": 1,
+            }]}, ensure_ascii=False)
+    result = extract_with_model(["服务方案（15分），覆盖巡检要求。"], HallucinatedPointModel())
+    scoring = [item for item in result["items"] if item["kind"] == "scoring"]
+    assert {item["text"] for item in scoring} == {"服务方案", "巡检要求"}
+    assert all("每漏一次扣2分" not in str(item.get("criteria") or "") for item in scoring)
+    assert all("灾难恢复演练" not in str(item.get("criteria") or "") for item in scoring)
+    from icg.domain.technical_digest import scoring_criteria
+    criteria_rows = [{**item, "section_kind": item["kind"]} for item in scoring]
+    criteria_lines = scoring_criteria(criteria_rows)
+    assert len(criteria_lines) == 1
+    assert "每漏一次扣2分" not in criteria_lines[0] and "灾难恢复演练" not in criteria_lines[0]
+
+
+def test_closed_json_with_length_finish_does_not_become_complete_when_one_half_length():
+    page = "\n".join(f"第{i}条技术要求应提供高密度运维保障。" for i in range(100))
+
+    class ClosedLengthModel:
+        is_real_model = True
+        is_local = True
+        base_url = "http://127.0.0.1:11434/v1"
+        last_completion_tokens = 100
+
+        def __init__(self):
+            self.calls = 0
+
+        def suggest(self, system, user):
+            self.calls += 1
+            self.last_finish_reason = "length" if self.calls <= 2 else "stop"
+            return json.dumps({"requirements": [{"text": f"要求{self.calls}", "quote": f"要求{self.calls}"}]}, ensure_ascii=False)
+
+    result = extract_with_model([page], ClosedLengthModel())
+    assert result["truncated_chunks"] == 1
+    assert result["extract_degraded"] is True
+    failure = result["chunk_failures"][0]
+    assert failure["finish_reason"] == "length"
+    assert failure.get("split_finish_reasons") == ["length", "stop"]
+
+
+def test_closed_json_with_length_finish_stays_degraded_when_split_recovery_fails():
+    page = "\n".join(f"第{i}条技术要求应提供高密度运维保障。" for i in range(100))
+
+    class ClosedLengthFailureModel:
+        is_real_model = True
+        is_local = True
+        base_url = "http://127.0.0.1:11434/v1"
+        last_finish_reason = "length"
+        last_completion_tokens = 100
+
+        def __init__(self):
+            self.calls = 0
+
+        def suggest(self, system, user):
+            self.calls += 1
+            if self.calls == 1:
+                return json.dumps({"requirements": [{"text": "首轮要求", "quote": "首轮要求"}]}, ensure_ascii=False)
+            return '{"requirements":[{"text":"未完成","quote":"未完成"}'
+
+    result = extract_with_model([page], ClosedLengthFailureModel())
+    assert result["truncated_chunks"] == 1
+    assert result["extract_degraded"] is True
+    failure = result["chunk_failures"][0]
+    assert failure["finish_reason"] == "length"
+    assert failure["completion_tokens"] == 100
+
+
+def test_prefixed_score_point_is_not_swallowed_by_scoring_representative():
+    class PrefixPointModel(SplitModel):
+        def suggest(self, system, user):
+            return json.dumps({"scoring": [{
+                "item": "应急响应方案", "score": 10,
+                "criteria": "应急响应方案（10分）",
+                "points": ["应急响应方案需覆盖故障升级流程"],
+                "quote": "应急响应方案（10分）", "page": 1,
+            }]}, ensure_ascii=False)
+    page = "应急响应方案（10分） 应急响应方案需覆盖故障升级流程。"
+    result = extract_with_model([page], PrefixPointModel())
+    scoring = [item for item in result["items"] if item["kind"] == "scoring"]
+    assert {item["text"] for item in scoring} == {"应急响应方案", "应急响应方案需覆盖故障升级流程"}
+
+    from icg.domain.technical_clause_extract import apply_technical_extract
+    from icg.domain.technical_scope import is_mount_candidate
+    workflow = {"requirements": {}, "files": {}}
+    apply_technical_extract(workflow, "f1", [page], set(), model=None, model_payload=result)
+    point_rows = [row for row in workflow["requirements"].values() if row.get("text") == "应急响应方案需覆盖故障升级流程"]
+    assert len(point_rows) == 1
+    assert point_rows[0].get("score_point") is True
+    assert is_mount_candidate(point_rows[0])

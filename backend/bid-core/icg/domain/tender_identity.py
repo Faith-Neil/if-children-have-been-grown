@@ -98,6 +98,15 @@ def _label_in_cell(cell: str, labels: tuple[str, ...]) -> str:
     return ""
 
 
+def _bare_label_in_cell(cell: str, labels: list[str]) -> str:
+    """纵向表头专用：只允许裸字段标签（可带末尾冒号/空白），严禁把行内键值当表头。"""
+    compact = re.sub(r"\s+", "", str(cell or "")).strip().rstrip("：:")
+    for label in labels:
+        if compact == label:
+            return label
+    return ""
+
+
 def _sort_labels(labels: tuple[str, ...]) -> list[str]:
     return sorted(labels, key=len, reverse=True)
 
@@ -115,14 +124,14 @@ def _scan_label_value(pages: list[str]) -> list[tuple[str, str, str, int, str, b
         for row_idx, cells in enumerate(table_rows[:-1]):
             if not cells:
                 continue
-            label_positions = [(ci, _label_in_cell(cell, all_labels)) for ci, cell in enumerate(cells)]
+            label_positions = [(ci, _bare_label_in_cell(cell, all_labels)) for ci, cell in enumerate(cells)]
             label_positions = [(ci, label) for ci, label in label_positions if label]
             if len(label_positions) < 1:
                 continue
             non_header_cells = [
                 cell for cell in cells
                 if cell.strip()
-                and not _label_in_cell(cell, all_labels)
+                and not _bare_label_in_cell(cell, all_labels)
                 and re.sub(r"[\s：:]+$", "", re.sub(r"\s+", "", cell)) not in FORM_FIELD_LABELS
                 and re.sub(r"[\s：:]+$", "", re.sub(r"\s+", "", cell)) not in _FORM_FILLER_LINES
                 and not re.fullmatch(r"\d+(?:\.\d+)*", cell.strip())
@@ -137,6 +146,8 @@ def _scan_label_value(pages: list[str]) -> list[tuple[str, str, str, int, str, b
                     break
                 if any(_label_in_cell(cell, all_labels) for cell in value_cells):
                     break
+                if len(value_cells) != len(cells):
+                    continue
                 for ci, label in label_positions:
                     if ci >= len(value_cells):
                         continue

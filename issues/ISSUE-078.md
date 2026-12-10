@@ -15,7 +15,7 @@
 | revision | parse-granularity-truncation-split-r1 |
 | 关联 Task | [BE-ISS078-T01](../docs/tasks/ISS078-PARSE-GRANULARITY-TRUNCATION-SPLIT.md#be-iss078-t01) |
 | 关联 PR | [PR #71](https://github.com/Faith-Neil/if-children-have-been-grown/pull/71)（未合并；分支 `feat/iss-078-parse-granularity-and-truncation-split`） |
-| 本地验收 | 已执行；新增回归 20 passed，ISS076/077/078 回归 188 passed，受影响合并套件 350 passed，冒烟/OpenAPI/治理/diff-check 通过 |
+| 本地验收 | 已执行；新增回归 27 passed，ISS076/077/078 回归 195 passed，受影响合并套件 357 passed，冒烟/OpenAPI/治理/diff-check 通过 |
 | 合入 | 未合入 |
 | 发布 | 未发布 |
 | 交付说明 | [BE-ISS078-T01](../docs/delivery/BE-ISS078-T01.md) |
@@ -63,7 +63,7 @@ PR #70 部署后，三份跨行业真实招标文件真机验收发现以下共�
 | AC-05 | 截断块最多递归 1 层对半拆分重试；拆分成功后不降质，仍失败时如实上报 `finish_reason` / `completion_tokens` | 通过；截断拆分合成测试 |
 | AC-06 | 德阳类单一来源/百分比摘要不强行转分值、不报评分缺失、不 409 | 通过；既有 ISS077 行为未改动 |
 | AC-07 | `65分贝` 不误抽为 65 分，原文数字与单位不被破坏 | 通过；parse_score 回归 |
-| AC-08 | 指定后端测试、离线快照对照、冒烟、OpenAPI、治理门禁、`git diff --check` 全部实跑并诚实记录 | 通过；188 passed ISS 回归、350 passed 受影响合并套件、冒烟/OpenAPI/治理/治理测试/diff-check 实跑 |
+| AC-08 | 指定后端测试、离线快照对照、冒烟、OpenAPI、治理门禁、`git diff --check` 全部实跑并诚实记录 | 通过；195 passed ISS 回归、357 passed 受影响合并套件、冒烟/OpenAPI/治理/治理测试/diff-check 实跑 |
 
 ## 六份基线 impact 与同步表
 

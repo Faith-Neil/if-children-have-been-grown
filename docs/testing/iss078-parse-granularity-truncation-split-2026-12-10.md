@@ -10,9 +10,9 @@
 
 | 验证 | 命令 / 证据 | 结果 |
 |---|---|---|
-| 新增回归 | `python -m pytest tests/backend/test_iss078_parse_granularity.py -q` | 20 passed |
-| ISS076/077/078 回归 | `python -m pytest tests/backend/test_iss076_*.py tests/backend/test_iss077_*.py tests/backend/test_iss078_*.py -q` | 188 passed |
-| 受影响合并套件 | `python -m pytest tests/backend/test_iss076_*.py tests/backend/test_iss077_*.py tests/backend/test_iss078_*.py tests/backend/test_technical_digest.py tests/backend/test_iss069_scoring_extract.py tests/backend/test_parse_postprocess.py tests/backend/test_parse_quality.py tests/backend/test_parse_review.py tests/backend/test_tender_extraction.py tests/backend/test_tv_m0_t31_clause_cleaning.py tests/backend/test_tv_m0_t32_outline_two_stage.py tests/backend/test_technical_response_plan.py tests/backend/test_technical_coverage_view.py tests/backend/test_technical_assistant.py -q` | 350 passed |
+| 新增回归 | `python -m pytest tests/backend/test_iss078_parse_granularity.py -q` | 27 passed |
+| ISS076/077/078 回归 | `python -m pytest tests/backend/test_iss076_*.py tests/backend/test_iss077_*.py tests/backend/test_iss078_*.py -q` | 195 passed |
+| 受影响合并套件 | `python -m pytest tests/backend/test_iss076_*.py tests/backend/test_iss077_*.py tests/backend/test_iss078_*.py tests/backend/test_technical_digest.py tests/backend/test_iss069_scoring_extract.py tests/backend/test_parse_postprocess.py tests/backend/test_parse_quality.py tests/backend/test_parse_review.py tests/backend/test_tender_extraction.py tests/backend/test_tv_m0_t31_clause_cleaning.py tests/backend/test_tv_m0_t32_outline_two_stage.py tests/backend/test_technical_response_plan.py tests/backend/test_technical_coverage_view.py tests/backend/test_technical_assistant.py -q` | 357 passed |
 | 冒烟 | `python backend/bid-core/smoke_t06.py` | exit 0 |
 | OpenAPI | `python backend/bid-core/export_openapi.py --check` | exit 0，契约一致 |
 | 治理检查 | `node scripts/check-project-governance.cjs` | exit 0 |
@@ -31,12 +31,23 @@
 | OCR 格内断字/跨列导致核验误拒 | 有序高覆盖 quote 近似定位接受真实评分项；分区总分不能冒充评分项分值 |
 | 客观人员/业绩/报价混入技术矩阵 | 人员年限/人数类加分、投标人业绩、投标总报价均以 `objective_or_price_item` 拒绝 |
 
+
+## 第二轮 Review 收口覆盖（167dccb 之后）
+
+| 缺陷 | 回归证据 |
+|---|---|
+| `build_digest` 把父项分值回填到 `score_point=True` 子要点 | 集成链 `extract_with_model → requirement 构造 → build_digest → scoring_criteria` 使用带序号表格 quote；巡检计划/应急预案 digest 后 `score=None`，同挂父项 S 组，总分 15，criteria 只有 1 条；历史污染分值也会清回空 |
+| 纵向表头覆盖行内显式身份 | `项目名称：数据中心升级` 行保留行内值，下一行采购内容不覆盖；纯裸表头纵向提取回归继续通过 |
+| 未核验 `points` 污染已核验 `criteria` | `每漏一次扣2分` 与无原文支撑的 `灾难恢复演练` 既不生成挂载行，也不进入 `criteria` / `scoring_criteria` |
+| `finish_reason="length"` 闭合 JSON 误标完整 | 首轮 length + 第 1 半 length/第 2 半 stop 仍降质；首轮闭合 length 且拆分失败仍保留 `truncated_chunks`、`extract_degraded=True` 与 length 元数据 |
+| 代表行前缀吞并 `score_point` 子要点 | `应急响应方案` 10 分与 `应急响应方案需覆盖故障升级流程` 同时保留，后者经 requirement 构造仍 `is_mount_candidate=True` |
+
 ## 离线快照对照摘要
 
 - 重庆目录残片：`运维服务范围... 39`、`运维服务期...` 新清洗结果均为 `fragment_filtered/toc_line`。
 - 重庆编目：旧快照 `outline_source=rule`、`tree_model_failed=true`，`outline_reason` 为“模型目录编排已失败，当前目录是规则草稿；请点击「重新生成目录」重试。”；旧快照 63 个标题 / 53 个任务，用最新规则兜底重放为 24 个标题 / 13 个任务（一级 11、二级 13）。目录验证仍提示少量人工复核事项，但不影响碎片化收敛统计。
 - 重庆第 26 页纯规则：2 行 / 9 分，无 `的理解` 残片；纯规则不再强解跨列交错 OCR。
-- 重庆第 26 页双轨：真实 Qwen 只读探测 `finish_reason=stop`、`completion_tokens=2245`；7 条候选经核验与过滤后接受 4 条技术评分项，总分 30（14 + 4 + 5 + 7），人员配置实力、投标人业绩、投标总报价均拒绝。
+- 重庆第 26 页双轨：真实 Qwen 只读探测 `finish_reason=stop`、`completion_tokens=2245`；7 条候选经核验与过滤后接受 4 条技术评分项，总分 30（14 + 4 + 5 + 7），人员配置实力、投标人业绩、投标总报价均拒绝。最终收口复跑仍为 4 项 / 30 分；可溯源 points 数分别为 7、3、0、5。
 - HSZC：评分快照行投影仍为 2 行/60 分；合成表单回归证明 `项目编号` 不会再作为 `project_name`，纵向表头/值行可恢复真实项目名与代理机构。
 - 德阳：快照只保存 chunk failure 摘要，未保存原始 page 10 文本；对半拆分恢复行为由合成高密度截断测试覆盖。两半成功时 `truncated_chunks=0`、`extract_degraded=false`；仍失败路径保留 `chunk_failures` 的 `finish_reason/completion_tokens/raw_chars` 字段。
 
