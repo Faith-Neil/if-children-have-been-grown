@@ -111,6 +111,124 @@ def test_connected_explicit_score_expressions_verify_and_rule_extract():
         assert [(row.text, row.extra.get("score")) for row in rows] == [(item, float(score))]
 
 
+def test_scored_technical_requirement_does_not_end_scoring_area():
+    from icg.domain.technical_clause_extract import extract_scoring_rows
+
+    rows = extract_scoring_rows(["\n".join([
+        "评标办法",
+        "运维方案（8分）：须提供备件并明确保障流程。",
+        "技术要求（5分）：提供系统兼容性和可维护性方案。",
+        "服务方案（6分）：须提供备件和应急预案。",
+    ])])
+    assert [(row.text, row.extra.get("score")) for row in rows] == [
+        ("运维方案", 8.0), ("技术要求", 5.0), ("服务方案", 6.0),
+    ]
+    assert rows[1].extra.get("criteria") == "提供系统兼容性和可维护性方案。"
+
+
+def test_compound_contract_chapter_exits_but_unheaded_continuation_remains():
+    from icg.domain.technical_clause_extract import extract_scoring_rows
+
+    continuation = (
+        "应急保障（6分）：须提供备件并建立应急响应机制，明确值班安排、处置流程、升级路径和恢复确认要求，"
+        "确保重大故障发生时能够持续跟踪并闭环处理。"
+    )
+    rows = extract_scoring_rows([
+        "第三章 评标办法\n服务方案（10分）：根据方案完整性评审。",
+        continuation,
+        "第四章 合同条款及格式\n履约考核：服务质量（10分）按月验收，应急响应（5分）按超时次数扣减。",
+    ])
+    assert [(row.text, row.page, row.extra.get("score")) for row in rows] == [
+        ("服务方案", 1, 10.0), ("应急保障", 2, 6.0),
+    ]
+
+    for heading in ("第四章 合同条款及格式", "第五章 技术需求及规格", "第六章 投标文件格式"):
+        rows = extract_scoring_rows([
+            "第三章 评标办法\n服务方案（10分）：根据方案完整性评审。",
+            f"{heading}\n履约考核：服务质量（10分）按月验收，应急响应（5分）按超时次数扣减。",
+        ])
+        assert [(row.text, row.extra.get("score")) for row in rows] == [("服务方案", 10.0)]
+
+    rows = extract_scoring_rows([
+        "第三章 评标办法\n服务方案（10分）：根据方案完整性评审。",
+        "第四章 合同条款及格式 履约考核：服务质量（10分）按月验收，应急响应（5分）按超时次数扣减。",
+    ])
+    assert [(row.text, row.extra.get("score")) for row in rows] == [("服务方案", 10.0)]
+
+
+def test_part_total_header_starts_shared_scoring_area_for_mixed_rows():
+    from icg.domain.technical_clause_extract import extract_scoring_rows
+
+    rows = extract_scoring_rows([
+        "技术部分（30分）\n服务方案（10分）：每月巡检并提交报告 运维保障（8分）：须提供备件。"
+    ])
+    assert [(row.text, row.extra.get("score")) for row in rows] == [("服务方案", 10.0), ("运维保障", 8.0)]
+    assert rows[0].extra.get("criteria") == "每月巡检并提交报告"
+    assert rows[1].extra.get("criteria") == "须提供备件。"
+
+
+def test_spaced_time_units_are_not_connected_score_evidence():
+    from icg.domain.scoring_table import verify_llm_scoring_items
+    from icg.domain.technical_clause_extract import extract_scoring_rows
+
+    for line in ("服务响应时间：为5分 30秒，超时记录并告警。", "服务响应时间：为5分30秒，超时记录并告警。"):
+        pages = [f"合同条款\n{line}"]
+        assert extract_scoring_rows(pages) == []
+        accepted, rejected = verify_llm_scoring_items(
+            [{"item": "服务响应时间", "score": 5, "criteria": "5分30秒", "quote": line, "page": 1}], pages,
+        )
+        assert accepted == []
+        assert rejected and rejected[0]["reason"] == "score_not_in_source"
+
+    positive = "服务方案：分值为5分，根据方案完整性评审。"
+    pages = [f"评标办法\n{positive}"]
+    accepted, rejected = verify_llm_scoring_items(
+        [{"item": "服务方案", "score": 5, "criteria": positive, "quote": "服务方案：分值为5分", "page": 1}], pages,
+    )
+    assert not rejected and accepted and accepted[0].score == 5.0
+    assert [(row.text, row.extra.get("score")) for row in extract_scoring_rows(pages)] == [("服务方案", 5.0)]
+
+
+def test_project_total_score_wins_over_conditional_per_item_score():
+    from icg.domain.scoring_table import verify_llm_scoring_items
+    from icg.domain.technical_clause_extract import extract_scoring_rows
+
+    lines = [
+        "运维保障：每提供一份演练记录，计2分；分值：10分。",
+        "运维保障：分值：10分，每提供一份演练记录计2分。",
+        "运维保障：每提供一份演练记录，计2分；满分10分。",
+        "运维保障：最高10分，每提供一份演练记录计2分。",
+        "（10分）运维保障：每提供一份演练记录，计2分。",
+    ]
+    for line in lines:
+        pages = [f"评标办法\n{line}"]
+        rows = extract_scoring_rows(pages)
+        assert [(row.text, row.extra.get("score")) for row in rows] == [("运维保障", 10.0)]
+        assert "计2分" in (rows[0].extra.get("criteria") or "")
+        accepted, rejected = verify_llm_scoring_items(
+            [{"item": "运维保障", "score": 10, "criteria": "每提供一份演练记录", "quote": line, "page": 1}], pages,
+        )
+        assert not rejected
+        assert accepted and accepted[0].score == 10.0
+
+    conditional_accepted, conditional_rejected = verify_llm_scoring_items(
+        [{"item": "运维保障", "score": 2, "criteria": "每提供一份演练记录", "quote": lines[0], "page": 1}],
+        [f"评标办法\n{lines[0]}"],
+    )
+    assert conditional_accepted == []
+    assert conditional_rejected
+
+
+def test_score_cleaning_preserves_conditional_score_details():
+    from icg.domain.technical_clause_extract import extract_scoring_rows
+
+    rows = extract_scoring_rows([
+        "评标办法\n服务方案（10分）：每提供一份有效演练报告，计2分，累计不超过10分。"
+    ])
+    assert [(row.text, row.extra.get("score")) for row in rows] == [("服务方案", 10.0)]
+    assert rows[0].extra.get("criteria") == "每提供一份有效演练报告，计2分，累计不超过10分"
+
+
 def test_scoring_fallback_truncation_is_project_degraded_signal():
     from icg.domain.parse_jobs import completion_for
     from icg.domain.technical_clause_extract import refresh_scoring_extract_gate

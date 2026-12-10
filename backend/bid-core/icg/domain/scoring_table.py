@@ -464,6 +464,7 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
     防止模型用 `2` 蹭原文编号 `20`。无法核验的项目进入 rejected 审计。
     """
     from difflib import SequenceMatcher
+    from icg.domain.technical_clause_extract import SCORE_CONNECT, project_total_scores
     from icg.domain.technical_model_extract import _compact
 
     def loose(text: str) -> str:
@@ -484,6 +485,10 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
     def explicit_line_scores(line: str) -> list[object]:
         """行内明示分值（括号分、区间分、得分、满分/最高分、名称N分、分值单元格、整行N分）；序号不作为分值。
         逐物理行解析，多行窗口绝不合并成一行导致分值互相挤占。"""
+        labelled_pattern = re.compile(
+            r"(?:分值\s*[：:]?\s*(\d+(?:\.\d+)?)\s*分?"
+            r"|" + SCORE_CONNECT.pattern + r")"
+        )
         found: list[object] = []
         for piece in str(line or "").splitlines():
             whole = re.fullmatch(r"\s*(?:满分?\s*)?(\d+(?:\.\d+)?)\s*分\s*", piece.strip())
@@ -499,13 +504,7 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
                 token = decimal_token(inline_named.group(2))
                 if token is not None:
                     found.append(token)
-            labelled = re.search(
-                r"(?:分值\s*[：:]?\s*(\d+(?:\.\d+)?)\s*分?"
-                r"|(?:(?:分值|本项|该项)\s*(?:为|计|占)|(?<!\w)(?:为|计)|占)"
-                r"\s*(\d+(?:\.\d+)?)\s*分(?![\d钟半秒]))",
-                piece,
-            )
-            if labelled:
+            for labelled in labelled_pattern.finditer(piece):
                 token = decimal_token(next(group for group in labelled.groups() if group is not None))
                 if token is not None:
                     found.append(token)
@@ -840,7 +839,11 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
                 return "empty_item"
             if score_value is not None:
                 wanted_score = decimal_token(score_value)
-                attributable_scores = explicit_line_scores(candidate)
+                explicit_scores = explicit_line_scores(candidate)
+                first_piece = str(candidate or "").splitlines()[0] if str(candidate or "").splitlines() else ""
+                total_scores = [decimal_token(value) for value in project_total_scores(first_piece)]
+                total_scores = [value for value in total_scores if value is not None]
+                attributable_scores = total_scores or explicit_scores
                 if wanted_score is None or wanted_score not in attributable_scores:
                     return "score_not_in_source"
             if not text_evidence(name, candidate, min_len=4):
