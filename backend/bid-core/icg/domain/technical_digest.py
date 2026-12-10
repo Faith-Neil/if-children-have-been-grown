@@ -168,6 +168,16 @@ def is_score_table_row(row: dict) -> bool:
     return bool(str(row.get("score_item") or "").strip() and row.get("score") is not None)
 
 
+def _valid_score_value(value: Any) -> bool:
+    if value in (None, ""):
+        return False
+    try:
+        float(value)
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
 def build_digest(workflow: dict) -> dict[str, Any]:
     """三张清单。编号按出现顺序：T-01、S-01（得分要点 S-01-1）、R-01；要求行回写 digest_id。"""
     from icg.domain.technical_clause_cleaning import clean_technical_requirements
@@ -178,8 +188,11 @@ def build_digest(workflow: dict) -> dict[str, Any]:
     groups: dict[str, dict] = {}
     for row in _rows(workflow):
         if row.get("section_kind") == "scoring" and is_score_table_row(row):
+            if row.get("score_point") is True and _valid_score_value(row.get("score")):
+                # 带已核验总分的代表行优先于子要点标记；同一行不得既是代表行又是 score_point。
+                row["score_point"] = False
             if row.get("score_point") is True:
-                # score_point 是无分值业务要点；即便历史数据曾被父行分值污染，也必须恢复为空。
+                # 仅无分值业务要点清除历史污染分值；代表行总分不得清空。
                 row["score"] = None
             else:
                 parsed_name, parsed_score, parsed_criteria = parse_score_table_row(row)
@@ -274,7 +287,7 @@ def scoring_criteria(rows: list[dict]) -> list[str]:
         name = str(row.get("score_item") or "").strip()
         if not name or row.get("section_kind") != "scoring":
             continue
-        if row.get("score_point") is True:
+        if row.get("score_point") is True and not _valid_score_value(row.get("score")):
             continue
         score = row.get("score")
         criteria = str(row.get("criteria") or "").strip()

@@ -78,6 +78,20 @@ def test_pages_rebuilt_from_positions_and_tables_flattened():
     assert noisy == ["第一页正文"]
 
 
+def test_html_table_with_empty_tail_cell_still_reads_transposed_project_name():
+    from icg.domain.tender_identity import extract_identity
+    table = (
+        "<table>"
+        "<tr><td>项目名称</td><td>项目编号</td><td>预算金额</td></tr>"
+        "<tr><td>数据中心升级项目</td><td>SYN-001</td><td></td></tr>"
+        "</table>"
+    )
+    pages, positioned = pages_from_chunks([{"content": table, "positions": [[1, 0, 500, 10, 100]]}])
+    expected = "项目名称 | 项目编号 | 预算金额" + chr(10) + "数据中心升级项目 | SYN-001"
+    assert positioned and pages == [expected]
+    assert extract_identity(pages)["project_name"] == "数据中心升级项目"
+
+
 def test_doc_file_is_parsed_by_ragflow_and_requirements_keep_page_numbers(wired, fake):
     flow = ProjectFlow(wired)
     flow.upload(TENDER_DOC.encode("utf-8"), "合成招标.doc")

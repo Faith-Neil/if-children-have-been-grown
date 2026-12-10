@@ -824,6 +824,16 @@ def _remember_extract(row: dict, clause: TechnicalClause) -> None:
     row["page"] = clause.page
 
 
+def _valid_score_value(value) -> bool:
+    if value in (None, ""):
+        return False
+    try:
+        float(value)
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
 def _remember_scoring(row: dict, clause: TechnicalClause) -> None:
     """模型三张清单里的评分项、分值、评分标准与★标记，挂到要求行上供清单与目录使用。"""
     for key in ("score_item", "criteria", "star", "score_point"):
@@ -832,6 +842,8 @@ def _remember_scoring(row: dict, clause: TechnicalClause) -> None:
             row[key] = value
     if clause.extra.get("score") is not None and row.get("score") is None:
         row["score"] = clause.extra["score"]
+    if _valid_score_value(row.get("score")):
+        row["score_point"] = False
 
 
 def refresh_scoring_extract_gate(workflow: dict) -> None:
@@ -1028,6 +1040,8 @@ def apply_technical_extract(
                 target.extra[meta_key] = value
         if source.extra.get("score") is not None and target.extra.get("score") is None:
             target.extra["score"] = source.extra["score"]
+        if _valid_score_value(target.extra.get("score")):
+            target.extra["score_point"] = False
 
     for clause in scoring_clauses:
         key = _matter_key(clause.extra.get("score_item") or clause.text)

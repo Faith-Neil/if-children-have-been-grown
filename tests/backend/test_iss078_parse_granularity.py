@@ -321,12 +321,12 @@ def test_score_point_rows_never_backfill_parent_score_from_numbered_table_quote(
     assert len(scoring_criteria(list(requirements.values()))) == 1
 
 
-def test_digest_clears_legacy_parent_score_contamination_on_score_point_rows():
+def test_digest_keeps_pure_score_point_rows_scoreless():
     from icg.domain.technical_digest import build_digest, scoring_criteria
     workflow = {"requirements": {
         "point": {
             "id": "point", "technical_clause": True, "status": "confirmed", "section_kind": "scoring",
-            "text": "巡检计划", "score_item": "服务方案", "score": 15.0, "score_point": True,
+            "text": "巡检计划", "score_item": "服务方案", "score": None, "score_point": True,
             "criteria": "方案完整", "source": {"quote": "2 | 服务方案（15分），巡检计划 | 15分 | 100分", "page": 1},
         },
         "parent": {
@@ -346,6 +346,13 @@ def test_transposed_header_scan_never_overrides_inline_project_value():
 | 采购服务器及存储设备 | SYN-001 |"""]
     result = extract_identity(pages)
     assert result["project_name"] == "数据中心升级"
+
+
+def test_transposed_value_rows_still_reject_overwide_or_label_shifted_shapes():
+    overwide = "| 项目名称 | 项目编号 |" + chr(10) + "| 数据中心升级项目 | SYN-001 | 100万元 |"
+    shifted_label = "| 项目名称 | 项目编号 | 预算金额 |" + chr(10) + "| 数据中心升级项目 | 项目编号 |"
+    assert extract_identity([overwide])["project_name"] == ""
+    assert extract_identity([shifted_label])["project_name"] == ""
 
 
 def test_unverified_scoring_point_is_not_mounted_or_written_into_criteria():

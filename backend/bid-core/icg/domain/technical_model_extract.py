@@ -34,6 +34,18 @@ EXTRACT_SYSTEM = (
 
 
 EXTRA_KEYS = ("score_item", "score", "criteria", "star", "category", "score_point")
+
+
+def _valid_score(value: Any) -> bool:
+    if value in (None, ""):
+        return False
+    try:
+        float(value)
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
 _SCORING_INSTRUCTION_POINT = re.compile(r"完全符合|得满分|扣分|扣完为止|最高\s*\d|复印件|盖章|报价|业绩")
 LIST_OF_ROLE = {
     ("response_mount", "spec"): "requirement_count",
@@ -112,6 +124,8 @@ def _merge_duplicate(entry: dict, item: dict, result: dict) -> None:
     for key in EXTRA_KEYS:
         if entry.get(key) in (None, "") and item.get(key) not in (None, ""):
             entry[key] = item[key]
+    if _valid_score(entry.get("score")):
+        entry["score_point"] = False
 
 
 def usable_local_model(model: Any) -> bool:
@@ -805,6 +819,8 @@ def extract_with_model(pages: list[str], model: Any, on_chunk=None) -> dict[str,
                 "role": role,
             }
             entry.update({key: item[key] for key in EXTRA_KEYS if item.get(key) not in (None, "")})
+            if _valid_score(entry.get("score")):
+                entry["score_point"] = False
             result["items"].append(entry)
             seen[key] = entry
             if not (role == "response_mount" and kind == "scoring" and item.get("score") in (None, "")):
@@ -823,6 +839,9 @@ def extract_with_model(pages: list[str], model: Any, on_chunk=None) -> dict[str,
 def clauses_from_model(payload: dict[str, Any]) -> list[TechnicalClause]:
     found: list[TechnicalClause] = []
     for item in payload.get("items") or []:
+        extra = {key: item[key] for key in EXTRA_KEYS if item.get(key) not in (None, "")}
+        if _valid_score(extra.get("score")):
+            extra["score_point"] = False
         found.append(TechnicalClause(
             text=item["text"],
             page=int(item.get("page") or 1),
@@ -830,7 +849,7 @@ def clauses_from_model(payload: dict[str, Any]) -> list[TechnicalClause]:
             kind=item.get("kind") or "scoring",
             extract_source="model",
             role=item.get("role") or "response_mount",
-            extra={key: item[key] for key in EXTRA_KEYS if item.get(key) not in (None, "")},
+            extra=extra,
         ))
     return found
 

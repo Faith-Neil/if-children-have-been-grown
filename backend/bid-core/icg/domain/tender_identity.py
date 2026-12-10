@@ -116,6 +116,7 @@ def _scan_label_value(pages: list[str]) -> list[tuple[str, str, str, int, str, b
     role_hint_label 是命中的原始标签，由调用方归类 owner/agency/project。"""
     hits: list[tuple[str, str, str, int, str, bool]] = []
     all_labels = _sort_labels(OWNER_LABELS + AGENCY_LABELS + PROJECT_LABELS)
+    value_row_labels = _sort_labels(tuple(set(all_labels) | set(FORM_FIELD_LABELS)))
     for page_no, raw_page in enumerate(pages, start=1):
         lines = [ln.strip() for ln in str(raw_page or "").splitlines() if ln.strip()]
         # 形态零：表头行 + 下一行值行的纵向表格。DeepDOC/OCR 常把
@@ -144,9 +145,9 @@ def _scan_label_value(pages: list[str]) -> list[tuple[str, str, str, int, str, b
                     if re.fullmatch(r"[|\s:\-]+", lines[probe_idx] or ""):
                         continue
                     break
-                if any(_label_in_cell(cell, all_labels) for cell in value_cells):
+                if any(_label_in_cell(cell, value_row_labels) for cell in value_cells):
                     break
-                if len(value_cells) != len(cells):
+                if not (1 <= len(value_cells) <= len(cells)):
                     continue
                 for ci, label in label_positions:
                     if ci >= len(value_cells):
