@@ -208,10 +208,10 @@ def normalize_rejection_pair(text: str, quote: str) -> tuple[str, str]:
 # tech-extract-3：列感知评分表解析（裸数字分值列/跨页续表/一格一行）+ 角色锚定身份抽取（ISSUE-076）。
 EXTRACTOR_VERSION = "tech-extract-3"
 
-_SCORE_PAREN = re.compile(r"[（(]\s*(\d+(?:\.\d+)?)\s*分\s*[）)]")
-_SCORE_RANGE = re.compile(r"(\d+(?:\.\d+)?)\s*[-~～—]\s*(\d+(?:\.\d+)?)\s*分")
-_SCORE_GAIN = re.compile(r"得\s*(\d+(?:\.\d+)?)\s*分")
-_SCORE_TIME_BOUNDARY = r"(?![\d]|\s*(?:\d+(?:\.\d+)?\s*秒|钟|半))"
+_SCORE_PAREN = re.compile(r"[（(]\s*(\d+(?:\.\d+)?)\s*分(?!贝)\s*[）)]")
+_SCORE_RANGE = re.compile(r"(\d+(?:\.\d+)?)\s*[-~～—]\s*(\d+(?:\.\d+)?)\s*分(?!贝)")
+_SCORE_GAIN = re.compile(r"得\s*(\d+(?:\.\d+)?)\s*分(?!贝)")
+_SCORE_TIME_BOUNDARY = r"(?!贝|[\d]|\s*(?:\d+(?:\.\d+)?\s*秒|钟|半))"
 SCORE_CONNECT_SOURCE = (
     r"(?:(?:分值|本项|该项)\s*(?:为|计|占)|(?<!\w)为|(?<![预设审统合估共小总计算])计|占)"
     r"\s*(\d+(?:\.\d+)?)\s*分" + _SCORE_TIME_BOUNDARY
@@ -383,6 +383,10 @@ def extract_scoring_rows(pages: list[str]) -> list[TechnicalClause]:
         for prefixed, plain in ((left, right), (right, left)):
             if "-" in prefixed and prefixed.rsplit("-", 1)[-1] == plain:
                 return True
+            # 列表格 factor 是规范短名，状态机跨行 score_item 常以该短名开头后接细则；
+            # 这代表同一评分项而非父子分项。
+            if len(plain) >= 3 and "-" not in prefixed and prefixed.startswith(plain):
+                return True
         return False
 
     table_rows, _audit = parse_scoring_tables(pages)
@@ -399,13 +403,23 @@ def extract_scoring_rows(pages: list[str]) -> list[TechnicalClause]:
             scoring_identity(clause.extra.get("score_item") or ""),
             scoring_identity(clause.text),
         } - {""}
-        hit = next(
-            (existing for existing in found
-             if any(same_scoring_item(key, scoring_identity(existing.extra.get("score_item") or ""))
-                    or same_scoring_item(key, scoring_identity(existing.text))
-                    for key in keys)),
-            None,
-        )
+        if clause.extra.get("scoring_group"):
+            # 父项分组行必须保留独立承载总分；不能用“服务方案”短名前缀并入首个子项。
+            hit = next(
+                (existing for existing in found
+                 if any(key == scoring_identity(existing.extra.get("score_item") or "")
+                        or key == scoring_identity(existing.text)
+                        for key in keys)),
+                None,
+            )
+        else:
+            hit = next(
+                (existing for existing in found
+                 if any(same_scoring_item(key, scoring_identity(existing.extra.get("score_item") or ""))
+                        or same_scoring_item(key, scoring_identity(existing.text))
+                        for key in keys)),
+                None,
+            )
         if hit is None:
             found.append(clause)
             continue
@@ -530,6 +544,9 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
                 continue
             label_cell, score, score_match = score_cells[0]
             label = _strip_score(label_cell, score_match)
+            compact_label = re.sub(r"\s+", "", label)
+            if compact_label.startswith("的") or len(compact_label) <= 2:
+                continue
             if len(cells) == 1:
                 inline_label = re.match(r"^([^，。；;：:|\s]{2,30})[：:]\s*(.*)$", label)
                 if inline_label:
@@ -703,7 +720,7 @@ def extract_technical_clauses(pages: list[str]) -> list[TechnicalClause]:
         points = split_subjective(line)
         if points:
             # ISSUE-069：拆分要点只在原文带评分信号时标 scoring，否则按 spec 技术事项处理。
-            point_kind = "scoring" if (_SCORING_HINT.search(line) or SCORE_VALUE.search(line)) else "spec"
+            point_kind = "spec"
             for point in points:
                 # ISSUE-069：枚举拆分要点（应包含A、B、C）是招标原文列举的独立响应事项，
                 # 标记 list_point 防止清洗合并链路把同类名词短语并入补全长句。

@@ -1,0 +1,70 @@
+# 为什么有这个文件：ISSUE-078 合成跨行业回归，覆盖目录残片、身份标签、评分归并、截断拆分与分贝单位。
+import json
+
+from icg.domain.technical_clause_cleaning import clean_requirement_row, fragment_signals
+from icg.domain.tender_identity import extract_identity
+from icg.domain.scoring_table import parse_score, parse_scoring_tables
+from icg.domain.technical_model_extract import extract_with_model
+
+
+def test_toc_three_dot_fragments_are_filtered_without_killing_prose():
+    for text in ("运维服务范围... 39", "运维服务期...", "服务内容 . . . 12", "实施范围… 8"):
+        assert "toc_line" in fragment_signals(text)
+        patch = clean_requirement_row({"text": text, "sources": [{"page": 2}, {"page": 43}]})
+        assert patch["requirement_scope"] == "fragment_filtered"
+    assert "toc_line" not in fragment_signals("供应商应提供完整的系统运维服务，服务范围覆盖生产系统。")
+
+
+def test_identity_never_uses_neighbor_form_label_as_project_value():
+    pages = ["| 项目名称 | 项目编号 |\n| 采购人 | 某合成采购单位 |\n关于 合成数据中心运维服务项目 的招标公告\n招标代理机构：合成招标咨询有限公司"]
+    result = extract_identity(pages)
+    assert result["project_name"] != "项目编号"
+    assert "合成数据中心运维服务项目" in result["project_name"]
+    assert result["agency_name"] == "合成招标咨询有限公司"
+
+
+def test_scoring_rules_do_not_inflate_parent_score_and_decibel_is_not_score():
+    pages = ["| 评分因素 | 分值 | 评分标准 |\n| 服务方案 | 15 | 方案完整得满分；每缺少一项扣3.75分，扣完为止 |\n| 业绩 | 10 | 每提供一个合同得2分，最高10分，需提供合同复印件盖章 |"]
+    rows, _audit = parse_scoring_tables(pages)
+    assert len(rows) == 1
+    assert rows[0].item == "服务方案"
+    assert rows[0].score == 15
+    assert sum(row.score or 0 for row in rows) == 15
+    assert parse_score("最高65分贝") is None
+
+
+class SplitModel:
+    is_real_model = True
+    is_local = True
+    base_url = "http://127.0.0.1:11434/v1"
+    last_finish_reason = "stop"
+    last_completion_tokens = 10
+
+    def __init__(self):
+        self.calls = 0
+
+    def suggest(self, system, user):
+        self.calls += 1
+        if self.calls == 1:
+            return '{"requirements":[{"text":"第一条要求","quote":"第一条要求"}'
+        return json.dumps({"requirements": [{"text": f"要求{self.calls}", "quote": f"要求{self.calls}"}]}, ensure_ascii=False)
+
+
+def test_truncated_dense_chunk_splits_once_and_recovers():
+    page = "\n".join(f"第{i}条技术要求应提供运维保障。" for i in range(80))
+    model = SplitModel()
+    result = extract_with_model([page], model)
+    assert model.calls == 3
+    assert result["truncated_chunks"] == 0
+    assert result["extract_degraded"] is False
+    assert result["requirement_count"] == 2
+
+
+def test_rule_outline_collapses_dense_theme_instead_of_fragmenting_200plus_rows():
+    from icg.domain.technical_chapter_tree import stand_in_chapter_tree
+    reqs = {f"r{i}": {"id": f"r{i}", "text": f"提供系统运维保障要求{i}", "extracted_summary": f"运维保障要求{i}"} for i in range(220)}
+    task = {"task_id": "t1", "title": "运维保障与巡检", "theme": "运维保障与巡检", "requirement_ids": list(reqs), "response_points": [], "constraint_ids": [], "rejection_requirement_ids": []}
+    nodes = stand_in_chapter_tree([task], reqs)
+    leaves = [node for node in nodes if node.get("task_id")]
+    assert len(leaves) == 1
+    assert len(leaves[0]["requirement_ids"]) == 220

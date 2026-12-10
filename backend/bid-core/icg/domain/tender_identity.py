@@ -12,6 +12,12 @@ OWNER_LABELS = ("招标人", "采购人", "发包人", "甲方", "业主单位",
 # 长标签先匹配：「招标代理机构」含「招标代理」，「采购代理机构」含「代理机构」。
 AGENCY_LABELS = ("招标代理机构", "采购代理机构", "招标代理", "采购代理", "代理机构", "咨询单位", "咨询机构", "受托方", "受托人", "代理人")
 PROJECT_LABELS = ("项目名称", "采购项目名称", "招标项目名称", "标段名称", "包名称", "工程名称")
+# 表单字段标签绝不能被当作字段值。它们既可能作为邻格表头出现，也可能在空值表中串行。
+FORM_FIELD_LABELS = frozenset({
+    "项目编号", "采购编号", "招标编号", "项目名称", "采购项目名称", "招标项目名称", "标段名称", "包名称", "包号",
+    "预算金额", "最高限价", "采购人", "招标人", "代理机构", "招标代理机构", "采购代理机构",
+    "联系人", "联系电话", "地址", "时间", "日期", "开标时间", "条款号", "条款名称", "编列内容",
+})
 
 # 强代理特征：命中即高度疑似代理机构（用于模型候选排除与警示）。
 AGENCY_STRONG = re.compile(r"招标代理|采购代理|代理(?:有限|股份)?公司|受托")
@@ -60,7 +66,10 @@ def _viable(value: str) -> bool:
         return False
     if re.fullmatch(r"[\d\s.、/\-—]+", value):
         return False
-    if re.sub(r"\s+", "", value) in _FORM_FILLER_LINES:
+    compact = re.sub(r"\s+", "", value).strip("：:")
+    if compact in _FORM_FILLER_LINES or compact in FORM_FIELD_LABELS:
+        return False
+    if any(compact.startswith(label) and compact[len(label):] in ("", "：", ":") for label in FORM_FIELD_LABELS):
         return False
     return bool(re.search(r"[一-鿿A-Za-z]", value))
 
@@ -115,6 +124,9 @@ def _scan_label_value(pages: list[str]) -> list[tuple[str, str, str, int, str, b
                         value = _clean_value(after)
                     else:
                         for nxt in cells[ci + 1:]:
+                            probe = re.sub(r"[\s：:]+$", "", re.sub(r"\s+", "", nxt))
+                            if probe in all_labels or probe in FORM_FIELD_LABELS:
+                                break
                             if nxt.strip():
                                 value = _clean_value(nxt)
                                 break

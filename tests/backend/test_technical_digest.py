@@ -57,10 +57,11 @@ def test_extract_reads_three_lists_and_keeps_scoring_meta():
     ])]
     payload = extract_with_model(pages, FakeModel([reply]))
     by_text = {item["text"]: item for item in payload["items"]}
-    assert by_text["巡检计划"]["score_item"] == "服务方案" and by_text["巡检计划"]["score"] == 15.0
+    # ISSUE-078：一个评分项只保留一条承载总分的代表行，子要点保留在 criteria/原文，不重复计分。
+    assert by_text["服务方案"]["score_item"] == "服务方案" and by_text["服务方案"]["score"] == 15.0
     assert by_text["7×24小时值守"]["kind"] == "spec" and by_text["7×24小时值守"]["star"] is True
     assert by_text["未盖章无效"]["role"] == "rejection_constraint" and by_text["未盖章无效"]["category"] == "格式"
-    assert (payload["requirement_count"], payload["scoring_count"], payload["rejection_count"]) == (1, 2, 1)
+    assert (payload["requirement_count"], payload["scoring_count"], payload["rejection_count"]) == (1, 1, 1)
 
 
 def test_digest_numbers_three_lists():

@@ -16,13 +16,13 @@ CATEGORY_HEADS = ("评分类别", "评审类别", "类别", "评分模块")
 NUMBER_HEADS = ("序号", "条款号", "编号")
 SCORING_SECTION_HINT = re.compile(r"评标办法|评分标准|评审标准|综合评分|详细评审|评分细则|评审因素|评分因素|评分表|评审表")
 
-_SCORE_PAREN = re.compile(r"[（(]\s*(\d+(?:\.\d+)?)\s*分\s*[）)]")
-_SCORE_RANGE = re.compile(r"(\d+(?:\.\d+)?)\s*[-~～—]\s*(\d+(?:\.\d+)?)\s*分")
-_SCORE_GAIN = re.compile(r"得\s*(\d+(?:\.\d+)?)\s*分")
+_SCORE_PAREN = re.compile(r"[（(]\s*(\d+(?:\.\d+)?)\s*分(?!贝)\s*[）)]")
+_SCORE_RANGE = re.compile(r"(\d+(?:\.\d+)?)\s*[-~～—]\s*(\d+(?:\.\d+)?)\s*分(?!贝)")
+_SCORE_GAIN = re.compile(r"得\s*(\d+(?:\.\d+)?)\s*分(?!贝)")
 _SCORE_PLAIN = re.compile(r"^(\d+(?:\.\d+)?)\s*分?$")
 _SCORE_FULL = re.compile(r"满分\s*(\d+(?:\.\d+)?)")
-_SCORE_MAX = re.compile(r"最高\s*(\d+(?:\.\d+)?)\s*分?")
-_SCORE_MAX_STRICT = re.compile(r"最高\s*(\d+(?:\.\d+)?)\s*分")
+_SCORE_MAX = re.compile(r"最高\s*(\d+(?:\.\d+)?)\s*分(?!贝)")
+_SCORE_MAX_STRICT = re.compile(r"最高\s*(\d+(?:\.\d+)?)\s*分(?!贝)")
 _PART_TOTAL = re.compile(r"^[\d.\s、．()（）]*(技术部分|商务部分|价格部分)[（(]?\s*\d+(?:\.\d+)?\s*分?\s*[）)]?$")
 _BUSINESS_HINT = re.compile(r"商务|价格|报价|资信|资质|业绩")
 _SUBJECTIVE_HINT = re.compile(r"详尽|合理|针对|完善|优劣|方案|保障|承诺|措施|理解|巡检|应急|服务")
@@ -224,6 +224,32 @@ def _row_from_cells(
     return row, values
 
 
+_SCORING_INSTRUCTION_ITEM = re.compile(
+    r"^(?:完全符合|完全满足|满足要求|得满分|每条|每少|每缺|扣完为止|最高\s*\d|满分|需提供|须提供|提供.*(?:合同|证明).*(?:复印件|盖章))"
+)
+_OBJECTIVE_ITEM = re.compile(r"^(?:业绩|类似业绩|项目业绩|报价|价格|投标报价)$")
+
+
+def _scoring_item_key(text: str) -> str:
+    return re.sub(r"[\s，,、；;。()（）:：|]+", "", str(text or ""))
+
+
+def normalize_scoring_rows(rows: list[ScoringRow]) -> list[ScoringRow]:
+    """评分项代表行归一：说明行不独立计分；同一评分项同一总分只保留一条。"""
+    normalized: list[ScoringRow] = []
+    seen: set[tuple[str, float | None]] = set()
+    for row in rows:
+        item = re.sub(r"\s+", "", str(row.item or ""))
+        if _SCORING_INSTRUCTION_ITEM.search(item) or _OBJECTIVE_ITEM.fullmatch(item):
+            continue
+        key = (_scoring_item_key(row.item), row.score)
+        if key in seen:
+            continue
+        seen.add(key)
+        normalized.append(row)
+    return normalized
+
+
 def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
     """列感知评分表解析主入口。跨页续表：活动表头在换页后同列数时保持；
     遇连续 ≥2 行长度 >30 的非表格正文、新表头或结构标题结束。返回 (rows, audit)。"""
@@ -355,7 +381,7 @@ def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
 
     # 一格一行形态：≥2 个连续表头词行 → 列数 k，后续按 k 行一组，组内 score 列可解析才接受。
     rows.extend(_parse_line_by_line(pages, audit))
-    return rows, audit
+    return normalize_scoring_rows(rows), audit
 
 
 def _parse_line_by_line(pages: list[str], audit: dict) -> list[ScoringRow]:

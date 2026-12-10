@@ -695,6 +695,20 @@ def stand_in_chapter_tree(tasks: list[dict], reqs: dict[str, dict]) -> list[dict
         # 人员/禁用词不得当章名，改挂「综合技术响应」，不能整任务丢掉 requirement_ids。
         if h1 in BANNED_TITLES or any(word in h1 for word in PERSONNEL_WORDS):
             h1 = "综合技术响应"
+        if len(mounts) > 4:
+            # 规则兜底目录是生成前的草稿，不允许按单条条款逐条碎裂成几十个小节。
+            # 同一归纳主题下的多条款先聚合为一个可生成叶子；模型目录成功后可再细分。
+            host = _node(1, h1)
+            leaf_title = str(task.get("title") or h1).strip() or h1
+            if leaf_title == h1:
+                leaf_title = f"{h1}实施"
+            leaf_title = leaf_title[:24]
+            leaf = _node(2, leaf_title)
+            combined = _combined_task(leaf_title, h1, [task], reqs)
+            _fill_leaf(leaf, combined, reqs)
+            leaf["_task"] = combined
+            nodes.extend([host, leaf])
+            continue
         if len(mounts) > 1:
             nodes.extend(_chapters_for_mounts(task, h1, mounts, reqs))
             continue

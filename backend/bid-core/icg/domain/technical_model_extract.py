@@ -69,9 +69,12 @@ def _payload_items(payload: dict) -> list[dict]:
             "criteria": str(rule.get("criteria") or "").strip()[:400],
             "page": rule.get("page"),
         }
-        for point in points or [name]:
+        # 一个评分项只保留一条承载总分的结构化记录；响应要点留在 criteria，
+        # 不把“完全符合/扣分/扣完为止”等评分说明拆成重复计分行。
+        representative = name or (points[0] if points else "")
+        if representative:
             found.append({
-                "text": point, "quote": rule.get("quote") or rule.get("criteria"),
+                "text": representative, "quote": rule.get("quote") or rule.get("criteria"),
                 "kind": "scoring", "role": "response_mount", **meta,
             })
     for item in payload.get("rejections") or []:
@@ -454,6 +457,21 @@ def _call_observability(model: Any, raw: str) -> dict:
     }
 
 
+_SCORING_INSTRUCTION_NAME = __import__("re").compile(
+    r"^(?:完全符合|完全满足|满足要求|得满分|每条|每少|每缺|扣完为止|最高\s*\d|满分|需提供|须提供|提供.*(?:合同|证明).*(?:复印件|盖章))"
+)
+_OBJECTIVE_SCORING_NAME = __import__("re").compile(r"^(?:业绩|类似业绩|项目业绩|报价|价格|投标报价)$")
+
+
+def _rejectable_scoring_name(name: str) -> str:
+    text = __import__("re").sub(r"\s+", "", str(name or ""))
+    if _SCORING_INSTRUCTION_NAME.search(text):
+        return "scoring_instruction_not_item"
+    if _OBJECTIVE_SCORING_NAME.fullmatch(text):
+        return "objective_or_price_item"
+    return ""
+
+
 def _verify_main_scoring_payload(payload: dict, pages: list[str]) -> tuple[dict, list[dict]]:
     items = payload.get("scoring")
     if not isinstance(items, list) or not items:
@@ -471,6 +489,11 @@ def _verify_main_scoring_payload(payload: dict, pages: list[str]) -> tuple[dict,
             rejected.append({"item": name[:60], "quote": str(item.get("quote") or "")[:120],
                 "reason": "missing_score" if score is None else "empty_item"})
             continue
+        reject_reason = _rejectable_scoring_name(name)
+        if reject_reason:
+            rejected.append({"item": name[:60], "quote": str(item.get("quote") or "")[:120],
+                "reason": reject_reason})
+            continue
         accepted, item_rejected = verify_llm_scoring_items([item], pages)
         if accepted:
             verified = dict(item)
@@ -484,6 +507,36 @@ def _verify_main_scoring_payload(payload: dict, pages: list[str]) -> tuple[dict,
     filtered = dict(payload)
     filtered["scoring"] = accepted_items
     return filtered, rejected
+
+
+def _split_extract_blob(blob: str) -> list[str]:
+    """高密度抽取块对半拆分：按行边界，最多由调用方递归一层。"""
+    lines = [line for line in str(blob or "").splitlines() if line.strip()]
+    if len(lines) < 2:
+        return []
+    middle = len(lines) // 2
+    return ["\n".join(lines[:middle]), "\n".join(lines[middle:])]
+
+
+def _merge_extract_payloads(payloads: list[dict]) -> dict:
+    """对半重试成功后合并 JSON 载荷；列表键拼接去重，标量取首个非空。"""
+    merged: dict[str, Any] = {}
+    for payload in payloads:
+        for key, value in payload.items():
+            if isinstance(value, list):
+                bucket = merged.setdefault(key, [])
+                markers = merged.setdefault("_markers_" + key, set())
+                for item in value:
+                    marker = __import__("json").dumps(item, ensure_ascii=False, sort_keys=True) if isinstance(item, (dict, list)) else str(item)
+                    if marker not in markers:
+                        markers.add(marker)
+                        bucket.append(item)
+            elif value not in (None, "", []) and key not in merged:
+                merged[key] = value
+    for key in list(merged):
+        if key.startswith("_markers_"):
+            merged.pop(key, None)
+    return merged
 
 
 def extract_with_model(pages: list[str], model: Any, on_chunk=None) -> dict[str, Any]:
@@ -522,6 +575,7 @@ def extract_with_model(pages: list[str], model: Any, on_chunk=None) -> dict[str,
     from icg.infra.openai_model import EXTRACT_CALL, call_with_profile
 
     seen: dict[str, dict] = {}
+    seen_scoring_keys: set[tuple[str, str]] = set()
     chunks = build_extract_windows(pages)
     total = len(chunks)
     timeouts = 0
@@ -532,6 +586,25 @@ def extract_with_model(pages: list[str], model: Any, on_chunk=None) -> dict[str,
         try:
             raw = call_with_profile(model.suggest, EXTRACT_SYSTEM, f"起始页码 {page_no}：\n{blob[:8000]}", profile=EXTRACT_CALL)
             payload, parse_meta = _parse_payload_with_meta(str(raw or ""))
+            if parse_meta.get("truncated") and len(blob) > 800:
+                split_payloads: list[dict] = []
+                split_complete = True
+                split_raw_chars = 0
+                for part in _split_extract_blob(blob[:8000]):
+                    try:
+                        part_raw = call_with_profile(model.suggest, EXTRACT_SYSTEM, f"起始页码 {page_no}：\n{part}", profile=EXTRACT_CALL)
+                        part_payload, part_meta = _parse_payload_with_meta(str(part_raw or ""))
+                        split_raw_chars += len(str(part_raw or ""))
+                    except Exception:
+                        split_complete = False
+                        break
+                    if part_meta.get("truncated") or not part_payload:
+                        split_complete = False
+                        break
+                    split_payloads.append(part_payload)
+                if split_complete and len(split_payloads) == 2:
+                    payload = _merge_extract_payloads(split_payloads)
+                    parse_meta = {"raw_chars": split_raw_chars, "truncated": False, "parse_error": "", "salvaged": {}}
         except Exception as exc:
             if _is_timeout(exc):
                 timeouts += 1
@@ -589,6 +662,16 @@ def extract_with_model(pages: list[str], model: Any, on_chunk=None) -> dict[str,
                 result["format_order"].append(name)
         for item in _payload_items(payload):
             text = str(item.get("text") or "").strip()
+            score_item_name = str(item.get("score_item") or "").strip()
+            if str(item.get("kind") or "") == "scoring" and score_item_name:
+                compact_text = __import__("re").sub(r"\s+", "", text)
+                if len(compact_text) <= 5 or compact_text.startswith("的"):
+                    text = score_item_name
+                    item = {**item, "text": text}
+                score_key = (score_item_name, str(item.get("score") or ""))
+                if score_key in seen_scoring_keys:
+                    continue
+                seen_scoring_keys.add(score_key)
             quote = str(item.get("quote") or text).strip()
             if not text:
                 continue
