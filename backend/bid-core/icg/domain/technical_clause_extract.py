@@ -387,6 +387,11 @@ def extract_scoring_rows(pages: list[str]) -> list[TechnicalClause]:
             # 这代表同一评分项而非父子分项。
             if len(plain) >= 3 and "-" not in prefixed and prefixed.startswith(plain):
                 return True
+            # OCR 把评分细则误作评分项时，常以“根据/按照/依据供应商……”开头，
+            # 规范短名嵌在细则中间。仅限这种程序性细则句包含关系，避免父项吸收子项。
+            if (len(plain) >= 3 and "-" not in prefixed and plain in prefixed
+                    and re.match(r"^(?:根据|依据|按照|结合|针对|对)", prefixed)):
+                return True
         return False
 
     table_rows, _audit = parse_scoring_tables(pages)

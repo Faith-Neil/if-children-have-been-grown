@@ -137,3 +137,29 @@ def test_broken_physical_scoring_title_is_completed_from_previous_line():
     assert rows[0].extra.get("score_item") == "服务方案对所投标运维信息系统的理解"
     assert rows[0].extra.get("score") == 4.0
     assert not any(row.text == "的理解" for row in rows)
+
+
+def test_procedural_criteria_sentence_does_not_duplicate_canonical_scoring_item(monkeypatch):
+    import icg.domain.scoring_table as scoring_table_module
+    import icg.domain.technical_clause_extract as extract_module
+    from icg.domain.scoring_table import ScoringRow
+    from icg.domain.technical_clause_extract import TechnicalClause
+
+    long_item = "根据供应商提供的综合服务方案的要求，按照综合管理制度"
+    monkeypatch.setattr(
+        scoring_table_module,
+        "parse_scoring_tables",
+        lambda pages: ([ScoringRow("服务方案", 15.0, "根据方案完整性评审", "technical", 1, "")], {}),
+    )
+    monkeypatch.setattr(
+        extract_module,
+        "_extract_scoring_rows_state_machine",
+        lambda pages: [TechnicalClause(
+            text=long_item, page=1, quote=long_item, kind="scoring", extract_source="scoring_rule",
+            extra={"score_item": long_item, "score": 15.0},
+        )],
+    )
+    rows = extract_module.extract_scoring_rows([""])
+    assert len(rows) == 1
+    assert rows[0].extra.get("score_item") == "服务方案"
+    assert rows[0].extra.get("score") == 15.0

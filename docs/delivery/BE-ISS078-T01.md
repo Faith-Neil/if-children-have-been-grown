@@ -18,8 +18,8 @@
 
 ## 验证证据
 
-- `tests/backend/test_iss078_parse_granularity.py`：10 passed。
-- ISS076/077/078 回归：178 passed；其他受影响套件：174 passed（评分、身份、清洗、挂载、digest、response_plan、coverage）。
+- `tests/backend/test_iss078_parse_granularity.py`：11 passed。
+- ISS076/077/078 回归：179 passed；其他受影响套件：174 passed（评分、身份、清洗、挂载、digest、response_plan、coverage）。
 - `python backend/bid-core/smoke_t06.py`：exit 0。
 - `python backend/bid-core/export_openapi.py --check`：exit 0，契约一致。
 - `git diff --check`：exit 0。
