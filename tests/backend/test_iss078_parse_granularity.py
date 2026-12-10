@@ -102,3 +102,15 @@ def test_broken_scoring_name_is_normalized_to_verified_score_item():
     assert len(scoring) == 1
     assert scoring[0]["text"] == "整体服务方案的理解"
     assert scoring[0]["score"] == 4.0
+
+
+def test_standard_four_column_scoring_rows_are_not_inflated_after_state_machine_merge():
+    from icg.domain.technical_clause_extract import extract_scoring_rows
+    page = """评标办法
+| 评分因素 | 分值 | 评分标准 |
+| 技术参数响应 | 45 | 完全符合要求得满分；每条不满足扣3.75分，扣完为止 |
+| 服务方案 | 15 | 根据供应商提供的综合服务方案的要求，按照完整性扣分 |
+| 业绩 | 10 | 每提供一个合同得2分，最高10分，需提供合同复印件盖章 |"""
+    rows = extract_scoring_rows([page])
+    assert [row.extra.get("score_item") for row in rows] == ["技术参数响应", "服务方案"]
+    assert sum(float(row.extra.get("score") or 0) for row in rows) == 60.0

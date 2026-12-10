@@ -10,8 +10,8 @@
 
 | 验证 | 命令 / 证据 | 结果 |
 |---|---|---|
-| 新增回归 | `python -m pytest tests/backend/test_iss078_parse_granularity.py -q` | 7 passed |
-| 受影响套件 | ISS078/ISS077/ISS076、评分、身份、清洗、挂载、digest、response_plan 受影响套件 | 190 passed |
+| 新增回归 | `python -m pytest tests/backend/test_iss078_parse_granularity.py -q` | 8 passed |
+| 受影响套件 | ISS078/ISS077/ISS076、评分、身份、清洗、挂载、digest、response_plan 受影响套件 | 191 passed |
 | 冒烟 | `python backend/bid-core/smoke_t06.py` | exit 0 |
 | OpenAPI | `python backend/bid-core/export_openapi.py --check` | exit 0，契约一致 |
 | 空白符 | `git diff --check` | exit 0 |

@@ -591,7 +591,9 @@ def extract_with_model(pages: list[str], model: Any, on_chunk=None) -> dict[str,
         try:
             raw = call_with_profile(model.suggest, EXTRACT_SYSTEM, f"起始页码 {page_no}：\n{blob[:8000]}", profile=EXTRACT_CALL)
             payload, parse_meta = _parse_payload_with_meta(str(raw or ""))
-            if parse_meta.get("truncated") and len(blob) > 800:
+            observability = _call_observability(model, str(raw or ""))
+            length_finish = observability.get("finish_reason") == "length"
+            if (parse_meta.get("truncated") or length_finish) and len(blob) > 800:
                 split_payloads: list[dict] = []
                 split_complete = True
                 split_raw_chars = 0
@@ -621,7 +623,6 @@ def extract_with_model(pages: list[str], model: Any, on_chunk=None) -> dict[str,
                 **_call_observability(model, ""),
             })
             continue
-        observability = _call_observability(model, str(raw or ""))
         if parse_meta.get("truncated"):
             result["truncated_chunks"] += 1
             result["chunk_failures"].append({
