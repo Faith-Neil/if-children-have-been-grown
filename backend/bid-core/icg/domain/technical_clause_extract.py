@@ -459,7 +459,8 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
         return _PART_TOTAL.match(re.sub(r"[\s|]+", "", cell))
 
     for page_no, raw_page in enumerate(pages, start=1):
-        for raw in str(raw_page or "").splitlines():
+        page_lines = str(raw_page or "").splitlines()
+        for line_index, raw in enumerate(page_lines):
             line = raw.strip()
             if not line:
                 continue
@@ -545,7 +546,39 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
             label_cell, score, score_match = score_cells[0]
             label = _strip_score(label_cell, score_match)
             compact_label = re.sub(r"\s+", "", label)
-            if compact_label.startswith("的") or len(compact_label) <= 2:
+            if compact_label.startswith("的"):
+                # OCR/表格换行会把评分项主题切到上一行（如“……服务方案” + “的理解（4分）”）。
+                # 分值后同一物理行常还接评分细则；先只取断行标题碎片，细则回到 criteria。
+                broken_parts = re.split(r"[\s，,。；;：:|]", label, maxsplit=1)
+                if len(broken_parts) == 2 and broken_parts[1].strip():
+                    rest.insert(0, broken_parts[1].strip(" ，,；;。"))
+                    label = broken_parts[0]
+                    compact_label = re.sub(r"\s+", "", label)
+                # 仅在上一行明显是未收尾的标题片段时补全；补不出完整主题则宁缺不造残缺评分项。
+                prefix = ""
+                for back in range(line_index - 1, max(-1, line_index - 4), -1):
+                    previous = page_lines[back].strip().strip("|").strip()
+                    if not previous:
+                        continue
+                    if "|" in previous:
+                        pieces = [piece.strip() for piece in previous.strip("|").split("|") if piece.strip()]
+                        previous = next((piece for piece in pieces if re.search(r"[一-鿿A-Za-z]", piece)), "")
+                    previous = re.sub(r"^\d+(?:\.\d+)*[、.．\s]*", "", previous)
+                    if not previous or re.search(r"[。；;！!？?]$", previous):
+                        break
+                    if _SCORING_TABLE_HEAD.search(previous) or _PART_TOTAL.match(re.sub(r"[\s|]+", "", previous)):
+                        break
+                    candidate = re.sub(r"[，,：:\s]+$", "", previous)
+                    candidate = re.sub(r"[（(]\s*\d+(?:\.\d+)?\s*分\s*[）)]\s*$", "", candidate).strip()
+                    if re.search(r"[一-鿿A-Za-z]", candidate):
+                        prefix = candidate[-28:]
+                        break
+                if prefix:
+                    label = (prefix + label).strip()
+                    compact_label = re.sub(r"\s+", "", label)
+                else:
+                    continue
+            if len(compact_label) <= 2:
                 continue
             if len(cells) == 1:
                 inline_label = re.match(r"^([^，。；;：:|\s]{2,30})[：:]\s*(.*)$", label)
@@ -666,6 +699,8 @@ def _embedded_rows_from_entries(entries: list[tuple[int, str, str, list[dict]]])
         for index, hit in enumerate(hits):
             match = hit["match"]
             item = hit["item"]
+            if item.startswith("的"):
+                continue
             score = hit["score"]
             quote = line[hit["start"]:min(len(line), match.end() + 120)].strip()[:400]
             criteria_end = hits[index + 1]["start"] if index + 1 < len(hits) else len(line)

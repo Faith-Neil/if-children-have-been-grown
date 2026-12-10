@@ -114,3 +114,26 @@ def test_standard_four_column_scoring_rows_are_not_inflated_after_state_machine_
     rows = extract_scoring_rows([page])
     assert [row.extra.get("score_item") for row in rows] == ["技术参数响应", "服务方案"]
     assert sum(float(row.extra.get("score") or 0) for row in rows) == 60.0
+
+
+def test_identity_reads_transposed_form_values_without_label_confusion():
+    pages = ["""| 项目名称 | 项目编号 | 招标代理机构 |
+| --- | --- | --- |
+| 合成数据库运维服务项目 | SYN-2026-001 | 合成代理咨询有限公司 |
+| 采购人 | 某合成采购单位 |"""]
+    result = extract_identity(pages)
+    assert result["project_name"] == "合成数据库运维服务项目"
+    assert result["agency_name"] == "合成代理咨询有限公司"
+    assert result["project_name"] != "项目编号"
+
+
+def test_broken_physical_scoring_title_is_completed_from_previous_line():
+    from icg.domain.technical_clause_extract import extract_scoring_rows
+    page = """评分标准
+服务方案对所投标运维信息系统
+的理解（4分） 评标委员会根据理解深度独立评审"""
+    rows = extract_scoring_rows([page])
+    assert rows
+    assert rows[0].extra.get("score_item") == "服务方案对所投标运维信息系统的理解"
+    assert rows[0].extra.get("score") == 4.0
+    assert not any(row.text == "的理解" for row in rows)

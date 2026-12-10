@@ -109,6 +109,42 @@ def _scan_label_value(pages: list[str]) -> list[tuple[str, str, str, int, str, b
     all_labels = _sort_labels(OWNER_LABELS + AGENCY_LABELS + PROJECT_LABELS)
     for page_no, raw_page in enumerate(pages, start=1):
         lines = [ln.strip() for ln in str(raw_page or "").splitlines() if ln.strip()]
+        # 形态零：表头行 + 下一行值行的纵向表格。DeepDOC/OCR 常把
+        # `| 项目名称 | 项目编号 |` 与真实值拆成两行；不能把邻格标签当值。
+        table_rows = [_cells(line) for line in lines]
+        for row_idx, cells in enumerate(table_rows[:-1]):
+            if not cells:
+                continue
+            label_positions = [(ci, _label_in_cell(cell, all_labels)) for ci, cell in enumerate(cells)]
+            label_positions = [(ci, label) for ci, label in label_positions if label]
+            if len(label_positions) < 1:
+                continue
+            non_header_cells = [
+                cell for cell in cells
+                if cell.strip()
+                and not _label_in_cell(cell, all_labels)
+                and re.sub(r"[\s：:]+$", "", re.sub(r"\s+", "", cell)) not in FORM_FIELD_LABELS
+                and re.sub(r"[\s：:]+$", "", re.sub(r"\s+", "", cell)) not in _FORM_FILLER_LINES
+                and not re.fullmatch(r"\d+(?:\.\d+)*", cell.strip())
+            ]
+            if non_header_cells:
+                continue
+            for probe_idx in range(row_idx + 1, min(row_idx + 4, len(table_rows))):
+                value_cells = table_rows[probe_idx]
+                if not value_cells:
+                    if re.fullmatch(r"[|\s:\-]+", lines[probe_idx] or ""):
+                        continue
+                    break
+                if any(_label_in_cell(cell, all_labels) for cell in value_cells):
+                    break
+                for ci, label in label_positions:
+                    if ci >= len(value_cells):
+                        continue
+                    value = _clean_value(value_cells[ci])
+                    if _viable(value):
+                        quote = (lines[row_idx] + " " + lines[probe_idx]).strip()[:200]
+                        hits.append((label, value, quote, page_no, "table_transpose", False))
+                break
         for idx, line in enumerate(lines):
             row_context = line
             cells = _cells(line)
