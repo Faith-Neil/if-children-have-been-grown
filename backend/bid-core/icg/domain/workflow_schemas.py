@@ -1168,6 +1168,8 @@ class Workspace(ResponseBody):
     parsed_source_fingerprint: str = ""
     technical_extract_empty: bool = Field(default=False, description="技术分册这次没有抽出技术条款")
     extract_degraded: bool = Field(default=False, description="抽取条款超过一半的块超时，结果不是完整抽取")
+    scoring_extract_missing: bool = Field(default=False, description="原文含评分表但评分项疑似未抽出")
+    scoring_fallback_truncated: bool = Field(default=False, description="评分表模型兜底输出被截断，评分项可能不完整")
     extract_timeout_count: int = Field(default=0, description="抽取条款超时的块数")
     extract_pages_read: int = Field(default=0, description="抽取条款成功读完的块数")
     outline_source: str = Field(default="", description="目录来源：model、rule 或 rule_fallback")
@@ -1554,3 +1556,9 @@ class ParseReview(ResponseBody):
     can_confirm: bool
     parse_confirmed: bool
     confidence_threshold: float = Field(default=0.8, description="低于此置信度的条目高亮（公司设置 parse_confidence_threshold）")
+    technical_extract_version: str | None = None
+    current_extractor_version: str | None = None
+    extract_degraded: bool = False
+    scoring_extract_missing: bool = False
+    scoring_fallback_truncated: bool = False
+    reparse_hints: list[str] = Field(default_factory=list)

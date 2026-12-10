@@ -137,7 +137,7 @@ _TABLE_NOISE = re.compile(r"^[\s|★\-—–_.…·]*$|^\|")
 _MOSTLY_PUNCT = re.compile(r"[\u4e00-\u9fff]")
 # ISSUE-076 T02 清洗门禁三信号：目录页码行、无约束动作极短残片、纯表头碎片。
 # 目录页码行：点线引导符收尾页码（第一章 招标公告…………3），或多章节名连排的目录压缩行。
-_TOC_DOT_PAGE = re.compile(r"[.…·]{4,}\s*\d{1,4}\s*$")
+_TOC_DOT_PAGE = re.compile(r"[.…·]{3,}\s*\d{0,4}\s*$")
 _TOC_CHAPTERS = re.compile(r"第[0-9一二三四五六七八九十百]+[章节篇]")
 # 数字+单位是量化承诺特征（如 每年1-2次、5人），短残片带它不按无动作残片过滤。
 _NUMBER_UNIT = re.compile(r"\d+(?:\.\d+)?\s*(?:人|名|次|台|套|项|个|年|月|日|天|小时|分钟|%)")
@@ -206,7 +206,7 @@ def fragment_signals(text: str) -> list[str]:
         signals.append("trailing_dangling_punct")
     if _TRAILING_INCOMPLETE_WORD.search(blob):
         signals.append("trailing_incomplete_word")
-    if re.match(r"^(?:或|且|以及|并|和)\S{2,10}$", compact) and _ACTION_WORD.search(blob):
+    if re.match(r"^(?:或|且|以及|并|和)\S{0,10}$", compact):
         signals.append("continuation_orphan")
     if not _balanced(blob):
         signals.append("unbalanced_brackets")
@@ -231,7 +231,6 @@ def fragment_signals(text: str) -> list[str]:
         and not _STRONG_ACTION.search(blob)
         and not _NUMBER_UNIT.search(blob)
         and "★" not in blob
-        and not _ACTION_WORD.search(blob)
     ):
         signals.append("short_no_action")
     if _DANGLING_ENUMERATION.search(blob) and not _STRONG_ACTION.search(blob):
@@ -710,10 +709,18 @@ def clean_requirement_row(row: dict, page_text: str = "") -> dict[str, Any]:
         # 评分点采用独立完整性判定：名词短语（如「项目组织」）是合法得分要点，
         # 只有断 punctuation/括号/表格噪声等硬碎片信号才允许进入补全或过滤。
         signals = [signal for signal in signals if signal in _SCORING_POINT_HARD_SIGNALS]
-    if row.get("list_point"):
-        # ISSUE-069：枚举拆分要点（应包含A、B、C列举项）本身是完整独立响应事项，
-        # 名词短语形态合法，同样只按硬碎片信号判定，不做跨句补全扩张。
+    if row.get("list_point") or len(row.get("sources") or []) > 1:
+        # 枚举要点与多处原文互证的独立编号事项原则上是独立响应事项；但 2～5 字纯架构/方式名词或泛动词短语
+        # （无数量、无宾语、无评分属性）仍是清单残片，不享受白名单豁免。
         signals = [signal for signal in signals if signal in _SCORING_POINT_HARD_SIGNALS]
+        compact_text = _compact(text)
+        weak_enum = bool(
+            2 <= len(compact_text) <= 5
+            and not row.get("score_item") and row.get("score") is None
+            and re.fullmatch(r"(?:采用|支持)?(?:数据库|中间件|现场支持|远程支持|架构|方式|平台)", compact_text)
+        )
+        if weak_enum and "short_no_action" not in signals:
+            signals.append("short_no_action")
     if category and not signals:
         patch["requirement_scope"] = SCOPE_NON_TECHNICAL
         patch["non_tech_category"] = category

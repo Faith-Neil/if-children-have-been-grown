@@ -91,12 +91,13 @@ def _head_role(cell: str) -> str:
     for head in NUMBER_HEADS:
         if compact == head or compact.startswith(head):
             return "number"
-    for head in SCORE_HEADS:
-        if head in compact:
-            return "score"
+    # 「评分因素及权重」首先是因素列，不能因为含“权重”被误判成分值列。
     for head in FACTOR_HEADS:
         if head in compact:
             return "factor"
+    for head in SCORE_HEADS:
+        if head in compact:
+            return "score"
     for head in CRITERIA_HEADS:
         if head in compact:
             return "criteria"
@@ -404,6 +405,20 @@ def _parse_line_by_line(pages: list[str], audit: dict) -> list[ScoringRow]:
     return found
 
 
+_NON_COMPREHENSIVE_METHOD = re.compile(r"(?:单一来源|最低价评[标审]法|最低价评分法|最低评标价法)\s*[（(]?\s*[√●☑✓]|（√）\s*(?:单一来源|最低价)")
+_PERCENT_SUMMARY = re.compile(r"(?:价格|报价|技术|服务|商务)[^\n]{0,12}\d+(?:\.\d+)?\s*%")
+
+
+def non_detailed_scoring_method(pages: list[str]) -> bool:
+    """非综合评分/无逐项细则文件：明确单一来源或最低价，或只有须知百分比摘要。"""
+    corpus = "\n".join(str(page or "") for page in pages)
+    if _NON_COMPREHENSIVE_METHOD.search(corpus):
+        return True
+    percent_hits = len(_PERCENT_SUMMARY.findall(corpus))
+    detailed_forms = len(re.findall(r"[（(]\s*\d+(?:\.\d+)?\s*分\s*[）)]", corpus))
+    return percent_hits >= 2 and detailed_forms == 0
+
+
 def scoring_signal(pages: list[str]) -> dict:
     """评分章节信号：页内命中评标/评分章节词，且（含分值形态或表头含分值列）。
     不再要求 SCORE_VALUE 字面形态——裸数字分值列的表同样算有信号。"""
@@ -412,6 +427,7 @@ def scoring_signal(pages: list[str]) -> dict:
     signal_pages: list[int] = []
     has_table_header = False
     has_score_forms = False
+    non_detailed = non_detailed_scoring_method(pages)
     for page_no, raw_page in enumerate(pages, start=1):
         text = str(raw_page or "")
         if not SCORING_SECTION_HINT.search(text):
@@ -423,11 +439,13 @@ def scoring_signal(pages: list[str]) -> dict:
             if cells and detect_header(cells) and "score" in detect_header(cells):
                 header_form = True
                 break
+        if non_detailed and not header_form:
+            continue
         if score_form or header_form:
             signal_pages.append(page_no)
             has_table_header = has_table_header or header_form
             has_score_forms = has_score_forms or score_form
-    return {"pages": signal_pages, "has_table_header": has_table_header, "has_score_forms": has_score_forms}
+    return {"pages": signal_pages, "has_table_header": has_table_header, "has_score_forms": has_score_forms, "non_detailed": non_detailed}
 
 
 SCORING_FALLBACK_SYSTEM = (
@@ -435,7 +453,7 @@ SCORING_FALLBACK_SYSTEM = (
     "只输出 JSON：{\"scoring\": [{\"item\": \"评分项名称\", \"score\": 分值数字或null, "
     "\"criteria\": \"评分标准原文\", \"quote\": \"原文逐字短句\", \"page\": 页码整数}]}。"
     "只收技术评分（技术方案、服务方案等主观分），不收报价、资质、业绩分。"
-    "quote 必须是原文逐字片段，禁止编造本块没有的评分项、分值和标准。没有的用空数组。"
+    "quote 必须是原文逐字片段，严禁复制整段 criteria；禁止编造本块没有的评分项、分值和标准；合同或通用条款块无真实分值/评分标准时必须输出空数组。"
 )
 
 
@@ -446,6 +464,7 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
     防止模型用 `2` 蹭原文编号 `20`。无法核验的项目进入 rejected 审计。
     """
     from difflib import SequenceMatcher
+    from icg.domain.technical_clause_extract import SCORE_CONNECT, project_total_scores
     from icg.domain.technical_model_extract import _compact
 
     def loose(text: str) -> str:
@@ -466,6 +485,10 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
     def explicit_line_scores(line: str) -> list[object]:
         """行内明示分值（括号分、区间分、得分、满分/最高分、名称N分、分值单元格、整行N分）；序号不作为分值。
         逐物理行解析，多行窗口绝不合并成一行导致分值互相挤占。"""
+        labelled_pattern = re.compile(
+            r"(?:分值\s*[：:]?\s*(\d+(?:\.\d+)?)\s*分?"
+            r"|" + SCORE_CONNECT.pattern + r")"
+        )
         found: list[object] = []
         for piece in str(line or "").splitlines():
             whole = re.fullmatch(r"\s*(?:满分?\s*)?(\d+(?:\.\d+)?)\s*分\s*", piece.strip())
@@ -479,6 +502,10 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
             if (inline_named and "满" not in inline_named.group(1)
                     and not scoring_condition_name(inline_named.group(1), piece)):
                 token = decimal_token(inline_named.group(2))
+                if token is not None:
+                    found.append(token)
+            for labelled in labelled_pattern.finditer(piece):
+                token = decimal_token(next(group for group in labelled.groups() if group is not None))
                 if token is not None:
                     found.append(token)
             cells = _cells(piece) or []
@@ -810,8 +837,15 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
         def validate_context(candidate: str) -> str:
             if len(name) < 2:
                 return "empty_item"
-            if score_value is not None and not score_has_boundary(score_value, candidate):
-                return "score_not_in_source"
+            if score_value is not None:
+                wanted_score = decimal_token(score_value)
+                explicit_scores = explicit_line_scores(candidate)
+                first_piece = str(candidate or "").splitlines()[0] if str(candidate or "").splitlines() else ""
+                total_scores = [decimal_token(value) for value in project_total_scores(first_piece)]
+                total_scores = [value for value in total_scores if value is not None]
+                attributable_scores = total_scores or explicit_scores
+                if wanted_score is None or wanted_score not in attributable_scores:
+                    return "score_not_in_source"
             if not text_evidence(name, candidate, min_len=4):
                 return "item_not_in_source"
             if criteria and len(loose(criteria)) >= 4 and not text_evidence(criteria, candidate, min_len=6):
@@ -882,11 +916,20 @@ def extract_scoring_with_model(pages: list[str], signal_pages: list[int], model:
         return {"attempted": True, "items": [], "rejected": [], "error": f"{type(exc).__name__}: {str(exc).strip()[:160]}"}
     from icg.domain.technical_model_extract import _parse_payload
 
-    payload = _parse_payload(str(raw or ""))
+    from icg.domain.technical_model_extract import _parse_payload_with_meta
+
+    payload, parse_meta = _parse_payload_with_meta(str(raw or ""))
     items = payload.get("scoring") if isinstance(payload, dict) else None
     if not isinstance(items, list):
         items = []
     accepted, rejected = verify_llm_scoring_items(items, pages)
+    error = ""
+    if not str(raw or "").strip():
+        error = "empty_model_output"
+    elif not payload:
+        error = str(parse_meta.get("parse_error") or "json_parse_failed")
+    elif parse_meta.get("truncated"):
+        error = "json_truncated_recovered"
     return {
         "attempted": True,
         "items": [
@@ -894,5 +937,9 @@ def extract_scoring_with_model(pages: list[str], signal_pages: list[int], model:
             for row in accepted
         ],
         "rejected": rejected,
-        "error": "",
+        "error": error,
+        "finish_reason": str(getattr(model, "last_finish_reason", "") or ""),
+        "completion_tokens": getattr(model, "last_completion_tokens", None),
+        "raw_chars": len(str(raw or "")),
+        "truncated": bool(parse_meta.get("truncated")),
     }

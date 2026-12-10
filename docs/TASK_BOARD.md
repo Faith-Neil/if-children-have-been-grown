@@ -780,6 +780,8 @@
 | [AI-ISS076-T03](tasks/ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY.md#ai-iss076-t03) | 知识库匿名消费、跨行业隔离、语法无损清洗与泄露核验 | in-review | [BE-ISS076-T02](tasks/ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY.md#be-iss076-t02) | [ISSUE-076](../issues/ISSUE-076.md) | [交付](delivery/AI-ISS076-T03.md) |
 | [BE-ISS076-T04](tasks/ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY.md#be-iss076-t04) | 度量槽位、核验器去误报、技术栈本体、核验刷新与写作账本口径 | in-review | [AI-ISS076-T03](tasks/ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY.md#ai-iss076-t03) | [ISSUE-076](../issues/ISSUE-076.md) | [交付](delivery/BE-ISS076-T04.md) |
 | [FE-ISS076-T05](tasks/ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY.md#fe-iss076-t05) | 前端身份警示、自动归属标签、待核状态与契约同步 | in-review | [BE-ISS076-T04](tasks/ISS076-GENERIC-PARSE-MOUNT-KB-VERIFY.md#be-iss076-t04) | [ISSUE-076](../issues/ISSUE-076.md) | [交付](delivery/FE-ISS076-T05.md) |
+| [BE-ISS077-T01](tasks/ISS077-EXTRACT-RESILIENCE-GENERIC-SCORING.md#be-iss077-t01) | 抽取 token 预算、截断可观测/挽救、主抽取防编造门禁与重解析状态一致性 | in-review | origin/main @ 09bbab8（PR #69 合入后） | [ISSUE-077](../issues/ISSUE-077.md) | `docs/delivery/BE-ISS077-T01.md` |
+| [BE-ISS077-T02](tasks/ISS077-EXTRACT-RESILIENCE-GENERIC-SCORING.md#be-iss077-t02) | 跨三类形态通用评分表解析、SLA 纠偏、多遍自动挂载与残片门禁 | in-review | [BE-ISS077-T01](tasks/ISS077-EXTRACT-RESILIENCE-GENERIC-SCORING.md#be-iss077-t01) | [ISSUE-077](../issues/ISSUE-077.md) | `docs/delivery/BE-ISS077-T02.md` |
 <!-- task-board:end -->
 
 ## 每次推进的同步顺序

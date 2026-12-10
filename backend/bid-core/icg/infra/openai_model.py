@@ -218,7 +218,7 @@ class ModelCallProfile:
 JSON_CALL = ModelCallProfile(enable_thinking=False, max_tokens=256, timeout_seconds=60, json_mode=True)
 # 36 个要点的目录 JSON 大约 700 字。256 会把 nodes 截成空数组，抽取和偏离仍用 JSON_CALL。
 # 三张清单（需求 / 评分 / 废标）一块约 600～900 字 JSON，256 会截断。
-EXTRACT_CALL = ModelCallProfile(enable_thinking=False, max_tokens=1200, timeout_seconds=120, json_mode=True)
+EXTRACT_CALL = ModelCallProfile(enable_thinking=False, max_tokens=3200, timeout_seconds=120, json_mode=True)
 TREE_CALL = ModelCallProfile(enable_thinking=False, max_tokens=8192, timeout_seconds=420, json_mode=True)
 SKELETON_CALL = ModelCallProfile(enable_thinking=False, max_tokens=4096, timeout_seconds=420, json_mode=True)
 SECTION_CALL = ModelCallProfile(enable_thinking=False, max_tokens=2048, timeout_seconds=120, json_mode=False)
@@ -294,6 +294,8 @@ class OpenAICompatibleModelProvider:
         self._transport = transport
         self._environ = environ
         self.last_finish_reason = ""
+        self.last_completion_tokens: int | None = None
+        self.last_output_chars = 0
 
     def suggest(self, instruction: str, content: str, *, profile: ModelCallProfile | None = None) -> str:
         if self.is_local and is_public_model_url(self.base_url):
@@ -359,11 +361,15 @@ class OpenAICompatibleModelProvider:
             record["truncated"] = True
         assistant: str | None = None
         parse_error: ModelCallError | None = None
+        body_json: Any = None
         if response.status_code == 200:
             try:
-                self.last_finish_reason = _finish_reason_from_body(response.json())
+                body_json = response.json()
+                self.last_finish_reason = _finish_reason_from_body(body_json)
+                self.last_completion_tokens = _completion_tokens_from_body(body_json)
             except ValueError:
                 self.last_finish_reason = ""
+                self.last_completion_tokens = None
             try:
                 assistant = _assistant_text(response)
             except ModelCallError as exc:
@@ -371,8 +377,13 @@ class OpenAICompatibleModelProvider:
         if assistant is not None:
             record["assistant"] = assistant
             record["assistant_chars"] = len(assistant)
+            self.last_output_chars = len(assistant)
+        else:
+            self.last_output_chars = 0
         if self.last_finish_reason:
             record["finish_reason"] = self.last_finish_reason
+        if self.last_completion_tokens is not None:
+            record["completion_tokens"] = self.last_completion_tokens
         _audit_profiled(profile, "response", record)
         if response.status_code in _RETRYABLE_STATUS:
             raise RetryableModelError(f"HTTP {response.status_code}")
@@ -644,6 +655,17 @@ def _finish_reason_from_body(body: Any) -> str:
     if isinstance(choices, list) and choices and isinstance(choices[0], dict):
         return str(choices[0].get("finish_reason") or "")
     return ""
+
+
+def _completion_tokens_from_body(body: Any) -> int | None:
+    usage = body.get("usage") if isinstance(body, dict) else None
+    if not isinstance(usage, dict):
+        return None
+    try:
+        value = int(usage.get("completion_tokens"))
+    except (TypeError, ValueError):
+        return None
+    return value if value >= 0 else None
 
 
 def _message_assistant_body(message: dict) -> str:

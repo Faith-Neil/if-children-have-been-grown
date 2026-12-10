@@ -211,10 +211,24 @@ EXTRACTOR_VERSION = "tech-extract-3"
 _SCORE_PAREN = re.compile(r"[（(]\s*(\d+(?:\.\d+)?)\s*分\s*[）)]")
 _SCORE_RANGE = re.compile(r"(\d+(?:\.\d+)?)\s*[-~～—]\s*(\d+(?:\.\d+)?)\s*分")
 _SCORE_GAIN = re.compile(r"得\s*(\d+(?:\.\d+)?)\s*分")
+_SCORE_TIME_BOUNDARY = r"(?![\d]|\s*(?:\d+(?:\.\d+)?\s*秒|钟|半))"
+SCORE_CONNECT_SOURCE = (
+    r"(?:(?:分值|本项|该项)\s*(?:为|计|占)|(?<!\w)为|(?<![预设审统合估共小总计算])计|占)"
+    r"\s*(\d+(?:\.\d+)?)\s*分" + _SCORE_TIME_BOUNDARY
+)
+SCORE_CONNECT = re.compile(SCORE_CONNECT_SOURCE)
+_SCORE_CONNECT = SCORE_CONNECT
+_SCORE_TOTAL_LABEL_SOURCE = (
+    r"(?:分值\s*(?:[：:]|为)\s*|本项\s*为\s*|该项\s*为\s*|满分\s*[：:]?\s*|最高\s*[：:]?\s*)"
+    r"(\d+(?:\.\d+)?)\s*分" + _SCORE_TIME_BOUNDARY
+)
+_SCORE_TOTAL_LABEL = re.compile(_SCORE_TOTAL_LABEL_SOURCE)
 SCORE_VALUE = re.compile(
     r"[（(]\s*\d+(?:\.\d+)?\s*分\s*[）)]"
     r"|\d+(?:\.\d+)?\s*[-~～—]\s*\d+(?:\.\d+)?\s*分"
     r"|得\s*\d+(?:\.\d+)?\s*分"
+    r"|" + SCORE_CONNECT_SOURCE +
+    r"|" + _SCORE_TOTAL_LABEL_SOURCE
 )
 _SCORING_HINT = re.compile(r"评分|得分|分值|评分标准|评分因素|评审因素|细则")
 SCORING_REVIEW_HINT = re.compile(r"独立评审|横向对比|得\s*\d+(?:\.\d+)?\s*分")
@@ -226,29 +240,123 @@ _OBJECTIVE_ONLY = re.compile(r"投标报价|价格分|报价得分|资质|业绩
 _REVIEW_METHOD_ONLY = re.compile(r"^(独立评审|横向对比|集体评审|比较评审)$")
 
 
-def _score_of(text: str) -> float | None:
-    """评分单元格/短句的分值：区间形态取上限（0-2分 → 2）。"""
-    matched = _SCORE_PAREN.search(text)
-    if matched:
-        return float(matched.group(1))
-    matched = _SCORE_RANGE.search(text)
-    if matched:
-        return float(matched.group(2))
-    matched = _SCORE_GAIN.search(text)
-    if matched:
-        return float(matched.group(1))
+def _project_paren_score_match(text: str):
+    """标题/行首括号分值才是项目总分；细则中的档位或按次括号分值不优先。"""
+    for matched in _SCORE_PAREN.finditer(text):
+        prefix = text[:matched.start()]
+        head = re.sub(r"^\d+(?:\.\d+)*[、.．\s]*", "", prefix).strip(" ，,；;。|")
+        if not head:
+            return matched
+        if len(head) > 30 or re.search(r"[，,。；;：:]", prefix):
+            continue
+        if re.search(r"每|符合|达到|优秀|良好|一般|较差|合格|不合格|满足|计|扣", head):
+            continue
+        return matched
     return None
 
 
-def _strip_score(text: str) -> str:
-    out = _SCORE_PAREN.sub("", text)
-    out = _SCORE_RANGE.sub("", out)
-    out = _SCORE_GAIN.sub("", out)
+def _project_total_score_matches(text: str) -> list:
+    """显式项目总分匹配：分值/本项/该项/满分/最高，或标题与行首括号分值。"""
+    candidates = list(_SCORE_TOTAL_LABEL.finditer(text))
+    paren = _project_paren_score_match(text)
+    if paren is not None:
+        candidates.append(paren)
+    return sorted(candidates, key=lambda matched: matched.start())
+
+
+def project_total_scores(text: str) -> list[float]:
+    """按原文顺序返回显式项目总分；供规则抽取与模型核验共用。"""
+    values: list[float] = []
+    for matched in _project_total_score_matches(text):
+        value = float(matched.group(1))
+        if value not in values:
+            values.append(value)
+    return values
+
+
+def _project_total_score_match(text: str):
+    matches = _project_total_score_matches(text)
+    return matches[0] if matches else None
+
+
+def _score_match(text: str):
+    """返回实际用于该项分值的那一个原文匹配；项目总分优先于按次/条件给分。"""
+    matched = _project_total_score_match(text)
+    if matched is not None:
+        return matched
+    for pattern in (_SCORE_PAREN, _SCORE_RANGE, _SCORE_GAIN, SCORE_CONNECT):
+        matched = pattern.search(text)
+        if matched:
+            return matched
+    return None
+
+
+def _score_match_value(matched) -> float | None:
+    if matched is None:
+        return None
+    group = 2 if matched.re is _SCORE_RANGE else 1
+    return float(matched.group(group))
+
+
+def _score_of(text: str) -> float | None:
+    """评分单元格/短句的分值：区间形态取上限（0-2分 → 2）。"""
+    return _score_match_value(_score_match(text))
+
+
+def _strip_score(text: str, score_match=None) -> str:
+    """只移除实际用作该评分项总分的原文片段，绝不清空细则中的按次给分。"""
+    matched = score_match or _score_match(text)
+    if matched is None:
+        out = text
+    else:
+        out = text[:matched.start()] + text[matched.end():]
     return out.strip(" ，,；;。()（）|")
 
 
 def _objective_row(line: str) -> bool:
     return bool(_OBJECTIVE_ONLY.search(line)) and not _SUBJECTIVE_HINT.search(line)
+
+
+_SCORING_AREA_HINT = re.compile(r"评标办法|评分标准|评审标准|综合评分|详细评审|评分细则|评审因素|评分因素|评分表|评审表")
+_NON_SCORING_AREA_HEAD = re.compile(
+    r"^\s*(?:第[一二三四五六七八九十百千万0-9]+[章节篇部分]\s*)?"
+    r"(?:合同(?:条款|主要条款|格式|协议书)|技术(?:规格|需求|要求|标准和要求)|项目需求|采购需求|服务需求|投标文件格式|附件|附表|投标人须知|投标须知)"
+    r"(?:(?:及|与)[一-鿿]{1,12})*"
+    r"(?:\s*$|[：:（(]|\s)"
+)
+
+
+def _non_scoring_area_heading(line: str) -> bool:
+    """明确的非评分章节结构标题；带分值的评分项绝不被当作章节边界。"""
+    text = str(line or "").strip()
+    compact = re.sub(r"[\s|]+", "", text)
+    matched = _NON_SCORING_AREA_HEAD.match(text)
+    if not matched:
+        return False
+    score = SCORE_VALUE.search(text)
+    chapter_prefixed = bool(re.match(r"^\s*第[一二三四五六七八九十百千万0-9]+[章节篇部分]\s*", text))
+    if score and score.start() < matched.end():
+        return False
+    if chapter_prefixed and (score or len(compact) > 40):
+        return True
+    return len(compact) <= 40 and not score
+
+
+def _part_total_context(line: str) -> str:
+    compact = re.sub(r"[\s|]+", "", str(line or ""))
+    matched = _PART_TOTAL.match(compact)
+    return matched.group(1) if matched else ""
+
+
+def _scoring_area_start(line: str) -> bool:
+    """混排抽取的评分区起点：评分章节词、评分表头或分区总分；分区总分形态与状态机一致。"""
+    text = str(line or "").strip()
+    compact = re.sub(r"[\s|]+", "", text)
+    if _SCORING_AREA_HINT.search(text):
+        return True
+    if _SCORING_TABLE_HEAD.search(text) and ("|" in text or len(compact) <= 30):
+        return True
+    return bool(_PART_TOTAL.match(compact))
 
 
 def extract_scoring_rows(pages: list[str]) -> list[TechnicalClause]:
@@ -330,6 +438,8 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
     idle = 0
     parent_item = ""
     parent_score: float | None = None
+    mixed_entries = _embedded_mixed_entries(pages)
+    mixed_lines = {(page, original) for page, original, _line, _hits in mixed_entries}
 
     def part_total_cell(cell: str):
         return _PART_TOTAL.match(re.sub(r"[\s|]+", "", cell))
@@ -341,6 +451,11 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
                 continue
             compact = re.sub(r"[\s|]+", "", line)
             if len(compact) < 2:
+                continue
+            if _non_scoring_area_heading(line):
+                in_scoring = False
+                parent_item = ""
+                parent_score = None
                 continue
             part_hit = _PART_CONTEXT.search(line)
             if part_hit and len(compact) <= 24:
@@ -368,13 +483,20 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
                 if not hit_value:
                     continue
             else:
-                if not (_SCORING_HINT.search(line) and SCORE_VALUE.search(line)):
+                if not (SCORE_VALUE.search(line)
+                        and (_SCORING_HINT.search(line) or SCORE_CONNECT.search(line) or _SCORE_TOTAL_LABEL.search(line))):
                     continue
-            if not is_row or len(line) > 400:
+            if not is_row:
                 continue
             if _objective_row(line):
                 continue
             if _PART_TOTAL.match(compact):
+                continue
+            normalized_line = _normalized_embedded_score_text(line)
+            embedded_hits = _embedded_score_hits(normalized_line)
+            if (len(line) >= 20 and len(embedded_hits) > 1
+                    and (page_no, line) in mixed_lines
+                    and not (len(line) <= 400 and "|" in line)):
                 continue
             cells = [cell.strip() for cell in line.strip().strip("|").split("|") if cell.strip()]
             if not cells:
@@ -387,7 +509,7 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
             if part_context in ("商务部分", "价格部分"):
                 continue
             # 单元格归类：跳过分值格/条款号格/部分总分格；首个分值承载格为评分项。
-            score_cells: list[tuple[str, float]] = []
+            score_cells: list[tuple[str, float, object]] = []
             rest: list[str] = []
             for cell in cells:
                 if part_total_cell(cell):
@@ -398,16 +520,24 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
                     if len(cell) >= 2:
                         rest.append(cell)
                     continue
-                cell_score = _score_of(cell)
+                cell_score_match = _score_match(cell)
+                cell_score = _score_match_value(cell_score_match)
                 if cell_score is not None:
-                    score_cells.append((cell, cell_score))
+                    score_cells.append((cell, cell_score, cell_score_match))
                 elif len(cell) >= 4:
                     rest.append(cell)
             if not score_cells:
                 continue
-            label_cell, score = score_cells[0]
-            label = _strip_score(label_cell)
-            extra_rest = [cell for cell, _sc in score_cells[1:]]
+            label_cell, score, score_match = score_cells[0]
+            label = _strip_score(label_cell, score_match)
+            if len(cells) == 1:
+                inline_label = re.match(r"^([^，。；;：:|\s]{2,30})[：:]\s*(.*)$", label)
+                if inline_label:
+                    label = inline_label.group(1)
+                    inline_criteria = inline_label.group(2).strip(" ，,；;。")
+                    if inline_criteria:
+                        rest.insert(0, inline_criteria)
+            extra_rest = [cell for cell, _sc, _match in score_cells[1:]]
             for cell in extra_rest:
                 if len(cell) >= 4:
                     rest.append(cell)
@@ -442,6 +572,90 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
                 text=label, page=page_no, quote=line.strip()[:400], kind="scoring",
                 extract_source="scoring_rule",
                 extra={"score_item": score_item, "score": score, "criteria": criteria},
+            ))
+
+    found.extend(_embedded_rows_from_entries(mixed_entries))
+    return found
+
+def _normalized_embedded_score_text(line: str) -> str:
+    """规范化 OCR 分值噪声：1OO分→100分、3 0 分→30分；只处理分值括号/分字邻域。"""
+    def fix_paren(match):
+        digits = re.sub(r"[OＯ]", "0", match.group(1))
+        digits = re.sub(r"\s+", "", digits)
+        return f"（{digits}分）"
+    text = re.sub(r"[（(]\s*([0-9OＯ\s]{1,8})\s*分\s*[）)]", fix_paren, line)
+    return re.sub(r"(?<=\d)\s+(?=\d\s*分)", "", text)
+
+
+_SCORE_GRADE_WORDS = frozenset({
+    "优秀", "良好", "一般", "较差", "差", "优", "良", "中", "合格", "不合格",
+    "基本满足", "完全满足", "部分满足", "不满足", "满足", "一档", "二档", "三档", "四档",
+})
+
+
+def _embedded_score_hits(line: str):
+    pattern = re.compile(r"([一-鿿A-Za-z][一-鿿A-Za-z0-9_\- ]{1,28}?)（(\d+(?:\.\d+)?)分）")
+    hits = []
+    for hit in pattern.finditer(line):
+        raw_item = hit.group(1).strip(" ，,；;。:：|")
+        item = re.split(r"[\s|，,；;。:：]", raw_item)[-1]
+        item = re.sub(r"^(?:序号|评分因素|评审因素|评分项目|分值|评分标准|评审标准|技术部分|商务部分|价格部分)+", "", item).strip(" ，,；;。:：|")
+        item = item[-30:].strip(" ，,；;。:：|")
+        if len(item) < 2 or _objective_row(item) or item in ("技术部分", "商务部分", "价格部分"):
+            continue
+        if item in _SCORE_GRADE_WORDS or re.fullmatch(r"(?:第)?[一二三四五六七八九十]+档", item):
+            continue
+        group_text = hit.group(1)
+        item_offset = group_text.rfind(item)
+        title_start = hit.start(1) + item_offset if item_offset >= 0 else hit.start()
+        hits.append({"match": hit, "item": item, "score": float(hit.group(2)), "start": title_start})
+    return hits
+
+
+def _embedded_mixed_entries(pages: list[str]) -> list[tuple[int, str, str, list[dict]]]:
+    """返回混排抽取实际接收的物理行，供状态机只在确认接收后让位。"""
+    entries: list[tuple[int, str, str, list[dict]]] = []
+    in_scoring_area = False
+    part_context = ""
+    for page_no, raw_page in enumerate(pages, start=1):
+        page_text = str(raw_page or "")
+        for raw in page_text.splitlines():
+            original = raw.strip()
+            if not original:
+                continue
+            if _scoring_area_start(original):
+                in_scoring_area = True
+                part = _part_total_context(original)
+                if part:
+                    part_context = part
+            elif _non_scoring_area_heading(original):
+                in_scoring_area = False
+                part_context = ""
+                continue
+            if not in_scoring_area or len(original) < 20 or part_context in ("商务部分", "价格部分"):
+                continue
+            line = _normalized_embedded_score_text(original)
+            hits = _embedded_score_hits(line)
+            if len(hits) < 1 or (len(line) <= 400 and "|" in line):
+                continue
+            entries.append((page_no, original, line, hits))
+    return entries
+
+
+def _embedded_rows_from_entries(entries: list[tuple[int, str, str, list[dict]]]) -> list[TechnicalClause]:
+    """DeepDOC/OCR 混排长行表：仅评分区域内按分值边界拆分 `主题（N分）` 逻辑评分项。"""
+    found: list[TechnicalClause] = []
+    for page_no, _original, line, hits in entries:
+        for index, hit in enumerate(hits):
+            match = hit["match"]
+            item = hit["item"]
+            score = hit["score"]
+            quote = line[hit["start"]:min(len(line), match.end() + 120)].strip()[:400]
+            criteria_end = hits[index + 1]["start"] if index + 1 < len(hits) else len(line)
+            criteria = line[match.end():criteria_end].strip(" ，,；;|：:")[:400]
+            found.append(TechnicalClause(
+                text=item, page=page_no, quote=quote, kind="scoring", extract_source="scoring_rule",
+                extra={"score_item": item, "score": score, "criteria": criteria},
             ))
     return found
 
@@ -560,14 +774,50 @@ def refresh_scoring_extract_gate(workflow: dict) -> None:
     if per_file:
         latest = per_file[sorted(per_file)[-1]] if sorted(per_file) else {}
         latest_fallback = dict(latest.get("llm_fallback") or latest_fallback)
+    aggregate_fallback_truncated = any(
+        bool((item.get("llm_fallback") or {}).get("truncated"))
+        for item in per_file.values()
+    )
     workflow["scoring_extract_audit"] = {
         "signal_pages": aggregate_signal_pages,
         "table_rows": sum(int(item.get("table_rows") or 0) for item in per_file.values()),
         "scoring_rows": aggregate_rows,
         "files": per_file,
         "llm_fallback": latest_fallback,
+        "scoring_fallback_truncated": aggregate_fallback_truncated,
     }
     workflow["scoring_extract_missing"] = bool(aggregate_signal_pages and aggregate_rows == 0)
+    workflow["scoring_fallback_truncated"] = aggregate_fallback_truncated
+
+
+def _prune_sidecars_to_effective_files(workflow: dict) -> None:
+    """替换/删除文件后，sidecar 结构化条目只保留当前有效文件；旧版废标残留不进入后续校验。"""
+    try:
+        from icg.domain.tender_files import effective_files
+        valid_ids = {str(record.get("id") or "") for record in effective_files(workflow)}
+    except Exception:
+        valid_ids = set()
+    if not valid_ids:
+        return
+    sidecar = workflow.get("technical_sidecars")
+    if not isinstance(sidecar, dict):
+        return
+    items = sidecar.get("rejection_items")
+    if isinstance(items, list):
+        kept = []
+        removed_quotes = set()
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            file_id = str(item.get("file_id") or "")
+            if file_id and file_id not in valid_ids:
+                if item.get("quote"):
+                    removed_quotes.add(str(item.get("quote")))
+                continue
+            kept.append(item)
+        sidecar["rejection_items"] = kept
+        if removed_quotes and isinstance(sidecar.get("rejection_lines"), list):
+            sidecar["rejection_lines"] = [line for line in sidecar["rejection_lines"] if str(line) not in removed_quotes]
 
 
 def apply_technical_extract(
@@ -609,6 +859,7 @@ def apply_technical_extract(
     workflow["technical_scoring_marker_pages"] = len(signal_pages)
     fresh = capture_pre_drop_lines(pages)
     sidecar = workflow.setdefault("technical_sidecars", {"format_lines": [], "rejection_lines": []})
+    _prune_sidecars_to_effective_files(workflow)
     for key in ("format_lines", "rejection_lines"):
         bucket = sidecar.setdefault(key, [])
         for line in fresh[key]:
@@ -772,6 +1023,10 @@ def apply_technical_extract(
             "accepted": len(fallback_accepted),
             "rejected": len(fallback_rejected),
             "error": str((fallback_payload or {}).get("error") or ""),
+            "finish_reason": str((fallback_payload or {}).get("finish_reason") or ""),
+            "completion_tokens": (fallback_payload or {}).get("completion_tokens"),
+            "raw_chars": int((fallback_payload or {}).get("raw_chars") or 0),
+            "truncated": bool((fallback_payload or {}).get("truncated")),
         } if fallback_payload is not None else {"attempted": False, "accepted": 0, "rejected": 0, "error": ""},
     }
     workflow.setdefault("scoring_extract_files", {})[str(file_id)] = file_audit
@@ -819,6 +1074,24 @@ def apply_technical_extract(
             if clause.extra.get("list_point") and not hit.get("list_point"):
                 hit["list_point"] = True
             continue
+        sources = []
+        seen_source_keys = set()
+        for clause_source in (clause.sources or [source]):
+            source_page = int(clause_source.get("page") or clause.page)
+            source_quote = str(clause_source.get("quote") or clause.quote)
+            source_key = (source_page, source_quote)
+            if source_key in seen_source_keys:
+                continue
+            seen_source_keys.add(source_key)
+            sources.append({
+                "file_id": file_id,
+                "page": source_page,
+                "quote": source_quote,
+                "kind": str(clause_source.get("kind") or clause.kind),
+                "chunk_id": resolve_chunk_id(workflow, file_id, pages, source_page, source_quote),
+            })
+        if (source.get("page"), source.get("quote")) not in seen_source_keys:
+            sources.insert(0, source)
         row = {
             "id": new_id("req"),
             "text": clause.text,
@@ -830,7 +1103,7 @@ def apply_technical_extract(
             "reason": "",
             "evidence_ids": [],
             "source": {"file_id": file_id, "page": clause.page, "quote": clause.quote, "chunk_id": chunk_id},
-            "sources": [source],
+            "sources": sources,
             "references": [],
             "reference_status": "none",
             "section_path": [clause.number] if clause.number else [],

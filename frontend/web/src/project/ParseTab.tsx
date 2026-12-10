@@ -35,7 +35,7 @@ import { mergedLabel, nextSourceIndex, sourceLabel, visibleRequirements } from '
 import { technicalOnly } from './project-volumes.ts';
 import type { Requirement, Source } from '../shared/types.ts';
 import { request } from '../shared/api.ts';
-import { batchCandidates, confidenceLabel, gateCount, gateSummary, lowConfidence, needsReentry, nodeCategory, nodeRows, nodeTitle, threshold, unmetGates, type ParseReview, type TreeNode } from './parse-review-core.ts';
+import { batchCandidates, confidenceLabel, gateCount, gateSummary, lowConfidence, needsReentry, nodeCategory, nodeRows, nodeTitle, technicalDegradedParse, threshold, unmetGates, type ParseReview, type TreeNode } from './parse-review-core.ts';
 
 const statusName = (value: string) =>
   value === 'confirmed' ? '已确认' : value === 'needs_review' ? '需重新核对' : value === 'rejected' ? '已排除' : '待确认';
@@ -44,7 +44,7 @@ const statusColor = (value: string) =>
 const ignoreFailure = () => undefined;
 
 export function ParsePage() {
-  const { workspace, token, busy, mutate, navigate } = useProject();
+  const { workspace, token, busy, mutate, reload, report, navigate } = useProject();
   const { modal } = AntApp.useApp();
   const [node, setNode] = useState<TreeNode>({ kind: 'all' });
   const [review, setReview] = useState<ParseReview | null>(null);
@@ -107,6 +107,7 @@ export function ParsePage() {
   }
 
   const isTechnicalOnly = technicalOnly(workspace);
+  const degradedParse = technicalDegradedParse(workspace, review, isTechnicalOnly);
 
   async function confirm() {
     try {
@@ -115,6 +116,22 @@ export function ParsePage() {
       navigate(isTechnicalOnly ? 'editor' : 'analyze');
     } catch {
       /* 按后台列出的前提继续处理 */
+    }
+  }
+
+  async function reparse() {
+    try {
+      await request(
+        `/api/v1/projects/${workspace.project.id}/parse/jobs`,
+        token,
+        'POST',
+        {},
+        workspace.revision,
+      );
+      await reload();
+      navigate('tender');
+    } catch (error) {
+      report(error);
     }
   }
 
@@ -196,6 +213,35 @@ export function ParsePage() {
           )}
         </Space>
       </div>
+      {degradedParse.active && (
+        <Alert
+          className="page-notice"
+          type="warning"
+          showIcon
+          data-testid="technical-parse-degraded-alert"
+          message={`解析结果降质，请核对后再确认：${degradedParse.reasons.join('；') || '抽取结果可能不完整'}`}
+          action={(
+            <Space>
+              {degradedParse.showReparse && (
+                <Button size="small" data-testid="technical-parse-reparse-button" disabled={busy || !lead} onClick={() => void reparse()}>
+                  重新解析
+                </Button>
+              )}
+              {degradedParse.showConfirm && (
+                <Button
+                  size="small"
+                  type="primary"
+                  data-testid="technical-parse-confirm-button"
+                  disabled={busy || !lead || !workspace.requirements.length || !canConfirm}
+                  onClick={confirm}
+                >
+                  我已核对，确认解析结果
+                </Button>
+              )}
+            </Space>
+          )}
+        />
+      )}
       <div className="parse-layout">
         <OriginalPreview source={source} />
         <aside className="parse-category">

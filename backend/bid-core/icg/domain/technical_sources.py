@@ -52,7 +52,12 @@ def assert_can_extract(state: Any, project_id: str, workflow: dict) -> None:
     if not any(role(record) == "tender" for record in files):
         raise DomainError(422, "FILES_REQUIRED", "技术分册必须先上传一份招标文件。")
     saved = workflow.get("parsed_source_fingerprint") or ""
-    if saved and saved == source_fingerprint(workflow) and not _layout_missing(workflow) and not _remote_in_progress(workflow):
+    degraded_retry = bool(
+        workflow.get("extract_degraded")
+        or workflow.get("scoring_extract_missing")
+        or workflow.get("scoring_fallback_truncated")
+    )
+    if saved and saved == source_fingerprint(workflow) and not degraded_retry and not _layout_missing(workflow) and not _remote_in_progress(workflow):
         raise DomainError(409, "SAME_SOURCE_FILES", "这批文件已经抽取过。请先增加、替换或删除文件，再重新抽取。")
 
 

@@ -100,6 +100,11 @@ def parse_interval(text: str, unit_class: str = "duration") -> Interval | None:
     value = str(text or "").strip()
     if not value:
         return None
+    # 7×24/5×8/7天*24小时是服务时间窗口，不是响应/到场/恢复时限。
+    if re.search(r"\d+\s*(?:天\s*)?[×xX*]\s*\d+\s*小时", value):
+        value = re.sub(r"\d+\s*(?:天\s*)?[×xX*]\s*\d+\s*小时", "", value)
+        if not re.search(r"\d+(?:\.\d+)?\s*(?:分钟|分|小时|钟头|工作日|自然日|天|日)", value):
+            return None
     if unit_class == "frequency":
         return parse_frequency(value)
     if unit_class == "person":
@@ -212,6 +217,9 @@ def sla_slots(text: str) -> list[Slot]:
                 continue
             durations: list[dict[str, object]] = []
             for hit in duration_re.finditer(part):
+                prefix = part[max(0, hit.start() - 8):hit.start()]
+                if re.search(r"\d+\s*(?:天\s*)?[×xX*]\s*$", prefix):
+                    continue
                 interval = parse_interval(hit.group(0), "duration")
                 if interval is not None:
                     durations.append({"start": hit.start(), "end": hit.end(), "interval": interval, "raw": hit.group(0)})

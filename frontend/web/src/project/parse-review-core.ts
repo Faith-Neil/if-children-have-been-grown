@@ -12,6 +12,7 @@ export type ParseCategory = {
 export type ParseReview = {
   categories: ParseCategory[]; requirement_categories: Record<string, string>; fact_categories: Record<string, string>;
   gates: ParseGate[]; can_confirm: boolean; parse_confirmed: boolean; confidence_threshold?: number;
+  extract_degraded?: boolean; scoring_extract_missing?: boolean; scoring_fallback_truncated?: boolean; reparse_hints?: string[];
 };
 export type TreeNode = { kind: 'all' } | { kind: 'category'; key: string } | { kind: 'group'; key: string; name: string }
   | { kind: 'quality'; which: 'unreadable' | 'low' };
@@ -80,6 +81,33 @@ export function gateSummary(review: ParseReview | null): string {
 
 export function gateCount(review: ParseReview | null, code: string): number {
   return review?.gates.find(gate => gate.code === code)?.count ?? 0;
+}
+
+
+export type ParseDegradedSource = {
+  parse_confirmed?: boolean; extract_degraded?: boolean; scoring_extract_missing?: boolean;
+  scoring_fallback_truncated?: boolean; reparse_hints?: string[];
+};
+
+/** 技术分册降质人工复核入口：只有明确降质信号才把同源重试与人工确认作为并列主操作。 */
+export function technicalDegradedParse(workspace: ParseDegradedSource, review: ParseReview | null, isTechnicalOnly: boolean) {
+  const source: ParseDegradedSource = {
+    parse_confirmed: review?.parse_confirmed ?? workspace.parse_confirmed,
+    extract_degraded: Boolean(workspace.extract_degraded || review?.extract_degraded),
+    scoring_extract_missing: Boolean(workspace.scoring_extract_missing || review?.scoring_extract_missing),
+    scoring_fallback_truncated: Boolean(workspace.scoring_fallback_truncated || review?.scoring_fallback_truncated),
+    reparse_hints: review?.reparse_hints ?? [],
+  };
+  const reasons: string[] = [];
+  if (source.scoring_fallback_truncated) reasons.push('评分表模型兜底输出被截断，评分项可能不完整');
+  if (source.scoring_extract_missing) reasons.push('原文含评分表但评分项疑似未抽出');
+  if (source.extract_degraded && !source.scoring_fallback_truncated && !source.scoring_extract_missing) reasons.push('抽取覆盖率不足或模型输出被截断');
+  for (const hint of source.reparse_hints ?? []) {
+    if (!reasons.some(reason => hint.includes(reason) || reason.includes(hint))) reasons.push(hint);
+  }
+  const degraded = Boolean(source.extract_degraded || source.scoring_extract_missing || source.scoring_fallback_truncated || reasons.length);
+  const active = Boolean(isTechnicalOnly && source.parse_confirmed === false && degraded);
+  return { active, reasons, showReparse: active, showConfirm: active };
 }
 
 export function nodeTitle(review: ParseReview | null, node: TreeNode): string {
