@@ -4,6 +4,7 @@
 |---|---|
 | 状态 | in-review |
 | 日期 | 2026-12-10 |
+| PR | [PR #71](https://github.com/Faith-Neil/if-children-have-been-grown/pull/71)（未合并） |
 | 关联 | [ISSUE-078](../../issues/ISSUE-078.md)、[任务卡](../tasks/ISS078-PARSE-GRANULARITY-TRUNCATION-SPLIT.md#be-iss078-t01) |
 
 ## 实际完成

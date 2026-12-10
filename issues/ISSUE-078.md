@@ -14,7 +14,7 @@
 | 最后更新日期 | 2026-12-10 |
 | revision | parse-granularity-truncation-split-r1 |
 | 关联 Task | [BE-ISS078-T01](../docs/tasks/ISS078-PARSE-GRANULARITY-TRUNCATION-SPLIT.md#be-iss078-t01) |
-| 关联 PR | 待创建（目标 PR #71，不自动合并） |
+| 关联 PR | [PR #71](https://github.com/Faith-Neil/if-children-have-been-grown/pull/71)（未合并；分支 `feat/iss-078-parse-granularity-and-truncation-split`） |
 | 本地验收 | 已执行；新增回归 5 passed，受影响套件合计 188 passed，冒烟/OpenAPI/diff-check 通过 |
 | 合入 | 未合入 |
 | 发布 | 未发布 |
@@ -86,7 +86,7 @@ PR #70 部署后，三份跨行业真实招标文件真机验收发现以下共�
 
 - 本地验收结论与日期：待执行。
 - 验证方式、通过及失败项、未覆盖范围：待补充。
-- PR 状态：待创建，严禁自动合并。
+- PR 状态：PR #71 已创建，未合并。
 - 合入提交与日期：未合入。
 - 发布版本与日期：未发布。
 
