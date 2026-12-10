@@ -64,9 +64,14 @@ def _payload_items(payload: dict) -> list[dict]:
             continue
         name = str(rule.get("item") or "").strip()
         points = [str(point).strip() for point in rule.get("points") or [] if str(point or "").strip()]
+        criteria = str(rule.get("criteria") or "").strip()
+        if points:
+            detail = "；".join(points)
+            if detail not in criteria:
+                criteria = (criteria + "；" + detail).strip("；")
         meta = {
             "score_item": name, "score": _score(rule.get("score")),
-            "criteria": str(rule.get("criteria") or "").strip()[:400],
+            "criteria": criteria[:400],
             "page": rule.get("page"),
         }
         # 一个评分项只保留一条承载总分的结构化记录；响应要点留在 criteria，

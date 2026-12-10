@@ -68,3 +68,37 @@ def test_rule_outline_collapses_dense_theme_instead_of_fragmenting_200plus_rows(
     leaves = [node for node in nodes if node.get("task_id")]
     assert len(leaves) == 1
     assert len(leaves[0]["requirement_ids"]) == 220
+
+
+class AlwaysTruncatedModel:
+    is_real_model = True
+    is_local = True
+    base_url = "http://127.0.0.1:11434/v1"
+    last_finish_reason = "length"
+    last_completion_tokens = 3200
+
+    def suggest(self, system, user):
+        return '{"requirements":[{"text":"未完成","quote":"未完成"}'
+
+
+def test_split_halves_still_truncated_reports_metadata_and_degrades():
+    page = "\n".join(f"第{i}条技术要求应提供高密度运维保障。" for i in range(100))
+    result = extract_with_model([page], AlwaysTruncatedModel())
+    assert result["truncated_chunks"] == 1
+    assert result["extract_degraded"] is True
+    failure = result["chunk_failures"][0]
+    assert failure["finish_reason"] == "length"
+    assert failure["completion_tokens"] == 3200
+
+
+def test_broken_scoring_name_is_normalized_to_verified_score_item():
+    class BrokenNameModel(SplitModel):
+        def suggest(self, system, user):
+            return json.dumps({"scoring": [{"item": "整体服务方案的理解", "score": 4, "criteria": "整体服务方案的理解（4分）", "points": ["的理解"], "quote": "整体服务方案的理解（4分）"}]}, ensure_ascii=False)
+
+    pages = ["评分标准\n整体服务方案的理解（4分）\n根据理解深度独立评审。"]
+    result = extract_with_model(pages, BrokenNameModel())
+    scoring = [item for item in result["items"] if item["kind"] == "scoring"]
+    assert len(scoring) == 1
+    assert scoring[0]["text"] == "整体服务方案的理解"
+    assert scoring[0]["score"] == 4.0
