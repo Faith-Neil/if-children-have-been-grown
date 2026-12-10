@@ -118,7 +118,7 @@ def _scan_label_value(pages: list[str]) -> list[tuple[str, str, str, int, str, b
     all_labels = _sort_labels(OWNER_LABELS + AGENCY_LABELS + PROJECT_LABELS)
     value_row_labels = _sort_labels(tuple(set(all_labels) | set(FORM_FIELD_LABELS)))
     for page_no, raw_page in enumerate(pages, start=1):
-        lines = [ln.strip() for ln in str(raw_page or "").splitlines() if ln.strip()]
+        lines = [ln.strip() for ln in str(raw_page or "").splitlines()]
         # 形态零：表头行 + 下一行值行的纵向表格。DeepDOC/OCR 常把
         # `| 项目名称 | 项目编号 |` 与真实值拆成两行；不能把邻格标签当值。
         table_rows = [_cells(line) for line in lines]
@@ -145,7 +145,7 @@ def _scan_label_value(pages: list[str]) -> list[tuple[str, str, str, int, str, b
                     if re.fullmatch(r"[|\s:\-]+", lines[probe_idx] or ""):
                         continue
                     break
-                if any(_label_in_cell(cell, value_row_labels) for cell in value_cells):
+                if any(_bare_label_in_cell(cell, value_row_labels) for cell in value_cells):
                     break
                 if not (1 <= len(value_cells) <= len(cells)):
                     continue
@@ -200,6 +200,8 @@ def _scan_label_value(pages: list[str]) -> list[tuple[str, str, str, int, str, b
                 value_line = ""
                 for lookahead in range(idx + 1, min(idx + 5, len(lines))):
                     probe = lines[lookahead]
+                    if not probe:
+                        continue
                     probe_compact = re.sub(r"[\s：:]+$", "", re.sub(r"\s+", "", probe))
                     if probe_compact in all_labels:
                         break
@@ -256,6 +258,9 @@ def extract_identity(pages: list[str], *, model_who: list[str] | None = None) ->
         if page_no <= 3:
             score += 1.0
             reasons.append("early_page")
+        if form == "plain":
+            score += 1.0
+            reasons.append("explicit_inline")
         if role == "owner":
             if AGENCY_VALUE_HINT.search(value):
                 score -= 5.0

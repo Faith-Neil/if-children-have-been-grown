@@ -289,3 +289,15 @@ def test_remote_parse_in_progress_can_be_resumed(monkeypatch):
     }}}
     workflow["parsed_source_fingerprint"] = source_fingerprint(workflow)
     assert_can_extract(object(), "project-1", workflow)
+
+
+def test_table_boundary_and_plain_inline_project_name_win_over_adjacent_table():
+    from icg.domain.tender_identity import extract_identity
+    content = (
+        "<table><tr><td>项目名称</td><td>项目编号</td><td>预算金额</td></tr></table>"
+        "<table><tr><td>数据中心设备</td><td>1套</td></tr></table>"
+        "<p>项目名称：办公楼设施改造</p>"
+    )
+    pages, positioned = pages_from_chunks([{"content": content, "positions": [[1, 0, 500, 10, 100]]}])
+    assert positioned and "" in pages[0].splitlines()
+    assert extract_identity(pages)["project_name"] == "办公楼设施改造"

@@ -20,13 +20,13 @@
 9. 溯源与去重：已核验 `criteria` 不再拼接模型 `points`；无法在同页证据中有序定位的要点不生成挂载行。带分值代表行与同前缀 `score_point=True` 子要点不做前缀吞并，只有完全相同文本仍精确去重。
 10. 单位：`分贝` 不作为分值边界。
 
-第三轮 Review 收口补充：健康检查类同一事项同时命中评分代表行与子要点时，合并行保留 8 分并进入 `scoring_criteria`；HTML 表格值行尾部空单元格被裁短时，纵向身份提取仍可取得项目名。
+第三轮 Review 收口补充：健康检查类同一事项同时命中评分代表行与子要点时，合并行保留 8 分并进入 `scoring_criteria`；HTML 表格值行尾部空单元格被裁短时，纵向身份提取仍可取得项目名。最终补充：不同 `score_item` 的同文本代表行/子要点不再跨项合并；非身份列的行内 `标签：值` 不误拒整行；HTML 表格保留空行边界，显式行内项目名优先于相邻表格纵向推断。
 
 ## 验证证据
 
-- `tests/backend/test_iss078_parse_granularity.py`：28 passed。
-- ISS076/077/078 回归：196 passed。
-- 评分、身份、清洗、挂载、目录、digest、response_plan、coverage、technical_assistant 等合并受影响套件：377 passed。
+- `tests/backend/test_iss078_parse_granularity.py`：30 passed。
+- ISS076/077/078 回归：198 passed。
+- 评分、身份、清洗、挂载、目录、digest、response_plan、coverage、technical_assistant 等合并受影响套件：280 passed。
 - `python backend/bid-core/smoke_t06.py`：exit 0。
 - `python backend/bid-core/export_openapi.py --check`：exit 0，契约一致。
 - `node scripts/check-project-governance.cjs`：exit 0。

@@ -834,6 +834,18 @@ def _valid_score_value(value) -> bool:
     return True
 
 
+def _cross_score_item_conflict(row: dict, clause: TechnicalClause) -> bool:
+    row_point = row.get("score_point") is True
+    clause_point = clause.extra.get("score_point") is True
+    row_rep = row.get("section_kind") == "scoring" and _valid_score_value(row.get("score")) and not row_point
+    clause_rep = clause.kind == "scoring" and _valid_score_value(clause.extra.get("score")) and not clause_point
+    if not ((row_point and clause_rep) or (clause_point and row_rep)):
+        return False
+    row_item = str(row.get("score_item") or "").strip()
+    clause_item = str(clause.extra.get("score_item") or "").strip()
+    return bool(row_item and clause_item and row_item != clause_item)
+
+
 def _remember_scoring(row: dict, clause: TechnicalClause) -> None:
     """模型三张清单里的评分项、分值、评分标准与★标记，挂到要求行上供清单与目录使用。"""
     for key in ("score_item", "criteria", "star", "score_point"):
@@ -1148,6 +1160,8 @@ def apply_technical_extract(
                 if not matter or not key:
                     continue
                 if str(matter) == key:
+                    if _cross_score_item_conflict(row, clause):
+                        continue
                     return row
                 row_source = row.get("source") or {}
                 scoring_involved = (

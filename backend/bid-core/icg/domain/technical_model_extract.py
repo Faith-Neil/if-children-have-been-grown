@@ -112,6 +112,20 @@ def _payload_items(payload: dict) -> list[dict]:
     return found
 
 
+def _cross_score_item_conflict(left: dict, right: dict) -> bool:
+    def roles(row: dict) -> tuple[bool, bool]:
+        point = row.get("score_point") is True
+        representative = row.get("kind") == "scoring" and _valid_score(row.get("score")) and not point
+        return point, representative
+    left_point, left_rep = roles(left)
+    right_point, right_rep = roles(right)
+    if not ((left_point and right_rep) or (right_point and left_rep)):
+        return False
+    left_item = str(left.get("score_item") or "").strip()
+    right_item = str(right.get("score_item") or "").strip()
+    return bool(left_item and right_item and left_item != right_item)
+
+
 def _merge_duplicate(entry: dict, item: dict, result: dict) -> None:
     """同一事项在需求和评分里各出现一次时，保留一条并补上评分项名、分值与评分标准。"""
     if entry["role"] != "response_mount" or str(item.get("role") or "response_mount") != "response_mount":
@@ -789,6 +803,8 @@ def extract_with_model(pages: list[str], model: Any, on_chunk=None) -> dict[str,
             existing = None
             for old, candidate in seen.items():
                 if key == old:
+                    if _cross_score_item_conflict(candidate, item):
+                        continue
                     existing = candidate
                     break
                 if not _same(key, old):

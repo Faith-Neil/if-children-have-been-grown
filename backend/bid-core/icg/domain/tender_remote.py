@@ -138,8 +138,18 @@ def html_to_text(text: str) -> str:
     value = re.sub(r"(?i)</t[dh]\s*>", " | ", value)
     value = re.sub(r"(?i)<br\s*/?>", "\n", value)
     value = re.sub(r"<[^>]+>", "", value)
-    lines = [re.sub(r"\s*\|\s*$", "", line).strip() for line in html.unescape(value).splitlines()]
-    return "\n".join(line for line in lines if line)
+    lines: list[str] = []
+    pending_blank = False
+    for raw_line in html.unescape(value).splitlines():
+        line = re.sub(r"\s*\|\s*$", "", raw_line).strip()
+        if line:
+            if pending_blank and lines:
+                lines.append("")
+            lines.append(line)
+            pending_blank = False
+        elif lines:
+            pending_blank = True
+    return chr(10).join(lines)
 
 
 _NOISE = re.compile(r"^([A-Za-z0-9]{1,3}|[\u4e00-\u9fa5]{1,2})$")

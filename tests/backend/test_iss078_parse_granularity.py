@@ -450,3 +450,40 @@ def test_prefixed_score_point_is_not_swallowed_by_scoring_representative():
     assert len(point_rows) == 1
     assert point_rows[0].get("score_point") is True
     assert is_mount_candidate(point_rows[0])
+
+
+def test_same_text_score_point_and_other_item_representative_stay_independent():
+    from icg.domain.technical_clause_extract import apply_technical_extract
+    from icg.domain.technical_digest import build_digest, scoring_criteria
+    quote_parent = "2 | 运维方案（10分），应急响应方案 | 10分 | 100分"
+    quote_child = "3 | 应急响应方案（5分） | 5分 | 100分"
+
+    class CrossItemModel(SplitModel):
+        def suggest(self, system, user):
+            return json.dumps({"scoring": [
+                {"item": "运维方案", "score": 10, "criteria": "运维细则", "points": ["应急响应方案"], "quote": quote_parent, "page": 1},
+                {"item": "应急响应方案", "score": 5, "criteria": "应急细则", "points": [], "quote": quote_child, "page": 1},
+            ]}, ensure_ascii=False)
+
+    page = quote_parent + chr(10) + "运维细则" + chr(10) + quote_child + chr(10) + "应急细则"
+    payload = extract_with_model([page], CrossItemModel())
+    assert len([item for item in payload["items"] if item.get("kind") == "scoring"]) == 3
+    workflow = {"requirements": {}, "files": {}}
+    apply_technical_extract(workflow, "f1", [page], set(), model=None, model_payload=payload)
+    rows = [row for row in workflow["requirements"].values() if row.get("text") == "应急响应方案"]
+    assert len(rows) == 2
+    point = next(row for row in rows if row.get("score_point") is True)
+    representative = next(row for row in rows if row.get("score_point") is False)
+    assert point["score_item"] == "运维方案" and point["score"] is None and point["criteria"] == "运维细则"
+    assert representative["score_item"] == "应急响应方案" and representative["score"] == 5.0 and representative["criteria"] == "应急细则"
+    digest = build_digest(workflow)
+    assert [(group["item"], group["score"]) for group in digest["scoring"]] == [("运维方案", 10.0), ("应急响应方案", 5.0)]
+    criteria = scoring_criteria(list(workflow["requirements"].values()))
+    assert len(criteria) == 2
+    assert sum(line.startswith("运维方案") for line in criteria) == 1
+    assert any(line.startswith("应急响应方案（5 分）") for line in criteria)
+
+
+def test_transposed_row_with_inline_nonidentity_label_value_still_reads_project():
+    page = "项目名称 | 项目编号 | 联系电话" + chr(10) + "数据中心升级项目 | SYN-001 | 联系电话：028-12345678"
+    assert extract_identity([page])["project_name"] == "数据中心升级项目"

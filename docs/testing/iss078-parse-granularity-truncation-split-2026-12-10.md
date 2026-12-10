@@ -10,9 +10,9 @@
 
 | 验证 | 命令 / 证据 | 结果 |
 |---|---|---|
-| 新增回归 | `python -m pytest tests/backend/test_iss078_parse_granularity.py -q` | 28 passed |
-| ISS076/077/078 回归 | `python -m pytest tests/backend/test_iss076_*.py tests/backend/test_iss077_*.py tests/backend/test_iss078_*.py -q` | 196 passed |
-| 受影响合并套件 | `python -m pytest tests/backend/test_iss076_*.py tests/backend/test_iss077_*.py tests/backend/test_iss078_*.py tests/backend/test_technical_digest.py tests/backend/test_iss069_scoring_extract.py tests/backend/test_parse_postprocess.py tests/backend/test_parse_quality.py tests/backend/test_parse_review.py tests/backend/test_tender_extraction.py tests/backend/test_tender_remote_parse.py tests/backend/test_tv_m0_t22_table_parse.py tests/backend/test_tv_m0_t31_clause_cleaning.py tests/backend/test_tv_m0_t32_outline_two_stage.py tests/backend/test_technical_response_plan.py tests/backend/test_technical_coverage_view.py tests/backend/test_technical_assistant.py -q` | 377 passed |
+| 新增回归 | `python -m pytest tests/backend/test_iss078_parse_granularity.py -q` | 30 passed |
+| ISS076/077/078 回归 | `python -m pytest tests/backend/test_iss076_*.py tests/backend/test_iss077_*.py tests/backend/test_iss078_*.py -q` | 198 passed |
+| 受影响合并套件 | `python -m pytest tests/backend/test_iss076_*.py tests/backend/test_iss077_*.py tests/backend/test_iss078_*.py tests/backend/test_technical_digest.py tests/backend/test_iss069_scoring_extract.py tests/backend/test_parse_postprocess.py tests/backend/test_parse_quality.py tests/backend/test_parse_review.py tests/backend/test_tender_extraction.py tests/backend/test_tender_remote_parse.py tests/backend/test_tv_m0_t22_table_parse.py tests/backend/test_tv_m0_t31_clause_cleaning.py tests/backend/test_tv_m0_t32_outline_two_stage.py tests/backend/test_technical_response_plan.py tests/backend/test_technical_coverage_view.py tests/backend/test_technical_assistant.py -q` | 280 passed |
 | 冒烟 | `python backend/bid-core/smoke_t06.py` | exit 0 |
 | OpenAPI | `python backend/bid-core/export_openapi.py --check` | exit 0，契约一致 |
 | 治理检查 | `node scripts/check-project-governance.cjs` | exit 0 |
@@ -49,6 +49,15 @@
 |---|---|
 | 合并代表行被子要点标记导致 `build_digest` 清空总分 | 健康检查合并用例串联 `extract_with_model → apply_technical_extract → build_digest → scoring_criteria`；合并行 `score=8.0`、`score_point=False`，digest 组总分 8，`scoring_criteria` 完整包含健康检查；纯子要点无分值回归继续通过 |
 | HTML 表格值行右侧空尾格裁短导致纵向身份漏抽 | `pages_from_chunks` 渲染 `项目名称 | 项目编号 | 预算金额` + `数据中心升级项目 | SYN-001 | [空尾格]`，`extract_identity` 取得 `project_name=数据中心升级项目`；过宽值行与值格为字段标签的错位行仍拒绝 |
+
+
+## 最终副作用收口（bbfbe63 之后）
+
+| 缺陷 | 回归证据 |
+|---|---|
+| 不同评分项的同文本子要点/代表行精确合并 | 运维方案 10 分的子要点 `应急响应方案` 与独立 `应急响应方案` 5 分经 `extract_with_model → apply_technical_extract → build_digest → scoring_criteria` 分别保留；criteria 各 1 条且不重复为两条运维方案 |
+| 非身份列含 `联系电话：值` 误拒整行 | `项目名称 | 项目编号 | 联系电话` 下一行含 `联系电话：028-12345678` 仍取得 `数据中心升级项目` |
+| 相邻 HTML 表跨表推断顶掉真实项目名 | `pages_from_chunks` 保留表间空行；空表单 + 设备表 + 显式 `项目名称：办公楼设施改造` 最终项目名为办公楼设施改造 |
 
 ## 离线快照对照摘要
 

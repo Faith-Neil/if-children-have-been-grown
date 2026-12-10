@@ -15,7 +15,7 @@
 | revision | parse-granularity-truncation-split-r1 |
 | 关联 Task | [BE-ISS078-T01](../docs/tasks/ISS078-PARSE-GRANULARITY-TRUNCATION-SPLIT.md#be-iss078-t01) |
 | 关联 PR | [PR #71](https://github.com/Faith-Neil/if-children-have-been-grown/pull/71)（未合并；分支 `feat/iss-078-parse-granularity-and-truncation-split`） |
-| 本地验收 | 已执行；新增回归 28 passed，ISS076/077/078 回归 196 passed，受影响合并套件 377 passed，冒烟/OpenAPI/治理/diff-check 通过 |
+| 本地验收 | 已执行；新增回归 30 passed，ISS076/077/078 回归 198 passed，受影响定向套件 280 passed，冒烟/OpenAPI/治理/diff-check 通过 |
 | 合入 | 未合入 |
 | 发布 | 未发布 |
 | 交付说明 | [BE-ISS078-T01](../docs/delivery/BE-ISS078-T01.md) |
@@ -63,7 +63,7 @@ PR #70 部署后，三份跨行业真实招标文件真机验收发现以下共�
 | AC-05 | 截断块最多递归 1 层对半拆分重试；拆分成功后不降质，仍失败时如实上报 `finish_reason` / `completion_tokens` | 通过；截断拆分合成测试 |
 | AC-06 | 德阳类单一来源/百分比摘要不强行转分值、不报评分缺失、不 409 | 通过；既有 ISS077 行为未改动 |
 | AC-07 | `65分贝` 不误抽为 65 分，原文数字与单位不被破坏 | 通过；parse_score 回归 |
-| AC-08 | 指定后端测试、离线快照对照、冒烟、OpenAPI、治理门禁、`git diff --check` 全部实跑并诚实记录 | 通过；196 passed ISS 回归、377 passed 受影响合并套件、冒烟/OpenAPI/治理/治理测试/diff-check 实跑 |
+| AC-08 | 指定后端测试、离线快照对照、冒烟、OpenAPI、治理门禁、`git diff --check` 全部实跑并诚实记录 | 通过；198 passed ISS 回归、280 passed 受影响定向套件、冒烟/OpenAPI/治理/治理测试/diff-check 实跑 |
 
 ## 六份基线 impact 与同步表
 
@@ -72,15 +72,15 @@ PR #70 部署后，三份跨行业真实招标文件真机验收发现以下共�
 | PRD | 无影响；缺陷修复不改变产品范围与验收口径 | `docs/PRD.md` 无需变更 | parse-granularity-truncation-split-r1 / ISSUE-078 / 2026-12-10 | 已复核 |
 | ROADMAP | 无影响；缺陷修复不改变阶段、依赖或发布顺序 | `docs/ROADMAP.md` 无需变更 | 同上 | 已复核 |
 | ARCHITECTURE | 无影响；解析与编目内部质量修复不改变模块边界或部署架构 | `docs/ARCHITECTURE.md` 无需变更 | 同上 | 已复核 |
-| TASK_BOARD | 有影响；新增 BE-ISS078-T01 并跟踪状态 | `docs/TASK_BOARD.md` 总看板 | 同上 | 已同步，最高 in-progress |
-| PROJECT_STATUS | 有影响；新增 ISSUE-078 当前进展与限制 | `docs/PROJECT_STATUS.md` | 同上 | 待同步 |
-| DOCUMENT_INDEX | 有影响；登记 Issue、任务书及后续交付/代码/验证文档 | `docs/DOCUMENT_INDEX.md` | 同上 | 待同步 |
+| TASK_BOARD | 有影响；新增 BE-ISS078-T01 并跟踪状态 | `docs/TASK_BOARD.md` 总看板 | 同上 | 已同步，最高 in-review |
+| PROJECT_STATUS | 有影响；新增 ISSUE-078 当前进展与限制 | `docs/PROJECT_STATUS.md` | 同上 | 已同步 |
+| DOCUMENT_INDEX | 有影响；登记 Issue、任务书及后续交付/代码/验证文档 | `docs/DOCUMENT_INDEX.md` | 同上 | 已同步 |
 
 ## 处理与复核记录
 
 | 日期 | revision / 状态 | 完成事实、问题与下一步 | 证据 / 复核人 |
 |---|---|---|---|
-| 2026-12-10 | parse-granularity-truncation-split-r1 / in-progress | 已基于 PR #70 真机验收快照登记 Issue 与任务卡；开始根因修复 | 用户任务说明与快照只读分析 |
+| 2026-12-10 | parse-granularity-truncation-split-r1 / in-review | 已基于 PR #70 真机验收快照登记 Issue 与任务卡；开始根因修复 | 用户任务说明与快照只读分析 |
 
 ## 本地验收与后续合入发布
 
