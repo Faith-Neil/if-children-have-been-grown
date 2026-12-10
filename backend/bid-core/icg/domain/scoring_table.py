@@ -756,6 +756,43 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
             search_at = match_at + 1
         return hits
 
+    def fuzzy_quote_line_hit(lines: list[str], needle: str) -> tuple[int, int] | None:
+        """OCR 跨列插入/格内断字时的有序近似定位。
+
+        精确子串仍是首选；这里只作为兜底。SequenceMatcher 的匹配块必须在原文中保持
+        与 quote 相同的先后顺序，因此不是松散关键词集合；再用高覆盖率与最小锚长防止
+        通用样板话冒充定位。覆盖不足或只剩零散短锚时仍判 quote_not_found。
+        """
+        if len(needle) < 12:
+            return None
+        compact_lines = [_compact(line) for line in lines]
+        joined = "".join(compact_lines)
+        if not joined:
+            return None
+        matcher = SequenceMatcher(None, needle, joined, autojunk=False)
+        blocks = [block for block in matcher.get_matching_blocks() if block.size]
+        significant = [block for block in blocks if block.size >= 4]
+        if not significant:
+            return None
+        coverage = sum(block.size for block in significant) / len(needle)
+        longest = max(block.size for block in significant)
+        if coverage < 0.8 or longest < 8:
+            return None
+        first = significant[0]
+        last = significant[-1]
+        start_pos = first.b
+        end_pos = last.b + last.size - 1
+        ends: list[int] = []
+        cursor = 0
+        for compact in compact_lines:
+            cursor += len(compact)
+            ends.append(cursor)
+        start_line = next((index for index, end in enumerate(ends) if end > start_pos), None)
+        end_line = next((index for index, end in enumerate(ends) if end > end_pos), None)
+        if start_line is None or end_line is None:
+            return None
+        return start_line, end_line
+
     def score_has_boundary(score: float, context: str) -> bool:
         # 先抽取完整数字 token 再按数值比较：2.50 与 2.5 等价，
         # 但 20 永远不等于 2，不能靠字符串边界形式凑配。
@@ -807,9 +844,13 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
         if len(needle) >= 3:
             for idx, page in enumerate(pages, start=1):
                 page_lines = [line.strip() for line in str(page or "").splitlines() if line.strip()]
-                # 先要求完整规范化 quote 在原文中连续命中。只有定位真实起止行后，
-                # 才允许从起始行向上补齐同一评分项名称/分值；原文单行只是引文子串绝不构成命中。
-                for quote_start, quote_end in quote_line_hits(page_lines, needle):
+                # 先要求完整规范化 quote 在原文中连续命中；跨列 OCR 失败时再用有序高覆盖
+                # 近似定位。只有定位真实起止行后，才允许从起始行向上补齐同一评分项名称/分值。
+                line_hits = quote_line_hits(page_lines, needle)
+                if not line_hits:
+                    fuzzy_hit = fuzzy_quote_line_hit(page_lines, needle)
+                    line_hits = [fuzzy_hit] if fuzzy_hit is not None else []
+                for quote_start, quote_end in line_hits:
                     following = page_lines[quote_start + 1] if quote_start + 1 < len(page_lines) else None
                     first_is_item_boundary = (starts_new_scoring_item(page_lines[quote_start], following)
                         and not (quote_start > 0 and repeated_part_empty_factor_continuation(page_lines[quote_start], page_lines[quote_start - 1])))
@@ -869,7 +910,20 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
                 first_piece = str(candidate or "").splitlines()[0] if str(candidate or "").splitlines() else ""
                 total_scores = [decimal_token(value) for value in project_total_scores(first_piece)]
                 total_scores = [value for value in total_scores if value is not None]
-                attributable_scores = total_scores or explicit_scores
+                compact_first_piece = re.sub(r"\s+", "", first_piece)
+                partition_scores = [
+                    decimal_token(match.group(2))
+                    for match in re.finditer(r"(技术部分|商务部分|价格部分)[（(]?(\d+(?:\.\d+)?)分", compact_first_piece)
+                ]
+                partition_scores = [value for value in partition_scores if value is not None]
+                # 分区总分不能借给具体评分项；但跨列 OCR 常把分区总分与首个评分项挤进
+                # 同一物理行，不能反过来吞掉行内真实条目分值。评分项自身的标题括号分值
+                # （服务质量保证措施（7分））仍是可归属总分，不按分区总分剔除。
+                if partition_scores:
+                    item_total_scores = [value for value in total_scores if value not in partition_scores]
+                    attributable_scores = item_total_scores or [value for value in explicit_scores if value not in partition_scores]
+                else:
+                    attributable_scores = total_scores or explicit_scores
                 if wanted_score is None or wanted_score not in attributable_scores:
                     return "score_not_in_source"
             if not text_evidence(name, candidate, min_len=4):

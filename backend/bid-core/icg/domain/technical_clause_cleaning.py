@@ -673,11 +673,14 @@ _SCORING_POINT_HARD_SIGNALS = frozenset({
 
 
 def _valid_scoring_point_row(row: dict) -> bool:
-    """评分表有效得分要点：来源页/引文与 score_item+score 元数据齐备。
+    """评分表有效得分要点：来源页/引文与 score_item 元数据齐备。
+    总分代表行必须有 score；score_point=True 的无分值业务要点同样豁免。
     这类要点常是「项目组织」等名词短语；短和无动词不是残句证据。"""
     if row.get("section_kind") != "scoring":
         return False
-    if not str(row.get("score_item") or "").strip() or not isinstance(row.get("score"), (int, float)):
+    if not str(row.get("score_item") or "").strip():
+        return False
+    if not isinstance(row.get("score"), (int, float)) and row.get("score_point") is not True:
         return False
     source = row.get("source") or {}
     return bool(str(source.get("quote") or "").strip() or source.get("page"))

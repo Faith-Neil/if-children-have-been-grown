@@ -383,16 +383,29 @@ def extract_scoring_rows(pages: list[str]) -> list[TechnicalClause]:
         for prefixed, plain in ((left, right), (right, left)):
             if "-" in prefixed and prefixed.rsplit("-", 1)[-1] == plain:
                 return True
-            # 列表格 factor 是规范短名，状态机跨行 score_item 常以该短名开头后接细则；
-            # 这代表同一评分项而非父子分项。
+        return False
+
+    def loose_scoring_item(left: str, right: str) -> bool:
+        for prefixed, plain in ((left, right), (right, left)):
             if len(plain) >= 3 and "-" not in prefixed and prefixed.startswith(plain):
                 return True
-            # OCR 把评分细则误作评分项时，常以“根据/按照/依据供应商……”开头，
-            # 规范短名嵌在细则中间。仅限这种程序性细则句包含关系，避免父项吸收子项。
             if (len(plain) >= 3 and "-" not in prefixed and plain in prefixed
                     and re.match(r"^(?:根据|依据|按照|结合|针对|对)", prefixed)):
                 return True
         return False
+
+    def mergeable_loose(clause: TechnicalClause, existing: TechnicalClause, left: str, right: str) -> bool:
+        if not loose_scoring_item(left, right):
+            return False
+        if clause.extract_source == existing.extract_source or clause.page != existing.page:
+            return False
+        c_score, e_score = clause.extra.get("score"), existing.extra.get("score")
+        if c_score is not None and e_score is not None and float(c_score) != float(e_score):
+            return False
+        c_quote, e_quote = str(clause.quote or ""), str(existing.quote or "")
+        if not c_quote or not e_quote:
+            return False
+        return c_quote[:30] in e_quote or e_quote[:30] in c_quote or c_quote == e_quote
 
     table_rows, _audit = parse_scoring_tables(pages)
     found: list[TechnicalClause] = []
@@ -422,6 +435,8 @@ def extract_scoring_rows(pages: list[str]) -> list[TechnicalClause]:
                 (existing for existing in found
                  if any(same_scoring_item(key, scoring_identity(existing.extra.get("score_item") or ""))
                         or same_scoring_item(key, scoring_identity(existing.text))
+                        or mergeable_loose(clause, existing, key, scoring_identity(existing.extra.get("score_item") or ""))
+                        or mergeable_loose(clause, existing, key, scoring_identity(existing.text))
                         for key in keys)),
                 None,
             )
@@ -551,6 +566,17 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
             label_cell, score, score_match = score_cells[0]
             label = _strip_score(label_cell, score_match)
             compact_label = re.sub(r"\s+", "", label)
+            if not compact_label or len(compact_label) <= 2:
+                try:
+                    score_index = cells.index(label_cell)
+                except ValueError:
+                    score_index = 0
+                previous_cells = [cell.strip() for cell in cells[:score_index] if cell.strip() and _score_match(cell) is None]
+                if previous_cells:
+                    fallback = re.sub(r"^\d+(?:\.\d+)*[、.．\s]*", "", previous_cells[-1]).strip(" ，,；;。")
+                    if len(fallback) >= 2 and not fallback.startswith("的"):
+                        label = fallback
+                        compact_label = re.sub(r"\s+", "", label)
             if compact_label.startswith("的"):
                 # OCR/表格换行会把评分项主题切到上一行（如“……服务方案” + “的理解（4分）”）。
                 # 分值后同一物理行常还接评分细则；先只取断行标题碎片，细则回到 criteria。
@@ -583,7 +609,7 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
                     compact_label = re.sub(r"\s+", "", label)
                 else:
                     continue
-            if len(compact_label) <= 2:
+            if not compact_label or len(compact_label) < 2 or re.fullmatch(r"[\W_]+", compact_label):
                 continue
             if len(cells) == 1:
                 inline_label = re.match(r"^([^，。；;：:|\s]{2,30})[：:]\s*(.*)$", label)
@@ -800,7 +826,7 @@ def _remember_extract(row: dict, clause: TechnicalClause) -> None:
 
 def _remember_scoring(row: dict, clause: TechnicalClause) -> None:
     """模型三张清单里的评分项、分值、评分标准与★标记，挂到要求行上供清单与目录使用。"""
-    for key in ("score_item", "criteria", "star"):
+    for key in ("score_item", "criteria", "star", "score_point"):
         value = clause.extra.get(key)
         if value not in (None, "") and not row.get(key):
             row[key] = value
@@ -996,7 +1022,7 @@ def apply_technical_extract(
     def _merge_scoring_metadata(target: TechnicalClause, source: TechnicalClause) -> None:
         if source.kind == "scoring":
             target.kind = "scoring"
-        for meta_key in ("score_item", "criteria", "star"):
+        for meta_key in ("score_item", "criteria", "star", "score_point"):
             value = source.extra.get(meta_key)
             if value not in (None, "") and target.extra.get(meta_key) in (None, ""):
                 target.extra[meta_key] = value

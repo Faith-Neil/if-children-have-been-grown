@@ -10,20 +10,36 @@
 
 | 验证 | 命令 / 证据 | 结果 |
 |---|---|---|
-| 新增回归 | `python -m pytest tests/backend/test_iss078_parse_granularity.py -q` | 11 passed |
-| ISS076/077/078 回归 | `python -m pytest tests/backend/test_iss076_*.py tests/backend/test_iss077_*.py tests/backend/test_iss078_*.py -q` | 179 passed |
-| 其他受影响套件 | 评分、身份、清洗、挂载、digest、response_plan、coverage 受影响套件 | 174 passed |
+| 新增回归 | `python -m pytest tests/backend/test_iss078_parse_granularity.py -q` | 20 passed |
+| ISS076/077/078 回归 | `python -m pytest tests/backend/test_iss076_*.py tests/backend/test_iss077_*.py tests/backend/test_iss078_*.py -q` | 188 passed |
+| 受影响合并套件 | `python -m pytest tests/backend/test_iss076_*.py tests/backend/test_iss077_*.py tests/backend/test_iss078_*.py tests/backend/test_technical_digest.py tests/backend/test_iss069_scoring_extract.py tests/backend/test_parse_postprocess.py tests/backend/test_parse_quality.py tests/backend/test_parse_review.py tests/backend/test_tender_extraction.py tests/backend/test_tv_m0_t31_clause_cleaning.py tests/backend/test_tv_m0_t32_outline_two_stage.py tests/backend/test_technical_response_plan.py tests/backend/test_technical_coverage_view.py tests/backend/test_technical_assistant.py -q` | 350 passed |
 | 冒烟 | `python backend/bid-core/smoke_t06.py` | exit 0 |
 | OpenAPI | `python backend/bid-core/export_openapi.py --check` | exit 0，契约一致 |
+| 治理检查 | `node scripts/check-project-governance.cjs` | exit 0 |
+| 治理测试 | `node --test tests/governance/*.test.cjs` | exit 0 |
 | 空白符 | `git diff --check` | exit 0 |
-| 离线对照 | `C:\tmp\icg-validation-dd68d9e\iss078-offline-comparison.json` | 重庆两条目录残片重清洗均为 `fragment_filtered/toc_line` |
+| 离线对照 | `C:\tmp\icg-validation-dd68d9e\iss078-offline-comparison.json` | 重庆目录残片过滤、HSZC 2 行/60 分、第 26 页双轨 4 项/30 分 |
+
+## 本轮 Review 修复覆盖
+
+| 缺陷 | 回归证据 |
+|---|---|
+| 状态机提前丢弃独立分值格与合法两字评分项 | `培训方案` 5 分可从相邻名称列回退；独立 `培训` 2 分保留；不可恢复的 `的理解` 残片仍拒绝 |
+| 前缀归并吞并独立评分项 | `巡检方案` 2 分与 `巡检方案及报告` 1 分同源相邻保留为两条；宽松归并限跨源、同页、分值兼容、quote 同位置 |
+| 有效 `points` 丢失或重复计分 | 服务方案 15 分保留巡检计划/应急预案两个无分值挂载要点并进入同一 S 组，总分仍 15；扣分说明不独立成行 |
+| 截断重试丢首轮 salvage / 无重叠上下文 | 首轮恢复的跨切分线要求在两半漏抽时仍保留；第二半携带页锚、活跃表头与中点重叠，重复项不入库 |
+| OCR 格内断字/跨列导致核验误拒 | 有序高覆盖 quote 近似定位接受真实评分项；分区总分不能冒充评分项分值 |
+| 客观人员/业绩/报价混入技术矩阵 | 人员年限/人数类加分、投标人业绩、投标总报价均以 `objective_or_price_item` 拒绝 |
 
 ## 离线快照对照摘要
 
-- 重庆：`运维服务范围... 39`、`运维服务期...` 新清洗结果均为 `fragment_filtered/toc_line`；评分子点按 `score_item+score` 投影为代表行，不再按子点重复计分；旧快照投影为 3 行/16 分，其中 4 分断行项因快照缺上一行原文无法离线补全。
-- HSZC：快照未保存完整逐页原文，不能伪造完整重跑；合成表单回归证明 `项目编号` 不会再作为 `project_name`，纵向表头/值行可恢复真实项目名与代理机构，评分说明行与客观业绩行被过滤，快照行投影收敛为 2 行/60 分。
+- 重庆目录残片：`运维服务范围... 39`、`运维服务期...` 新清洗结果均为 `fragment_filtered/toc_line`。
+- 重庆编目：旧快照 `outline_source=rule`、`tree_model_failed=true`，`outline_reason` 为“模型目录编排已失败，当前目录是规则草稿；请点击「重新生成目录」重试。”；旧快照 63 个标题 / 53 个任务，用最新规则兜底重放为 24 个标题 / 13 个任务（一级 11、二级 13）。目录验证仍提示少量人工复核事项，但不影响碎片化收敛统计。
+- 重庆第 26 页纯规则：2 行 / 9 分，无 `的理解` 残片；纯规则不再强解跨列交错 OCR。
+- 重庆第 26 页双轨：真实 Qwen 只读探测 `finish_reason=stop`、`completion_tokens=2245`；7 条候选经核验与过滤后接受 4 条技术评分项，总分 30（14 + 4 + 5 + 7），人员配置实力、投标人业绩、投标总报价均拒绝。
+- HSZC：评分快照行投影仍为 2 行/60 分；合成表单回归证明 `项目编号` 不会再作为 `project_name`，纵向表头/值行可恢复真实项目名与代理机构。
 - 德阳：快照只保存 chunk failure 摘要，未保存原始 page 10 文本；对半拆分恢复行为由合成高密度截断测试覆盖。两半成功时 `truncated_chunks=0`、`extract_degraded=false`；仍失败路径保留 `chunk_failures` 的 `finish_reason/completion_tokens/raw_chars` 字段。
 
 ## 未覆盖与诚实限制
 
-未写生产库、未重新部署、未跑真实招标文件完整解析、未重启重庆中烟全量生成。当前结论仅限本地合成回归、受影响存量套件和快照离线对照。
+未写生产库、未重新部署、未跑三份真实招标文件完整解析、未重启重庆中烟全量生成。第 26 页结论是真实 OCR + 真实只读模型探测的离线后处理；HSZC / 德阳仍受快照缺完整逐页原文限制，不能伪报为真实全文重跑。

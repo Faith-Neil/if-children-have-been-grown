@@ -57,7 +57,11 @@ def test_truncated_dense_chunk_splits_once_and_recovers():
     assert model.calls == 3
     assert result["truncated_chunks"] == 0
     assert result["extract_degraded"] is False
-    assert result["requirement_count"] == 2
+    assert result["requirement_count"] == 3
+    texts = [item["text"] for item in result["items"]]
+    assert texts.count("第一条要求") == 1
+    assert texts.count("要求2") == 1
+    assert texts.count("要求3") == 1
 
 
 def test_rule_outline_collapses_dense_theme_instead_of_fragmenting_200plus_rows():
@@ -149,7 +153,7 @@ def test_procedural_criteria_sentence_does_not_duplicate_canonical_scoring_item(
     monkeypatch.setattr(
         scoring_table_module,
         "parse_scoring_tables",
-        lambda pages: ([ScoringRow("服务方案", 15.0, "根据方案完整性评审", "technical", 1, "")], {}),
+        lambda pages: ([ScoringRow("服务方案", 15.0, "根据方案完整性评审", "technical", 1, long_item)], {}),
     )
     monkeypatch.setattr(
         extract_module,
@@ -163,3 +167,118 @@ def test_procedural_criteria_sentence_does_not_duplicate_canonical_scoring_item(
     assert len(rows) == 1
     assert rows[0].extra.get("score_item") == "服务方案"
     assert rows[0].extra.get("score") == 15.0
+
+
+
+def test_state_machine_recovers_adjacent_name_cell_and_keeps_two_character_items():
+    from icg.domain.technical_clause_extract import extract_scoring_rows
+    rows = extract_scoring_rows(["""| 评分因素 | 评分标准 |
+| 培训方案 | （5分） |
+| 培训（2分） | 按内容评审 |"""])
+    pairs = {(row.extra.get("score_item"), row.extra.get("score")) for row in rows}
+    assert ("培训方案", 5.0) in pairs
+    assert any(str(row.extra.get("score_item") or "").startswith("培训") and row.extra.get("score") == 2.0 for row in rows)
+
+
+def test_same_source_prefixed_scoring_items_do_not_merge():
+    from icg.domain.technical_clause_extract import extract_scoring_rows
+    rows = extract_scoring_rows(["""评分标准
+巡检方案（2分） 按内容评审
+巡检方案及报告（1分） 按报告质量评审"""])
+    scores = sorted(float(row.extra.get("score") or 0) for row in rows)
+    assert scores == [1.0, 2.0]
+
+
+def test_scoring_points_are_mountable_without_duplicating_parent_score():
+    class PointModel(SplitModel):
+        def suggest(self, system, user):
+            return json.dumps({"scoring":[{"item":"服务方案","score":15,"criteria":"方案完整","points":["巡检计划","应急预案","扣完为止"],"quote":"服务方案（15分）"}]},ensure_ascii=False)
+    result = extract_with_model(["服务方案（15分） 方案完整 巡检计划 应急预案"], PointModel())
+    scoring = [item for item in result["items"] if item["kind"] == "scoring"]
+    assert {item["text"] for item in scoring} >= {"服务方案", "巡检计划", "应急预案"}
+    assert result["scoring_count"] == 1
+    assert sum(float(item.get("score") or 0) for item in scoring) == 15.0
+
+
+def test_verify_accepts_ordered_ocr_interleaving_but_not_partition_total():
+    from icg.domain.scoring_table import verify_llm_scoring_items
+    page = "技术部分（3 0 分） 评标委员会对服务方案的完整 3、数据备份方案 性、合理性、针对性按以下内容评审 性（14分）"
+    quote = "评标委员会对服务方案的完整性、合理性、针对性按以下内容评审"
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "服务方案的完整性、合理性、针对性", "score": 14, "criteria": quote, "quote": quote, "page": 1},
+    ], [page])
+    assert len(accepted) == 1 and accepted[0].score == 14.0 and not rejected
+    accepted, rejected = verify_llm_scoring_items([
+        {"item": "服务方案的完整性、合理性、针对性", "score": 30, "criteria": quote, "quote": quote, "page": 1},
+    ], [page])
+    assert not accepted and rejected and rejected[0]["reason"] in {"score_not_in_source", "score_conflicts_source"}
+
+
+def test_objective_personnel_performance_and_price_items_are_rejected_before_technical_matrix():
+    from icg.domain.technical_model_extract import _verify_main_scoring_payload
+    page = "人员配置实力（4分） 远程运维人员4人以上且经验1年以上得4分 投标人业绩（6分） 每提供一个合同得1分 投标总报价（60分） 价格最低得满分"
+    payload = {"scoring": [
+        {"item": "人员配置实力", "score": 4, "criteria": "远程运维人员4人以上且经验1年以上得4分", "points": ["远程运维人员4人以上"], "quote": "人员配置实力（4分）", "page": 1},
+        {"item": "投标人业绩", "score": 6, "criteria": "每提供一个合同得1分", "quote": "投标人业绩（6分）", "page": 1},
+        {"item": "投标总报价", "score": 60, "criteria": "价格最低得满分", "quote": "投标总报价（60分）", "page": 1},
+    ]}
+    filtered, rejected = _verify_main_scoring_payload(payload, [page])
+    assert filtered["scoring"] == []
+    assert len(rejected) == 3
+    assert all(row["reason"] == "objective_or_price_item" for row in rejected)
+
+
+
+def test_scoreless_scoring_point_merged_into_requirement_does_not_inflate_score_count():
+    class PointMergeModel(SplitModel):
+        def suggest(self, system, user):
+            return json.dumps({
+                "requirements": [{"text": "巡检计划", "quote": "巡检计划"}],
+                "scoring": [{"item": "服务方案", "score": 15, "criteria": "服务方案（15分）", "points": ["巡检计划"], "quote": "服务方案（15分）"}],
+            }, ensure_ascii=False)
+    result = extract_with_model(["服务方案（15分） 巡检计划"], PointMergeModel())
+    assert result["scoring_count"] == 1
+    assert sum(float(item.get("score") or 0) for item in result["items"] if item["kind"] == "scoring") == 15.0
+
+
+def test_split_extract_blob_carries_overlap_page_anchor_and_active_table_header():
+    from icg.domain.technical_model_extract import _split_extract_blob
+    lines = ["[第 9 页]", "| 评分因素 | 评分标准 |", "| --- | --- |"] + [f"第{i}条技术要求。" for i in range(12)]
+    first, second = _split_extract_blob("\n".join(lines))
+    second_lines = second.splitlines()
+    assert second_lines[0] == "[第 9 页]"
+    assert "| 评分因素 | 评分标准 |" in second_lines[:3]
+    assert "| --- | --- |" in second_lines[:3]
+    overlap = set(first.splitlines()[-3:]) & set(second_lines[-len(second_lines):])
+    assert len(overlap) >= 2
+
+
+def test_unrecoverable_leading_debris_scoring_name_is_still_rejected():
+    from icg.domain.technical_clause_extract import extract_scoring_rows
+    rows = extract_scoring_rows(["""评分标准
+的理解（4分） 按理解深度独立评审"""])
+    assert not any(row.text == "的理解" or str(row.extra.get("score_item") or "") == "的理解" for row in rows)
+
+
+def test_scoreless_scoring_points_enter_digest_under_parent_without_score_inflation():
+    from icg.domain.technical_digest import build_digest
+    workflow = {"requirements": {
+        "point-first": {
+            "id": "point-first", "technical_clause": True, "status": "confirmed", "section_kind": "scoring",
+            "text": "巡检计划", "score_item": "服务方案", "score_point": True,
+            "criteria": "方案完整", "source": {"quote": "服务方案（15分）", "page": 1},
+        },
+        "parent": {
+            "id": "parent", "technical_clause": True, "status": "confirmed", "section_kind": "scoring",
+            "text": "服务方案", "score_item": "服务方案", "score": 15.0,
+            "criteria": "方案完整", "source": {"quote": "服务方案（15分）", "page": 1},
+        },
+    }}
+    digest = build_digest(workflow)
+    assert len(digest["scoring"]) == 1
+    group = digest["scoring"][0]
+    assert group["item"] == "服务方案" and group["score"] == 15.0
+    assert {point["text"] for point in group["points"]} == {"巡检计划", "服务方案"}
+    assert sum(float(group["score"] or 0) for group in digest["scoring"]) == 15.0
+    from icg.domain.technical_digest import scoring_criteria
+    assert len(scoring_criteria(list(workflow["requirements"].values()))) == 1
