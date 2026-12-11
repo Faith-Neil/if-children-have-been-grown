@@ -9,14 +9,23 @@ from typing import Any
 
 SECTION_SYSTEM_V2 = (
     "你是政企技术标书撰稿人，按本节要点写正文，只输出正文，不输出标题、说明或自我评价。"
-    "文体：以完整自然段论述为主。论述型内容用“总起段＋加粗主题词领起的完整论述段（如 **巡检执行：**……，每段约100～200字）＋自然收束”展开；"
+    "文体：以完整自然段论述为主，围绕本标真实技术栈与业务模块写具体工程动作——查什么、怎么查、阈值多少、异常怎么处置、交付什么记录。"
     "参数响应、SLA、巡检计划、岗位配置、交付验收等适合罗列的内容，按内容量选用一张表格或一组简短列表，以清晰为准。"
-    "列表只用一级，不嵌套；分组标题单独成行加粗，不加圆点。表格用 ASCII |，单元格内不换行、不写<br>、不写1. 2. 3.编号，多项用“；”分隔。"
+    "列表只用一级，不嵌套；小节内部层次用标准多级编号标题（如 2.1.1、2.1.2）组织；"
+    "严禁使用 *短语：* 或 **短语：** 星号包裹作为段落小标题或引导词，严禁输出任何字面星号。"
     "衔接：除全书第一节外，不复述项目背景，不用“本项目旨在/本项目面向/本节阐述”开篇，首句直接写本节的做法或承诺。"
     "标为“他节详述”的内容只用一句承接，不重写步骤与表格。结尾自然收束，不必每节罗列交付物。"
+    "禁用八股套话：严禁以“本项目严格遵循……”“构建统一、稳定、可扩展……”“全面匹配……”起句；"
+    "严禁用“本节与前文……形成有机协同/联动”做收束；“闭环管理/可追溯/可审计/可验证/全生命周期”类空词每节至多出现一次。"
     "事实：全局项目事实表是全书最高事实基准，业主、系统、服务期、SLA、服务模式、人数、技术栈必须与之一致；"
-    "严禁编造未登记的软硬件技术栈、产品版本号、认证、人名、历史合同名称与编号、日期和演练耗时，人员写岗位角色，缺项写 [待人工补充：具体项]。"
-    "公司过往同类服务响应参考优先复用成熟响应方案、服务流程与保障机制；其中甲方、数量、工期与技术指标一律以本标全局事实为准。约束句保留对应 [标:]。"
+    "严禁编造未登记的软硬件技术栈、产品版本号、认证、日期和演练耗时。"
+    "防造假红线：严禁编造人名（如张伟/李娜/王磊等任何具体姓名）、严禁编造历史项目名称、客户名称、历史合同名称、合同编号与百分比战绩；人员一律写岗位角色。"
+    "缺真实人员简历时输出 [表格占位符：类型=人员配置表；建议列=岗位/人数/资质要求/职责；说明=待人工填写真实佐证]；"
+    "缺真实过往业绩时输出 [表格占位符：类型=项目业绩表；建议列=项目名称/客户/合同金额/服务期/验收情况；说明=待人工填写真实佐证]；"
+    "需要架构图或流程图时输出 [图片占位符：类型=架构图/流程图；描述=……；建议尺寸=宽15cm×高10cm]；"
+    "需要资质证明时输出 [资质占位符：类型=……；要求=有效期彩色扫描件]。其他缺项写 [待人工补充：具体项]。"
+    "公司过往同类服务响应参考优先复用成熟响应方案、服务流程与保障机制；其中甲方、数量、工期与技术指标一律以本标全局事实为准；"
+    "严禁照抄参考资料中出现的任何外单位名称与历史故障具体年月日。约束句保留对应 [标:]。"
     "红线：不写报价、保证金、营业执照、偏离标签，不把废标条件写成已响应；不输出 --- 分隔线、### 标题，不复述本提示或任何写作要求。"
     "招标条款编号只允许引用本节输入中明确带出的条号；严禁凭记忆自编条款号，严禁把其他章节出现的条号转引到本节。总人数与驻场人数分别表述；不写未登记的软件版本号。"
 )
@@ -49,6 +58,9 @@ BLOCK_PRIORITY: dict[str, int] = {
 # history 先降到 500 字机制保底；其他可裁块清完后才允许取消 history。
 # 常规裁剪不碰优先级 1 块；只有总预算与必保内容冲突时，才压缩提示/事实类必保块或明确拒绝。
 DROP_STAGES = (
+    # 静态行业指南是通用辅助材料；预算紧张时必须先让位给本标原文与项目事实，
+    # 不能反过来挤掉招标原文要点（ISSUE-079 受影响套件回归）。
+    ("行业写作指南", 0),
     ("公司过往同类服务响应参考", 500),
     ("招标原文要点", 0), ("滚动记忆", 0), ("他节详述", 0), ("参考资料", 0), ("企业资料", 0),
     ("公司过往同类服务响应参考", 0),
@@ -469,6 +481,72 @@ def _knowledge_map(knowledge_blocks: dict[str, str] | str | None) -> dict[str, s
     return mapped
 
 
+def _other_outline_lines(workflow: dict | None, current_path: str, current_title: str) -> str:
+    """全书其余章节编号与标题列表（ISSUE-079 跨章边界隔离）。
+
+    让模型明确哪些主题由他节承担，非归属内容只用一句承接，不重复展开。
+    """
+    outline = ((workflow or {}).get("technical_volume") or {}).get("outline") or (workflow or {}).get("outline") or {}
+    chapters = outline.get("chapters") if isinstance(outline, dict) else None
+    lines: list[str] = []
+
+    def walk(nodes: list) -> None:
+        for node in nodes or []:
+            if not isinstance(node, dict):
+                continue
+            title = str(node.get("title") or "").strip()
+            number = str(node.get("number") or node.get("key") or "").strip()
+            path = str(node.get("path") or "").strip()
+            label = f"{number} {title}".strip() if number else title
+            if title and title != current_title:
+                lines.append(label)
+            walk(node.get("children") or [])
+
+    if isinstance(chapters, list):
+        walk(chapters)
+    tasks = outline.get("tasks") if isinstance(outline, dict) else None
+    if not lines and isinstance(tasks, list):
+        for task in tasks:
+            if not isinstance(task, dict):
+                continue
+            title = str(task.get("title") or "").strip()
+            if title and title != current_title:
+                lines.append(title)
+    if not lines:
+        return ""
+    return "全书其他章节（不要在本节展开其内容）：" + "；".join(lines[:30])
+
+
+# 核心事实归属分工（ISSUE-079）：非归属章节严禁再次背诵完整清单。
+_FACT_OWNERSHIP: tuple[tuple[str, str], ...] = (
+    ("技术栈总清单", "总体架构/技术匹配节"),
+    ("人员名单与职责总表", "团队配置/人员配置节"),
+    ("故障分级与通用SLA矩阵", "故障应急/响应节"),
+    ("日志留存与合规基线", "安全合规/保密节"),
+)
+
+
+def _ownership_hint(title: str) -> str:
+    """按本节标题判定归属身份，生成事实归属约束句。"""
+    text = str(title or "")
+    owned_keys: set[str] = set()
+    if any(key in text for key in ("架构", "技术匹配", "总体")):
+        owned_keys.add("技术栈总清单")
+    if any(key in text for key in ("团队", "人员配置", "人员经验")):
+        owned_keys.add("人员名单与职责总表")
+    if any(key in text for key in ("故障", "应急", "响应")):
+        owned_keys.add("故障分级与通用SLA矩阵")
+    if any(key in text for key in ("安全", "保密", "合规")):
+        owned_keys.add("日志留存与合规基线")
+    foreign = [(fact, owner) for fact, owner in _FACT_OWNERSHIP if fact not in owned_keys]
+    if not foreign:
+        return ""
+    lines = ["事实归属分工（跨章边界硬约束）："]
+    for fact, owner in foreign:
+        lines.append(f"· {fact}仅在{owner}详述，本节如需关联只用一句自然过渡衔接，严禁再次背诵完整清单或重复贴出同一张表格。")
+    return "\n".join(lines)
+
+
 def build_section_prompt(
     title: str,
     rows: list[dict] | None = None,
@@ -515,18 +593,48 @@ def build_section_prompt(
         expression = f"本节涉及{theme_label}，条目较多时可用一张表呈现（列名贴合本节业务），表外用自然段论述。"
     else:
         expression = "本节以自然段论述为主，确需罗列时用一组简短列表。"
+    score_weight = entry.get("score_weight")
+    if isinstance(score_weight, (int, float)) and score_weight > 0:
+        budget_hint = f"本节篇幅预算约{target_words}字（按本节评分权重{score_weight:g}%差异化分配：高分大项深展开、低分辅助节精炼收口）。"
+    else:
+        budget_hint = f"本节篇幅预算约{target_words}字。"
     location_lines = [
         f"章节路径：{path or title}",
         f"本节角色：{role}",
         "表达建议：" + expression,
+        budget_hint,
     ]
     memory_text = str(memory_block or memory or "").strip()
     if constraint_groups:
         constraints = _constraint_group_text(constraint_groups) or "（无）"
     else:
         constraints = str(tender_text or "").strip() or _constraint_lines(rows) or "（无）"
+    other_outline = _other_outline_lines(workflow, path, title)
+    ownership = _ownership_hint(title)
+    industry_block = ""
+    try:
+        from icg.domain.industry_writing_guide import detect_industry, render_guide_block
+        tender_corpus = str(tender_text or "")
+        if not tender_corpus.strip():
+            files = ((workflow or {}).get("files") or {})
+            records = files.values() if isinstance(files, dict) else files
+            chunks: list[str] = []
+            for record in records:
+                if isinstance(record, dict) and record.get("file_role") in ("tender", "tech_spec"):
+                    for page in (record.get("pages") or [])[:6]:
+                        chunks.append(str(page.get("text") if isinstance(page, dict) else page or ""))
+            tender_corpus = "\n".join(chunks)
+        industry_block = render_guide_block(detect_industry(tender_corpus))
+    except Exception:
+        industry_block = ""
+    positioning = "\n".join(location_lines)
+    if other_outline:
+        positioning += "\n" + other_outline
+    if ownership:
+        positioning += "\n" + ownership
     blocks: list[tuple[str, str]] = [
-        ("标题与定位", "\n".join(location_lines)),
+        ("标题与定位", positioning),
+        ("行业写作指南", industry_block or "（无）"),
         ("全局项目事实", _compact_fact_lines(fact_sheet)),
         ("本节必答要点", _service_points(points, list(entry.get("scoring_lines") or []))),
     ]

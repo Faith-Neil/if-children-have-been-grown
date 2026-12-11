@@ -373,6 +373,176 @@ def _case_year_conflicts(body: str, sheet: dict[str, Any]) -> list[str]:
     return warnings
 
 
+# ---- ISSUE-079 封板：轻量防造假提示（只 warning，不篡改正文） ----
+# 常见测试合成姓名一旦出现在人员配置/拟派人员语境，模型大概率在填“看起来像真人”的占位人名。
+# 这不是身份事实判定，只要求人工复核；真实人员材料仍由人工在编辑台确认。
+_AI_PLACEHOLDER_NAMES = ("张伟", "李娜", "王磊", "陈婷", "张三", "李四", "王五", "王芳", "刘洋", "陈杰", "杨静", "赵敏")
+_PERSONNEL_CONTEXT = re.compile(
+    r"人员配置|拟派|拟任|项目团队|团队成员|项目经理|技术负责人|运维工程师|实施工程师|姓名|岗位|人员表|驻场人员|服务团队"
+)
+_YEAR_TEXT = re.compile(r"(?:19|20)\d{2}\s*年")
+_YEAR_STRONG_ACHIEVEMENT = re.compile(
+    r"曾为|已为|曾在|承接|中标|通过验收|获得[^，。；]{0,10}(?:好评|认可)|成功案例|项目业绩|"
+    r"客户[^，。；]{0,6}(?:好评|认可)|故障率[^，。；]{0,8}(?:下降|降低)|满意度[^，。；]{0,8}(?:提升|达到)|"
+    r"已完成|完成[^，。；]{0,20}(?:验收|交付|割接|实施|运维)"
+)
+_YEAR_SERVICE_CLAIM = re.compile(r"(?:为|向)[^，。；]{1,30}提供[^，。；]{0,30}(?:服务|运维|实施)")
+_YEAR_ACHIEVEMENT = re.compile(r"(?:" + _YEAR_STRONG_ACHIEVEMENT.pattern + r")|(?:" + _YEAR_SERVICE_CLAIM.pattern + r")")
+_CURRENT_PROJECT_COMMITMENT = re.compile(r"本项目|服务期限|服务期|合同期限|合同期|工期|履约期|自(?:\s*(?:19|20)\d{2}\s*年|合同签订|项目启动)")
+_CURRENT_CLIENT_TARGET = re.compile(r"(?:为|向)(?:招标人|采购人|甲方|业主)")
+_ORGANIZATION_TOKEN = re.compile(r"[一-鿿]{2,12}(?:医院|银行|公司|集团|局|中心|大学|学院|单位)")
+
+
+def _fake_person_name_warnings(body: str) -> list[str]:
+    """典型 AI 占位姓名出现在人员配置/拟派人员语境时提示人工复核。"""
+    warnings: list[str] = []
+    text = str(body or "")
+    lines = text.splitlines()
+    # 人员表常把「姓名/岗位」放在表头，数据行只剩 `| 张伟 | 本科 |`。
+    # 表头后的连续表格行同样视为人员配置语境；正文则保留就近词窗口判断。
+    personnel_table_rows: set[int] = set()
+    table_tail = 0
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if not stripped:
+            table_tail = 0
+            continue
+        if _PERSONNEL_CONTEXT.search(line):
+            personnel_table_rows.add(index)
+            if "|" in line or "人员配置" in line or "人员表" in line:
+                table_tail = 8
+            continue
+        if table_tail and "|" in line:
+            personnel_table_rows.add(index)
+            if not re.fullmatch(r"[|\s:\-—]+", stripped):
+                table_tail -= 1
+        elif table_tail and not re.fullmatch(r"[|\s:\-—]+", stripped):
+            table_tail = 0
+    found: list[str] = []
+    offset = 0
+    line_numbers: dict[int, int] = {}
+    for index, line in enumerate(lines):
+        line_numbers[index] = offset
+        offset += len(line) + 1
+    for name in _AI_PLACEHOLDER_NAMES:
+        for match in re.finditer(re.escape(name), text):
+            start = max(0, match.start() - 36)
+            end = min(len(text), match.end() + 36)
+            context = text[start:end]
+            line_index = 0
+            for index, line_start in line_numbers.items():
+                if line_start <= match.start():
+                    line_index = index
+                else:
+                    break
+            if line_index not in personnel_table_rows and not _PERSONNEL_CONTEXT.search(context):
+                continue
+            if name not in found:
+                found.append(name)
+            break
+    if found:
+        warnings.append("疑似 AI 占位假人名：{}出现在人员配置/拟派人员语境，请人工复核真实人员材料".format("、".join(found[:4])))
+    return warnings
+
+
+def _material_corpus(workflow: dict | None) -> str:
+    """项目材料轻量语料：招标/技术规范原文、事实表与企业/项目材料字段。
+
+    仅用于“是否有佐证”的提示判断，不把历史标书检索切片自动当成正式业绩证据。
+    """
+    wf = workflow or {}
+    parts: list[str] = []
+    files = wf.get("files") or {}
+    records = files.values() if isinstance(files, dict) else files
+    for record in records or []:
+        if not isinstance(record, dict):
+            continue
+        for page in record.get("pages") or []:
+            parts.append(str(page.get("text") if isinstance(page, dict) else page or ""))
+    for key in (
+        "global_fact_sheet", "global_fact_sheet_snapshot", "technical_facts", "facts",
+        "enterprise_materials", "project_materials", "company_materials", "materials", "library",
+    ):
+        value = wf.get(key)
+        if not value:
+            continue
+        if isinstance(value, str):
+            parts.append(value)
+        else:
+            try:
+                parts.append(json.dumps(value, ensure_ascii=False, default=str))
+            except (TypeError, ValueError):
+                parts.append(str(value))
+    return "\n".join(parts)
+
+
+def _achievement_supported(sentence: str, corpus: str) -> bool:
+    """年份战绩是否能在项目材料中找到同一年份且内容相近的佐证。"""
+    compact_sentence = re.sub(r"\s+", "", str(sentence or ""))
+    compact_corpus = re.sub(r"\s+", "", str(corpus or ""))
+    years = [re.sub(r"\s+", "", item) for item in _YEAR_TEXT.findall(compact_sentence)]
+    if not years or not compact_corpus:
+        return False
+    if len(compact_sentence) >= 12 and compact_sentence[:30] in compact_corpus:
+        return True
+    organizations = _ORGANIZATION_TOKEN.findall(compact_sentence)
+    compact_claim = re.sub(r"(?:19|20)\d{2}\s*年", "", compact_sentence)
+    compact_claim = re.sub(r"[，。；：:、（）()【】\[\]|%％]", "", compact_claim)
+    grams = {
+        compact_claim[index:index + 4]
+        for index in range(0, max(0, len(compact_claim) - 3))
+        if len(compact_claim[index:index + 4]) == 4
+        and not any(token in compact_claim[index:index + 4] for token in ("提供", "服务", "运维", "客户", "项目", "曾为", "已为"))
+    }
+    for year in sorted(set(years)):
+        if year not in compact_corpus:
+            return False
+        year_supported = False
+        for occurrence in re.finditer(re.escape(year), compact_corpus):
+            window = compact_corpus[max(0, occurrence.start() - 40):occurrence.end() + 90]
+            if any(org and org in window for org in organizations):
+                year_supported = True
+                break
+            if any(gram in window for gram in grams):
+                year_supported = True
+                break
+        if not year_supported:
+            return False
+    return True
+
+
+def _year_achievement_sentences(body: str) -> list[str]:
+    out: list[str] = []
+    for raw in re.split(r"(?<=[。；;])|\n+", str(body or "")):
+        sentence = raw.strip()
+        if len(sentence) < 8 or not _YEAR_TEXT.search(sentence):
+            continue
+        if _YEAR_STRONG_ACHIEVEMENT.search(sentence):
+            if not _CURRENT_PROJECT_COMMITMENT.search(sentence):
+                out.append(sentence)
+            continue
+        # 「2023年为某医院提供运维服务」也算过往战绩；但本项目服务期/履约期承诺
+        # 或“为招标人提供服务”的本标履行句式不属于客户战绩，不误报。
+        if (_YEAR_SERVICE_CLAIM.search(sentence) and _ORGANIZATION_TOKEN.search(sentence)
+                and not _CURRENT_PROJECT_COMMITMENT.search(sentence)
+                and not _CURRENT_CLIENT_TARGET.search(sentence)):
+            out.append(sentence)
+    return out
+
+
+def _fabrication_warnings(body: str, workflow: dict | None) -> list[str]:
+    """轻量防造假核验：假人名与无材料佐证的具体年份客户战绩，仅提示不阻断。"""
+    warnings = _fake_person_name_warnings(body)
+    corpus = _material_corpus(workflow)
+    for sentence in _year_achievement_sentences(body):
+        if _achievement_supported(sentence, corpus):
+            continue
+        clip = sentence[:36] + ("…" if len(sentence) > 36 else "")
+        warnings.append(f"疑似虚构过往战绩：{clip}未在项目材料中找到佐证，请人工复核")
+        break
+    return warnings
+
+
 def _scoring_gaps(body: str, rows: list[dict]) -> list[str]:
     """挂载评分点实质响应核验：要求原文的关键词在正文里完全缺席、或正文只剩口号时给警示。"""
     warnings: list[str] = []
@@ -621,6 +791,7 @@ def verify_sections(workflow: dict | None, sections: list[dict]) -> dict[str, An
         ]
         for name in foreign[:3]:
             warnings.append(f"疑似外项目实体残留：{name}")
+        warnings.extend(_fabrication_warnings(body, wf))
         warnings.extend(_fact_conflicts(body, sheet))
         warnings.extend(_period_fact_conflicts(body, sheet))
         sla_conflicts = _sla_fact_conflicts(body, sheet)
@@ -638,11 +809,18 @@ def verify_sections(workflow: dict | None, sections: list[dict]) -> dict[str, An
         per_section[key] = [w for w in warnings if not _SELF_NEGATED.search(w)]
 
     # 第二遍：跨节同一指标数字口径互查（SLA、服务期、质保等前后矛盾）
+    # ISSUE-079 纠偏：SLA 响应/驻场人数/巡检频次已由下方 dimension+severity 槽位互查精确覆盖
+    # （响应 vs 到场 vs 恢复、总人数 vs 驻场人数、年度 vs 日常巡检分维度比较）。
+    # 旧的关键词窗口粗查不分维度，会把「2小时到场」与「24小时恢复」、「12人团队」与「8人驻场」
+    # 误报为冲突，此处将其排除，仅保留槽位未覆盖的指标（服务期/质保/人员变更报备）。
+    _SLOT_COVERED_KEYWORDS = frozenset({"响应时限", "故障响应", "严重故障", "SLA", "驻场人数", "驻场人员", "驻场", "巡检频次", "巡检频率", "巡检"})
     metric_map: dict[str, dict[str, set[str]]] = {}
     for sec in sections:
         key = str(sec.get("key") or "")
         body = str(sec.get("body") or "")
         for kw, label in _CROSS_METRICS:
+            if kw in _SLOT_COVERED_KEYWORDS:
+                continue
             nums = _metric_commitments(body, kw)
             if nums:
                 metric_map.setdefault(label, {})[key] = nums

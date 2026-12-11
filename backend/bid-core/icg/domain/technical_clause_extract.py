@@ -23,6 +23,152 @@ DROP = re.compile(
     r"中标通知|投标预备|否决其投标|评分标准|分值构成"
 )
 FORMAT_HEAD = re.compile(r"投标文件格式|响应文件组成|编制顺序|按以下顺序编制")
+
+
+# ---------------------------------------------------------------- 格式/样表区识别（ISSUE-079）
+# 招标文件末尾的「投标文件格式/响应文件格式/格式范本/填写样表」区域是投标人填写模板，
+# 其中的示例占位数值（样表 SLA、人数、证书示例）不是正式技术需求。一旦穿透为技术条款，
+# 样表值会与正文需求章节的正式 SLA/人员事实冲突。这里做文档级区域识别：
+# 区域起点为格式附录标题行，终点为强结构标题（评标办法/合同条款/需求章节），
+# 供抽取挂载、清洗分流与事实预填统一消费；规则完全跨行业通用，不含任何样本专名。
+_FORMAT_ZONE_START = re.compile(
+    r"^\s*(?:第[一二三四五六七八九十百\d]+[章节篇]\s*[、.．]?\s*)?"
+    r"(?:投标文件格式|响应文件格式|投标文件格式范本|投标函格式|报价文件格式|资格证明文件格式|格式范本)"
+    r"(?:\s*[（(][^）)]{1,12}[）)])?\s*[：:]?\s*$"
+)
+_FORMAT_ZONE_END = re.compile(
+    r"^\s*(?:第[一二三四五六七八九十百\d]+[章节篇]\s*[、.．]?\s*)?"
+    r"(?:评标办法|评分办法|评审办法|合同条款|合同主要条款|采购需求|技术需求|招标需求|服务需求|项目需求)"
+    r"(?:书|部分)?(?:\s*[（(][^）)]{1,12}[）)])?\s*[：:]?\s*$"
+)
+# 目录行的点线引导符/尾部页码永不成区域标题（如「第六章 投标文件格式…………64」）。
+_TOC_LEADER_OR_PAGE = re.compile(r"(?:(?:[.·‥…⋯]\s*){2,}\d{0,4}|\s+\d{1,4}\s*(?:页)?)\s*$")
+
+
+def _format_zone_start_line(line: str) -> bool:
+    """独立成行的格式附录标题才开启样表区；目录行、内联提及与页码行一律拒绝。"""
+    text = str(line or "").strip()
+    return bool(text and not _TOC_LEADER_OR_PAGE.search(text) and _FORMAT_ZONE_START.match(text))
+
+
+def _format_zone_end_line(line: str) -> bool:
+    """独立成行的强结构章节标题才关闭样表区；目录行/页码行一律拒绝。"""
+    text = str(line or "").strip()
+    return bool(text and not _TOC_LEADER_OR_PAGE.search(text) and _FORMAT_ZONE_END.match(text))
+
+
+ZoneRanges = list[tuple[int, int]]
+ZoneOffsets = list[ZoneRanges]
+
+
+def format_zone_offsets(pages: list[str]) -> ZoneOffsets:
+    """逐页返回格式/样表区的精确 `(start, end)` 字符区间列表。
+
+    区域自独立格式附录标题行行首起，至独立强结构标题行行首前结束；可跨页延续，
+    也允许同一页内多次开闭。只有独占一行的明确标题才触发：含目录引导符或尾部页码的
+    目录行绝不开启/关闭区域，正文偶然提及「投标文件格式」也不开启区域。
+    """
+    offsets: ZoneOffsets = []
+    in_zone = False
+    for raw_page in pages or []:
+        text = str(raw_page or "")
+        ranges: ZoneRanges = []
+        zone_start = 0 if in_zone else None
+        pos = 0
+        for line in text.splitlines(keepends=True):
+            line_start = pos
+            stripped = line.strip()
+            if stripped:
+                if in_zone and zone_start is not None and _format_zone_end_line(stripped):
+                    if line_start > zone_start:
+                        ranges.append((zone_start, line_start))
+                    in_zone = False
+                    zone_start = None
+                if not in_zone and _format_zone_start_line(stripped):
+                    in_zone = True
+                    zone_start = line_start
+            pos += len(line)
+        if in_zone and zone_start is not None and len(text) > zone_start:
+            ranges.append((zone_start, len(text)))
+        offsets.append(ranges)
+    return offsets
+
+
+def _coerce_zone_ranges(zone_entry, text: str) -> ZoneRanges:
+    """规范化逐页区间；兼容旧版 int/None 页粒度表示，避免存量调用方误读。"""
+    if zone_entry is None:
+        return []
+    if isinstance(zone_entry, int):
+        return [(0 if zone_entry == 0 else min(zone_entry, len(text)), len(text))] if text else []
+    ranges: ZoneRanges = []
+    for item in zone_entry or []:
+        try:
+            start, end = item
+        except (TypeError, ValueError):
+            continue
+        start = max(0, min(int(start), len(text)))
+        end = max(start, min(int(end), len(text)))
+        if end > start:
+            ranges.append((start, end))
+    return ranges
+
+
+def _index_in_ranges(index: int, ranges: ZoneRanges) -> bool:
+    return any(start <= index < end for start, end in ranges)
+
+
+def quote_in_format_zone(pages: list[str], page: int, quote: str, offsets: list | None = None) -> bool:
+    """引文是否落在格式/样表区内：按逐页精确 `(start, end)` 字符区间判断。"""
+    if not pages or not page or page < 1 or page > len(pages):
+        return False
+    zone = offsets if offsets is not None else format_zone_offsets(pages)
+    if page - 1 >= len(zone):
+        return False
+    text = str(pages[page - 1] or "")
+    ranges = _coerce_zone_ranges(zone[page - 1], text)
+    if not ranges:
+        return False
+    probe = str(quote or "").strip()[:24]
+    if not probe:
+        return False
+    indices: list[int] = []
+    cursor = 0
+    while True:
+        index = text.find(probe, cursor)
+        if index < 0:
+            break
+        indices.append(index)
+        cursor = index + 1
+    if indices:
+        return any(_index_in_ranges(index, ranges) for index in indices)
+    # 空白差异宽松定位：压缩空白后按前缀近似比对，并把区间同步换算到压缩坐标。
+    compact_page = re.sub(r"\s+", "", text)
+    compact_probe = re.sub(r"\s+", "", probe)
+    if len(compact_probe) < 6:
+        return False
+    compact_indices: list[int] = []
+    compact_cursor = 0
+    needle = compact_probe[:12]
+    while True:
+        compact_index = compact_page.find(needle, compact_cursor)
+        if compact_index < 0:
+            break
+        compact_indices.append(compact_index)
+        compact_cursor = compact_index + 1
+    if not compact_indices:
+        return False
+
+    def compact_pos(original_pos: int) -> int:
+        return len(re.sub(r"\s+", "", text[:original_pos]))
+
+    compact_ranges = [(compact_pos(start), compact_pos(end)) for start, end in ranges]
+    return any(
+        start <= compact_index < end
+        for compact_index in compact_indices
+        for start, end in compact_ranges
+    )
+
+
 NUMBERED_CHILD = re.compile(r"^(?:\d+(?:\.\d+)*|[一二三四五六七八九十]+)[、.．]")
 REJECT_LINE = re.compile(r"废标|否决")
 SERVICE = re.compile(
@@ -956,6 +1102,14 @@ def apply_technical_extract(
 
     regex_clauses = extract_technical_clauses(pages)
     scoring_clauses = extract_scoring_rows(pages)
+    # ISSUE-079：格式/样表区条款不进入技术清单——该区域是投标人填写模板，
+    # 示例占位数值（样表 SLA/人数/证书）不是正式需求，穿透后会与正式事实跨章冲突。
+    zone_offsets = format_zone_offsets(pages)
+    if any(zone_offsets):
+        regex_clauses = [
+            clause for clause in regex_clauses
+            if not quote_in_format_zone(pages, clause.page, clause.quote or clause.text, zone_offsets)
+        ]
     workflow["technical_extract_version"] = EXTRACTOR_VERSION
     workflow["technical_scoring_rows_extracted"] = len(scoring_clauses)
     # 完整性信号（ISSUE-076 通用化）：页内命中评标/评分章节词且（含分值形态或表头含分值列）。
@@ -1032,6 +1186,8 @@ def apply_technical_extract(
                         "file_id": file_id, "chunk_id": chunk_id,
                         "category": clause.extra.get("category") or "",
                     })
+                continue
+            if any(zone_offsets) and quote_in_format_zone(pages, clause.page, clause.quote or clause.text, zone_offsets):
                 continue
             mounts.append(clause)
         clauses = mounts + miss_patch(regex_clauses, model_clauses)

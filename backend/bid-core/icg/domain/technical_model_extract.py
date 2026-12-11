@@ -544,7 +544,20 @@ def _rejectable_scoring_name(name: str, item: dict | None = None) -> str:
         ])
         if _OBJECTIVE_PERSONNEL_CRITERIA.search(re.sub(r"\s+", "", evidence)):
             return "objective_or_price_item"
+    # ISSUE-079：与规则侧共享的客观/报价判定兜底，防止变体名称仅在一侧被拦截。
+    if item is not None:
+        from icg.domain.scoring_table import objective_or_price_item
+        evidence = str(item.get("criteria") or "") + " " + " ".join(str(point or "") for point in item.get("points") or [])
+        if objective_or_price_item(name, evidence):
+            return "objective_or_price_item"
+    elif objective_or_price_item_fallback(name):
+        return "objective_or_price_item"
     return ""
+
+
+def objective_or_price_item_fallback(name: str) -> bool:
+    from icg.domain.scoring_table import objective_or_price_item
+    return objective_or_price_item(name, "")
 
 
 def _verify_main_scoring_payload(payload: dict, pages: list[str]) -> tuple[dict, list[dict]]:
