@@ -638,11 +638,18 @@ def verify_sections(workflow: dict | None, sections: list[dict]) -> dict[str, An
         per_section[key] = [w for w in warnings if not _SELF_NEGATED.search(w)]
 
     # 第二遍：跨节同一指标数字口径互查（SLA、服务期、质保等前后矛盾）
+    # ISSUE-079 纠偏：SLA 响应/驻场人数/巡检频次已由下方 dimension+severity 槽位互查精确覆盖
+    # （响应 vs 到场 vs 恢复、总人数 vs 驻场人数、年度 vs 日常巡检分维度比较）。
+    # 旧的关键词窗口粗查不分维度，会把「2小时到场」与「24小时恢复」、「12人团队」与「8人驻场」
+    # 误报为冲突，此处将其排除，仅保留槽位未覆盖的指标（服务期/质保/人员变更报备）。
+    _SLOT_COVERED_KEYWORDS = frozenset({"响应时限", "故障响应", "严重故障", "SLA", "驻场人数", "驻场人员", "驻场", "巡检频次", "巡检频率", "巡检"})
     metric_map: dict[str, dict[str, set[str]]] = {}
     for sec in sections:
         key = str(sec.get("key") or "")
         body = str(sec.get("body") or "")
         for kw, label in _CROSS_METRICS:
+            if kw in _SLOT_COVERED_KEYWORDS:
+                continue
             nums = _metric_commitments(body, kw)
             if nums:
                 metric_map.setdefault(label, {})[key] = nums
