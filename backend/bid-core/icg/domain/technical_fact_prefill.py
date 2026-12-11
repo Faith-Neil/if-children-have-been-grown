@@ -91,6 +91,25 @@ def _pages(workflow: dict | None) -> list[str]:
     return out
 
 
+def _strip_format_zones(pages: list[str]) -> list[str]:
+    """剔除格式/样表区文本：该区域是投标人填写模板，示例占位数值不得成为事实表证据（ISSUE-079）。"""
+    try:
+        from icg.domain.technical_clause_extract import format_zone_offsets
+    except Exception:
+        return list(pages)
+    offsets = format_zone_offsets(pages)
+    if not any(item is not None for item in offsets):
+        return list(pages)
+    out: list[str] = []
+    for text, start in zip(pages, offsets):
+        if start is None:
+            out.append(text)
+        elif start > 0:
+            out.append(text[:start])
+        # start == 0：整页在格式区，剔除
+    return out
+
+
 def _file_blobs(workflow: dict | None) -> list[str]:
     """按单文件把连续页文拼接成整段文本（页间补换行）。
 
@@ -108,6 +127,9 @@ def _file_blobs(workflow: dict | None) -> list[str]:
             text = str(page.get("text") if isinstance(page, dict) else page or "")
             if text.strip():
                 pieces.append(text.strip("\n"))
+        # ISSUE-079：剔除格式/样表区文本——该区域是投标人填写模板，
+        # 示例占位数值（样表 SLA/人数/证书）不得成为事实表证据覆盖正式需求事实。
+        pieces = [piece for piece in _strip_format_zones(pieces) if piece.strip()]
         if pieces:
             out.append("\n".join(pieces))
     return out

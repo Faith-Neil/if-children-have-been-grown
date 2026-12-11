@@ -43,7 +43,16 @@ _NON_TECH_RULES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"签署本合同|甲方的权利义务|乙方的权利义务"), "business_or_packaging"),
     (re.compile(r"不得挂靠|挂靠其他单位|受让或租用"), "business_or_packaging"),
     # 廉洁/反商业贿赂/违约解除：合同廉洁与违约责任条款，不是技术方案响应内容（重庆中烟实证 T-49～T-55/T-99）。
-    (re.compile(r"廉洁|廉政|回扣|商业贿赂|串通谋利|好处费|谋取不正当|违约金|解除合同|没收.{0,4}保证金"), "integrity"),
+    # ISSUE-079：补齐送礼/宴请娱乐/婚丧嫁娶/亲属参与/利益输送/报销个人费用/移交纪检报案等
+    # 廉洁自律细化形态与「廉政合同/廉洁协议」整篇合同体，防止其穿透进技术卷目录与写作正文。
+    (re.compile(r"廉洁|廉政|回扣|商业贿赂|串通谋利|好处费|谋取不正当|违约金|解除合同|没收.{0,4}保证金|"
+                r"送礼|宴请|娱乐消费|婚丧嫁娶|红白喜事|亲属.{0,6}(?:参与|任职|经商)|利益输送|"
+                r"报销.{0,4}(?:个人|私人)费用|个人.{0,4}费用.{0,4}报销|纪检监察|移交.{0,4}(?:纪检|司法|公安)|报案处理"), "integrity"),
+    # 纯商务/资格程序条款（ISSUE-079）：经营范围匹配核查、行政处罚记录查询、总价包干结算、
+    # 委托代理人授权、澄清文件获取下载、投标文件瑕疵处理——程序性事项不是技术方案响应内容。
+    (re.compile(r"经营范围.{0,6}(?:匹配|相符|一致|查询)|国家企业信用信息公示系统|行政处罚.{0,4}(?:查询|记录|信息)|"
+                r"总价包干|包干结算|包干价|委托代理人|法定代表人授权|授权委托书|"
+                r"澄清文件|澄清.{0,4}(?:下载|获取|领取)|投标文件.{0,6}瑕疵|瑕疵.{0,4}(?:处理|补正|澄清)"), "procedure"),
     # 甲方/招标人/采购人义务与责任：纯对方配合义务（提供环境/设施/人员/培训安排/保密义务），
     # 投标人无法在技术方案里替对方响应（实证 T-34～T-45）。
     (re.compile(r"^\s*(?:甲方|招标人|采购人|业主).{0,30}(?:责任|义务|提供|委派|安排|组织|应|须|有权|不得|负责|承担)"), "counterparty_duty"),
@@ -106,7 +115,9 @@ _BIDDER_OBLIGATION = re.compile(
 _LEADING_BROKEN = re.compile(r"^[)）\]】〉》」』，,、;；:：|]+")
 _TRAILING_DANGLING = re.compile(r"[:：,，、;；(（【\[]\s*$")
 # 以孤立的否定/连词/介词收尾，语义必然未完（如「……，不」「……未经许可不」「……，提」）。
-_TRAILING_INCOMPLETE_WORD = re.compile(r"(?:不|未|和|及|或|且|并|所|按|向|由|对|将|被|使|提|时)\s*$")
+# ISSUE-079：孤「时」只拦截「……时」残句；「2小时/24小时」等完整时长收尾的合法 SLA 条款
+# （一般故障恢复时间不超过2小时）末尾「时」属于时长单位，不得误判为残句。
+_TRAILING_INCOMPLETE_WORD = re.compile(r"(?:不|未|和|及|或|且|并|所|按|向|由|对|将|被|使|提)\s*$|(?<![小2两二])时\s*$")
 # 以「等」收尾的孤立枚举残尾（如「系统迁移、容灾及应急演练等」），没有动作词承接时不是完整要求。
 _DANGLING_ENUMERATION = re.compile(r"等[；;。]?\s*$")
 # 表单抬头字段（项目名称：……）与表格脚注（注：……）：表格噪声，不是可响应要求。
@@ -859,6 +870,43 @@ def merge_near_duplicates(workflow: dict, audit: dict[str, Any]) -> int:
     return merged_count
 
 
+def _format_zone_pages_map(workflow: dict) -> dict[str, tuple[list[str], list[int | None]]]:
+    """按文件计算格式/样表区偏移缓存，供清洗时重分流存量条款（ISSUE-079）。"""
+    from icg.domain.technical_clause_extract import format_zone_offsets
+    out: dict[str, tuple[list[str], list[int | None]]] = {}
+    files = (workflow or {}).get("files") or {}
+    records = files.values() if isinstance(files, dict) else files
+    for record in records:
+        if not isinstance(record, dict) or record.get("file_role") not in ("tender", "tech_spec"):
+            continue
+        pages: list[str] = []
+        for page in record.get("pages") or []:
+            pages.append(page if isinstance(page, str) else str((page or {}).get("text") or ""))
+        if not pages:
+            continue
+        offsets = format_zone_offsets(pages)
+        if any(item is not None for item in offsets):
+            out[str(record.get("id") or "")] = (pages, offsets)
+    return out
+
+
+def _row_in_format_zone(row: dict, zone_map: dict) -> bool:
+    if not zone_map:
+        return False
+    from icg.domain.technical_clause_extract import quote_in_format_zone
+    source = row.get("source") or {}
+    file_id = str(source.get("file_id") or "")
+    if file_id not in zone_map:
+        return False
+    pages, offsets = zone_map[file_id]
+    try:
+        page = int(source.get("page") or row.get("page") or 0)
+    except (TypeError, ValueError):
+        return False
+    quote = str(source.get("quote") or row.get("source_fragment") or row.get("text") or "")
+    return quote_in_format_zone(pages, page, quote, offsets)
+
+
 def clean_technical_requirements(workflow: dict) -> dict[str, Any]:
     """工作流级清洗：技术条款逐条分流。audit 落盘 workflow['technical_clause_cleaning'] 供查阅。
 
@@ -866,6 +914,7 @@ def clean_technical_requirements(workflow: dict) -> dict[str, Any]:
     """
     requirements = workflow.get("requirements") or {}
     audit: dict[str, Any] = {"checked": 0, "completed": [], "filtered": [], "non_technical": []}
+    zone_map = _format_zone_pages_map(workflow)
     for row in requirements.values():
         if not isinstance(row, dict) or not row.get("technical_clause") or row.get("merged_into"):
             continue
@@ -890,6 +939,16 @@ def clean_technical_requirements(workflow: dict) -> dict[str, Any]:
         page_text = _page_text_for(workflow, row)
         patch = clean_requirement_row(row, page_text)
         row.update(patch)
+        # ISSUE-079：存量条款引文落在格式/样表区时重分流为非技术（format_sample），
+        # 样表占位数值不是正式需求，不得留在技术卷参与挂载与写作。人工接管行不动。
+        if (
+            not row.get("manually_edited") and row.get("status") != "confirmed"
+            and not row.get("merged_into") and _row_in_format_zone(row, zone_map)
+            and str(row.get("requirement_scope") or "") not in EXCLUDED_SCOPES
+        ):
+            row["requirement_scope"] = SCOPE_NON_TECHNICAL
+            row["non_tech_category"] = "format_sample"
+            row["clause_cleaned"] = True
         # 分流排除落定后立刻清掉遗留系统矩阵判断，假负偏离不得存活到合规扫描。
         clear_stale_judgment_fields(row)
         audit["checked"] += 1

@@ -227,7 +227,32 @@ def _row_from_cells(
 _SCORING_INSTRUCTION_ITEM = re.compile(
     r"^(?:完全符合|完全满足|满足要求|得满分|每条|每少|每缺|扣完为止|最高\s*\d|满分|需提供|须提供|提供.*(?:合同|证明).*(?:复印件|盖章))"
 )
-_OBJECTIVE_ITEM = re.compile(r"^(?:业绩|类似业绩|项目业绩|报价|价格|投标报价)$")
+# ISSUE-079：客观/报价类评分项名单与模型核验侧对齐并扩展——业绩/报价类纯客观项
+# 与人数/年限/证书/社保类客观人员加分项不得通过规则路径绕过进入技术评分矩阵。
+_OBJECTIVE_ITEM = re.compile(
+    r"^(?:业绩|类似业绩|项目业绩|企业业绩|投标人业绩|类似项目业绩|合同业绩|"
+    r"报价|价格|投标报价|投标总报价|报价得分|价格得分|报价部分|价格部分)$"
+)
+# 客观人员加分项特征：评分项涉及人员/团队，且评分标准按证书/资格/人数/社保/年限计量给分
+# （每提供一证得 X 分、人数满足 X 人得 X 分），属客观加分而非技术方案主观评审。
+_OBJECTIVE_PERSONNEL_CRITERIA = re.compile(
+    r"(?:人员|团队).*(?:证书|资格|人数|社保|证明|经验\s*\d|年以上|人以上|职称|学历)|"
+    r"(?:证书|资格|人数|社保|证明|经验\s*\d|年以上|人以上|职称|学历).*(?:人员|团队)|"
+    r"每(?:提供|具备|具有).{0,12}(?:证书|资格证|职称|学历).{0,8}得\s*\d"
+)
+
+
+def objective_or_price_item(item: str, criteria: str = "") -> bool:
+    """规则侧与模型侧共享的客观/报价评分项判定（ISSUE-079 统一收口）。"""
+    text = re.sub(r"\s+", "", str(item or ""))
+    if _OBJECTIVE_ITEM.fullmatch(text):
+        return True
+    compact_criteria = re.sub(r"\s+", "", str(criteria or ""))
+    if re.search(r"人员|团队", text) and compact_criteria and _OBJECTIVE_PERSONNEL_CRITERIA.search(compact_criteria):
+        return True
+    if re.fullmatch(r"(?:人员|团队|人员配置|团队配置|项目团队|项目负责人)", text) and compact_criteria and _OBJECTIVE_PERSONNEL_CRITERIA.search(compact_criteria):
+        return True
+    return False
 
 
 def _scoring_item_key(text: str) -> str:
@@ -240,7 +265,7 @@ def normalize_scoring_rows(rows: list[ScoringRow]) -> list[ScoringRow]:
     seen: set[tuple[str, float | None]] = set()
     for row in rows:
         item = re.sub(r"\s+", "", str(row.item or ""))
-        if _SCORING_INSTRUCTION_ITEM.search(item) or _OBJECTIVE_ITEM.fullmatch(item):
+        if _SCORING_INSTRUCTION_ITEM.search(item) or objective_or_price_item(row.item, row.criteria):
             continue
         key = (_scoring_item_key(row.item), row.score)
         if key in seen:

@@ -142,6 +142,14 @@ def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | Non
                 content = scrub_names(content, foreign)
             content = neutralize_history_excerpt(content, workflow=workflow)
             chunk["content"] = content
+        if decision == "used" and kind == "materials":
+            # ISSUE-079 外单位防穿透：manuals/fault_cases/products 类企业资料切片同样可能携带
+            # 外单位全称（故障报告客户名、案例甲方）与历史具体故障年月日。下游匿名喂料层统一
+            # 剥离非本标甲方机构全称与历史日期——不改动检索阶梯，只在喂料前脱敏。
+            # 技术参数/指标是合法事实，不在此清洗（与 history 的指标中立化分层）。
+            from icg.domain.knowledge_anonymize import scrub_foreign_entities_and_dates
+            content = scrub_foreign_entities_and_dates(content, workflow=workflow)
+            chunk["content"] = content
             placeholders = len(re.findall(r"〔(?:指标|日期|本标对应平台)〕", content))
             if placeholders and placeholders * 6 / max(1, len(content)) > 0.3:
                 decision = "low_value"

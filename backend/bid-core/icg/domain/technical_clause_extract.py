@@ -23,6 +23,94 @@ DROP = re.compile(
     r"中标通知|投标预备|否决其投标|评分标准|分值构成"
 )
 FORMAT_HEAD = re.compile(r"投标文件格式|响应文件组成|编制顺序|按以下顺序编制")
+
+
+# ---------------------------------------------------------------- 格式/样表区识别（ISSUE-079）
+# 招标文件末尾的「投标文件格式/响应文件格式/格式范本/填写样表」区域是投标人填写模板，
+# 其中的示例占位数值（样表 SLA、人数、证书示例）不是正式技术需求。一旦穿透为技术条款，
+# 样表值会与正文需求章节的正式 SLA/人员事实冲突。这里做文档级区域识别：
+# 区域起点为格式附录标题行，终点为强结构标题（评标办法/合同条款/需求章节），
+# 供抽取挂载、清洗分流与事实预填统一消费；规则完全跨行业通用，不含任何样本专名。
+_FORMAT_ZONE_START = re.compile(
+    r"^\s*(?:第[一二三四五六七八九十百\d]+[章节篇]\s*[、.．]?\s*)?"
+    r"(?:投标文件格式|响应文件格式|投标文件格式范本|投标函格式|报价文件格式|资格证明文件格式|格式范本)"
+)
+_FORMAT_ZONE_END = re.compile(
+    r"^\s*(?:第[一二三四五六七八九十百\d]+[章节篇]\s*[、.．]?\s*)?"
+    r"(?:评标办法|评分办法|评审办法|合同条款|合同主要条款|采购需求|技术需求|招标需求|服务需求|项目需求)"
+)
+
+
+def format_zone_offsets(pages: list[str]) -> list[int | None]:
+    """逐页计算格式/样表区起始字符偏移：None=不在区域内；0=整页在区域内；>0=区内起点。
+
+    区域自格式附录标题行起，至强结构标题（评标/合同/需求类）或文档末结束。
+    保守原则：只有独占一行的明确标题才触发，正文偶然提及「投标文件格式」不开启区域；
+    同页内出区后不再入区（格式附录复出概率远低于误判代价）。
+    """
+    offsets: list[int | None] = []
+    in_zone = False
+    for raw_page in pages or []:
+        text = str(raw_page or "")
+        page_start: int | None = None
+        exited = False
+        pos = 0
+        for line in text.splitlines(keepends=True):
+            stripped = line.strip()
+            if stripped:
+                if not in_zone and _FORMAT_ZONE_START.match(stripped):
+                    page_start = pos
+                    in_zone = True
+                    break
+                if in_zone and _FORMAT_ZONE_END.match(stripped):
+                    exited = True
+                    break
+            pos += len(line)
+        if not in_zone:
+            offsets.append(None)
+            continue
+        if page_start is not None:
+            offsets.append(page_start)
+        elif exited:
+            # 本页内区域终结：页粒度保守按整页区内处理，且出区后不再入区。
+            offsets.append(0)
+            in_zone = False
+        else:
+            offsets.append(0)
+    return offsets
+
+
+def quote_in_format_zone(pages: list[str], page: int, quote: str, offsets: list[int | None] | None = None) -> bool:
+    """引文是否落在格式/样表区内。整页在区或引文位置在区起点之后即判区内。"""
+    if not pages or not page or page < 1 or page > len(pages):
+        return False
+    zone = offsets if offsets is not None else format_zone_offsets(pages)
+    if page - 1 >= len(zone):
+        return False
+    start = zone[page - 1]
+    if start is None:
+        return False
+    if start == 0:
+        return True
+    text = str(pages[page - 1] or "")
+    probe = str(quote or "").strip()[:24]
+    if not probe:
+        return False
+    index = text.find(probe)
+    if index >= 0:
+        return index >= start
+    # 空白差异宽松定位：压缩空白后按前缀近似比对。
+    compact_page = re.sub(r"\s+", "", text)
+    compact_probe = re.sub(r"\s+", "", probe)
+    if len(compact_probe) < 6:
+        return False
+    compact_index = compact_page.find(compact_probe[:12])
+    if compact_index < 0:
+        return False
+    compact_start = len(re.sub(r"\s+", "", text[:start]))
+    return compact_index >= compact_start
+
+
 NUMBERED_CHILD = re.compile(r"^(?:\d+(?:\.\d+)*|[一二三四五六七八九十]+)[、.．]")
 REJECT_LINE = re.compile(r"废标|否决")
 SERVICE = re.compile(
@@ -956,6 +1044,14 @@ def apply_technical_extract(
 
     regex_clauses = extract_technical_clauses(pages)
     scoring_clauses = extract_scoring_rows(pages)
+    # ISSUE-079：格式/样表区条款不进入技术清单——该区域是投标人填写模板，
+    # 示例占位数值（样表 SLA/人数/证书）不是正式需求，穿透后会与正式事实跨章冲突。
+    zone_offsets = format_zone_offsets(pages)
+    if any(item is not None for item in zone_offsets):
+        regex_clauses = [
+            clause for clause in regex_clauses
+            if not quote_in_format_zone(pages, clause.page, clause.quote or clause.text, zone_offsets)
+        ]
     workflow["technical_extract_version"] = EXTRACTOR_VERSION
     workflow["technical_scoring_rows_extracted"] = len(scoring_clauses)
     # 完整性信号（ISSUE-076 通用化）：页内命中评标/评分章节词且（含分值形态或表头含分值列）。
@@ -1032,6 +1128,8 @@ def apply_technical_extract(
                         "file_id": file_id, "chunk_id": chunk_id,
                         "category": clause.extra.get("category") or "",
                     })
+                continue
+            if any(item is not None for item in zone_offsets) and quote_in_format_zone(pages, clause.page, clause.quote or clause.text, zone_offsets):
                 continue
             mounts.append(clause)
         clauses = mounts + miss_patch(regex_clauses, model_clauses)

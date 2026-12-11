@@ -60,6 +60,59 @@ def scrub_names(text: str, names: list[str] | tuple[str, ...] | set[str]) -> str
     return out
 
 
+# ---------------------------------------------------------------- 通用外单位/历史日期脱敏（ISSUE-079）
+# 下游匿名喂料器第二层：识别并剥离切片正文内任何非本标甲方的省市+机构/公司全称
+# （保险/银行/医院/分公司/科技有限公司等机构后缀）与历史具体故障年月日。
+# 规则完全跨行业通用：只按机构后缀形态与日期形态识别，不含任何样本专名。
+# 历史具体年月日（202X年X月X日）是故障报告/案例的时间痕迹，喂给模型会被照抄进新标正文；
+# 年份期次（2024年、近三年）与版本号日期（v1.0-20240101 形态不含年月日汉字）不在剥离范围。
+_HISTORY_FULL_DATE = re.compile(r"(?:19|20)\d{2}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日?")
+# 纯年份+月份（2023年8月）也是历史故障时间痕迹，但「2024年度/2023年」单年份属合法时间背景，保留。
+_HISTORY_MONTH_DATE = re.compile(r"(?:19|20)\d{2}\s*年\s*\d{1,2}\s*月(?!\s*[考評评])(?!\s*$)")
+
+
+def _scrub_date_grammar(text: str) -> str:
+    """日期剥离后的保守语法修复：清理悬空介词与重复标点。"""
+    out = str(text or "")
+    out = re.sub(r"([，、；：])[ \t]*(?=[，。；：])", "", out)
+    out = re.sub(r"(?<=[，。；：])[ \t]+", "", out)
+    out = re.sub(r" {2,}", " ", out)
+    out = re.sub(r"(?:在|于|自|从)[ \t]*(?=[，。；：])", "", out)
+    out = re.sub(r"(?<![\d年月日])年(?![\d年月日])", "年", out)
+    return out
+
+
+def scrub_foreign_entities_and_dates(text: str, *, workflow: dict | None = None, allowed: set[str] | None = None) -> str:
+    """剥离切片正文内的外单位机构全称与历史具体日期（非本标甲方）。
+
+    本标业主/系统名与企业自称（我公司/本公司）保留；机构后缀形态识别覆盖
+    保险/银行/医院/分公司/科技有限公司/研究院/高校等跨行业通用实体全称。
+    技术参数、指标数值、平台版本号不在清洗范围（属合法事实）。
+    """
+    value = str(text or "")
+    if not value.strip():
+        return value
+    allowed_names: set[str] = set(allowed or set())
+    if workflow is not None and not allowed_names:
+        try:
+            from icg.domain.writing_knowledge_prompt import allowed_identity_names
+            allowed_names = allowed_identity_names(workflow)
+        except Exception:
+            allowed_names = set()
+    if workflow is not None:
+        try:
+            from icg.domain.writing_knowledge_prompt import foreign_entity_names
+            foreign = foreign_entity_names([value], allowed_names)
+        except Exception:
+            foreign = []
+        if foreign:
+            value = scrub_names(value, foreign)
+    value = _HISTORY_FULL_DATE.sub("", value)
+    value = _HISTORY_MONTH_DATE.sub("", value)
+    value = _scrub_date_grammar(value)
+    return value
+
+
 def _handle_kind(chunk: dict[str, Any]) -> str:
     raw = str(chunk.get("dataset_kind") or "")
     if raw == "fault_cases":
@@ -111,6 +164,10 @@ def anonymize_selected(selected: dict[str, list[dict]] | list[dict], tender_file
                 "name": str(chunk.get("name") or "")[:120],
             }
             content = scrub_names(str(chunk.get("content") or chunk.get("text") or ""), names)
+            # ISSUE-079 第二道防线：历史日期形态通用剥离（实体清洗在消费层按 allowed 身份完成）。
+            content = _HISTORY_FULL_DATE.sub("", content)
+            content = _HISTORY_MONTH_DATE.sub("", content)
+            content = _scrub_date_grammar(content)
             content = re.sub(r"[ \t]+", " ", content).strip()
             chunk["content"] = content
             chunk["anon_handle"] = handle
