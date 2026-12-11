@@ -104,6 +104,21 @@ def _has_technical_obligation(text: str) -> bool:
     return bool(_TECHNICAL_OBLIGATION.search(blob))
 
 
+# 程序/报价混合句的独立技术义务判定更严格：必须出现可执行的故障恢复、响应时限、
+# 巡检、备份、监控等技术服务动作；仅凭「N日/N小时」等时间数字不得撤销程序分流。
+_EXECUTABLE_TECHNICAL_OBLIGATION = re.compile(
+    r"故障[^。；，,]{0,12}(?:恢复|修复|响应|处理)|(?:恢复|修复|响应|处理)[^。；，,]{0,12}故障|"
+    r"响应(?:时间|时限)|\d+(?:\.\d+)?\s*(?:分钟|小时)\s*内?[^。；，,]{0,14}(?:响应|到场|恢复|修复|解决)|"
+    r"(?:执行|开展|实施|提供|完成|建立)[^。；，,]{0,14}(?:巡检|备份|容灾|监控|告警|安全加固|应急演练)|"
+    r"(?:巡检|备份|容灾|监控|告警|安全加固|应急演练)"
+)
+
+
+def _has_executable_technical_obligation(text: str) -> bool:
+    blob = _TEMPORAL_CONTEXT.sub("", str(text or ""))
+    return bool(_EXECUTABLE_TECHNICAL_OBLIGATION.search(blob))
+
+
 # 投标人侧义务动词：技术义务豁免只对「投标人/乙方须/应/不得……」这类投标人自身义务生效，
 # 纯甲方义务、纯违约后果句不因碰巧出现技术词被撤销分流。
 _BIDDER_OBLIGATION = re.compile(
@@ -310,6 +325,12 @@ def non_tech_category(text: str) -> str:
                 # 让矩阵正常生成响应、R09 正常核验服务期承诺与负偏离（单一事实来源）。
                 return ""
             if _has_technical_obligation(blob) and category in {"qualification", "business_or_packaging"}:
+                return ""
+            # 程序/报价混合条款豁免（Devin Review 清零）：同一句话同时承载投标人侧
+            # 可执行技术义务时（故障恢复、响应时限、巡检、备份等），不得因「总价包干/程序办理」
+            # 词整体吞掉技术义务；纯程序或纯报价句没有这些动作，仍按 procedure 分流。
+            if (category == "procedure" and _has_executable_technical_obligation(blob)
+                    and _BIDDER_OBLIGATION.search(blob)):
                 return ""
             # 独立投标人技术义务豁免（终审复核）：廉洁/甲方义务/承诺类违约措辞若与投标人真实技术义务
             # 同句（如「投标人须在故障发生后30分钟内恢复服务，否则甲方有权解除合同」），
@@ -870,10 +891,10 @@ def merge_near_duplicates(workflow: dict, audit: dict[str, Any]) -> int:
     return merged_count
 
 
-def _format_zone_pages_map(workflow: dict) -> dict[str, tuple[list[str], list[int | None]]]:
-    """按文件计算格式/样表区偏移缓存，供清洗时重分流存量条款（ISSUE-079）。"""
+def _format_zone_pages_map(workflow: dict) -> dict[str, tuple[list[str], list]]:
+    """按文件计算格式/样表区精确区间缓存，供清洗时重分流存量条款（ISSUE-079）。"""
     from icg.domain.technical_clause_extract import format_zone_offsets
-    out: dict[str, tuple[list[str], list[int | None]]] = {}
+    out: dict[str, tuple[list[str], list]] = {}
     files = (workflow or {}).get("files") or {}
     records = files.values() if isinstance(files, dict) else files
     for record in records:
@@ -885,7 +906,7 @@ def _format_zone_pages_map(workflow: dict) -> dict[str, tuple[list[str], list[in
         if not pages:
             continue
         offsets = format_zone_offsets(pages)
-        if any(item is not None for item in offsets):
+        if any(offsets):
             out[str(record.get("id") or "")] = (pages, offsets)
     return out
 

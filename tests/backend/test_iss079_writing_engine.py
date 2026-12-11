@@ -56,6 +56,22 @@ def test_humanizer_preserves_facts():
     assert "Oracle 11g" in out and "Redis 2.8.17" in out
 
 
+def test_humanizer_preserves_substantive_compliance_opener():
+    """句首套话含具体标准/等级/指标时，实质合规承诺不得整句删除。"""
+    out = humanize_text("本项目严格遵循等保三级要求。")
+    assert "等保三级" in out
+    out = humanize_text("本项目严格遵循GB/T 22239-2019及ITSS运行维护标准。")
+    assert "GB/T 22239-2019" in out
+    assert "ITSS" in out
+
+
+def test_humanizer_still_removes_empty_compliance_opener():
+    """无具体标准、法规、等级或指标的纯空洞起手套话仍被清洗。"""
+    out = humanize_text("本项目严格遵循相关标准与规范。\n正文保留。")
+    assert "本项目严格遵循相关标准与规范" not in out
+    assert "正文保留" in out
+
+
 def test_humanize_chapters_stats():
     chapters = [{"content": "服务团队团队进驻。"}, {"content": "正常内容无需修改。"}]
     stats = humanize_chapters(chapters)

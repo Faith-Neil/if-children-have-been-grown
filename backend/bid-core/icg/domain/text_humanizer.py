@@ -20,11 +20,21 @@ import re
 # ---------------------------------------------------------------- 起承转合废句与 AI 八股高频空词
 # 只删除整句级别的模板化起收句，不做词级替换（避免误伤正常表述）。
 _AI_OPENER_PATTERNS = [
-    re.compile(r"^本项目严格遵循[^。\n]{0,60}。(?=\s|$)", re.MULTILINE),
     re.compile(r"^(?:我们|我方)?将构建统一、稳定、可扩展[^。\n]{0,60}。(?=\s|$)", re.MULTILINE),
     re.compile(r"^本节与前文[^。\n]{0,50}?形成有机(?:协同|联动)[^。\n]{0,30}。(?=\s|$)", re.MULTILINE),
     re.compile(r"^本节内容与前述章节[^。\n]{0,50}。(?=\s|$)", re.MULTILINE),
 ]
+# 「本项目严格遵循……」可能是真实合规承诺的开头，不允许整句盲删。
+# 只有不含具体标准/法规/等级/量化指标的空洞套话才清除；含等保三级、ITSS、
+# 具体国标编号、法规名称或明确 SLA/比例承诺时原样保留实质承诺。
+_STRICT_COMPLIANCE_OPENER = re.compile(r"^本项目严格遵循[^。\n]{0,80}。(?=\s|$)", re.MULTILINE)
+_SUBSTANTIVE_COMMITMENT = re.compile(
+    r"等保\s*(?:[一二三四五六七八九十\d]+)\s*级|ITSS|ITIL|ISO\s*\d+|IEC\s*\d+|"
+    r"GB\s*/?\s*T?\s*\d+|GB/T\s*\d+|《[^》\n]{2,80}》|"
+    r"网络安全法|数据安全法|个人信息保护法|密码法|保密法|招标投标法|政府采购法|"
+    r"\d+(?:\.\d+)?\s*(?:分钟|小时|个工作日|工作日|天|日|周|个月|月|年|%|％)|"
+    r"(?:[一二三四五六七八九十\d]+级|甲级|乙级|A级|B级|C级)"
+)
 
 # 段尾悬空占位：整行或段尾孤立的「[待人工补充：...]」无上下文说明时删除
 # （三类结构化占位符「[图片占位符：...]」「[表格占位符：...]」「[资质占位符：...]」不在此列，
@@ -99,8 +109,11 @@ def _dedupe_template_collage(text: str) -> str:
 
 
 def _remove_ai_openers(text: str) -> str:
-    """删除整句级模板起承转合废句。"""
-    out = text
+    """删除整句级模板起承转合废句；真实标准/合规承诺整句保留。"""
+    out = _STRICT_COMPLIANCE_OPENER.sub(
+        lambda match: match.group(0) if _SUBSTANTIVE_COMMITMENT.search(match.group(0)) else "",
+        text,
+    )
     for pattern in _AI_OPENER_PATTERNS:
         out = pattern.sub("", out)
     return out

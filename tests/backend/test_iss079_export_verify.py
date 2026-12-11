@@ -4,6 +4,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend" / "bid-core"))
 
 from icg.domain.export_sanitizer import strip_literal_stars, sanitize_body
+from icg.domain.technical_verifier import verify_sections
 
 
 def test_strip_literal_stars_spans():
@@ -35,3 +36,23 @@ def test_cross_metrics_exclude_slot_covered():
     src = open(tv.__file__, encoding="utf-8").read()
     assert "_SLOT_COVERED_KEYWORDS" in src
     assert "驻场" in src.split("_SLOT_COVERED_KEYWORDS")[1][:200]
+
+
+def test_verifier_warns_fake_person_name_and_unsupported_year_achievement():
+    workflow = {"files": {"f": {"file_role": "tender", "pages": [{"text": "本项目服务期限12个月。"}]}}}
+    body = (
+        "| 岗位 | 姓名 | 学历 |\n| --- | --- | --- |\n| 项目经理 | 张伟 | 本科 |\n| 运维 | 李娜 | 本科 |\n"
+        "2023年曾为白云医院提供核心系统运维服务，客户满意度达99%。"
+    )
+    warnings = verify_sections(workflow, [{"key": "s", "body": body, "rows": []}])["sections"]["s"]
+    assert any("疑似 AI 占位假人名" in item and "张伟" in item and "李娜" in item for item in warnings)
+    assert any("疑似虚构过往战绩" in item and "人工复核" in item for item in warnings)
+
+
+def test_verifier_structured_placeholder_and_material_supported_achievement_not_false_positive():
+    evidence = "2023年曾为白云医院提供核心系统运维服务，客户满意度达99%。"
+    workflow = {"materials": [{"content": evidence}]}
+    body = "[表格占位符：类型=人员配置表；建议列=岗位/人数；说明=待人工填写真实佐证]\n" + evidence
+    warnings = verify_sections(workflow, [{"key": "s", "body": body, "rows": []}])["sections"]["s"]
+    assert not any("疑似 AI 占位假人名" in item for item in warnings)
+    assert not any("疑似虚构过往战绩" in item for item in warnings)

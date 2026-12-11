@@ -92,21 +92,30 @@ def _pages(workflow: dict | None) -> list[str]:
 
 
 def _strip_format_zones(pages: list[str]) -> list[str]:
-    """剔除格式/样表区文本：该区域是投标人填写模板，示例占位数值不得成为事实表证据（ISSUE-079）。"""
+    """按精确字符区间剔除格式/样表区文本，保留同页区间前后的正常正文（ISSUE-079）。"""
     try:
         from icg.domain.technical_clause_extract import format_zone_offsets
     except Exception:
         return list(pages)
     offsets = format_zone_offsets(pages)
-    if not any(item is not None for item in offsets):
+    if not any(offsets):
         return list(pages)
     out: list[str] = []
-    for text, start in zip(pages, offsets):
-        if start is None:
+    for text, ranges in zip(pages, offsets):
+        if not ranges:
             out.append(text)
-        elif start > 0:
-            out.append(text[:start])
-        # start == 0：整页在格式区，剔除
+            continue
+        pieces: list[str] = []
+        cursor = 0
+        for start, end in sorted(ranges):
+            start = max(0, min(int(start), len(text)))
+            end = max(start, min(int(end), len(text)))
+            if cursor < start:
+                pieces.append(text[cursor:start])
+            cursor = max(cursor, end)
+        if cursor < len(text):
+            pieces.append(text[cursor:])
+        out.append("".join(pieces))
     return out
 
 

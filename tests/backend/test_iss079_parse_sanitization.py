@@ -9,7 +9,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend" / "bid-core"))
 
 from icg.domain.technical_clause_cleaning import fragment_signals, non_tech_category, clean_technical_requirements
-from icg.domain.technical_clause_extract import format_zone_offsets, quote_in_format_zone
+from icg.domain.technical_clause_extract import apply_technical_extract, format_zone_offsets, quote_in_format_zone
+from icg.domain.technical_fact_prefill import extract_service_profile
 from icg.domain.scoring_table import objective_or_price_item, normalize_scoring_rows, ScoringRow
 from icg.domain.knowledge_anonymize import scrub_foreign_entities_and_dates, anonymize_selected
 
@@ -79,10 +80,11 @@ def _sample_pages():
 
 
 def test_format_zone_offsets_detected():
-    offsets = format_zone_offsets(_sample_pages())
-    assert offsets[0] is None
-    assert offsets[1] is not None
-    assert offsets[2] == 0  # 整页继承区域内
+    pages = _sample_pages()
+    offsets = format_zone_offsets(pages)
+    assert offsets[0] == []
+    assert offsets[1] == [(0, len(pages[1]))]
+    assert offsets[2] == [(0, len(pages[2]))]  # 整页继承区域内
 
 
 def test_sample_table_values_excluded_from_zone():
@@ -96,7 +98,86 @@ def test_sample_table_values_excluded_from_zone():
 def test_format_zone_not_triggered_by_inline_mention():
     pages = ["投标人须知：投标文件格式应符合第六章要求，否则按无效投标处理。\n评标办法另行规定。"]
     offsets = format_zone_offsets(pages)
-    assert offsets[0] is None  # 行首不是格式附录标题，不开启区域
+    assert offsets[0] == []  # 行首不是格式附录标题，不开启区域
+
+
+def test_toc_format_line_does_not_open_zone_and_real_sla_survives():
+    """目录页含「第六章 投标文件格式…………64」不得提前开启样表区。"""
+    pages = [
+        "第一章 技术规范…………2\n第六章 投标文件格式…………64\n",
+        "第一章 技术规范\n故障响应时间：30分钟内响应。\n提供7×24小时监控服务。",
+        "第六章 投标文件格式\n样表故障响应时间：15分钟内响应。\n拟投入人员配置表",
+    ]
+    assert format_zone_offsets(pages)[0] == []
+    assert format_zone_offsets(pages)[1] == []
+    workflow = {"requirements": {}}
+    apply_technical_extract(workflow, "file-toc", pages, set(), model=None)
+    blob = "\n".join(
+        f"{row.get('text') or ''}\n{(row.get('source') or {}).get('quote') or ''}"
+        for row in workflow["requirements"].values()
+    )
+    assert "30分钟内响应" in blob
+    assert "15分钟内响应" not in blob
+
+
+def test_same_page_zone_close_preserves_later_requirement_and_fact_prefill():
+    """同页样表区中段关闭后，后续「第七章 技术需求」正文必须完整保留。"""
+    page = (
+        "第六章 投标文件格式\n"
+        "样表故障响应时间：15分钟内响应。\n"
+        "第七章 技术需求\n"
+        "重大故障4小时内恢复服务。"
+    )
+    pages = [page, "一般故障30分钟内响应。"]
+    offsets = format_zone_offsets(pages)
+    end_at = page.index("第七章 技术需求")
+    assert offsets[0] == [(0, end_at)]
+    assert quote_in_format_zone(pages, 1, "样表故障响应时间：15分钟内响应", offsets)
+    assert not quote_in_format_zone(pages, 1, "重大故障4小时内恢复服务", offsets)
+    workflow = {"requirements": {}}
+    apply_technical_extract(workflow, "file-close", pages, set(), model=None)
+    blob = "\n".join(
+        f"{row.get('text') or ''}\n{(row.get('source') or {}).get('quote') or ''}"
+        for row in workflow["requirements"].values()
+    )
+    assert "4小时内恢复" in blob
+    assert "15分钟内响应" not in blob
+    profile = extract_service_profile({
+        "files": {"file-close": {"id": "file-close", "file_role": "tender", "pages": [{"text": item} for item in pages]}}
+    })
+    profile_blob = "\n".join([profile.get("sla_response") or ""] + list(profile.get("sla_sentences") or []))
+    assert "4小时内恢复" in profile_blob
+    assert "15分钟内响应" not in profile_blob
+
+
+def test_same_page_multiple_format_zones_do_not_leak_into_following_pages():
+    """同一页允许多次开闭；区间全部关闭后，后续页不再错误维持样表状态。"""
+    page = (
+        "第六章 投标文件格式\n"
+        "样表巡检频次：每日1次。\n"
+        "第七章 技术需求\n"
+        "重大故障4小时内恢复服务。\n"
+        "第八章 投标文件格式\n"
+        "样表备份频次：每小时1次。\n"
+        "第九章 技术需求\n"
+        "每周开展一次备份恢复演练。"
+    )
+    pages = [page, "提供每日巡检服务。"]
+    offsets = format_zone_offsets(pages)
+    assert len(offsets[0]) == 2
+    assert offsets[1] == []
+    assert quote_in_format_zone(pages, 1, "样表巡检频次：每日1次", offsets)
+    assert quote_in_format_zone(pages, 1, "样表备份频次：每小时1次", offsets)
+    assert not quote_in_format_zone(pages, 1, "重大故障4小时内恢复服务", offsets)
+    assert not quote_in_format_zone(pages, 1, "每周开展一次备份恢复演练", offsets)
+    assert not quote_in_format_zone(pages, 2, "提供每日巡检服务", offsets)
+
+
+def test_mixed_procedure_technical_obligation_not_swallowed():
+    """含独立故障恢复义务的混合条款保留技术侧；纯总价包干仍为非技术。"""
+    assert non_tech_category("投标人须在2小时内完成故障恢复，费用采用总价包干。") == ""
+    assert non_tech_category("投标人须每日开展数据库巡检，费用采用总价包干。") == ""
+    assert non_tech_category("本项目采用总价包干方式结算，不因工作量变化调整。") == "procedure"
 
 
 def test_cleaning_reclassifies_zone_rows():
@@ -126,7 +207,9 @@ def test_objective_personnel_criteria_filtered():
     """人数/年限/证书类客观人员加分项不得进入技术评分矩阵。"""
     assert objective_or_price_item("项目团队", "每提供一名具备信息系统项目管理师证书的人员得2分，最高6分")
     assert objective_or_price_item("人员配置", "团队人数10人以上且社保缴纳满一年得满分")
+    assert objective_or_price_item("人员配置实力", "提供4人以上且经验1年以上得4分，2人以上得1分")
     assert not objective_or_price_item("人员配置方案", "根据岗位职责分工合理性、人员梯队完备性酌情评分")
+    assert not objective_or_price_item("人员配置方案", "根据团队人数安排、岗位职责及梯队合理性酌情评分")
 
 
 def test_normalize_scoring_rows_drops_objective():

@@ -9,7 +9,7 @@
 | Issue | [ISSUE-079](../../issues/ISSUE-079.md) |
 | 任务 | [BE-ISS079-T01](../tasks/ISS079-WRITING-QUALITY-DEAI-SANITIZATION.md#be-iss079-t01) |
 | 基线 | origin/main @ 327728a（PR #71 合入后） |
-| 证据输入 | 本机 `C:	mp\icg-validation-327728a\`（生成后快照、解析后快照、导出 docx、扫查报告；只读，不入库） |
+| 证据输入 | 本机 `C:\tmp\icg-validation-327728a\`（生成后快照、解析后快照、导出 docx、扫查报告；只读，不入库） |
 
 ## 一、开工前只读溯源四项结论（基于 327728a 快照，零盲猜）
 
@@ -39,8 +39,50 @@
 
 ## 二、本轮验证执行记录
 
-进行中。实施完成后登记：新增 `tests/backend/test_iss079_*.py` 与受影响套件实跑结果、`smoke_t06.py`、`export_openapi.py --check`、治理门禁、`git diff --check` 与离线快照对照指标。
+### 1. Review 清零回归测试映射
+
+| Review 问题 | 回归证据 | 结果 |
+|---|---|---|
+| 目录行误触发格式样表区 | `test_toc_format_line_does_not_open_zone_and_real_sla_survives` | 通过；目录页 `第六章 投标文件格式…………64` 不开区，后续真实 `30分钟内响应` 保留 |
+| 样表区页粒度误删同页正文 | `test_same_page_zone_close_preserves_later_requirement_and_fact_prefill`、`test_same_page_multiple_format_zones_do_not_leak_into_following_pages` | 通过；同页关闭后的 4 小时恢复要求进入条款与事实预填，后续页不错误维持样表状态 |
+| 混合技术/程序条款被 `procedure` 误吞 | `test_mixed_procedure_technical_obligation_not_swallowed` 及既有纯程序分流测试 | 通过；`2小时内完成故障恢复` 混合句保留技术属性，纯总价包干句仍归 `non_technical` |
+| humanizer 删除真实合规承诺 | `test_humanizer_preserves_substantive_compliance_opener`、`test_humanizer_still_removes_empty_compliance_opener` | 通过；`等保三级` 承诺完整保留，空洞套话仍清洗 |
+| 主观人员评分项被客观项误杀 | `test_objective_personnel_criteria_filtered` | 通过；`酌情评分` 保留为技术评分项，`4人以上且经验1年以上得4分` 仍判客观项拒绝 |
+
+### 2. 轻量防造假核验验证
+
+- `test_verifier_warns_fake_person_name_and_unsupported_year_achievement`：人员配置语境中的典型合成姓名、无材料佐证的具体年份客户战绩均输出人工复核 warning。
+- `test_verifier_structured_placeholder_and_material_supported_achievement_not_false_positive`：`[表格占位符：类型=人员配置表…]` 不误报；项目材料中存在同年份且内容相近佐证的战绩句式不误报。
+- 核验只追加 warning，不篡改正文、不阻断导出。
+
+### 3. 门禁实跑结果
+
+| 门禁 | 实跑结果 |
+|---|---|
+| ISSUE-079 + ISSUE-076/077/078 + digest 定向套件 | `255 passed in 7.28s`，0 failed |
+| 清洗/评分/写作/核验/导出受影响存量套件 | `144 passed, 8 skipped in 136.37s`，0 failed；skip 为既有真实外部依赖门控 |
+| `python backend/bid-core/smoke_t06.py` | exit 0，`passed: true`；双卷下载、正文一致性、权限隔离、stale 导出语义均通过 |
+| `python backend/bid-core/export_openapi.py --check` | exit 0；OpenAPI 契约与运行中 FastAPI 应用一致 |
+| `node scripts/check-project-governance.cjs` | exit 0；治理检查通过 |
+| `node --test tests/governance/*.test.cjs tests/prototype/*.test.cjs tests/workspace-sync/*.test.cjs` | `pass 28 / fail 0` |
+| `git diff --check` | exit 0；无空白/冲突标记问题 |
+
+补充全量后端观察：本地额外执行 `python -m pytest tests/backend -q` 结果为 `2090 passed, 58 skipped, 1 failed`。唯一失败是既有 `tests/backend/test_selection_rewrite.py::test_variables_must_survive_and_new_ones_are_rejected`；该测试单独复跑 `1 passed in 6.40s`，且本轮改动不触及选区改写链路，初步判断为全量顺序/并发环境相关的既有不稳定项，未作为 ISSUE-079 受影响套件失败掩盖或改写。PR 原 backend CI 在封板前仅失败 `test_iss066...prompt_has_redlines` 与 `test_iss068...tender_drop...` 两项，二者已在本轮修复并定向复测通过。
+
+### 4. 补跑发现的既有红灯与处理
+
+补跑受影响存量套件时发现两条前序提交遗留红灯，已在封板提交修复并复测通过：
+
+1. `test_product_intro_is_suppressed_for_irrelevant_sections_and_prompt_has_redlines`：`SECTION_SYSTEM_V2` 防造假红线缺少旧断言要求的「历史合同名称」准确措辞，已补回；
+2. `test_history_alias_floor_runs_before_tender_drop_through_build_prompt`：静态行业写作指南未纳入裁剪让位顺序，紧预算下挤掉「招标原文要点」，已将通用行业指南列为最先让位块。
+
+### 5. 本地验证边界
+
+- 本轮验证使用合成样例与既有回归夹具，不包含真实客户原件，不写入生产库。
+- 未执行真实招标文件全量重生成，未重启生产服务，未做生产 Word 全量人工目检。
+- 防造假核验是轻量确定性提示：能提示高风险占位人名和无佐证年份战绩，不能证明人员/业绩真实，也不能覆盖所有虚构手法。
 
 ## 三、未覆盖范围
 
 - 真实招标文件全量重生成与生产重部署不在本轮范围；本地单测与离线对照不代表生产达标。
+- 跨列交错表首项 OCR 切碎逻辑按用户要求本轮不再扩大改动，沿用前序提交与既有回归覆盖。
