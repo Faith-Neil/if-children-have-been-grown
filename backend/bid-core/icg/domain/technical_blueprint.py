@@ -454,12 +454,53 @@ def own_and_cross_points(points: list[str], owned: list[str], theme_owner: dict[
     return own, cross
 
 
+# ---------------------------------------------------------------- 分值加权篇幅预算（ISSUE-079）
+# 按本节挂载评分项分值占全卷技术总分的权重计算差异化目标字数：
+# 高分大项深展开、低分/辅助节精炼收口，不再每节同质注水。
+# 设合理上下限防止极端分值导致篇幅失衡。
+SCORE_BUDGET_MIN_WORDS = 600
+SCORE_BUDGET_MAX_WORDS = 3200
+SCORE_BUDGET_BASE_WORDS = 900
+
+
+def score_weighted_word_target(section_score: float, total_score: float, *, default: int = 1600) -> tuple[int, float]:
+    """返回 (目标字数, 权重百分比)。无分值信息时回退默认字数。"""
+    if not total_score or total_score <= 0 or not section_score or section_score <= 0:
+        return default, 0.0
+    weight = min(1.0, section_score / total_score)
+    # 预算 = 基准 + 权重线性放大到上限；权重 100% 时达 MAX。
+    words = SCORE_BUDGET_BASE_WORDS + int((SCORE_BUDGET_MAX_WORDS - SCORE_BUDGET_BASE_WORDS) * weight)
+    words = max(SCORE_BUDGET_MIN_WORDS, min(SCORE_BUDGET_MAX_WORDS, words))
+    return words, round(weight * 100, 1)
+
+
 def enhance_blueprint(entry: dict, leaf: dict, *, order_index: int = 0) -> dict:
     out = dict(entry or {})
     title = str(leaf.get("title") or out.get("title") or "")
     out.setdefault("role", classify_section_role(title, str(leaf.get("path") or ""), order_index))
     out.setdefault("owned_themes", [])
     out.setdefault("word_target", {"normal": 1600, "brief": 900, "core": 2600}.get(out.get("weight"), 1600))
+    # ISSUE-079 分值加权篇幅预算：挂载评分项分值占比驱动差异化目标字数。
+    scoring_lines = list(out.get("scoring_lines") or [])
+    section_score = 0.0
+    total_score = 0.0
+    for line in scoring_lines:
+        if isinstance(line, dict):
+            try:
+                section_score += float(line.get("score") or 0)
+            except (TypeError, ValueError):
+                pass
+    if isinstance(leaf.get("_total_technical_score"), (int, float)):
+        total_score = float(leaf.get("_total_technical_score") or 0)
+    if not total_score and isinstance(out.get("_total_technical_score"), (int, float)):
+        total_score = float(out.get("_total_technical_score") or 0)
+    if section_score > 0 and total_score > 0:
+        words, weight_pct = score_weighted_word_target(section_score, total_score, default=int(out.get("word_target") or 1600))
+        out["word_target"] = words
+        out["target_words"] = words
+        out["score_weight"] = weight_pct
+    elif "target_words" not in out:
+        out["target_words"] = int(out.get("word_target") or 1600)
     return out
 
 
