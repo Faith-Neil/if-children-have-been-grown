@@ -783,6 +783,7 @@
 | [BE-ISS077-T01](tasks/ISS077-EXTRACT-RESILIENCE-GENERIC-SCORING.md#be-iss077-t01) | 抽取 token 预算、截断可观测/挽救、主抽取防编造门禁与重解析状态一致性 | in-review | origin/main @ 09bbab8（PR #69 合入后） | [ISSUE-077](../issues/ISSUE-077.md) | `docs/delivery/BE-ISS077-T01.md` |
 | [BE-ISS077-T02](tasks/ISS077-EXTRACT-RESILIENCE-GENERIC-SCORING.md#be-iss077-t02) | 跨三类形态通用评分表解析、SLA 纠偏、多遍自动挂载与残片门禁 | in-review | [BE-ISS077-T01](tasks/ISS077-EXTRACT-RESILIENCE-GENERIC-SCORING.md#be-iss077-t01) | [ISSUE-077](../issues/ISSUE-077.md) | `docs/delivery/BE-ISS077-T02.md` |
 | [BE-ISS078-T01](tasks/ISS078-PARSE-GRANULARITY-TRUNCATION-SPLIT.md#be-iss078-t01) | 目录残片/编目粒度、身份标签、评分行归并、截断拆分重试与分值单位根治 | in-review | origin/main @ dd68d9e（PR #70 合入后） | [ISSUE-078](../issues/ISSUE-078.md) | [交付](delivery/BE-ISS078-T01.md) |
+| [BE-ISS079-T01](tasks/ISS079-WRITING-QUALITY-DEAI-SANITIZATION.md#be-iss079-t01) | 解析净化、去 AI 味写作架构升级与导出质检加固（三笔提交） | in-review | origin/main @ 327728a（PR #71 合入后） | [ISSUE-079](../issues/ISSUE-079.md) | [交付](delivery/BE-ISS079-T01.md) |
 <!-- task-board:end -->
 
 ## 每次推进的同步顺序

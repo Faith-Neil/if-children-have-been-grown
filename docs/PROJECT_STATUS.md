@@ -4,7 +4,13 @@
 
 # 项目状态
 
-维护日期：2026-12-09（UTC+8）。
+维护日期：2026-12-11（UTC+8）。
+
+
+
+## ISSUE-079 解析净化、去 AI 味写作架构升级与导出质检加固（2026-12-11，in-review）
+
+[ISSUE-079](../issues/ISSUE-079.md) 已登记并开工：基于 `327728a` 真机验收快照完成四项只读溯源（外单位实体/历史日期穿透路径、模板拼接与叠词来源、`trailing_incomplete_word` 误杀与样表穿透代码路径、核验误报精确函数位置），结论见 [验证记录](testing/iss079-writing-quality-deai-sanitization-2026-12-11.md)。任务卡 [BE-ISS079-T01](tasks/ISS079-WRITING-QUALITY-DEAI-SANITIZATION.md#be-iss079-t01) 按三笔干净提交推进：Commit 1 解析净化/客观项过滤/外单位防穿透，Commit 2 写作引擎升级（other_outline 隔离、分值篇幅预算、离线行业指南、去 AI 味与结构化占位符、后置 humanizer），Commit 3 Word 导出清星号与核验器纠偏。最高仅 in-review，不建议 PM 标 done；未覆盖真实全量重生成与生产重部署。
 
 
 
