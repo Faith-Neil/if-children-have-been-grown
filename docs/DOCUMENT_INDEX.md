@@ -1607,3 +1607,8 @@
 
 | D-1254 | 2026-12-09 | [BE-ISS077-T01 代码说明](code/BE-ISS077-T01.md) | 代码 | extract-resilience-generic-scoring-r3 | in-review | ISSUE-077 / BE-ISS077-T01 | Commit 1 与封板追加实现说明 |
 | D-1255 | 2026-12-09 | [BE-ISS077-T02 代码说明](code/BE-ISS077-T02.md) | 代码 | extract-resilience-generic-scoring-r3 | in-review | ISSUE-077 / BE-ISS077-T02 | Commit 2 与封板追加实现说明 |
+| D-1256 | 2026-12-10 | [BE-ISS078-T01 交付说明](delivery/BE-ISS078-T01.md) | 交付 | parse-granularity-truncation-split-r1 | in-review | ISSUE-078 / BE-ISS078-T01 | 解析粒度、身份、评分与截断重试交付记录 |
+| D-1257 | 2026-12-10 | [BE-ISS078-T01 代码说明](code/BE-ISS078-T01.md) | 代码 | parse-granularity-truncation-split-r1 | in-review | ISSUE-078 / BE-ISS078-T01 | 解析质量根治实现说明 |
+| D-1258 | 2026-12-10 | [ISSUE-078 验证记录](testing/iss078-parse-granularity-truncation-split-2026-12-10.md) | 测试 | parse-granularity-truncation-split-r1 | in-review | ISSUE-078 | 新增、存量、冒烟、OpenAPI 与快照对照实跑记录 |
+| D-1259 | 2026-12-10 | [ISSUE-078](../issues/ISSUE-078.md) | Issue | parse-granularity-truncation-split-r1 | in-review | ISSUE-078 | 解析粒度、身份标签、评分行归并、截断拆分重试与分值单位根治 |
+| D-1260 | 2026-12-10 | [ISS078 任务卡](tasks/ISS078-PARSE-GRANULARITY-TRUNCATION-SPLIT.md) | 任务 | parse-granularity-truncation-split-r1 | in-review | ISSUE-078 / BE-ISS078-T01 | BE-ISS078-T01 范围、约束与验收 |

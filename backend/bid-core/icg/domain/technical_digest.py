@@ -156,13 +156,26 @@ def is_score_table_row(row: dict) -> bool:
     """只把真正来自评分表的行归入 S 清单。
 
     真实数据中 `section_kind` 会在评分章节后持续漂移，导致大量技术服务条款被误标 scoring。
-    评分表行的硬特征是管道表 `序号 | 评审因素 | 分值 | 满分`，或已经抽到明确 score_item+score。
+    评分表行的硬特征是管道表 `序号 | 评审因素 | 分值 | 满分`，已经抽到明确
+    score_item+score，或携带 score_point=True 的无分值业务得分要点。
     """
     quote = str((row.get("source") or {}).get("quote") or "")
     import re
     if re.match(r"^\s*\d+\s*\|.+\|.+\|", quote) and "分" in quote:
         return True
+    if row.get("score_point") is True:
+        return bool(str(row.get("score_item") or "").strip() and (quote or (row.get("source") or {}).get("page")))
     return bool(str(row.get("score_item") or "").strip() and row.get("score") is not None)
+
+
+def _valid_score_value(value: Any) -> bool:
+    if value in (None, ""):
+        return False
+    try:
+        float(value)
+    except (TypeError, ValueError):
+        return False
+    return True
 
 
 def build_digest(workflow: dict) -> dict[str, Any]:
@@ -175,13 +188,20 @@ def build_digest(workflow: dict) -> dict[str, Any]:
     groups: dict[str, dict] = {}
     for row in _rows(workflow):
         if row.get("section_kind") == "scoring" and is_score_table_row(row):
-            parsed_name, parsed_score, parsed_criteria = parse_score_table_row(row)
-            if parsed_name and not row.get("score_item"):
-                row["score_item"] = parsed_name
-            if parsed_score is not None and row.get("score") is None:
-                row["score"] = parsed_score
-            if parsed_criteria and not row.get("criteria"):
-                row["criteria"] = parsed_criteria
+            if row.get("score_point") is True and _valid_score_value(row.get("score")):
+                # 带已核验总分的代表行优先于子要点标记；同一行不得既是代表行又是 score_point。
+                row["score_point"] = False
+            if row.get("score_point") is True:
+                # 仅无分值业务要点清除历史污染分值；代表行总分不得清空。
+                row["score"] = None
+            else:
+                parsed_name, parsed_score, parsed_criteria = parse_score_table_row(row)
+                if parsed_name and not row.get("score_item"):
+                    row["score_item"] = parsed_name
+                if parsed_score is not None and row.get("score") is None:
+                    row["score"] = parsed_score
+                if parsed_criteria and not row.get("criteria"):
+                    row["criteria"] = parsed_criteria
             name = str(row.get("score_item") or row.get("text") or "").strip()
             group = groups.get(name)
             if group is None:
@@ -191,6 +211,11 @@ def build_digest(workflow: dict) -> dict[str, Any]:
                     "page": _page(row), "file_id": _file_id(row), "chunk_id": _chunk_id(row), "points": [],
                 }
                 groups[name] = group
+            else:
+                if group.get("score") is None and row.get("score") is not None:
+                    group["score"] = row.get("score")
+                if not str(group.get("criteria") or "").strip() and str(row.get("criteria") or "").strip():
+                    group["criteria"] = str(row.get("criteria") or "")
             point_id = f"{group['id']}-{len(group['points']) + 1}"
             group["points"].append({
                 "id": point_id, "text": str(row.get("text") or ""), "requirement_id": row["id"],
@@ -261,6 +286,8 @@ def scoring_criteria(rows: list[dict]) -> list[str]:
     for row in rows:
         name = str(row.get("score_item") or "").strip()
         if not name or row.get("section_kind") != "scoring":
+            continue
+        if row.get("score_point") is True and not _valid_score_value(row.get("score")):
             continue
         score = row.get("score")
         criteria = str(row.get("criteria") or "").strip()

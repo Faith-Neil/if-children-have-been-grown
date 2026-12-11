@@ -12,6 +12,12 @@ OWNER_LABELS = ("招标人", "采购人", "发包人", "甲方", "业主单位",
 # 长标签先匹配：「招标代理机构」含「招标代理」，「采购代理机构」含「代理机构」。
 AGENCY_LABELS = ("招标代理机构", "采购代理机构", "招标代理", "采购代理", "代理机构", "咨询单位", "咨询机构", "受托方", "受托人", "代理人")
 PROJECT_LABELS = ("项目名称", "采购项目名称", "招标项目名称", "标段名称", "包名称", "工程名称")
+# 表单字段标签绝不能被当作字段值。它们既可能作为邻格表头出现，也可能在空值表中串行。
+FORM_FIELD_LABELS = frozenset({
+    "项目编号", "采购编号", "招标编号", "项目名称", "采购项目名称", "招标项目名称", "标段名称", "包名称", "包号",
+    "预算金额", "最高限价", "采购人", "招标人", "代理机构", "招标代理机构", "采购代理机构",
+    "联系人", "联系电话", "地址", "时间", "日期", "开标时间", "条款号", "条款名称", "编列内容",
+})
 
 # 强代理特征：命中即高度疑似代理机构（用于模型候选排除与警示）。
 AGENCY_STRONG = re.compile(r"招标代理|采购代理|代理(?:有限|股份)?公司|受托")
@@ -60,7 +66,10 @@ def _viable(value: str) -> bool:
         return False
     if re.fullmatch(r"[\d\s.、/\-—]+", value):
         return False
-    if re.sub(r"\s+", "", value) in _FORM_FILLER_LINES:
+    compact = re.sub(r"\s+", "", value).strip("：:")
+    if compact in _FORM_FILLER_LINES or compact in FORM_FIELD_LABELS:
+        return False
+    if any(compact.startswith(label) and compact[len(label):] in ("", "：", ":") for label in FORM_FIELD_LABELS):
         return False
     return bool(re.search(r"[一-鿿A-Za-z]", value))
 
@@ -89,6 +98,15 @@ def _label_in_cell(cell: str, labels: tuple[str, ...]) -> str:
     return ""
 
 
+def _bare_label_in_cell(cell: str, labels: list[str]) -> str:
+    """纵向表头专用：只允许裸字段标签（可带末尾冒号/空白），严禁把行内键值当表头。"""
+    compact = re.sub(r"\s+", "", str(cell or "")).strip().rstrip("：:")
+    for label in labels:
+        if compact == label:
+            return label
+    return ""
+
+
 def _sort_labels(labels: tuple[str, ...]) -> list[str]:
     return sorted(labels, key=len, reverse=True)
 
@@ -98,8 +116,47 @@ def _scan_label_value(pages: list[str]) -> list[tuple[str, str, str, int, str, b
     role_hint_label 是命中的原始标签，由调用方归类 owner/agency/project。"""
     hits: list[tuple[str, str, str, int, str, bool]] = []
     all_labels = _sort_labels(OWNER_LABELS + AGENCY_LABELS + PROJECT_LABELS)
+    value_row_labels = _sort_labels(tuple(set(all_labels) | set(FORM_FIELD_LABELS)))
     for page_no, raw_page in enumerate(pages, start=1):
-        lines = [ln.strip() for ln in str(raw_page or "").splitlines() if ln.strip()]
+        lines = [ln.strip() for ln in str(raw_page or "").splitlines()]
+        # 形态零：表头行 + 下一行值行的纵向表格。DeepDOC/OCR 常把
+        # `| 项目名称 | 项目编号 |` 与真实值拆成两行；不能把邻格标签当值。
+        table_rows = [_cells(line) for line in lines]
+        for row_idx, cells in enumerate(table_rows[:-1]):
+            if not cells:
+                continue
+            label_positions = [(ci, _bare_label_in_cell(cell, all_labels)) for ci, cell in enumerate(cells)]
+            label_positions = [(ci, label) for ci, label in label_positions if label]
+            if len(label_positions) < 1:
+                continue
+            non_header_cells = [
+                cell for cell in cells
+                if cell.strip()
+                and not _bare_label_in_cell(cell, all_labels)
+                and re.sub(r"[\s：:]+$", "", re.sub(r"\s+", "", cell)) not in FORM_FIELD_LABELS
+                and re.sub(r"[\s：:]+$", "", re.sub(r"\s+", "", cell)) not in _FORM_FILLER_LINES
+                and not re.fullmatch(r"\d+(?:\.\d+)*", cell.strip())
+            ]
+            if non_header_cells:
+                continue
+            for probe_idx in range(row_idx + 1, min(row_idx + 4, len(table_rows))):
+                value_cells = table_rows[probe_idx]
+                if not value_cells:
+                    if re.fullmatch(r"[|\s:\-]+", lines[probe_idx] or ""):
+                        continue
+                    break
+                if any(_bare_label_in_cell(cell, value_row_labels) for cell in value_cells):
+                    break
+                if not (1 <= len(value_cells) <= len(cells)):
+                    continue
+                for ci, label in label_positions:
+                    if ci >= len(value_cells):
+                        continue
+                    value = _clean_value(value_cells[ci])
+                    if _viable(value):
+                        quote = (lines[row_idx] + " " + lines[probe_idx]).strip()[:200]
+                        hits.append((label, value, quote, page_no, "table_transpose", False))
+                break
         for idx, line in enumerate(lines):
             row_context = line
             cells = _cells(line)
@@ -115,6 +172,9 @@ def _scan_label_value(pages: list[str]) -> list[tuple[str, str, str, int, str, b
                         value = _clean_value(after)
                     else:
                         for nxt in cells[ci + 1:]:
+                            probe = re.sub(r"[\s：:]+$", "", re.sub(r"\s+", "", nxt))
+                            if probe in all_labels or probe in FORM_FIELD_LABELS:
+                                break
                             if nxt.strip():
                                 value = _clean_value(nxt)
                                 break
@@ -140,6 +200,8 @@ def _scan_label_value(pages: list[str]) -> list[tuple[str, str, str, int, str, b
                 value_line = ""
                 for lookahead in range(idx + 1, min(idx + 5, len(lines))):
                     probe = lines[lookahead]
+                    if not probe:
+                        continue
                     probe_compact = re.sub(r"[\s：:]+$", "", re.sub(r"\s+", "", probe))
                     if probe_compact in all_labels:
                         break
@@ -196,6 +258,9 @@ def extract_identity(pages: list[str], *, model_who: list[str] | None = None) ->
         if page_no <= 3:
             score += 1.0
             reasons.append("early_page")
+        if form == "plain":
+            score += 1.0
+            reasons.append("explicit_inline")
         if role == "owner":
             if AGENCY_VALUE_HINT.search(value):
                 score -= 5.0

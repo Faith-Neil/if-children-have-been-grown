@@ -137,7 +137,7 @@ _TABLE_NOISE = re.compile(r"^[\s|★\-—–_.…·]*$|^\|")
 _MOSTLY_PUNCT = re.compile(r"[\u4e00-\u9fff]")
 # ISSUE-076 T02 清洗门禁三信号：目录页码行、无约束动作极短残片、纯表头碎片。
 # 目录页码行：点线引导符收尾页码（第一章 招标公告…………3），或多章节名连排的目录压缩行。
-_TOC_DOT_PAGE = re.compile(r"[.…·]{3,}\s*\d{0,4}\s*$")
+_TOC_DOT_PAGE = re.compile(r"(?:(?:[.·]\s*){3,}|…+)\s*\d{0,4}\s*$")
 _TOC_CHAPTERS = re.compile(r"第[0-9一二三四五六七八九十百]+[章节篇]")
 # 数字+单位是量化承诺特征（如 每年1-2次、5人），短残片带它不按无动作残片过滤。
 _NUMBER_UNIT = re.compile(r"\d+(?:\.\d+)?\s*(?:人|名|次|台|套|项|个|年|月|日|天|小时|分钟|%)")
@@ -218,7 +218,12 @@ def fragment_signals(text: str) -> list[str]:
         signals.append("table_noise")
     if not _MOSTLY_PUNCT.search(blob):
         signals.append("no_cjk_content")
-    if _TOC_DOT_PAGE.search(blob) or (len(_TOC_CHAPTERS.findall(blob)) >= 2 and len(blob) <= 80):
+    if _TOC_DOT_PAGE.search(blob):
+        compact_body = re.sub(r"[.…·\s\d]+$", "", compact)
+        # 目录残行是短标题加省略点/页码；带完整句读的长正文即使以省略号收尾也不按目录行过滤。
+        if len(compact_body) <= 30 and not re.search(r"[。；;！!？?]", compact_body):
+            signals.append("toc_line")
+    if len(_TOC_CHAPTERS.findall(blob)) >= 2 and len(blob) <= 80:
         signals.append("toc_line")
     if _table_header_fragment(blob):
         signals.append("table_header_fragment")
@@ -663,16 +668,19 @@ def _heading_has_inline_content(fragment: str, page_text: str) -> bool:
 
 _SCORING_POINT_HARD_SIGNALS = frozenset({
     "empty", "leading_broken_punct", "trailing_dangling_punct", "trailing_incomplete_word",
-    "unbalanced_brackets", "table_noise", "no_cjk_content", "format_table_fragment",
+    "unbalanced_brackets", "table_noise", "no_cjk_content", "format_table_fragment", "toc_line",
 })
 
 
 def _valid_scoring_point_row(row: dict) -> bool:
-    """评分表有效得分要点：来源页/引文与 score_item+score 元数据齐备。
+    """评分表有效得分要点：来源页/引文与 score_item 元数据齐备。
+    总分代表行必须有 score；score_point=True 的无分值业务要点同样豁免。
     这类要点常是「项目组织」等名词短语；短和无动词不是残句证据。"""
     if row.get("section_kind") != "scoring":
         return False
-    if not str(row.get("score_item") or "").strip() or not isinstance(row.get("score"), (int, float)):
+    if not str(row.get("score_item") or "").strip():
+        return False
+    if not isinstance(row.get("score"), (int, float)) and row.get("score_point") is not True:
         return False
     source = row.get("source") or {}
     return bool(str(source.get("quote") or "").strip() or source.get("page"))

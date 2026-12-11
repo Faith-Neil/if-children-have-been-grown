@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 
-from icg.domain.technical_digest import build_digest, rejection_lines
+from icg.domain.technical_digest import build_digest, rejection_lines, scoring_criteria
 from icg.domain.technical_digest_outline import plan_technical_outline
 from icg.domain.technical_model_extract import extract_with_model
 
@@ -57,10 +57,11 @@ def test_extract_reads_three_lists_and_keeps_scoring_meta():
     ])]
     payload = extract_with_model(pages, FakeModel([reply]))
     by_text = {item["text"]: item for item in payload["items"]}
-    assert by_text["巡检计划"]["score_item"] == "服务方案" and by_text["巡检计划"]["score"] == 15.0
+    # ISSUE-078：一个评分项只保留一条承载总分的代表行，子要点保留在 criteria/原文，不重复计分。
+    assert by_text["服务方案"]["score_item"] == "服务方案" and by_text["服务方案"]["score"] == 15.0
     assert by_text["7×24小时值守"]["kind"] == "spec" and by_text["7×24小时值守"]["star"] is True
     assert by_text["未盖章无效"]["role"] == "rejection_constraint" and by_text["未盖章无效"]["category"] == "格式"
-    assert (payload["requirement_count"], payload["scoring_count"], payload["rejection_count"]) == (1, 2, 1)
+    assert (payload["requirement_count"], payload["scoring_count"], payload["rejection_count"]) == (1, 1, 1)
 
 
 def test_digest_numbers_three_lists():
@@ -137,8 +138,23 @@ def test_extract_merges_scoring_meta_into_duplicate_requirement():
     payload = extract_with_model(pages, FakeModel([reply]))
     assert len(payload["items"]) == 1
     item = payload["items"][0]
-    assert (item["kind"], item["score_item"], item["score"], item["criteria"]) == ("scoring", "健康检查", 8.0, "季度检查得8分")
+    assert item["kind"] == "scoring" and item["score_item"] == "健康检查" and item["score"] == 8.0
+    assert item["criteria"] == "季度检查得8分"
+    assert item["score_point"] is False
     assert (payload["requirement_count"], payload["scoring_count"]) == (0, 1)
+
+    from icg.domain.technical_clause_extract import apply_technical_extract
+    workflow = {"requirements": {}, "files": {}}
+    apply_technical_extract(workflow, "f1", pages, set(), model=None, model_payload=payload)
+    rows = [row for row in workflow["requirements"].values() if row.get("text") == "季度健康检查并出具报告"]
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["score"] == 8.0 and row["score_point"] is False
+    digest = build_digest(workflow)
+    assert row["score"] == 8.0 and row["score_point"] is False
+    assert digest["scoring"] and digest["scoring"][0]["score"] == 8.0
+    criteria = scoring_criteria(list(workflow["requirements"].values()))
+    assert any(line.startswith("健康检查（8 分）") for line in criteria)
 
 
 def test_malformed_outline_reply_fails_explicitly_without_raising():
