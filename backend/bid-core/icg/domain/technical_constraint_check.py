@@ -9,7 +9,7 @@ from icg.domain.technical_clause_extract import _matter_key, _same
 from icg.domain.technical_clause_role import classify_constraint
 
 _SENTENCE = re.compile(r"[^。！？\n]+")
-_MEASURE = re.compile(r"(\d+)\s*(小时|分钟|天|次)")
+_MEASURE = re.compile(r"(\d+(?:\.\d+)?)\s*(小时|分钟|天|次)")
 _NEG = re.compile(r"不承诺|不予承诺|不保证|无法保证|不做|不提供|无法(?:满足|达到|提供|支持)|难以(?:达到|满足)|暂不支持|需另行收费|(?:仅|只)?部分响应|不能(?:满足|达到|支持)")
 _WORK_HOURS = re.compile(r"工作时间|下一工作日|工作日")
 _TIME_UNIT = {"分钟": 1, "小时": 60, "天": 60 * 24}
@@ -225,17 +225,17 @@ def _weaker_measure(constraint: str, sentence: str) -> bool:
     return False
 
 
-def _time_minutes(text: str) -> list[int]:
-    found: list[int] = []
+def _time_minutes(text: str) -> list[float]:
+    found: list[float] = []
     for number, unit in _MEASURE.findall(text or ""):
         scale = _TIME_UNIT.get(unit)
         if scale:
-            found.append(int(number) * scale)
+            found.append(float(number) * scale)
     return found
 
 
-def _counts(text: str) -> list[int]:
-    return [int(number) for number, unit in _MEASURE.findall(text or "") if unit == "次"]
+def _counts(text: str) -> list[float]:
+    return [float(number) for number, unit in _MEASURE.findall(text or "") if unit == "次"]
 
 
 def _promise_token(sentence: str) -> str | None:

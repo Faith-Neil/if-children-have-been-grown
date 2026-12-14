@@ -152,3 +152,16 @@ def test_distill_non_sla_quantified_commitments_use_frozen_thresholds():
         wf = _distill_workflow(requirement)
         freeze_commitment_ledger(wf, now=1)
         assert _refresh_value(wf, weaker) in {"pending_review", None}, requirement
+
+
+def test_distill_rejects_reverse_direction_interval_commitment():
+    wf = _distill_workflow("系统恢复时间不得超过2小时")
+    freeze_commitment_ledger(wf, now=1)
+    assert _refresh_value(wf, "系统的恢复服务需至少2小时。") == "pending_review"
+    assert _refresh_value(wf, "系统恢复时间不超过1.5小时。") == "comply"
+
+
+def test_distill_does_not_borrow_time_from_adjacent_triage_action():
+    wf = _distill_workflow("系统恢复时限不得超过2小时")
+    freeze_commitment_ledger(wf, now=1)
+    assert _refresh_value(wf, "系统的恢复预计耗时4小时。1小时内开始排查。") == "pending_review"

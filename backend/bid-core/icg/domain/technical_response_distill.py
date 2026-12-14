@@ -81,7 +81,11 @@ def _quantity_unit_verdict(required: list[dict], unit: str) -> str:
     missing = False
     conflict = False
     for fact in required:
-        candidates = [item for item in actual if item.get("kind") == fact.get("kind")]
+        candidates = [
+            item for item in actual
+            if item.get("kind") == fact.get("kind")
+            and (not fact.get("action") or item.get("action") == fact.get("action"))
+        ]
         if not candidates or not any(quantity_ok(fact, item) for item in candidates):
             missing = True
             continue
@@ -119,10 +123,12 @@ def _quantities_satisfied(required_text: str, body: str) -> bool:
 
 def _commitment_satisfied(entry: dict, row: dict, body: str) -> bool:
     required_text = _validation_text(entry, row)
+    if not _quantities_satisfied(required_text, body):
+        return False
     verdict = _slots_satisfied(required_text, body)
     if verdict is not None:
         return verdict
-    return _quantities_satisfied(required_text, body)
+    return True
 
 
 def effective_response_type(row: dict, task: dict, section_body: str, workflow: dict | None = None) -> str | None:

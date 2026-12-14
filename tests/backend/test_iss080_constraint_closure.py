@@ -105,3 +105,101 @@ def test_standard_and_model_tokens_must_be_explicitly_carried():
     for constraint, body, expected in cases:
         result = evaluate_volume(workflow([constraint]), [{"key": "s1", "title": "兼容", "body": body, "rows": []}])
         assert result["status"] == expected, (constraint, body, result)
+
+
+def test_chinese_metric_threshold_is_verifiable():
+    constraint = "设备质保期不少于3年，不满足则作废标处理"
+    compliant = evaluate_volume(workflow([constraint]), [{"key": "s1", "title": "质保", "body": "设备质保期为3年。", "rows": []}])
+    assert compliant["status"] == "passed"
+    weaker = evaluate_volume(workflow([constraint]), [{"key": "s1", "title": "质保", "body": "设备质保期为1年。", "rows": []}])
+    assert weaker["status"] == "failed"
+
+
+def test_quantity_interval_direction_and_containment():
+    constraint = "系统恢复须不超过2小时，不满足则作废标处理"
+    reverse = evaluate_volume(workflow([constraint]), [{"key": "s1", "title": "恢复", "body": "系统的恢复服务需至少2小时。", "rows": []}])
+    assert reverse["status"] == "failed"
+    for body in ("系统恢复时间不超过1.5小时。", "2小时内恢复。"):
+        result = evaluate_volume(workflow([constraint]), [{"key": "s1", "title": "恢复", "body": body, "rows": []}])
+        assert result["status"] == "passed", body
+
+
+def test_frequency_period_is_preserved():
+    constraint = "每月至少巡检1次，不满足则作废标处理"
+    yearly = evaluate_volume(workflow([constraint]), [{"key": "s1", "title": "巡检", "body": "每年巡检1次。", "rows": []}])
+    assert yearly["status"] == "failed"
+    for body in ("每月巡检2次。", "每周巡检1次。"):
+        result = evaluate_volume(workflow([constraint]), [{"key": "s1", "title": "巡检", "body": body, "rows": []}])
+        assert result["status"] == "passed", body
+
+
+def test_response_deadline_is_not_service_window():
+    constraint = "须保证7×24小时远程响应，不满足则作废标处理"
+    deadline = evaluate_volume(workflow([constraint]), [{"key": "s1", "title": "响应", "body": "故障发生后24小时内提供远程应答。", "rows": []}])
+    assert deadline["status"] == "failed"
+    window = evaluate_volume(workflow([constraint]), [{"key": "s1", "title": "响应", "body": "提供7×24小时全天候远程响应。", "rows": []}])
+    assert window["status"] == "passed"
+
+
+def test_quantity_binds_to_the_same_action_not_adjacent_triage():
+    constraint = "系统恢复时限不得超过2小时，不满足则作废标处理"
+    result = evaluate_volume(workflow([constraint]), [{"key": "s1", "title": "恢复", "body": "系统的恢复预计耗时4小时。1小时内开始排查。", "rows": []}])
+    assert result["status"] == "failed"
+
+
+def test_model_and_standard_version_match_complete_identifier():
+    model_constraint = "系统须支持A100型号设备，不满足则作废标处理"
+    wrong_model = evaluate_volume(workflow([model_constraint]), [{"key": "s1", "title": "兼容", "body": "系统支持A1000型号设备。", "rows": []}])
+    assert wrong_model["status"] == "failed"
+    right_model = evaluate_volume(workflow([model_constraint]), [{"key": "s1", "title": "兼容", "body": "系统支持A100型号设备。", "rows": []}])
+    assert right_model["status"] == "passed"
+
+    standard_constraint = "平台须兼容ISO/IEC 27001:2022，不满足则作废标处理"
+    wrong_version = evaluate_volume(workflow([standard_constraint]), [{"key": "s1", "title": "兼容", "body": "平台兼容ISO/IEC 27001:2013。", "rows": []}])
+    assert wrong_version["status"] == "failed"
+    right_version = evaluate_volume(workflow([standard_constraint]), [{"key": "s1", "title": "兼容", "body": "平台兼容ISO/IEC 27001:2022。", "rows": []}])
+    assert right_version["status"] == "passed"
+
+
+def test_quantities_do_not_cross_bind_between_multiple_response_actions():
+    constraint = "系统响应不得超过30分钟，系统恢复不得超过2小时，不满足则作废标处理"
+    crossed = evaluate_volume(workflow([constraint]), [{"key": "s1", "title": "服务", "body": "系统2小时内响应，系统30分钟内恢复。", "rows": []}])
+    assert crossed["status"] == "failed"
+    correct = evaluate_volume(workflow([constraint]), [{"key": "s1", "title": "服务", "body": "系统30分钟内响应，系统2小时内恢复。", "rows": []}])
+    assert correct["status"] == "passed"
+
+
+def test_quantity_does_not_transfer_to_a_different_named_subject():
+    constraint = "核心系统恢复时限不得超过2小时，不满足则作废标处理"
+    wrong_subject = evaluate_volume(workflow([constraint]), [{"key": "s1", "title": "恢复", "body": "边缘节点2小时内恢复。", "rows": []}])
+    assert wrong_subject["status"] == "failed"
+    implicit_subject = evaluate_volume(workflow([constraint]), [{"key": "s1", "title": "恢复", "body": "2小时内恢复。", "rows": []}])
+    assert implicit_subject["status"] == "passed"
+
+
+def test_quantity_subjects_are_tracked_independently_for_multiple_actions():
+    constraint = "服务器响应不得超过30分钟，数据库恢复不得超过2小时，不满足则作废标处理"
+    correct = evaluate_volume(workflow([constraint]), [{"key": "s1", "title": "服务", "body": "服务器30分钟内响应，数据库2小时内恢复。", "rows": []}])
+    assert correct["status"] == "passed"
+
+
+def test_range_quantity_requires_body_inside_allowed_interval():
+    constraint = "系统可用率须在99.5%-99.9%之间，不满足则作废标处理"
+    inside = evaluate_volume(workflow([constraint]), [{"key": "s1", "title": "质量", "body": "系统可用率为99.8%。", "rows": []}])
+    assert inside["status"] == "passed"
+    outside = evaluate_volume(workflow([constraint]), [{"key": "s1", "title": "质量", "body": "系统可用率为99.4%。", "rows": []}])
+    assert outside["status"] == "failed"
+
+
+def test_frequency_does_not_transfer_to_a_different_named_subject():
+    constraint = "核心系统每月至少巡检1次，不满足则作废标处理"
+    wrong_subject = evaluate_volume(workflow([constraint]), [{"key": "s1", "title": "巡检", "body": "边缘节点每月巡检1次。", "rows": []}])
+    assert wrong_subject["status"] == "failed"
+    implicit_subject = evaluate_volume(workflow([constraint]), [{"key": "s1", "title": "巡检", "body": "每月巡检1次。", "rows": []}])
+    assert implicit_subject["status"] == "passed"
+
+
+def test_limited_continuous_duration_is_not_a_service_window():
+    constraint = "须保证7×24小时远程响应，不满足则作废标处理"
+    result = evaluate_volume(workflow([constraint]), [{"key": "s1", "title": "响应", "body": "提供8小时连续远程响应服务。", "rows": []}])
+    assert result["status"] == "failed"
