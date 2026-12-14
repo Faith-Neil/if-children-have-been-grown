@@ -71,3 +71,48 @@ def test_superseded_user_removed_restored_only_for_old_file_context():
     row2 = {"id": "r2", "pool_origin": "user_removed", "source": {"file_id": "new"}}
     assert _restore_superseded_user_removed(workflow, row2, "new") is False
     assert row2["pool_origin"] == "user_removed"
+
+
+def test_superseded_rejected_row_is_not_reused_for_same_matter_key():
+    """旧版 user_removed 行被真实 supersede 置 rejected/superseded 后，新版同事项必须新建活跃行。"""
+    from icg.domain.parse_decisions import supersede
+    from icg.domain.technical_clause_extract import apply_technical_extract
+    from icg.domain.technical_outline import unassigned_pool
+
+    text = "每月开展系统巡检并出具巡检报告"
+    page = "第一章 技术需求\n" + text
+    payload = {"requirements": [{"text": text, "quote": text, "page": 1}]}
+    workflow = {
+        "requirements": {},
+        "files": {
+            "old": {"id": "old", "filename": "tender-v1.txt", "file_role": "tender", "version_no": 1},
+            "new": {"id": "new", "filename": "tender-v2.txt", "file_role": "tender", "version_no": 2},
+        },
+    }
+    old_ids = set()
+    apply_technical_extract(workflow, "old", [page], old_ids, model=None, model_payload=payload)
+    old_id = next(iter(old_ids))
+    old_row = workflow["requirements"][old_id]
+    old_row["pool_origin"] = "user_removed"
+
+    # 与 supersede_file 相同的版本链与条目状态迁移：旧文件标替代、旧行真实进入 rejected/superseded。
+    workflow["files"]["old"].update(superseded_by="new", superseded_reason="版本替换")
+    workflow["files"]["new"].update(supersedes_id="old")
+    supersede(old_row, by_item=None, by_file="new", reason="所在文件已被新版替代", now="2026-12-14T00:00:00+00:00")
+    assert old_row["status"] == "rejected" and old_row["effective_status"] == "superseded"
+
+    new_ids = set()
+    apply_technical_extract(workflow, "new", [page], new_ids, model=None, model_payload=payload)
+    assert new_ids, "新版同 matter_key 条款没有生成新的活跃行"
+    new_id_value = next(iter(new_ids))
+    assert new_id_value != old_id
+    new_row = workflow["requirements"][new_id_value]
+    assert new_row["status"] != "rejected"
+    assert new_row.get("effective_status") != "superseded"
+    assert new_row["source"]["file_id"] == "new"
+    assert "pool_origin" not in new_row
+    assert workflow["requirements"][old_id]["status"] == "rejected"
+    assert any(item.get("action") == "user_removed_reset" for item in workflow.get("supersede_mount_audit") or [])
+    pool = unassigned_pool(workflow, [])
+    assert any(item["requirement_id"] == new_id_value for item in pool)
+    assert not any(item["requirement_id"] == old_id for item in pool)

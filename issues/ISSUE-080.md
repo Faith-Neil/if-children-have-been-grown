@@ -14,13 +14,13 @@
 | 最后更新日期 | 2026-12-14 |
 | revision | parse-unification-commitment-ledger-r1 |
 | 关联 Task | [BE-ISS080-T01](../docs/tasks/ISS080-PARSE-UNIFICATION-COMMITMENT-LEDGER.md#be-iss080-t01) |
-| 关联 PR | 未创建（分支 `feat/iss-080-parse-unification-commitment-ledger`） |
-| 本地验收 | 未执行 |
+| 关联 PR | [#73](https://github.com/Faith-Neil/if-children-have-been-grown/pull/73)（分支 `feat/iss-080-parse-unification-commitment-ledger`） |
+| 本地验收 | 已完成（418 项定向测试 0 failed；全套离线门禁 exit 0） |
 | 合入 | 未合入 |
 | 发布 | 未发布 |
-| 交付说明 | 待补：`docs/delivery/BE-ISS080-T01.md` |
-| 代码 / 流程解释 | 待补：`docs/code/BE-ISS080-T01.md` |
-| 验证记录 | 待补：`docs/testing/iss080-parse-unification-commitment-ledger-2026-12-14.md` |
+| 交付说明 | [BE-ISS080-T01](../docs/delivery/BE-ISS080-T01.md) |
+| 代码 / 流程解释 | [BE-ISS080-T01](../docs/code/BE-ISS080-T01.md) |
+| 验证记录 | [ISSUE-080 验证记录](../docs/testing/iss080-parse-unification-commitment-ledger-2026-12-14.md) |
 
 ## 现象与证据
 
@@ -57,18 +57,18 @@
 
 | 编号 | 可检查的完成条件 | 结果与证据 |
 |---|---|---|
-| AC-01 | 廉政/商务程序分流同时检查清洗后 `text` 与原始 `quote`，并以通用行为约束句型识别廉洁纪律类条款；保密、信息安全与知识产权归属等正当技术/合规条款不误分流 | 未执行 |
-| AC-02 | 行业识别改为按关键词命中数/权重置信度计分；医疗、建筑、制造等文本顺带提到数据库时不被 `it_ops` 抢先误判，多行业回归通过 | 未执行 |
-| AC-03 | `_embedded_rows_from_entries` 拆分混排评分项保留完整 `criteria`；主模型审计明确拒绝的同页/同主题客观人员或业绩加分项不被规则/启发式回退补回，主观团队评审项不受影响 | 未执行 |
-| AC-04 | `supersede` 新版重解析仅清理旧文件/旧目录语境的 `user_removed` 历史包袱并写审计，同一活跃文件版本内手动删节防漏响保护不变；目录模型失败落盘脱敏输出摘要与原因；保留 `extract_pages_read` 并新增 `extract_windows_attempted` 观测 | 未执行 |
-| AC-05 | `L0` 与已挂载 `L1` 技术硬约束在对应章节及全卷正文完全未响应时显式 `missing` / `unaddressed` 告警或阻断；仅针对 `tech_hard`，纯商务/资质条款不误入技术卷 | 未执行 |
-| AC-06 | `_violates` 增加明确否定/退让语义检测，同时正常承诺与双重否定（如不得发生、不会侵犯、无偏离）零误报 | 未执行 |
-| AC-07 | 新增通用 `commitment_ledger` 后台自动刷新/冻结，整合招标硬指标/红线、既有矩阵 RAG 判定证据与企业/项目事实，不触碰冻结面、不重复发冗余 RAG 检索、不需要人工逐条弹窗确认 | 未执行 |
-| AC-08 | 承诺记录包含 `commitment_key`、`category`、`tender_baseline`、`frozen_value`、`stance`、`evidence_status`、`owner_chapter_id`、`source_requirement_ids`；向后兼容投影进 `workflow["technical_facts"]["commitment_ledger"]`、`global_fact_sheet` 与 `prompt_fact_sheet_json` | 未执行 |
-| AC-09 | 无偏离优先、有据才正偏离；严禁系统自动产出 `deviate` 负偏离；私有事实缺失自动标 `missing_evidence`；人工修改事实表后重新冻结优先尊重人工值 | 未执行 |
-| AC-10 | `technical_matrix.py`、`technical_fact_sheet.py` 与 `technical_response_distill.py` 优先级理顺；冻结账本为写作/覆盖统一真源，`refresh_distilled_types` 尊重冻结立场且不自动降为 `deviate`，既有 `response_type` 投影与 UI/OpenAPI 兼容 | 未执行 |
-| AC-11 | `build_section_blueprint` 注入 `owned_commitments` 与 `referenced_commitments`；`confirm_directory` 后与 `write_volume` 前确保账本最新冻结，章节归属唯一且不重复重造数值 | 未执行 |
-| AC-12 | 新增 `tests/backend/test_iss080_*.py`、ISS076～079 回归、受影响清洗/评分/目录/约束/矩阵/事实表/蓝图/技术卷套件、`smoke_t06.py`、OpenAPI check、治理检查、治理测试、`git diff --check` 全部实跑并诚实记录 | 未执行 |
+| AC-01 | 廉政/商务程序分流同时检查清洗后 `text` 与原始 `quote`，并以通用行为约束句型识别廉洁纪律类条款；保密、信息安全与知识产权归属等正当技术/合规条款不误分流 | 通过：`tests/backend/test_iss080_parse_unification.py` 跨行业正反例覆盖；418 项定向回归 0 failed |
+| AC-02 | 行业识别改为按关键词命中数/权重置信度计分；医疗、建筑、制造等文本顺带提到数据库时不被 `it_ops` 抢先误判，多行业回归通过 | 通过：合成多行业置信计分回归通过，包含医疗/建筑/制造文本顺带技术词场景 |
+| AC-03 | `_embedded_rows_from_entries` 拆分混排评分项保留完整 `criteria`；主模型审计明确拒绝的同页/同主题客观人员或业绩加分项不被规则/启发式回退补回，主观团队评审项不受影响 | 通过：评分仲裁与混排 criteria 合成回归通过；ISS076～079 既有评分套件 0 failed |
+| AC-04 | `supersede` 新版重解析仅清理旧文件/旧目录语境的 `user_removed` 历史包袱并写审计，同一活跃文件版本内手动删节防漏响保护不变；目录模型失败落盘脱敏输出摘要与原因；保留 `extract_pages_read` 并新增 `extract_windows_attempted` 观测 | 通过：本轮封板补充端到端回归，旧行 rejected/superseded 后新版同 matter_key 新建活跃行并进入未挂载池；旧行历史与 reset 审计保留 |
+| AC-05 | `L0` 与已挂载 `L1` 技术硬约束在对应章节及全卷正文完全未响应时显式 `missing` / `unaddressed` 告警或阻断；仅针对 `tech_hard`，纯商务/资质条款不误入技术卷 | 通过：实质覆盖判定升级为主体 + 动作/交付 + 英文指标/型号 + 量化门槛，主体词单独命中不再放行；约束套件 29 项通过 |
+| AC-06 | `_violates` 增加明确否定/退让语义检测，同时正常承诺与双重否定（如不得发生、不会侵犯、无偏离）零误报 | 通过：明确否定、退让、部分响应、另行收费与双重否定正反回归通过 |
+| AC-07 | 新增通用 `commitment_ledger` 后台自动刷新/冻结，整合招标硬指标/红线、既有矩阵 RAG 判定证据与企业/项目事实，不触碰冻结面、不重复发冗余 RAG 检索、不需要人工逐条弹窗确认 | 通过：`commitment_ledger.py` 已接线目录确认与写卷前自动冻结；合成 IT/医疗/建筑类场景回归通过 |
+| AC-08 | 承诺记录包含 `commitment_key`、`category`、`tender_baseline`、`frozen_value`、`stance`、`evidence_status`、`owner_chapter_id`、`source_requirement_ids`；向后兼容投影进 `workflow["technical_facts"]["commitment_ledger"]`、`global_fact_sheet` 与 `prompt_fact_sheet_json` | 通过：本轮封板修复 Prompt 读取 live ledger；人工改 30→15 分钟后标量与账本均为 15 分钟，旧 30 分钟仅存 tender baseline |
+| AC-09 | 无偏离优先、有据才正偏离；严禁系统自动产出 `deviate` 负偏离；私有事实缺失自动标 `missing_evidence`；人工修改事实表后重新冻结优先尊重人工值 | 通过：历史严格更优才 exceed；missing_evidence 与人工优先回归通过；全部派生路径无自动 deviate |
+| AC-10 | `technical_matrix.py`、`technical_fact_sheet.py` 与 `technical_response_distill.py` 优先级理顺；冻结账本为写作/覆盖统一真源，`refresh_distilled_types` 尊重冻结立场且不自动降为 `deviate`，既有 `response_type` 投影与 UI/OpenAPI 兼容 | 通过：本轮封板将账本限定为写前计划立场；写后必须先核验正文实质命中和冻结量化值，60 分钟替代 30 分钟、冲突或 missing_evidence 均 pending_review；OpenAPI check exit 0 |
+| AC-11 | `build_section_blueprint` 注入 `owned_commitments` 与 `referenced_commitments`；`confirm_directory` 后与 `write_volume` 前确保账本最新冻结，章节归属唯一且不重复重造数值 | 通过：蓝图归属绑定与引用承诺合成回归通过；目录确认/写卷前自动冻结链路保留 |
+| AC-12 | 新增 `tests/backend/test_iss080_*.py`、ISS076～079 回归、受影响清洗/评分/目录/约束/矩阵/事实表/蓝图/技术卷套件、`smoke_t06.py`、OpenAPI check、治理检查、治理测试、`git diff --check` 全部实跑并诚实记录 | 通过：418 项定向回归 0 failed；smoke_t06 / OpenAPI / 治理检查 / 12 项治理测试 / diff check 全部 exit 0 |
 
 ## 六份基线 impact 与同步表
 
@@ -76,23 +76,23 @@
 |---|---|---|---|---|
 | PRD | 无影响；缺陷修复与架构收口不改变产品范围、主流程或验收口径 | `docs/PRD.md` 无需变更 | parse-unification-commitment-ledger-r1 / ISSUE-080 / 2026-12-14 | 已复核 |
 | ROADMAP | 无影响；不改变阶段、依赖、优先级或发布顺序 | `docs/ROADMAP.md` 无需变更 | 同上 | 已复核 |
-| ARCHITECTURE | 有影响；新增承诺账本领域模块与写作前事实冻结数据流 | `docs/ARCHITECTURE.md` 待同步 | 同上 | 待收尾同步 |
+| ARCHITECTURE | 有影响；新增承诺账本领域模块、实质覆盖判定模块与写作前事实冻结数据流 | `docs/ARCHITECTURE.md` 无需改动目录结构；实现细节见 `docs/code/BE-ISS080-T01.md` | 同上 | 已复核，架构骨架无新增应用/微服务 |
 | TASK_BOARD | 有影响；新增 BE-ISS080-T01 并跟踪状态 | `docs/TASK_BOARD.md` 总看板 | 同上 | 已登记，最高 in-review |
-| PROJECT_STATUS | 有影响；新增 ISSUE-080 当前进展、门禁与限制 | `docs/PROJECT_STATUS.md` | 同上 | 已登记开工，收尾更新 |
-| DOCUMENT_INDEX | 有影响；登记 Issue、任务书及后续交付/代码/验证文档 | `docs/DOCUMENT_INDEX.md` | 同上 | 已登记初始条目，收尾补齐 |
+| PROJECT_STATUS | 有影响；新增 ISSUE-080 当前进展、门禁与限制 | `docs/PROJECT_STATUS.md` | 同上 | 已收尾更新 |
+| DOCUMENT_INDEX | 有影响；登记 Issue、任务书及后续交付/代码/验证文档 | `docs/DOCUMENT_INDEX.md` | 同上 | 已登记交付、代码与验证文档 |
 
 ## 处理与复核记录
 
 | 日期 | revision / 状态 | 完成事实、问题与下一步 | 证据 / 复核人 |
 |---|---|---|---|
-| 2026-12-14 | parse-unification-commitment-ledger-r1 / in-review | 已按用户指令基于 `origin/main`（`b2aa86b`）完成治理登记并开工；下一步按三笔提交实施 | 用户任务说明 |
+| 2026-12-14 | parse-unification-commitment-ledger-r1 / in-review | 已完成三笔实现提交、PR #73 与本轮 4 项 Devin Review P0 封板修复；最高仍保持 in-review，待 QA/PD/PM 复核 | 本地门禁与 `docs/testing/iss080-parse-unification-commitment-ledger-2026-12-14.md` |
 
 ## 本地验收与后续合入发布
 
-- 本地验收结论与日期：待执行。
-- 验证方式、通过及失败项、未覆盖范围：待填写；真实 RAGFlow/真实内网模型与生产重部署不在本阶段范围内。
-- 六份基线同步与互链复核：待收尾执行。
-- PR 状态：未创建。
+- 本地验收结论与日期：2026-12-14 通过；418 项定向测试 0 failed，离线门禁全部 exit 0。
+- 验证方式、通过及失败项、未覆盖范围：见验证记录；真实 RAGFlow/真实内网模型与生产重部署不在本阶段范围内，未作生产宣称。
+- 六份基线同步与互链复核：已执行；PRD/ROADMAP 无影响，ARCHITECTURE 无骨架变更，TASK_BOARD/PROJECT_STATUS/DOCUMENT_INDEX 已同步。
+- PR 状态：#73 已创建，待 CI 全绿后由人类流程合并；本 Issue 不自动关闭。
 - 合入提交与日期：未合入。
 - 发布版本与日期：未发布。
 

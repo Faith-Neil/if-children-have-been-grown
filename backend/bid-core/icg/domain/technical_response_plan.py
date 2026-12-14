@@ -353,14 +353,14 @@ def effective_task(task: dict, heading: dict, content: str | None, outline: dict
             "confirmed_at": None, "edited_after_confirm": True}
 
 
-def _coverage_type(req: dict, task: dict, content: str | None, outline: dict) -> str | None:
+def _coverage_type(req: dict, task: dict, content: str | None, outline: dict, workflow: dict | None = None) -> str | None:
     """覆盖视图 response_type 读取口径（ISSUE-076 T02）：人工/矩阵值优先，其次派生投影
     （落盘投影哈希一致直接用，不一致以最新正文现算不回写）。系统永不自动 deviate。"""
     if not content:
         return req.get("response_type") or None
     try:
         from icg.domain.technical_response_distill import coverage_response_type
-        return coverage_response_type(req, task, content, outline or {})
+        return coverage_response_type(req, task, content, outline or {}, workflow)
     except Exception:
         return req.get("response_type") or None
 
@@ -403,7 +403,7 @@ def coverage_rows(workflow: dict, outline: dict | None = None, content: str | No
                 "outline_title": heading.get("title") or task.get("title"),
                 "response_status": task.get("response_status") or "not_started",
                 "generation_status": task.get("generation_status") or "pending",
-                "response_type": _coverage_type(req, task, content, outline),
+                "response_type": _coverage_type(req, task, content, outline, workflow),
                 "digest_id": req.get("digest_id") or "",
                 "kind": "scoring" if req.get("section_kind") == "scoring" else "tech",
                 "score_item": req.get("score_item") or "",

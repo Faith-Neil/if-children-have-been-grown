@@ -315,7 +315,9 @@ def prompt_fact_sheet_json(workflow: dict | None, *, state: Any = None, project_
             out[field] = rows
     if isinstance(raw.get("sla_slots"), list) and raw.get("sla_slots"):
         out["sla_slots"] = list(raw.get("sla_slots") or [])
-    ledger = raw.get("commitment_ledger")
+    # commitment_ledger 是写前动态冻结账本，不沿用 global_fact_sheet_snapshot 的旧副本；
+    # 其余事实字段仍保持确认快照语义。人工改表后重新冻结的值必须立即进入 Prompt。
+    ledger = (wf.get("technical_facts") or {}).get("commitment_ledger")
     if isinstance(ledger, dict) and ledger.get("entries"):
         out["commitment_ledger"] = {"entries": list(ledger.get("entries") or []), "frozen_at": ledger.get("frozen_at"), "version": ledger.get("version")}
     from datetime import datetime

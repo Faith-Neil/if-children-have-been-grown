@@ -53,3 +53,102 @@ def test_blueprint_owned_and_referenced_commitments_are_bound():
     card=cards["t1"]
     assert [x["commitment_key"] for x in card["owned_commitments"]]==["sla.response"]
     assert [x["commitment_key"] for x in card["referenced_commitments"]]==["warranty.period"]
+
+
+def test_prompt_fact_sheet_reads_live_ledger_after_manual_refreeze():
+    """目录确认后人工改 30→15 分钟：Prompt 标量与账本都必须是最新 15 分钟。"""
+    from types import SimpleNamespace
+    from icg.domain.technical_fact_sheet import freeze_global_fact_sheet, update_global_fact_sheet
+
+    wf = {
+        "requirements": {"r1": row("r1", "故障响应时间不得超过30分钟")},
+        "response_tasks": {},
+        "technical_facts": {},
+        "global_fact_sheet": {},
+    }
+    state = SimpleNamespace(projects={}, library={})
+    freeze_commitment_ledger(wf, now=1)
+    freeze_global_fact_sheet(state, "p1", wf, now=1)
+    assert prompt_fact_sheet_json(wf, state=state, project_id="p1")["commitment_ledger"]["entries"][0]["frozen_value"].find("30分钟") >= 0
+
+    update_global_fact_sheet(state, "p1", wf, {"sla_response": "15分钟"})
+    freeze_commitment_ledger(wf)
+    prompt = prompt_fact_sheet_json(wf, state=state, project_id="p1")
+    entry = prompt["commitment_ledger"]["entries"][0]
+    assert prompt["sla_response"] == "15分钟"
+    assert entry["frozen_value"] == "15分钟"
+    assert "30分钟" not in str(entry["frozen_value"])
+    # 30 分钟仍可作为 tender_baseline 招标原文证据保留，但不得再是冻结承诺值。
+    assert entry["tender_baseline"]["value"].find("30分钟") >= 0
+
+
+def _distill_workflow(requirement_text="故障响应时间不得超过30分钟", **row_kw):
+    wf = {
+        "requirements": {"r1": row("r1", requirement_text, **row_kw)},
+        "response_tasks": {"t1": {"task_id": "t1", "requirement_ids": ["r1"], "chapter_id": "c1"}},
+        "technical_outline": {"headings": [{"number": "1", "title": "应急服务", "task_id": "t1", "requirement_ids": ["r1"]}]},
+        "technical_facts": {},
+    }
+    return wf
+
+
+def _refresh_value(wf, body):
+    from icg.domain.technical_response_distill import refresh_distilled_types
+    content = "1 应急服务\n" + body + "\n"
+    refresh_distilled_types(wf, content)
+    return (wf["response_tasks"]["t1"].get("distilled_response_types") or {}).get("r1")
+
+
+def test_distill_weaker_than_frozen_ledger_stays_pending_not_comply():
+    wf = _distill_workflow()
+    freeze_commitment_ledger(wf, now=1)
+    assert _refresh_value(wf, "发生故障后60分钟内响应并处理。") == "pending_review"
+
+
+def test_distill_matching_frozen_ledger_value_becomes_comply():
+    wf = _distill_workflow()
+    freeze_commitment_ledger(wf, now=1)
+    assert _refresh_value(wf, "发生故障后30分钟内响应并处理。") == "comply"
+
+
+def test_distill_missing_evidence_ledger_stays_pending():
+    wf = _distill_workflow("提供拟派项目经理姓名、履历及类似项目业绩合同证明")
+    freeze_commitment_ledger(wf, now=1)
+    assert _refresh_value(wf, "拟派项目经理具备类似项目经验。") == "pending_review"
+
+
+def test_distill_exceed_stance_requires_frozen_value_not_looser_body():
+    wf = _distill_workflow(history_quote="我方承诺故障响应时间15分钟内")
+    freeze_commitment_ledger(wf, now=1)
+    assert ledger_entries(wf)[0]["stance"] == "exceed"
+    assert _refresh_value(wf, "发生故障后30分钟内响应并处理。") == "pending_review"
+    assert _refresh_value(wf, "发生故障后15分钟内响应并处理。") == "exceed"
+
+
+def test_coverage_projection_invalidates_when_ledger_version_changes():
+    from icg.domain.technical_response_distill import coverage_response_type, refresh_distilled_types
+    wf = _distill_workflow()
+    freeze_commitment_ledger(wf, now=1)
+    content = "1 应急服务\n发生故障后30分钟内响应并处理。\n"
+    refresh_distilled_types(wf, content)
+    task = wf["response_tasks"]["t1"]
+    assert task["distilled_response_types"]["r1"] == "comply"
+    ledger = wf["technical_facts"]["commitment_ledger"]
+    ledger["entries"][0]["frozen_value"] = "15分钟"
+    ledger["version"] += 1
+    value = coverage_response_type(wf["requirements"]["r1"], task, content, wf["technical_outline"], wf)
+    assert value == "pending_review"
+
+
+def test_distill_non_sla_quantified_commitments_use_frozen_thresholds():
+    cases = [
+        ("每月至少开展1次备份", "每月开展1次备份并留存记录。", "每季度开展1次备份。"),
+        ("质保期不少于1年", "提供1年质保服务，服务期3年。", "提供6个月质保服务。"),
+    ]
+    for requirement, compliant, weaker in cases:
+        wf = _distill_workflow(requirement)
+        freeze_commitment_ledger(wf, now=1)
+        assert _refresh_value(wf, compliant) == "comply", requirement
+        wf = _distill_workflow(requirement)
+        freeze_commitment_ledger(wf, now=1)
+        assert _refresh_value(wf, weaker) in {"pending_review", None}, requirement

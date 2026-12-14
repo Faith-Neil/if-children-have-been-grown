@@ -191,14 +191,10 @@ def _grams(text: str) -> list[str]:
 
 
 def _addressed(constraint: str, body: str) -> bool:
-    """约束事项是否在全卷正文中得到实质回应；只使用去掉废标套话后的事项特征。"""
-    grams = _grams(constraint)
-    if not grams:
-        return True
-    for sentence in _SENTENCE.findall(body or ""):
-        if any(fragment in sentence for fragment in grams):
-            return True
-    return False
+    """约束事项是否在全卷正文中得到实质回应；特征不可靠时绝不默认通过。"""
+    from icg.domain.technical_constraint_coverage import constraint_addressed
+
+    return constraint_addressed(constraint, body or "", _SENTENCE)
 
 
 def _violates(constraint: str, body: str) -> bool:

@@ -1620,6 +1620,6 @@
 | D-1266 | 2026-12-14 | [ISSUE-080](../issues/ISSUE-080.md) | Issue | parse-unification-commitment-ledger-r1 | in-review | ISSUE-080 / BE-ISS080-T01 | 解析单轨化、废标真闭环与写前承诺对照表登记 |
 | D-1267 | 2026-12-14 | [ISS080 任务卡](tasks/ISS080-PARSE-UNIFICATION-COMMITMENT-LEDGER.md) | 任务 | parse-unification-commitment-ledger-r1 | in-review | ISSUE-080 / BE-ISS080-T01 | BE-ISS080-T01 三笔提交范围、约束与验收 |
 
-| D-1268 | 2026-12-14 | [BE-ISS080-T01 交付说明](delivery/BE-ISS080-T01.md) | 交付 | parse-unification-commitment-ledger-r1 | in-review | ISSUE-080 / BE-ISS080-T01 | 三笔架构收口交付记录 |
-| D-1269 | 2026-12-14 | [BE-ISS080-T01 代码说明](code/BE-ISS080-T01.md) | 代码 | parse-unification-commitment-ledger-r1 | in-review | ISSUE-080 / BE-ISS080-T01 | 解析、闭环与承诺账本实现说明 |
-| D-1270 | 2026-12-14 | [ISSUE-080 验证记录](testing/iss080-parse-unification-commitment-ledger-2026-12-14.md) | 测试 | parse-unification-commitment-ledger-r1 | in-review | ISSUE-080 | 门禁与边界实跑记录 |
+| D-1268 | 2026-12-14 | [BE-ISS080-T01 交付说明](delivery/BE-ISS080-T01.md) | 交付 | parse-unification-commitment-ledger-r1 | in-review | ISSUE-080 / BE-ISS080-T01 | 三笔架构收口与 Review P0 封板交付记录 |
+| D-1269 | 2026-12-14 | [BE-ISS080-T01 代码说明](code/BE-ISS080-T01.md) | 代码 | parse-unification-commitment-ledger-r1 | in-review | ISSUE-080 / BE-ISS080-T01 | 解析、实质覆盖、承诺账本与写后蒸馏实现说明 |
+| D-1270 | 2026-12-14 | [ISSUE-080 验证记录](testing/iss080-parse-unification-commitment-ledger-2026-12-14.md) | 测试 | parse-unification-commitment-ledger-r1 | in-review | ISSUE-080 | Review P0 回归、门禁与边界实跑记录 |
