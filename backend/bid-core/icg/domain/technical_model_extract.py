@@ -677,6 +677,8 @@ def extract_with_model(pages: list[str], model: Any, on_chunk=None) -> dict[str,
         "format_order": [],
         "items": [],
         "pages_read": 0,
+        "extract_windows_attempted": 0,
+        "extract_physical_pages": len(pages),
         "skip_reason": "",
         "timeout_count": 0,
         "chunks_attempted": 0,
@@ -704,6 +706,7 @@ def extract_with_model(pages: list[str], model: Any, on_chunk=None) -> dict[str,
     total = len(chunks)
     timeouts = 0
     result["chunks_attempted"] = total
+    result["extract_windows_attempted"] = total
     for index, (page_no, blob) in enumerate(chunks, start=1):
         if on_chunk is not None:
             on_chunk(index, total)
@@ -964,6 +967,8 @@ def absorb_model_facts(workflow: dict, payload: dict[str, Any]) -> None:
     timeout_count = int(previous.get("timeout_count") or 0) + int(payload.get("timeout_count") or 0)
     chunks_attempted = int(previous.get("chunks_attempted") or 0) + int(payload.get("chunks_attempted") or 0)
     pages_read = int(previous.get("pages_read") or 0) + int(payload.get("pages_read") or 0)
+    windows_attempted = int(previous.get("extract_windows_attempted") or 0) + int(payload.get("extract_windows_attempted") or payload.get("chunks_attempted") or 0)
+    physical_pages = max(int(previous.get("extract_physical_pages") or 0), int(payload.get("extract_physical_pages") or 0))
     degraded = bool(previous.get("extract_degraded")) or bool(payload.get("extract_degraded"))
     if chunks_attempted and timeout_count * 2 > chunks_attempted:
         degraded = True
@@ -974,6 +979,8 @@ def absorb_model_facts(workflow: dict, payload: dict[str, Any]) -> None:
     workflow["technical_extract_model"] = {
         "used": bool(payload.get("items")) or bool(previous.get("used")),
         "pages_read": pages_read,
+        "extract_windows_attempted": windows_attempted,
+        "extract_physical_pages": physical_pages,
         "skip_reason": payload.get("skip_reason") or previous.get("skip_reason") or "",
         "item_count": int(previous.get("item_count") or 0) + len(payload.get("items") or []),
         **{

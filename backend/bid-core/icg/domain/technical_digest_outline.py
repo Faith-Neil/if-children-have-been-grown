@@ -90,6 +90,16 @@ def _error_detail(exc: BaseException) -> dict[str, Any]:
     }
 
 
+def _raw_output_excerpt(raw: str, limit: int = 500) -> str:
+    """失败排障用的脱敏模型输出摘要：保留 JSON 轮廓与长度，掩掉连续业务词/令牌。"""
+    blob = re.sub(r"\s+", " ", str(raw or "")).strip()
+    if not blob:
+        return ""
+    blob = re.sub(r"[A-Za-z0-9_\-]{3,}", "<token>", blob)
+    blob = re.sub(r"[一-鿿]{3,}", lambda m: m.group(0)[0] + "…" + m.group(0)[-1], blob)
+    return blob[:limit]
+
+
 # ---------------------------------------------------------------- 输入组装
 def _scoring_weight_lines(digest: dict) -> list[str]:
     lines: list[str] = []
@@ -672,7 +682,7 @@ def _call_json(model: Any, system: str, user: str, profile: Any = None) -> str:
     return str(call_with_profile(model.suggest, system, user, profile=profile or TREE_CALL) or "")
 
 
-def _failure_record(stage: str, attempts: int, detail: dict[str, Any] | None, invalid: bool) -> dict[str, Any]:
+def _failure_record(stage: str, attempts: int, detail: dict[str, Any] | None, invalid: bool, raw_excerpt: str = "") -> dict[str, Any]:
     record = {
         "stage": stage,
         "attempts": attempts,
@@ -681,6 +691,7 @@ def _failure_record(stage: str, attempts: int, detail: dict[str, Any] | None, in
         "type": (detail or {}).get("type") or "",
         "message": (detail or {}).get("message") or "",
         "chain": (detail or {}).get("chain") or [],
+        "raw_output_excerpt": str(raw_excerpt or "")[:500],
     }
     return record
 
@@ -689,9 +700,11 @@ def _stage_skeleton(workflow: dict, digest: dict, model: Any) -> tuple[list[dict
     user = skeleton_user(workflow, digest)
     last_error: dict[str, Any] | None = None
     invalid = False
+    last_raw = ""
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
             raw = _call_json(model, SKELETON_SYSTEM, user, profile=SKELETON_CALL)
+            last_raw = raw
         except Exception as exc:
             last_error = _error_detail(exc)
             continue
@@ -701,7 +714,7 @@ def _stage_skeleton(workflow: dict, digest: dict, model: Any) -> tuple[list[dict
             return skeleton, None
         invalid = True
         last_error = None
-    return [], _failure_record("skeleton", MAX_ATTEMPTS, last_error, invalid)
+    return [], _failure_record("skeleton", MAX_ATTEMPTS, last_error, invalid, _raw_output_excerpt(last_raw))
 
 
 def _mount_batches(expected: list[str]) -> list[list[str]]:
@@ -719,6 +732,7 @@ def _stage_mount(
     last_error: dict[str, Any] | None = None
     invalid = False
     candidates: list[dict[str, list[str]]] = []
+    last_raw = ""
     weights = _ref_weights(digest)
     batches = _mount_batches(expected)
     batched = len(batches) > 1
@@ -738,6 +752,7 @@ def _stage_mount(
                               only_refs=batch_refs if batched else None, batch_note=note)
             try:
                 raw = _call_json(model, MOUNT_SYSTEM, user)
+                last_raw = raw
             except Exception as exc:
                 last_error = _error_detail(exc)
                 batch_failed = True
@@ -789,7 +804,7 @@ def _stage_mount(
         if merged is not None:
             return merged, None
         invalid = True
-    return {}, _failure_record("mount", MAX_ATTEMPTS, last_error, invalid)
+    return {}, _failure_record("mount", MAX_ATTEMPTS, last_error, invalid, _raw_output_excerpt(last_raw))
 
 def outline_two_stage(workflow: dict, digest: dict, model: Any) -> dict[str, Any] | None:
     """两阶段模型目录规划。任何阶段重试耗尽仍失败返回 None，失败细节写入 workflow['_outline_model_error']。"""

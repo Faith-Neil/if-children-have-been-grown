@@ -4,7 +4,13 @@
 
 # 项目状态
 
-维护日期：2026-12-11（UTC+8）。
+维护日期：2026-12-14（UTC+8）。
+
+
+
+## ISSUE-080 解析单轨化、废标真闭环与写前承诺对照表（2026-12-14，in-progress）
+
+[ISSUE-080](../issues/ISSUE-080.md) 已完成治理登记并开工：基于 `origin/main`（`b2aa86b`）切出分支 `feat/iss-080-parse-unification-commitment-ledger`，任务卡 [BE-ISS080-T01](tasks/ISS080-PARSE-UNIFICATION-COMMITMENT-LEDGER.md#be-iss080-t01) 当前为 in-progress。本阶段目标为三笔干净提交完成解析去硬适配与评分单轨仲裁、`supersede` 挂载解耦、废标项 L0/L1 全卷真闭环，以及后台自动冻结写前承诺对照表；写作 Prompt 改写、`other_outline` 接线、假人名形态合并、`text_humanizer` 与 Word 导出修复明确留到 ISSUE-081。当前尚无实现、验证或 PR 证据，最高仅允许推进到 in-review。
 
 
 

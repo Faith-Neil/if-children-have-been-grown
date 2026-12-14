@@ -1617,3 +1617,5 @@
 | D-1263 | 2026-12-11 | [BE-ISS079-T01 交付说明](delivery/BE-ISS079-T01.md) | 交付 | writing-quality-deai-sanitization-r1 | in-review | ISSUE-079 / BE-ISS079-T01 | 解析净化、写作升级、导出质检与 Review 封板交付记录 |
 | D-1264 | 2026-12-11 | [BE-ISS079-T01 代码说明](code/BE-ISS079-T01.md) | 代码 | writing-quality-deai-sanitization-r1 | in-review | ISSUE-079 / BE-ISS079-T01 | 三笔提交与 Review 清零封板实现说明 |
 | D-1265 | 2026-12-11 | [ISSUE-079 验证记录](testing/iss079-writing-quality-deai-sanitization-2026-12-11.md) | 测试 | writing-quality-deai-sanitization-r1 | in-review | ISSUE-079 | 只读溯源结论、Review 回归与门禁实跑记录 |
+| D-1266 | 2026-12-14 | [ISSUE-080](../issues/ISSUE-080.md) | Issue | parse-unification-commitment-ledger-r1 | in-progress | ISSUE-080 / BE-ISS080-T01 | 解析单轨化、废标真闭环与写前承诺对照表登记 |
+| D-1267 | 2026-12-14 | [ISS080 任务卡](tasks/ISS080-PARSE-UNIFICATION-COMMITMENT-LEDGER.md) | 任务 | parse-unification-commitment-ledger-r1 | in-progress | ISSUE-080 / BE-ISS080-T01 | BE-ISS080-T01 三笔提交范围、约束与验收 |

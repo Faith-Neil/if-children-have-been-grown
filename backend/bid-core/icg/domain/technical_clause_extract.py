@@ -897,6 +897,10 @@ def _embedded_rows_from_entries(entries: list[tuple[int, str, str, list[dict]]])
             score = hit["score"]
             quote = line[hit["start"]:min(len(line), match.end() + 120)].strip()[:400]
             criteria_end = hits[index + 1]["start"] if index + 1 < len(hits) else len(line)
+            if index + 1 < len(hits) and criteria_end <= match.end():
+                criteria_end = max(criteria_end, int(hits[index + 1]["match"].start()))
+            if criteria_end <= match.end():
+                criteria_end = len(line)
             criteria = line[match.end():criteria_end].strip(" ，,；;|：:")[:400]
             found.append(TechnicalClause(
                 text=item, page=page_no, quote=quote, kind="scoring", extract_source="scoring_rule",
@@ -1089,6 +1093,85 @@ def _prune_sidecars_to_effective_files(workflow: dict) -> None:
             sidecar["rejection_lines"] = [line for line in sidecar["rejection_lines"] if str(line) not in removed_quotes]
 
 
+def _objective_rejection_scopes(payload: dict | None) -> list[dict]:
+    """主模型评分审计明确拒绝的客观/报价项作用域（同页/同主题）。"""
+    scopes: list[dict] = []
+    if not isinstance(payload, dict):
+        return scopes
+    rejected = list(payload.get("scoring_rejected") or [])
+    fallback = payload.get("scoring_fallback")
+    if isinstance(fallback, dict):
+        rejected.extend(fallback.get("rejected") or [])
+    for item in rejected:
+        if not isinstance(item, dict) or str(item.get("reason") or "") != "objective_or_price_item":
+            continue
+        name = str(item.get("item") or "").strip()
+        key = _matter_key(name)
+        if not key:
+            continue
+        try:
+            page = int(item.get("page") or 0)
+        except (TypeError, ValueError):
+            page = 0
+        scopes.append({"page": page, "key": key})
+    return scopes
+
+
+def _filter_model_rejected_objective(scoring_clauses: list[TechnicalClause], payload: dict | None) -> list[TechnicalClause]:
+    """评分单轨仲裁：模型审计已拒绝的同页/同主题客观项不得由规则侧补回。"""
+    scopes = _objective_rejection_scopes(payload)
+    if not scopes:
+        return list(scoring_clauses)
+    from icg.domain.scoring_table import objective_or_price_item
+    kept: list[TechnicalClause] = []
+    for clause in scoring_clauses:
+        item = str(clause.extra.get("score_item") or clause.text or "")
+        criteria = str(clause.extra.get("criteria") or "")
+        if not objective_or_price_item(item, criteria):
+            kept.append(clause)
+            continue
+        key = _matter_key(item)
+        rejected = any(
+            (not scope["page"] or not clause.page or scope["page"] == clause.page)
+            and _same(str(scope["key"]), str(key))
+            for scope in scopes
+        )
+        if not rejected:
+            kept.append(clause)
+    return kept
+
+
+def _superseded_source_file_ids(workflow: dict, file_id: str) -> set[str]:
+    """当前文件沿 supersedes_id 链向上追溯的旧版文件 ID。"""
+    files = workflow.get("files") if isinstance(workflow.get("files"), dict) else {}
+    out: set[str] = set()
+    current = files.get(str(file_id)) or {}
+    seen: set[str] = set()
+    previous_id = str(current.get("supersedes_id") or "")
+    while previous_id and previous_id not in seen:
+        seen.add(previous_id)
+        out.add(previous_id)
+        previous = files.get(previous_id) or {}
+        previous_id = str(previous.get("supersedes_id") or "")
+    return out
+
+
+def _restore_superseded_user_removed(workflow: dict, row: dict, file_id: str) -> bool:
+    """新版文件重解析命中历史行时，旧版语境 user_removed 回归可自动挂载池并留审计。"""
+    if str(row.get("pool_origin") or "") != "user_removed":
+        return False
+    source_file = str((row.get("source") or {}).get("file_id") or "")
+    if not source_file or source_file == str(file_id) or source_file not in _superseded_source_file_ids(workflow, file_id):
+        return False
+    row.pop("pool_origin", None)
+    row["pool_restore_reason"] = "superseded_file_reparse"
+    audit = workflow.setdefault("supersede_mount_audit", [])
+    entry = {"requirement_id": row.get("id"), "old_file_id": source_file, "new_file_id": str(file_id), "action": "user_removed_reset"}
+    if entry not in audit:
+        audit.append(entry)
+    return True
+
+
 def apply_technical_extract(
     workflow: dict,
     file_id: str,
@@ -1213,6 +1296,7 @@ def apply_technical_extract(
         clauses = mounts + miss_patch(regex_clauses, model_clauses)
     else:
         clauses = regex_clauses
+    scoring_clauses = _filter_model_rejected_objective(scoring_clauses, payload)
     # ISSUE-069：确定性评分表抽取与模型/正则结果按事项去重合并（已有优先，确定性补漏），
     # 模型超时或正则误杀时评分项仍进入矩阵。
     # Devin Review 修复3：评分行命中既有占位行时执行元数据合并补全（kind/score_item/score/criteria），
@@ -1350,6 +1434,7 @@ def apply_technical_extract(
             return None
         hit = _dedupe_hit()
         if hit is not None:
+            _restore_superseded_user_removed(workflow, hit, file_id)
             sources = hit.setdefault("sources", [])
             if source not in sources:
                 sources.append(source)

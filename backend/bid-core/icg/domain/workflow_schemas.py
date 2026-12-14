@@ -1172,6 +1172,7 @@ class Workspace(ResponseBody):
     scoring_fallback_truncated: bool = Field(default=False, description="评分表模型兜底输出被截断，评分项可能不完整")
     extract_timeout_count: int = Field(default=0, description="抽取条款超时的块数")
     extract_pages_read: int = Field(default=0, description="抽取条款成功读完的块数")
+    extract_windows_attempted: int = Field(default=0, description="非空抽取窗口尝试数（区别于物理总页数）")
     outline_source: str = Field(default="", description="目录来源：model、rule 或 rule_fallback")
     tree_model_failed: bool = Field(default=False, description="编排目录的模型失败，目录为规则兜底")
     outline_reason: str = Field(default="", description="目录不是模型编的原因：模型编排中、未调用或失败；模型目录为空")
