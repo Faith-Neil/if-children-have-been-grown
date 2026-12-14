@@ -86,3 +86,16 @@
 
 - 真实招标文件全量重生成与生产重部署不在本轮范围；本地单测与离线对照不代表生产达标。
 - 跨列交错表首项 OCR 切碎逻辑按用户要求本轮不再扩大改动，沿用前序提交与既有回归覆盖。
+
+## 四、2026-12-14 最终 Review 收口验证
+
+| 缺陷 | 回归证据 | 结果 |
+|---|---|---|
+| 模板去重破坏分级响应标签 | `test_humanizer_preserves_tiered_response_labels`、`test_humanizer_removes_real_duplicate_collage_after_boundary` | 通过 |
+| 套话开头误删 SLA/技术承诺 | `test_humanizer_preserves_sla_after_opening_cliche`、`test_humanizer_removes_empty_opening_cliche` | 通过 |
+| 具名人工补充缺口被静默抹掉 | `test_humanizer_preserves_named_manual_gap_but_removes_generic_placeholder` | 通过 |
+| 样表模型抽取值覆盖最终事实表 | `test_model_extract_masks_format_zone_and_global_fact_sheet_keeps_formal_sla` | 通过；最终 `global_fact_sheet.sla_response` 为 `30分钟`，非样表 `15分钟` |
+| 短前缀误判同页正式条款 | `test_quote_zone_ambiguous_shared_prefix_preserves_formal_clause` | 通过；正式 `30分钟` 保留，样表 `15分钟` 排除 |
+| 包干措辞吞掉迁移/验收义务 | `test_procedure_lump_sum_preserves_migration_acceptance_obligation` | 通过；混合迁移验收条款保留技术侧，纯程序包干仍分流 |
+
+本轮门禁实跑：ISSUE-076～079、digest、清洗、写作、事实与 Prompt 定向套件 `357 passed in 30.94s`；模型抽取/核验/导出/事实受影响套件 `104 passed, 8 skipped in 90.86s`；`smoke_t06.py` exit 0 且 `passed=true`；`export_openapi.py --check` exit 0；`node scripts/check-project-governance.cjs` exit 0；`node --test tests/governance/*.test.cjs` `pass 12 / fail 0`；`git diff --check` exit 0。未执行真实生产全量重生成与上线复验。

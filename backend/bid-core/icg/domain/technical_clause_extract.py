@@ -94,6 +94,22 @@ def format_zone_offsets(pages: list[str]) -> ZoneOffsets:
     return offsets
 
 
+def mask_format_zones(pages: list[str]) -> list[str]:
+    """把格式/样表区字符替换为等长空白，供模型输入剔除样表且保持页内位置锚点。"""
+    masked: list[str] = []
+    for text, ranges in zip(pages or [], format_zone_offsets(pages)):
+        if not ranges:
+            masked.append(text)
+            continue
+        chars = list(text)
+        for start, end in ranges:
+            for index in range(max(0, start), min(len(chars), end)):
+                if chars[index] not in ("\n", "\r"):
+                    chars[index] = " "
+        masked.append("".join(chars))
+    return masked
+
+
 def _coerce_zone_ranges(zone_entry, text: str) -> ZoneRanges:
     """规范化逐页区间；兼容旧版 int/None 页粒度表示，避免存量调用方误读。"""
     if zone_entry is None:
@@ -118,7 +134,11 @@ def _index_in_ranges(index: int, ranges: ZoneRanges) -> bool:
 
 
 def quote_in_format_zone(pages: list[str], page: int, quote: str, offsets: list | None = None) -> bool:
-    """引文是否落在格式/样表区内：按逐页精确 `(start, end)` 字符区间判断。"""
+    """引文是否确定落在格式/样表区内。
+
+    优先用完整引文定位，再用去空白规范化全文定位。只有全部匹配位置都在样表区间内
+    才返回 True；区外/区内同时命中或无法消歧时保守返回 False，绝不误删正式条款。
+    """
     if not pages or not page or page < 1 or page > len(pages):
         return False
     zone = offsets if offsets is not None else format_zone_offsets(pages)
@@ -126,47 +146,40 @@ def quote_in_format_zone(pages: list[str], page: int, quote: str, offsets: list 
         return False
     text = str(pages[page - 1] or "")
     ranges = _coerce_zone_ranges(zone[page - 1], text)
-    if not ranges:
+    probe = str(quote or "").strip()
+    if not ranges or not probe:
         return False
-    probe = str(quote or "").strip()[:24]
-    if not probe:
-        return False
-    indices: list[int] = []
-    cursor = 0
-    while True:
-        index = text.find(probe, cursor)
-        if index < 0:
-            break
-        indices.append(index)
-        cursor = index + 1
+
+    def all_indices(haystack: str, needle: str) -> list[int]:
+        out: list[int] = []
+        cursor = 0
+        while needle:
+            index = haystack.find(needle, cursor)
+            if index < 0:
+                break
+            out.append(index)
+            cursor = index + 1
+        return out
+
+    indices = all_indices(text, probe)
     if indices:
-        return any(_index_in_ranges(index, ranges) for index in indices)
-    # 空白差异宽松定位：压缩空白后按前缀近似比对，并把区间同步换算到压缩坐标。
-    compact_page = re.sub(r"\s+", "", text)
+        return all(_index_in_ranges(index, ranges) for index in indices)
+
+    compact_chars: list[str] = []
+    compact_to_original: list[int] = []
+    for index, char in enumerate(text):
+        if not char.isspace():
+            compact_chars.append(char)
+            compact_to_original.append(index)
+    compact_page = "".join(compact_chars)
     compact_probe = re.sub(r"\s+", "", probe)
     if len(compact_probe) < 6:
         return False
-    compact_indices: list[int] = []
-    compact_cursor = 0
-    needle = compact_probe[:12]
-    while True:
-        compact_index = compact_page.find(needle, compact_cursor)
-        if compact_index < 0:
-            break
-        compact_indices.append(compact_index)
-        compact_cursor = compact_index + 1
+    compact_indices = all_indices(compact_page, compact_probe)
     if not compact_indices:
         return False
-
-    def compact_pos(original_pos: int) -> int:
-        return len(re.sub(r"\s+", "", text[:original_pos]))
-
-    compact_ranges = [(compact_pos(start), compact_pos(end)) for start, end in ranges]
-    return any(
-        start <= compact_index < end
-        for compact_index in compact_indices
-        for start, end in compact_ranges
-    )
+    original_indices = [compact_to_original[index] for index in compact_indices if index < len(compact_to_original)]
+    return bool(original_indices) and all(_index_in_ranges(index, ranges) for index in original_indices)
 
 
 NUMBERED_CHILD = re.compile(r"^(?:\d+(?:\.\d+)*|[一二三四五六七八九十]+)[、.．]")

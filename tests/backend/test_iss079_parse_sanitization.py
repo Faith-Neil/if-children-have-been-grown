@@ -256,3 +256,71 @@ def test_anonymize_strips_dates_second_layer():
     content = grouped["materials"][0]["content"]
     assert "2021年12月3日" not in content
     assert "按预案处置" in content
+
+
+def test_model_extract_masks_format_zone_and_global_fact_sheet_keeps_formal_sla():
+    """样表示例 SLA 不得经模型抽取/absorb_model_facts 覆盖最终全局事实表。"""
+    import json
+    import re
+    from icg.domain.technical_model_extract import extract_with_model, absorb_model_facts
+    from icg.domain.technical_fact_sheet import build_global_fact_sheet
+
+    class ScriptedExtractModel:
+        is_real_model = True
+        is_local = True
+        base_url = ""
+        model = "scripted-extract"
+        last_finish_reason = "stop"
+        last_completion_tokens = 8
+        last_output_chars = 0
+
+        def suggest(self, _system, user):
+            match = re.search(r"故障响应时间[：:]([0-9]+)分钟", user)
+            sla = f"{match.group(1)}分钟内响应" if match else ""
+            return json.dumps({"sla": sla, "items": []}, ensure_ascii=False)
+
+    pages = [
+        "第一章 技术需求" + chr(10) + "故障响应时间：30分钟内响应。",
+        "第六章 投标文件格式" + chr(10) + "故障响应时间：15分钟内响应。",
+    ]
+    workflow = {
+        "requirements": {},
+        "files": {"file-model-zone": {"id": "file-model-zone", "file_role": "tender", "pages": [{"text": page} for page in pages]}},
+    }
+    payload = extract_with_model(pages, ScriptedExtractModel())
+    apply_technical_extract(workflow, "file-model-zone", pages, set(), model=None, model_payload=payload)
+    absorb_model_facts(workflow, payload)
+    state = type("EmptyState", (), {"projects": {}})()
+    sheet = build_global_fact_sheet(state, "project-synthetic", workflow)
+    assert "30分钟" in (sheet.get("sla_response") or "")
+    assert "15分钟" not in (sheet.get("sla_response") or "")
+
+
+def test_quote_zone_ambiguous_shared_prefix_preserves_formal_clause():
+    """正式条款与样表共享长开头时，只排除完整命中样表结尾的引文。"""
+    prefix = "项目联系人须确保故障响应时间满足招标服务要求并承诺响应时限"
+    page = (
+        "第一章 技术需求" + chr(10) + prefix + "为30分钟。" + chr(10)
+        + "第六章 投标文件格式" + chr(10) + prefix + "为15分钟。"
+    )
+    pages = [page]
+    offsets = format_zone_offsets(pages)
+    assert not quote_in_format_zone(pages, 1, prefix + "为30分钟。", offsets)
+    assert quote_in_format_zone(pages, 1, prefix + "为15分钟。", offsets)
+    workflow = {"requirements": {}}
+    payload = {"items": [
+        {"text": prefix + "为30分钟。", "quote": prefix + "为30分钟。", "kind": "spec", "page": 1},
+        {"text": prefix + "为15分钟。", "quote": prefix + "为15分钟。", "kind": "spec", "page": 1},
+    ]}
+    apply_technical_extract(workflow, "file-shared-prefix", pages, set(), model=None, model_payload=payload)
+    blob = chr(10).join(
+        f"{row.get('text') or ''}" + chr(10) + f"{(row.get('source') or {}).get('quote') or ''}"
+        for row in workflow["requirements"].values()
+    )
+    assert "30分钟" in blob
+    assert "15分钟" not in blob
+
+
+def test_procedure_lump_sum_preserves_migration_acceptance_obligation():
+    assert non_tech_category("投标人须完成数据库迁移并通过验收，以上工作采用总价包干。") == ""
+    assert non_tech_category("本项目采用总价包干，履约期限见投标人须知前附表。") == "procedure"

@@ -33,13 +33,13 @@ _SUBSTANTIVE_COMMITMENT = re.compile(
     r"GB\s*/?\s*T?\s*\d+|GB/T\s*\d+|《[^》\n]{2,80}》|"
     r"网络安全法|数据安全法|个人信息保护法|密码法|保密法|招标投标法|政府采购法|"
     r"\d+(?:\.\d+)?\s*(?:分钟|小时|个工作日|工作日|天|日|周|个月|月|年|%|％)|"
-    r"(?:[一二三四五六七八九十\d]+级|甲级|乙级|A级|B级|C级)"
+    r"(?:[一二三四五六七八九十\d]+级|甲级|乙级|A级|B级|C级)|"
+    r"(?:故障|迁移|割接|部署|安装调试|调优|安全加固|培训|文档交付|通过验收|验收合格|巡检|备份|恢复)"
 )
 
-# 段尾悬空占位：整行或段尾孤立的「[待人工补充：...]」无上下文说明时删除
-# （三类结构化占位符「[图片占位符：...]」「[表格占位符：...]」「[资质占位符：...]」不在此列，
-# 它们是规范证据缺口标记，必须保留）。
-_DANGLING_PLACEHOLDER = re.compile(r"\[待人工补充[：:][^\]\n]{0,40}\]")
+# 段尾悬空占位：只删除明确无内容的模板示例占位（字面「具体项」或空标签）。
+# 具名缺口（如「实际监控接口地址」）是真实人工待补信息，句中、段尾、独立行都必须完整保留。
+_DANGLING_PLACEHOLDER = re.compile(r"\[待人工补充(?:(?:[：:]\s*具体项\s*)|(?:[：:]?\s*))\]")
 
 # 星号冒号引导小标题：行首的 `*短语：*` 或 `**短语：**`
 _STAR_HEADING = re.compile(r"^(?:\s*)\*{1,2}([^*\n]{2,40})\*{1,2}[ \t]*[:：]?\s*$", re.MULTILINE)
@@ -86,36 +86,62 @@ def _strip_inline_stars(text: str) -> str:
 
 
 def _dedupe_template_collage(text: str) -> str:
-    """消除同段内紧邻重复的「短语：内容；短语：」拼贴（保留第一处）。
+    """消除同段内重复拼贴的完整引导标签；分级标签与表格单元格不得误并。
 
-    保守实现：只处理同一行/相邻行内完全相同的引导短语紧邻复现，
-    如「巡检执行：**每年；2小时内到达现场；巡检执行：**按照既定巡检计划」，
-    删除第二次引导词，保留后续不同内容。
+    标签只能从行首或 `；/。/，/,` 后的明确句段边界提取，且按最长完整标签精确比较。
+    因此「一级响应时限」与「二级响应时限」是不同标签；表格行逐单元格独立处理，
+    不跨列寻找重复。
     """
-    lines = text.split("\n")
-    out_lines: list[str] = []
-    for line in lines:
-        # 行内重复引导词合并：「X：……X：……」→ 去掉第二个「X：」
-        def _collapse(match: re.Match) -> str:
-            lead = match.group(1)
-            return match.group(0).replace(lead + lead, lead, 1)
+    boundary_label = re.compile(r"(?:(?<=^)|(?<=[；。，,;]))[ 	]*([一-鿿A-Za-z0-9]{2,12}[：:])", re.MULTILINE)
 
-        new_line = line
-        # 针对「短语：内容；短语：」的紧邻重复（中间间隔小于 40 字符）
-        pattern = re.compile(r"([一-鿿A-Za-z0-9]{2,12}[：:])((?:(?!\1).){0,40}?)\1")
-        new_line = pattern.sub(lambda m: m.group(1) + m.group(2), new_line)
-        out_lines.append(new_line)
+    def dedupe_segment(segment: str) -> str:
+        matches = list(boundary_label.finditer(segment))
+        if len(matches) < 2:
+            return segment
+        seen: dict[str, int] = {}
+        removals: list[tuple[int, int]] = []
+        for match in matches:
+            label = match.group(1)
+            start, end = match.span(1)
+            previous = seen.get(label)
+            if previous is not None and start - previous <= 100:
+                removals.append((start, end))
+            else:
+                seen[label] = start
+        if not removals:
+            return segment
+        out = segment
+        for start, end in sorted(removals, reverse=True):
+            out = out[:start] + out[end:]
+        return out
+
+    out_lines: list[str] = []
+    for line in text.splitlines():
+        if "|" in line:
+            out_lines.append("|".join(dedupe_segment(cell) for cell in line.split("|")))
+        else:
+            out_lines.append(dedupe_segment(line))
     return "\n".join(out_lines)
 
 
 def _remove_ai_openers(text: str) -> str:
-    """删除整句级模板起承转合废句；真实标准/合规承诺整句保留。"""
-    out = _STRICT_COMPLIANCE_OPENER.sub(
-        lambda match: match.group(0) if _SUBSTANTIVE_COMMITMENT.search(match.group(0)) else "",
-        text,
-    )
+    """清理空洞套话；含事实/SLA/技术义务的句子保留或仅剥离无损前缀。"""
+
+    def clean_sentence(match: re.Match) -> str:
+        sentence = match.group(0)
+        if not _SUBSTANTIVE_COMMITMENT.search(sentence):
+            return ""
+        # 可无损拆分时只去掉套话前缀，保留逗号/分号后的实质承诺；无法拆分时整句保留。
+        for separator in ("，", ",", "；", ";"):
+            if separator in sentence:
+                suffix = sentence.split(separator, 1)[1].strip()
+                if suffix and _SUBSTANTIVE_COMMITMENT.search(suffix):
+                    return suffix
+        return sentence
+
+    out = _STRICT_COMPLIANCE_OPENER.sub(clean_sentence, text)
     for pattern in _AI_OPENER_PATTERNS:
-        out = pattern.sub("", out)
+        out = pattern.sub(clean_sentence, out)
     return out
 
 

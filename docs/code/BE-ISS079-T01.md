@@ -79,3 +79,12 @@
 ## 验证与限制
 
 见[验证记录](../testing/iss079-writing-quality-deai-sanitization-2026-12-11.md)。本轮未执行真实招标文件全量重生成、未写生产库、未重启生产服务；本地测试通过不直接证明生产正文质量达标。
+
+## 2026-12-14 最终收口代码说明
+
+- `text_humanizer.py`：重复引导标签扫描改为显式边界驱动，表格按单元格独立处理；`_AI_OPENER_PATTERNS` 与严格合规开头统一走“空洞删除、实质保留/无损剥离前缀”策略；悬空占位只匹配空标签或字面 `具体项`。
+- `technical_clause_extract.py`：新增 `mask_format_zones`，用等长空白掩蔽样表字符，保留原始页文本与页内锚点；`quote_in_format_zone` 不再用 24 字短前缀武断判区，改为完整引文和去空白全文的全部命中消歧。
+- `technical_model_extract.py`：`extract_with_model` 在构造扫描窗口前统一掩蔽格式样表区，因此事务外预跑与 `apply_technical_extract` 内直接调用走同一防护。
+- `technical_clause_cleaning.py`：程序/包干混合句的乙方技术义务识别扩展到迁移、割接、部署、安装调试、调优、升级、培训、文档交付与验收。
+
+实现边界不变：不修改原始招标页文本，不改 API/OpenAPI/前端，不触碰冻结检索面；防穿透是解析与模型输入侧派生掩蔽。

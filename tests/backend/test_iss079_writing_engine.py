@@ -161,3 +161,35 @@ def test_build_section_prompt_injects_outline():
     assert "其他章节" in prompt
     assert "事实归属" in prompt
     assert "篇幅预算" in prompt
+
+
+def test_humanizer_preserves_tiered_response_labels():
+    """分级响应标签不是重复拼贴，不得从公共后缀开始误并。"""
+    text = "一级响应时限：30分钟；二级响应时限：2小时。"
+    assert humanize_text(text) == text
+
+
+def test_humanizer_removes_real_duplicate_collage_after_boundary():
+    text = "巡检执行：每年；2小时内到达现场；巡检执行：按照既定巡检计划开展。"
+    out = humanize_text(text)
+    assert out.count("巡检执行：") == 1
+    assert "按照既定巡检计划开展" in out
+
+
+def test_humanizer_preserves_sla_after_opening_cliche():
+    out = humanize_text("我们将构建统一、稳定、可扩展的监控平台，严重故障须在2小时内恢复。")
+    assert "严重故障须在2小时内恢复" in out
+    assert "2小时" in out
+
+
+def test_humanizer_removes_empty_opening_cliche():
+    out = humanize_text("我们将构建统一、稳定、可扩展的监控平台。" + chr(10) + "正文保留。")
+    assert "构建统一、稳定、可扩展" not in out
+    assert "正文保留" in out
+
+
+def test_humanizer_preserves_named_manual_gap_but_removes_generic_placeholder():
+    named = "版本地址为[待人工补充：实际监控接口地址]，由运维主管确认。"
+    assert humanize_text(named) == named
+    out = humanize_text("本节按要求执行。[待人工补充：具体项]")
+    assert "[待人工补充" not in out

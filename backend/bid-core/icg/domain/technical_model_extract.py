@@ -661,6 +661,10 @@ def _merge_extract_payloads(payloads: list[dict]) -> dict:
 
 def extract_with_model(pages: list[str], model: Any, on_chunk=None) -> dict[str, Any]:
     """按页/块调用本地模型。失败的块跳过，不把空结果当成已读完整份标。"""
+    # 格式/填写样表只掩蔽模型输入，不改原始页文本；等长空白保持页内字符锚点不偏移，
+    # 防止示例 SLA/驻场人数经 absorb_model_facts 覆盖正式全局事实表。
+    from icg.domain.technical_clause_extract import mask_format_zones
+    pages = mask_format_zones(pages)
     result: dict[str, Any] = {
         "who": "",
         "what": "",
