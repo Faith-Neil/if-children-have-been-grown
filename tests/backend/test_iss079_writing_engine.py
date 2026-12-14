@@ -193,3 +193,19 @@ def test_humanizer_preserves_named_manual_gap_but_removes_generic_placeholder():
     assert humanize_text(named) == named
     out = humanize_text("本节按要求执行。[待人工补充：具体项]")
     assert "[待人工补充" not in out
+
+
+def test_humanizer_preserves_times_and_ipv6_addresses():
+    """时刻与 IPv6 冒号分段不是中文自然语言引导标签，严禁被模板去重截断。"""
+    time_text = "22:00开始执行全量备份，运维工程师须在变更单记录快照编号并确认两地备份均已校验，保留回滚点；22:30开始切换生产流量。"
+    assert humanize_text(time_text) == time_text
+    ipv6_text = "2001:db8::1接入网关，2001:db8::2接入备用网关。"
+    out = humanize_text(ipv6_text)
+    assert "2001:db8::1" in out
+    assert "2001:db8::2" in out
+
+
+def test_humanizer_preserves_substantive_prefix_before_separator():
+    out = humanize_text("本项目严格遵循ISO 27001，核心业务故障须在2小时内恢复。")
+    assert "ISO 27001" in out
+    assert "2小时内恢复" in out

@@ -324,3 +324,57 @@ def test_quote_zone_ambiguous_shared_prefix_preserves_formal_clause():
 def test_procedure_lump_sum_preserves_migration_acceptance_obligation():
     assert non_tech_category("投标人须完成数据库迁移并通过验收，以上工作采用总价包干。") == ""
     assert non_tech_category("本项目采用总价包干，履约期限见投标人须知前附表。") == "procedure"
+
+
+def test_invalid_bid_rejection_captured_from_raw_appendix_without_sample_sla_leak():
+    """规则侧废标补录覆盖「无效投标」；同页样表示例 SLA 仍不得污染条款和事实表。"""
+    from icg.domain.technical_fact_sheet import build_global_fact_sheet
+
+    invalid_line = "投标文件中承诺的故障响应时限超过30分钟的，作无效投标处理。"
+    pages = [
+        "第一章 技术需求" + chr(10) + "故障响应时间：30分钟内响应。",
+        "第六章 投标文件格式" + chr(10) + invalid_line + chr(10) + "故障响应时间：15分钟内响应。",
+    ]
+    workflow = {
+        "requirements": {},
+        "files": {"file-invalid-zone": {"id": "file-invalid-zone", "file_role": "tender", "pages": [{"text": page} for page in pages]}},
+    }
+    apply_technical_extract(workflow, "file-invalid-zone", pages, set(), model=None, model_payload={"items": []})
+    rejection_lines = (workflow.get("technical_sidecars") or {}).get("rejection_lines") or []
+    assert invalid_line in rejection_lines
+    blob = chr(10).join(
+        f"{row.get('text') or ''}" + chr(10) + f"{(row.get('source') or {}).get('quote') or ''}"
+        for row in workflow["requirements"].values()
+    )
+    assert "15分钟" not in blob
+    state = type("EmptyState", (), {"projects": {}})()
+    sheet = build_global_fact_sheet(state, "project-synthetic-invalid", workflow)
+    assert "30分钟" in (sheet.get("sla_response") or "")
+    assert "15分钟" not in (sheet.get("sla_response") or "")
+
+
+def test_format_zone_scoring_sample_halfwidth_parentheses_filtered():
+    """混排评分抽取把半角 (5分) 规范化为全角后，仍按等价标点命中样表区间。"""
+    prefix = "大型数据库集群运维故障排查与应急响应及现场技术保障方案"
+    page = (
+        "第一章 技术需求" + chr(10)
+        + "正式评分项（10分），按完整性评分。" + chr(10)
+        + "第六章 投标文件格式" + chr(10)
+        + "技术评分表（示例）" + chr(10)
+        + prefix + "(5分)，按技术方案的完整性进行评分。"
+    )
+    workflow = {"requirements": {}}
+    apply_technical_extract(workflow, "file-score-zone", [page], set(), model=None, model_payload={"items": []})
+    rows = list(workflow["requirements"].values())
+    blob = chr(10).join(
+        f"{row.get('text') or ''}" + chr(10) + f"{(row.get('source') or {}).get('quote') or ''}"
+        for row in rows
+    )
+    assert prefix not in blob
+    assert not any(float(row.get("score") or 0) == 5.0 for row in rows)
+    assert any(float(row.get("score") or 0) == 10.0 for row in rows)
+
+
+def test_procedure_exemption_ignores_delivery_cost_nouns():
+    assert non_tech_category("投标人须将培训费用计入总价包干结算。") == "procedure"
+    assert non_tech_category("投标人须完成系统培训，采用总价包干结算。") == ""

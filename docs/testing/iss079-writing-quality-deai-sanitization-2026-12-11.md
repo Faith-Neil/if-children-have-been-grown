@@ -99,3 +99,15 @@
 | 包干措辞吞掉迁移/验收义务 | `test_procedure_lump_sum_preserves_migration_acceptance_obligation` | 通过；混合迁移验收条款保留技术侧，纯程序包干仍分流 |
 
 本轮门禁实跑：ISSUE-076～079、digest、清洗、写作、事实与 Prompt 定向套件 `357 passed in 30.94s`；模型抽取/核验/导出/事实受影响套件 `104 passed, 8 skipped in 90.86s`；`smoke_t06.py` exit 0 且 `passed=true`；`export_openapi.py --check` exit 0；`node scripts/check-project-governance.cjs` exit 0；`node --test tests/governance/*.test.cjs` `pass 12 / fail 0`；`git diff --check` exit 0。未执行真实生产全量重生成与上线复验。
+
+## 五、2026-12-14 追加 Review 微调验证（7cc1f57 后）
+
+| 缺陷 | 最小修复 | 回归证据 | 结果 |
+|---|---|---|---|
+| 模板去重误截断 `HH:MM` 时刻与 IPv6 地址 | 重复引导标签必须包含中文字符；无中文的冒号分段不参与去重 | `test_humanizer_preserves_times_and_ipv6_addresses` | 通过；`22:30` 与两个 `2001:` 开头 IPv6 地址完整保留，既有中文重复拼贴测试仍通过 |
+| 裁剪套话时前缀本身含 ISO/SLA 承诺 | 拆分逗号/分号前先检查待删前缀，前缀含实质承诺则整句保留 | `test_humanizer_preserves_substantive_prefix_before_separator` | 通过；`ISO 27001` 与 `2小时内恢复` 同时保留 |
+| 「无效投标 / 投标无效」红线漏补录 | 规则侧废标捕获词覆盖无效投标表述；不增加额外模型调用 | `test_invalid_bid_rejection_captured_from_raw_appendix_without_sample_sla_leak` | 通过；正式无效投标红线进入废标清单，样表 `15分钟` 不进入技术条款或全局事实表 |
+| 全/半角括号差异导致样表示例分值漏拦 | `quote_in_format_zone` 对常见全/半角标点做等长归一化，并对确定性评分行统一套用样表区过滤 | `test_format_zone_scoring_sample_halfwidth_parentheses_filtered` | 通过；`(5分)` 示例被过滤，区外正式 10 分评分项保留 |
+| `XX费用` 误触发混合技术义务豁免 | 豁免判断前剔除「培训/部署/迁移/升级等费用、价款、报价、成本、经费」结算名词 | `test_procedure_exemption_ignores_delivery_cost_nouns` | 通过；培训费用结算归 `procedure`，完成系统培训混合句保留技术侧 |
+
+本轮定向验证：新增 5 项微调测试 `5 passed in 1.06s`；ISSUE-076～079 与 digest 定向套件 `268 passed in 8.27s`；事实/核验/导出受影响套件 `60 passed, 8 skipped in 125.69s`（skip 为既有外部依赖门控）。工程门禁：`python backend/bid-core/smoke_t06.py` exit 0 且 `passed=true`；`python backend/bid-core/export_openapi.py --check` exit 0；`node --test tests/governance/*.test.cjs` `pass 12 / fail 0`。治理检查与 `git diff --check` 在文档落盘后最终执行。本轮仍未执行真实生产全量重生成与上线复验，任务状态保持 `in-review`。

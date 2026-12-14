@@ -102,6 +102,9 @@ def _dedupe_template_collage(text: str) -> str:
         removals: list[tuple[int, int]] = []
         for match in matches:
             label = match.group(1)
+            # 只接受含中文字符的自然语言引导标签；HH:MM 时刻与 IPv6 分段不是标签。
+            if not re.search(r"[一-鿿]", label):
+                continue
             start, end = match.span(1)
             previous = seen.get(label)
             if previous is not None and start - previous <= 100:
@@ -134,7 +137,11 @@ def _remove_ai_openers(text: str) -> str:
         # 可无损拆分时只去掉套话前缀，保留逗号/分号后的实质承诺；无法拆分时整句保留。
         for separator in ("，", ",", "；", ";"):
             if separator in sentence:
-                suffix = sentence.split(separator, 1)[1].strip()
+                prefix, suffix = sentence.split(separator, 1)
+                # 待删前缀本身含具名标准/量化指标/技术义务时，整句都是实质承诺，不能裁。
+                if _SUBSTANTIVE_COMMITMENT.search(prefix):
+                    return sentence
+                suffix = suffix.strip()
                 if suffix and _SUBSTANTIVE_COMMITMENT.search(suffix):
                     return suffix
         return sentence

@@ -161,18 +161,21 @@ def quote_in_format_zone(pages: list[str], page: int, quote: str, offsets: list 
             cursor = index + 1
         return out
 
-    indices = all_indices(text, probe)
+    punctuation = str.maketrans({"（": "(", "）": ")", "：": ":", "，": ",", "；": ";"})
+    normalized_text = text.translate(punctuation)
+    normalized_probe = probe.translate(punctuation)
+    indices = all_indices(normalized_text, normalized_probe)
     if indices:
         return all(_index_in_ranges(index, ranges) for index in indices)
 
     compact_chars: list[str] = []
     compact_to_original: list[int] = []
-    for index, char in enumerate(text):
+    for index, char in enumerate(normalized_text):
         if not char.isspace():
             compact_chars.append(char)
             compact_to_original.append(index)
     compact_page = "".join(compact_chars)
-    compact_probe = re.sub(r"\s+", "", probe)
+    compact_probe = re.sub(r"\s+", "", normalized_probe)
     if len(compact_probe) < 6:
         return False
     compact_indices = all_indices(compact_page, compact_probe)
@@ -183,7 +186,7 @@ def quote_in_format_zone(pages: list[str], page: int, quote: str, offsets: list 
 
 
 NUMBERED_CHILD = re.compile(r"^(?:\d+(?:\.\d+)*|[一二三四五六七八九十]+)[、.．]")
-REJECT_LINE = re.compile(r"废标|否决")
+REJECT_LINE = re.compile(r"废标|否决|无效投标|投标无效")
 SERVICE = re.compile(
     r"服务|维保|巡检|故障|监控|备份|恢复|升级|补丁|优化|性能|培训|应急|保密|质保|保修|"
     r"值守|整改|交付|现场|健康|数据库|中间件|操作系统|虚拟化|可用性|安全|知识|验收|"
@@ -1121,6 +1124,10 @@ def apply_technical_extract(
     if any(zone_offsets):
         regex_clauses = [
             clause for clause in regex_clauses
+            if not quote_in_format_zone(pages, clause.page, clause.quote or clause.text, zone_offsets)
+        ]
+        scoring_clauses = [
+            clause for clause in scoring_clauses
             if not quote_in_format_zone(pages, clause.page, clause.quote or clause.text, zone_offsets)
         ]
     workflow["technical_extract_version"] = EXTRACTOR_VERSION

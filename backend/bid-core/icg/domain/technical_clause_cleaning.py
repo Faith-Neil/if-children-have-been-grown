@@ -116,6 +116,8 @@ _EXECUTABLE_TECHNICAL_OBLIGATION = re.compile(
 
 def _has_executable_technical_obligation(text: str) -> bool:
     blob = _TEMPORAL_CONTEXT.sub("", str(text or ""))
+    # 「培训费用/部署价款」等结算名词不是独立技术动作，先剔除再判断混合豁免。
+    blob = re.sub(r"(?:培训|部署|迁移|升级|割接|安装调试|调优)(?:费用|价款|报价|成本|经费)", "", blob)
     return bool(_EXECUTABLE_TECHNICAL_OBLIGATION.search(blob))
 
 
