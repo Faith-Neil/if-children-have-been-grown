@@ -9,7 +9,7 @@
 | Issue ID | ISSUE-080 |
 | 类型 | bug |
 | 优先级 | P0 |
-| 状态 | in-progress |
+| 状态 | in-review |
 | 登记日期 | 2026-12-14 |
 | 最后更新日期 | 2026-12-14 |
 | revision | parse-unification-commitment-ledger-r1 |
@@ -51,7 +51,7 @@
 
 | Task ID | 输入与目标 | 涉及路径 | 验收 | 当前状态 |
 |---|---|---|---|---|
-| [BE-ISS080-T01](../docs/tasks/ISS080-PARSE-UNIFICATION-COMMITMENT-LEDGER.md#be-iss080-t01) | 三笔提交完成第一阶段架构收口 | `technical_clause_cleaning.py`、`industry_writing_guide.py`、`technical_clause_extract.py`、`scoring_table.py`、`technical_outline.py`、`technical_digest_outline.py`、`technical_constraint_check.py`、`commitment_ledger.py`（新增）、`technical_matrix.py`、`technical_fact_sheet.py`、`technical_response_distill.py`、`technical_blueprint.py`、`tender_orchestrator.py`、`technical_volume.py`、`tests/backend/test_iss080_*.py` | AC-01～AC-12 | in-progress |
+| [BE-ISS080-T01](../docs/tasks/ISS080-PARSE-UNIFICATION-COMMITMENT-LEDGER.md#be-iss080-t01) | 三笔提交完成第一阶段架构收口 | `technical_clause_cleaning.py`、`industry_writing_guide.py`、`technical_clause_extract.py`、`scoring_table.py`、`technical_outline.py`、`technical_digest_outline.py`、`technical_constraint_check.py`、`commitment_ledger.py`（新增）、`technical_matrix.py`、`technical_fact_sheet.py`、`technical_response_distill.py`、`technical_blueprint.py`、`tender_orchestrator.py`、`technical_volume.py`、`tests/backend/test_iss080_*.py` | AC-01～AC-12 | in-review |
 
 ## 验收条目
 
@@ -85,7 +85,7 @@
 
 | 日期 | revision / 状态 | 完成事实、问题与下一步 | 证据 / 复核人 |
 |---|---|---|---|
-| 2026-12-14 | parse-unification-commitment-ledger-r1 / in-progress | 已按用户指令基于 `origin/main`（`b2aa86b`）完成治理登记并开工；下一步按三笔提交实施 | 用户任务说明 |
+| 2026-12-14 | parse-unification-commitment-ledger-r1 / in-review | 已按用户指令基于 `origin/main`（`b2aa86b`）完成治理登记并开工；下一步按三笔提交实施 | 用户任务说明 |
 
 ## 本地验收与后续合入发布
 

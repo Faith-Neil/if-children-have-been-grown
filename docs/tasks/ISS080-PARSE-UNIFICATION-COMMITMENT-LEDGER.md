@@ -26,7 +26,7 @@
 | 项目 | 内容 |
 |---|---|
 | Task ID | BE-ISS080-T01 |
-| 状态 | in-progress |
+| 状态 | in-review |
 | 输入 | origin/main @ b2aa86b；用户提供的只读全景盘点结论；ISSUE-080 AC-01～AC-12 |
 | 目标 | 第一阶段收口解析与事实承诺架构：跨行业通用分流与行业识别、评分单轨仲裁、`supersede` 挂载解耦、废标红线漏写/否定真闭环、后台自动冻结 Commitment Ledger 并接入蓝图与编排链路 |
 | 涉及路径 | `backend/bid-core/icg/domain/technical_clause_cleaning.py`、`industry_writing_guide.py`、`technical_clause_extract.py`、`scoring_table.py`、`technical_outline.py`、`technical_digest_outline.py`、`technical_constraint_check.py`、`commitment_ledger.py`（新增）、`technical_matrix.py`、`technical_fact_sheet.py`、`technical_response_distill.py`、`technical_blueprint.py`、`tender_orchestrator.py`、`technical_volume.py`、`tests/backend/test_iss080_*.py` 及受影响既有测试 |
