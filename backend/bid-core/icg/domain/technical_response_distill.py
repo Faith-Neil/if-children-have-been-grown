@@ -17,7 +17,7 @@ def section_body_hash(body: str) -> str:
     return hashlib.sha256((body or "").strip().encode("utf-8")).hexdigest()[:16]
 
 
-def effective_response_type(row: dict, task: dict, section_body: str) -> str | None:
+def effective_response_type(row: dict, task: dict, section_body: str, workflow: dict | None = None) -> str | None:
     """单条款的有效 response_type（只读投影，不改写矩阵人工值）。
 
     优先级：人工/矩阵已确认值（row.response_type 非空）→ 原值；
@@ -27,6 +27,18 @@ def effective_response_type(row: dict, task: dict, section_body: str) -> str | N
     manual = str(row.get("response_type") or "").strip()
     if manual:
         return manual
+    # ISSUE-080：已冻结承诺账本是写作与覆盖口径 SSOT；missing_evidence 不映射成负偏离，
+    # 只进入人工待核，系统仍绝不自动产出 deviate。
+    if workflow is not None:
+        from icg.domain.commitment_ledger import ledger_entries
+        rid = str(row.get("id") or "")
+        for entry in ledger_entries(workflow):
+            if rid and rid in [str(item) for item in (entry.get("source_requirement_ids") or [])]:
+                stance = str(entry.get("stance") or "")
+                if stance in ("comply", "exceed"):
+                    return stance
+                if stance == "missing_evidence":
+                    return PENDING
     if not section_body or not section_body.strip() or section_body.strip() == "待补":
         return None
     from icg.domain.technical_volume import _content_response_detail
@@ -77,7 +89,7 @@ def distill_response_types(workflow: dict, content: str, outline: dict) -> dict[
             row = reqs.get(rid)
             if not isinstance(row, dict):
                 continue
-            value = effective_response_type(row, task, body)
+            value = effective_response_type(row, task, body, workflow)
             if value:
                 projection[str(rid)] = value
         if projection:

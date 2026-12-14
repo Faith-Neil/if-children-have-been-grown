@@ -67016,6 +67016,12 @@
             "description": "抽取条款成功读完的块数",
             "default": 0
           },
+          "extract_windows_attempted": {
+            "type": "integer",
+            "title": "Extract Windows Attempted",
+            "description": "非空抽取窗口尝试数（区别于物理总页数）",
+            "default": 0
+          },
           "outline_source": {
             "type": "string",
             "title": "Outline Source",

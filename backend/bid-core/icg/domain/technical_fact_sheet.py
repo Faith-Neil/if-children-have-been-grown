@@ -235,6 +235,9 @@ def build_global_fact_sheet(state: Any, project_id: str, workflow: dict) -> dict
         ]
     except Exception:
         sheet["sla_slots"] = []
+    ledger = (workflow.get("technical_facts") or {}).get("commitment_ledger")
+    if isinstance(ledger, dict) and ledger.get("entries"):
+        sheet["commitment_ledger"] = {"entries": list(ledger.get("entries") or []), "frozen_at": ledger.get("frozen_at"), "version": ledger.get("version")}
     return sheet
 
 
@@ -312,6 +315,9 @@ def prompt_fact_sheet_json(workflow: dict | None, *, state: Any = None, project_
             out[field] = rows
     if isinstance(raw.get("sla_slots"), list) and raw.get("sla_slots"):
         out["sla_slots"] = list(raw.get("sla_slots") or [])
+    ledger = raw.get("commitment_ledger")
+    if isinstance(ledger, dict) and ledger.get("entries"):
+        out["commitment_ledger"] = {"entries": list(ledger.get("entries") or []), "frozen_at": ledger.get("frozen_at"), "version": ledger.get("version")}
     from datetime import datetime
     # 生成期当前年份是反过时日程硬约束：2026 年项目不得排 2024/2025 重保计划。
     out["current_year"] = str(datetime.now().year)

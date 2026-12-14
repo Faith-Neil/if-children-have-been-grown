@@ -583,7 +583,9 @@ def confirm_directory(
             )
 
     from icg.domain.technical_fact_sheet import freeze_global_fact_sheet
+    from icg.domain.commitment_ledger import freeze_commitment_ledger
 
+    freeze_commitment_ledger(workflow, now=now)
     freeze_global_fact_sheet(state, project_id, workflow, now=now)
     stamped = iso_time(now)
     fingerprint = writing_source_fingerprint(state, project_id, chapter.id)
