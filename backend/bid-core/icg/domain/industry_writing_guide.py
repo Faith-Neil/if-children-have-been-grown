@@ -1,0 +1,122 @@
+"""离线静态通用行业写作指南（ISSUE-079）。
+
+为什么有这个文件：技术标写作需要按行业给出差异化的工程术语风格、典型交付物
+与章节实操要求。生产环境无公网 DNS，严禁外网请求，因此本模块为仓库内纯静态
+通用配置——只按关键词形态匹配行业类别，不含任何样本甲方/项目/厂商专名。
+
+它解决什么问题：为分节写作上下文提供行业维度的写作硬抓手（写什么样的工程动作、
+交付什么单据、用什么术语层级），替代空泛的 AI 八股表达。
+"""
+from __future__ import annotations
+
+import re
+
+# 行业类别判定关键词：全部跨行业通用，按招标文本关键词形态匹配。
+# 顺序即优先级——先命中先采用；general 为兜底。
+_INDUSTRY_RULES: list[tuple[str, tuple[str, ...]]] = [
+    ("it_ops", (
+        "运维", "巡检", "故障响应", "驻场", "数据库", "中间件", "服务器", "网络设备",
+        "系统集成", "机房", "云平台", "虚拟化", "备份恢复", "监控系统", "漏洞扫描",
+        "等保", "信息系统", "应用系统", "国产化", "迁移实施",
+    )),
+    ("software_dev", (
+        "软件开发", "系统开发", "平台建设", "功能模块", "接口开发", "需求分析",
+        "迭代开发", "代码评审", "单元测试", "版本发布", "微服务", "中台",
+    )),
+    ("medical", (
+        "医院", "医疗", "病区", "门诊", "住院", "临床", "医技", "药事", "护理",
+        "患者", "诊疗",
+    )),
+    ("construction", (
+        "施工", "土建", "安装工程", "市政", "路桥", "监理", "竣工验收", "工程量清单",
+        "图纸会审", "桩基", "混凝土",
+    )),
+    ("manufacturing", (
+        "生产线", "车间", "工艺", "数控", "装配", "质检", "物料", "精益", "设备点检",
+    )),
+    ("logistics", (
+        "仓储", "配送", "运输", "供应链", "冷链", "分拣", "承运", "干线",
+    )),
+]
+
+# 每个行业类别的写作指南：术语风格、典型交付物、章节实操要求。
+# 所有内容面向"工程动作—量化阈值—岗位责任—交付单据"四要素，供写作 Prompt 引用。
+_INDUSTRY_GUIDES: dict[str, dict[str, object]] = {
+    "it_ops": {
+        "terminology": "使用运维工程术语：巡检项/阈值/告警级别/工单/变更单/值守/割接窗口/回退预案/根因分析",
+        "deliverables": [
+            "巡检记录表（含巡检项、实测值、阈值、判定结果）",
+            "故障工单（含响应时间、到场时间、恢复时间、根因分类）",
+            "变更单与割接方案（含回退步骤）",
+            "月度/季度服务报告",
+            "备份验证记录",
+        ],
+        "section_practices": [
+            "巡检章节必须写清巡检对象、巡检项、执行频率、量化阈值与异常升级路径",
+            "故障章节必须按故障级别给出响应/到场/恢复时限矩阵与升级机制",
+            "备份章节必须写清备份类型、周期、保留策略与恢复演练频次",
+            "安全章节必须落实账号权限、日志留存期限、漏洞修复时限",
+        ],
+    },
+    "software_dev": {
+        "terminology": "使用软件工程术语：需求条目化/原型确认/迭代计划/接口契约/联调/验收测试/缺陷分级",
+        "deliverables": ["需求规格说明书", "概要/详细设计文档", "测试报告", "部署手册", "用户操作手册"],
+        "section_practices": [
+            "实施章节必须给出里程碑划分与每期交付物清单",
+            "质量章节必须写清代码评审、测试层级与缺陷闭环时限",
+        ],
+    },
+    "medical": {
+        "terminology": "使用医疗服务术语：服务对象/服务流程/质控指标/不良事件上报/满意度回访",
+        "deliverables": ["服务质控记录", "不良事件报告", "满意度调查报告", "培训记录"],
+        "section_practices": ["服务方案必须对齐诊疗流程节点与患者安全目标"],
+    },
+    "construction": {
+        "terminology": "使用工程管理术语：工序/检验批/隐蔽验收/旁站/进度横道图/安全交底",
+        "deliverables": ["施工组织设计", "进度计划", "隐蔽验收记录", "安全检查记录"],
+        "section_practices": ["进度章节必须给出关键线路与资源配备", "质量章节必须写清检验批划分与验收标准"],
+    },
+    "manufacturing": {
+        "terminology": "使用生产管理术语：节拍/良率/点检/防错/追溯/批次管理",
+        "deliverables": ["点检记录", "首件检验报告", "追溯台账"],
+        "section_practices": ["方案必须落实到具体产线、设备与质量控制点"],
+    },
+    "logistics": {
+        "terminology": "使用物流术语：时效/妥投率/在途监控/异常件/回单",
+        "deliverables": ["运输计划", "在途监控记录", "异常处理记录"],
+        "section_practices": ["方案必须写清路由、时效承诺与异常件处理流程"],
+    },
+    "general": {
+        "terminology": "使用项目管理通用术语：里程碑/责任人/时限/验收标准/风险登记册",
+        "deliverables": ["服务实施计划", "过程记录", "验收报告"],
+        "section_practices": ["每节必须写清做什么、谁来做、何时完成、交付什么凭证"],
+    },
+}
+
+
+def detect_industry(tender_text: str) -> str:
+    """依据招标文本关键词判定通用行业类别。纯本地静态、零公网依赖。"""
+    text = str(tender_text or "")[:20000]
+    best, best_hits = "general", 0
+    for industry, keywords in _INDUSTRY_RULES:
+        hits = sum(1 for kw in keywords if kw in text)
+        if hits > best_hits:
+            best, best_hits = industry, hits
+    return best if best_hits >= 2 else "general"
+
+
+def industry_guide(industry: str) -> dict[str, object]:
+    """取行业写作指南；未知类别回退 general。"""
+    return _INDUSTRY_GUIDES.get(industry) or _INDUSTRY_GUIDES["general"]
+
+
+def render_guide_block(industry: str) -> str:
+    """渲染为可注入写作 Prompt 的紧凑文本块。"""
+    guide = industry_guide(industry)
+    lines = [
+        f"【行业写作指南（{industry}）】",
+        f"术语风格：{guide['terminology']}",
+        "典型交付物：" + "；".join(str(item) for item in guide.get("deliverables") or []),
+        "实操要求：" + "；".join(str(item) for item in guide.get("section_practices") or []),
+    ]
+    return "\n".join(lines)

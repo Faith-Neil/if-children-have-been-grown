@@ -165,6 +165,27 @@ def strip_duplicate_title(body: str, title: str) -> str:
     return body
 
 
+# ISSUE-079：导出层字面星号清零安全网。行内/行首的单双星号包裹一律去壳保留文字，
+# 不触碰数字间乘号（7*24/5*8 形态：星号两侧均为数字）。
+_STAR_SPAN = re.compile(r"(?<![\d*])\*{1,2}([^*\n]{1,60})\*{1,2}(?![\d*])")
+_STAR_LINE_PREFIX = re.compile(r"(?m)^(\s*)\*{1,2}([^*\n]{2,60})\*{1,2}(\s*[:：]?\s*)$")
+
+
+def strip_literal_stars(text: str) -> str:
+    """清除字面星号包裹（保留内容文字），导出 .docx 星号残留的确定性安全网。"""
+    value = str(text or "")
+    if not value or ("*" not in value):
+        return value
+    value = _STAR_LINE_PREFIX.sub(lambda m: m.group(1) + m.group(2) + m.group(3), value)
+    previous = None
+    for _ in range(3):
+        if value == previous:
+            break
+        previous = value
+        value = _STAR_SPAN.sub(lambda m: m.group(1), value)
+    return value
+
+
 def sanitize_body(text: str, *, title: str = "") -> str:
     """节级净化：剥重复标题 → 清内部标记 → 收敛 markdown 噪声 → 清核验标记行。"""
     out = strip_duplicate_title(str(text or ""), title)
@@ -181,6 +202,7 @@ def sanitize_body(text: str, *, title: str = "") -> str:
         line = _MD_HEADING.sub("", line)
         lines.append(line.rstrip())
     out = "\n".join(lines)
+    out = strip_literal_stars(out)
     out = re.sub(r"\n{3,}", "\n\n", out)
     return out.strip()
 

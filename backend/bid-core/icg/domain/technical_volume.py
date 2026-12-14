@@ -1406,6 +1406,14 @@ def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dic
         }
     if handle_map:
         body = relink_handles(body, handle_map)
+    # ISSUE-079：独立后置去痕器（humanizer pass）——消除模板拼贴重复、中文叠词病句、
+    # 星号冒号引导小标题、AI 起承废句与悬空占位；只删机械痕迹，绝不篡改 SLA 数值、
+    # 技术栈版本号与表格结构。
+    try:
+        from icg.domain.text_humanizer import humanize_text
+        body = humanize_text(body)
+    except Exception:
+        pass
     budget = ((workflow or {}).get("_prompt_budgets") or {}).get(str((task or {}).get("task_id") or key) or title)
     if isinstance(budget, dict):
         rag_audit["prompt_budget"] = dict(budget)

@@ -91,6 +91,34 @@ def _pages(workflow: dict | None) -> list[str]:
     return out
 
 
+def _strip_format_zones(pages: list[str]) -> list[str]:
+    """按精确字符区间剔除格式/样表区文本，保留同页区间前后的正常正文（ISSUE-079）。"""
+    try:
+        from icg.domain.technical_clause_extract import format_zone_offsets
+    except Exception:
+        return list(pages)
+    offsets = format_zone_offsets(pages)
+    if not any(offsets):
+        return list(pages)
+    out: list[str] = []
+    for text, ranges in zip(pages, offsets):
+        if not ranges:
+            out.append(text)
+            continue
+        pieces: list[str] = []
+        cursor = 0
+        for start, end in sorted(ranges):
+            start = max(0, min(int(start), len(text)))
+            end = max(start, min(int(end), len(text)))
+            if cursor < start:
+                pieces.append(text[cursor:start])
+            cursor = max(cursor, end)
+        if cursor < len(text):
+            pieces.append(text[cursor:])
+        out.append("".join(pieces))
+    return out
+
+
 def _file_blobs(workflow: dict | None) -> list[str]:
     """按单文件把连续页文拼接成整段文本（页间补换行）。
 
@@ -108,6 +136,9 @@ def _file_blobs(workflow: dict | None) -> list[str]:
             text = str(page.get("text") if isinstance(page, dict) else page or "")
             if text.strip():
                 pieces.append(text.strip("\n"))
+        # ISSUE-079：剔除格式/样表区文本——该区域是投标人填写模板，
+        # 示例占位数值（样表 SLA/人数/证书）不得成为事实表证据覆盖正式需求事实。
+        pieces = [piece for piece in _strip_format_zones(pieces) if piece.strip()]
         if pieces:
             out.append("\n".join(pieces))
     return out

@@ -641,3 +641,11 @@ ISSUE-034 / REV-M0-T27修复八项已有约束的缺陷：迟到错误核对来�
 ## ISSUE-076 通用解析与核验组件（2026-12-08）
 
 技术卷通用化链路新增 `tender_identity`/`scoring_table` 身份与评分抽取、`knowledge_anonymize`/`industry_profile` 知识库匿名消费、`metric_slots` 度量槽位与 `stack_taxonomy` 技术栈本体。核验写路径统一 `refresh_verification`，读路径统一 `effective_verify_warnings`；前端只消费契约字段，不复制后端度量逻辑。
+
+## ISSUE-079 解析净化、去 AI 味写作与导出质检（2026-12-11）
+
+- 解析链路在 `technical_clause_extract` 识别招标文件末尾格式/填写样表区：只有独立成行的正式格式标题开区，目录点线引导符和尾部页码不触发；区域以逐页 `(start, end)` 字符区间表示，可同页多次开闭并跨页延续。`technical_fact_prefill` 按同一区间剔除样表证据，保留同页区间前后的正式需求。
+- `technical_clause_cleaning` 对廉洁、资格、商务和程序条款做确定性分流；程序/报价句同时承载投标人侧可执行技术义务（故障恢复、响应时限、巡检、备份等）时保留技术属性，避免混合条款被程序类吞掉。
+- 写作链路新增离线 `industry_writing_guide` 与后置 `text_humanizer`：前者只提供本地行业写法提示并在 Prompt 预算紧张时优先让位；后者确定性清洗模板拼贴、叠词和空洞套话，但含等保、ITSS/ITIL、ISO/GB、法规或量化 SLA 的真实合规承诺不得删除。
+- `scoring_table` 仅把带确定性量化计分规则的人员加分项判为客观项；酌情、横向对比、合理性等主观综合评审仍进入技术评分矩阵。
+- `technical_verifier` 增加轻量防造假 warning：人员配置语境中的典型 AI 占位姓名，以及项目材料中找不到佐证的年份客户战绩只提示人工复核，不篡改正文、不阻断导出。

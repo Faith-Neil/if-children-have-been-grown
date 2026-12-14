@@ -227,7 +227,49 @@ def _row_from_cells(
 _SCORING_INSTRUCTION_ITEM = re.compile(
     r"^(?:完全符合|完全满足|满足要求|得满分|每条|每少|每缺|扣完为止|最高\s*\d|满分|需提供|须提供|提供.*(?:合同|证明).*(?:复印件|盖章))"
 )
-_OBJECTIVE_ITEM = re.compile(r"^(?:业绩|类似业绩|项目业绩|报价|价格|投标报价)$")
+# ISSUE-079：客观/报价类评分项名单与模型核验侧对齐并扩展——业绩/报价类纯客观项
+# 与人数/年限/证书/社保类客观人员加分项不得通过规则路径绕过进入技术评分矩阵。
+_OBJECTIVE_ITEM = re.compile(
+    r"^(?:业绩|类似业绩|项目业绩|企业业绩|投标人业绩|类似项目业绩|合同业绩|"
+    r"报价|价格|投标报价|投标总报价|报价得分|价格得分|报价部分|价格部分)$"
+)
+# 客观人员加分项特征：评分项涉及人员/团队，且细则必须用人数阈值、证书数量、社保或年限
+# 直接对应确定分值（得 X 分/每提供一项得 X 分/最高得 X 分/得满分）。仅出现「人数」「证书」
+# 不构成客观项；酌情评分、横向对比、合理性评审等主观或混合细则保留为技术评分项。
+_OBJECTIVE_PERSONNEL_MEASURE = re.compile(
+    r"(?:\d+(?:\.\d+)?\s*(?:人|名)以上|人数\s*\d+|人以上|证书|资格证|职称|学历|社保|经验\s*\d|年以上)"
+)
+_DETERMINISTIC_SCORE_RULE = re.compile(
+    r"得\s*\d+(?:\.\d+)?\s*分|"
+    r"每(?:满足|提供|具备|具有|增加).{0,24}?得\s*\d+(?:\.\d+)?\s*分|"
+    r"最高\s*(?:得)?\s*\d+(?:\.\d+)?\s*分|得满分"
+)
+_SUBJECTIVE_REVIEW_HINT = re.compile(
+    r"酌情|横向对比|综合评审|合理性|优劣|先进性|可行性|针对性|完整性|完善性|完备性|科学性|可操作性"
+)
+_PERSONNEL_ITEM = re.compile(r"人员|团队|项目负责人|项目经理")
+
+
+def _objective_personnel_quantified(item: str, criteria: str) -> bool:
+    """人员类确定性量化计分规则才是客观项；主观/混合评审不误杀。"""
+    compact_item = re.sub(r"\s+", "", str(item or ""))
+    compact_criteria = re.sub(r"\s+", "", str(criteria or ""))
+    if not compact_criteria or not _PERSONNEL_ITEM.search(compact_item):
+        return False
+    if _SUBJECTIVE_REVIEW_HINT.search(compact_criteria):
+        return False
+    return bool(
+        _OBJECTIVE_PERSONNEL_MEASURE.search(compact_criteria)
+        and _DETERMINISTIC_SCORE_RULE.search(compact_criteria)
+    )
+
+
+def objective_or_price_item(item: str, criteria: str = "") -> bool:
+    """规则侧与模型侧共享的客观/报价评分项判定（ISSUE-079 统一收口）。"""
+    text = re.sub(r"\s+", "", str(item or ""))
+    if _OBJECTIVE_ITEM.fullmatch(text):
+        return True
+    return _objective_personnel_quantified(item, criteria)
 
 
 def _scoring_item_key(text: str) -> str:
@@ -240,7 +282,7 @@ def normalize_scoring_rows(rows: list[ScoringRow]) -> list[ScoringRow]:
     seen: set[tuple[str, float | None]] = set()
     for row in rows:
         item = re.sub(r"\s+", "", str(row.item or ""))
-        if _SCORING_INSTRUCTION_ITEM.search(item) or _OBJECTIVE_ITEM.fullmatch(item):
+        if _SCORING_INSTRUCTION_ITEM.search(item) or objective_or_price_item(row.item, row.criteria):
             continue
         key = (_scoring_item_key(row.item), row.score)
         if key in seen:

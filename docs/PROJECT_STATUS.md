@@ -4,7 +4,13 @@
 
 # 项目状态
 
-维护日期：2026-12-09（UTC+8）。
+维护日期：2026-12-11（UTC+8）。
+
+
+
+## ISSUE-079 解析净化、去 AI 味写作架构升级与导出质检加固（2026-12-11，in-review）
+
+[ISSUE-079](../issues/ISSUE-079.md) 已完成本地实现与门禁验证并保持 in-review：基于 `327728a` 真机验收快照完成四项只读溯源，结论见 [验证记录](testing/iss079-writing-quality-deai-sanitization-2026-12-11.md)。任务卡 [BE-ISS079-T01](tasks/ISS079-WRITING-QUALITY-DEAI-SANITIZATION.md#be-iss079-t01) 已落地三笔功能提交（解析净化/客观项过滤/外单位防穿透；写作引擎升级；Word 导出清星号与核验器纠偏），并在封板轮清零 Devin Review 5 个真实 Bug：目录行不再触发格式样表区、样表区改为逐页精确字符区间、混合技术/程序条款不被误吞、真实合规承诺不被 humanizer 删除、主观人员评分项不被客观项误杀；同步新增轻量假人名/无佐证年份战绩核验 warning。门禁实录：ISS076～079/digest 定向套件 255 passed，清洗/评分/写作/核验/导出受影响套件 144 passed / 8 skipped，`smoke_t06.py`、OpenAPI、治理检查、治理测试通过。最高仅 in-review，不建议 PM 标 done；未覆盖真实全量重生成与生产重部署。
 
 
 
