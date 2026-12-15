@@ -359,11 +359,12 @@ def select_primary_table_sections(leaves: list[dict], rows: dict[str, dict], tas
     return selected
 
 
-def build_volume_blueprints(leaves: list[dict], rows: dict[str, dict], tasks: dict) -> dict[str, dict]:
+def build_volume_blueprints(leaves: list[dict], rows: dict[str, dict], tasks: dict, commitments: list[dict] | None = None) -> dict[str, dict]:
     """按确认目录全量重建写作规划卡；主题所有权与表格建议由全书蓝图确定性派生。"""
     from icg.domain.technical_blueprint import build_document_blueprint
     document = build_document_blueprint(leaves, rows, tasks)
     sections = document.get("sections") or {}
+    from icg.domain.commitment_ledger import partition_for_section
     blueprints: dict[str, dict] = {}
     for item in leaves:
         key = _leaf_key(item)
@@ -386,6 +387,10 @@ def build_volume_blueprints(leaves: list[dict], rows: dict[str, dict], tasks: di
             "word_target": card.get("target_words"),
         })
         card["must_cover"] = list(card.get("own_points") or [])[:6]
+        section_keys = {key, str(item.get("task_id") or ""), str(item.get("number") or ""), str(item.get("chapter_id") or "")}
+        owned_commitments, referenced_commitments = partition_for_section(list(commitments or []), section_keys)
+        card["owned_commitments"] = owned_commitments
+        card["referenced_commitments"] = referenced_commitments
         blueprints[key] = card
     return blueprints
 
@@ -1481,11 +1486,14 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
         ]
         if not headings:
             raise DomainError(409, "NO_FAILED_SECTIONS", "没有失败章节需要重试。")
+    # 写前自动冻结承诺账本；人工事实表修改由账本构建逻辑优先采用。
+    from icg.domain.commitment_ledger import freeze_commitment_ledger, ledger_entries
+    freeze_commitment_ledger(workflow)
     # 写作规划卡：按确认目录全量确定性重算。主责表格分配依赖同章兄弟节，
     # 因此不能沿用早期按单节独立推断的旧卡，否则会把“每节必写表”的矛盾指令继续传给模型。
     all_outline_leaves = _leaves(outline)
     blueprints = dict(workflow.get("writing_blueprints") or {})
-    blueprints.update(build_volume_blueprints(all_outline_leaves, rows, tasks))
+    blueprints.update(build_volume_blueprints(all_outline_leaves, rows, tasks, ledger_entries(workflow)))
     from icg.domain.technical_blueprint import build_document_blueprint
     document_blueprint = build_document_blueprint(all_outline_leaves, rows, tasks)
     workflow["document_blueprint"] = document_blueprint

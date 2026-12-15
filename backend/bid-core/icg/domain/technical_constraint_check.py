@@ -1,5 +1,5 @@
 # 为什么有这个文件：正文写完后，用字符串规则核对技术废标有没有被写反。
-# 它解决什么问题：缺席不算未响应；否定、放宽或前后承诺冲突才拦住导出。模型写「已响应」不改状态。
+# 它解决什么问题：技术废标红线完全未回应、被否定、放宽或前后承诺冲突时拦住导出。模型写「已响应」不改状态。
 
 from __future__ import annotations
 
@@ -9,8 +9,8 @@ from icg.domain.technical_clause_extract import _matter_key, _same
 from icg.domain.technical_clause_role import classify_constraint
 
 _SENTENCE = re.compile(r"[^。！？\n]+")
-_MEASURE = re.compile(r"(\d+)\s*(小时|分钟|天|次)")
-_NEG = re.compile(r"不承诺|不予承诺|不保证|无法保证|不做|不提供")
+_MEASURE = re.compile(r"(\d+(?:\.\d+)?)\s*(小时|分钟|天|次)")
+_NEG = re.compile(r"不承诺|不予承诺|不保证|无法保证|不做|不提供|无法(?:满足|达到|提供|支持)|难以(?:达到|满足)|暂不支持|需另行收费|(?:仅|只)?部分响应|不能(?:满足|达到|支持)")
 _WORK_HOURS = re.compile(r"工作时间|下一工作日|工作日")
 _TIME_UNIT = {"分钟": 1, "小时": 60, "天": 60 * 24}
 # 这些套话在每条废标里都会出现，不能拿来判断某一条已经写进正文。
@@ -46,7 +46,7 @@ def completion_message(base: str | None, check: dict | None) -> str | None:
 
 
 def evaluate_volume(workflow: dict | None, sections: list[dict] | None) -> dict:
-    """技术硬约束只查有没有被否定或放宽。没写到不算缺失。前后承诺不一致则待确认。"""
+    """技术硬约束全卷闭环：完全未回应显式记 missing/unaddressed；否定、放宽或前后承诺冲突同样拦截。"""
     sections = list(sections or [])
     l0_lines = _l0_lines(workflow)
     all_l1: list[str] = []
@@ -66,6 +66,14 @@ def evaluate_volume(workflow: dict | None, sections: list[dict] | None) -> dict:
             _add(owned[key], {"level": level, "text": line, "section": title})
         for item in owned[key]:
             _add(missing, item)
+    # ISSUE-080：废标红线“完全没写”不再静默通过。先在每节正文查违背，
+    # 再对全卷拼接正文做实质回应覆盖检测；仅作用于 catalog 已确认的 tech_hard L0/L1。
+    full_body = chr(10).join(str(section.get("body") or "") for section in sections)
+    for line, level in catalog:
+        if _addressed(line, full_body):
+            continue
+        item = {"level": level, "text": line, "section": "全卷", "reason": "unaddressed"}
+        _add(missing, item)
     conflicts = _conflicts(_unique([*l0_lines, *all_l1]), sections)
     status = _status(missing, conflicts)
     views: dict[str, dict] = {}
@@ -182,6 +190,13 @@ def _grams(text: str) -> list[str]:
     return found
 
 
+def _addressed(constraint: str, body: str) -> bool:
+    """约束事项是否在全卷正文中得到实质回应；特征不可靠时绝不默认通过。"""
+    from icg.domain.technical_constraint_coverage import constraint_addressed
+
+    return constraint_addressed(constraint, body or "", _SENTENCE)
+
+
 def _violates(constraint: str, body: str) -> bool:
     """事项被否定，或时限被放宽成工作时间、下一工作日，或写成更长的时限。"""
     grams = _grams(constraint)
@@ -210,17 +225,17 @@ def _weaker_measure(constraint: str, sentence: str) -> bool:
     return False
 
 
-def _time_minutes(text: str) -> list[int]:
-    found: list[int] = []
+def _time_minutes(text: str) -> list[float]:
+    found: list[float] = []
     for number, unit in _MEASURE.findall(text or ""):
         scale = _TIME_UNIT.get(unit)
         if scale:
-            found.append(int(number) * scale)
+            found.append(float(number) * scale)
     return found
 
 
-def _counts(text: str) -> list[int]:
-    return [int(number) for number, unit in _MEASURE.findall(text or "") if unit == "次"]
+def _counts(text: str) -> list[float]:
+    return [float(number) for number, unit in _MEASURE.findall(text or "") if unit == "次"]
 
 
 def _promise_token(sentence: str) -> str | None:

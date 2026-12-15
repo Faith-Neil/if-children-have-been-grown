@@ -583,7 +583,9 @@ def confirm_directory(
             )
 
     from icg.domain.technical_fact_sheet import freeze_global_fact_sheet
+    from icg.domain.commitment_ledger import freeze_commitment_ledger
 
+    freeze_commitment_ledger(workflow, now=now)
     freeze_global_fact_sheet(state, project_id, workflow, now=now)
     stamped = iso_time(now)
     fingerprint = writing_source_fingerprint(state, project_id, chapter.id)
@@ -698,6 +700,7 @@ def workspace_fields(state: Any, project_id: str, workflow: dict) -> dict[str, A
             "extract_degraded": False,
             "extract_timeout_count": 0,
             "extract_pages_read": 0,
+            "extract_windows_attempted": 0,
             "outline_source": "",
             "tree_model_failed": False,
             "outline_reason": "",
@@ -777,6 +780,7 @@ def workspace_fields(state: Any, project_id: str, workflow: dict) -> dict[str, A
         "technical_model_error": str(workflow.get("technical_model_error") or ""),
         "extract_timeout_count": int(workflow.get("extract_timeout_count") or 0),
         "extract_pages_read": int((workflow.get("technical_extract_model") or {}).get("pages_read") or 0),
+        "extract_windows_attempted": int((workflow.get("technical_extract_model") or {}).get("extract_windows_attempted") or (workflow.get("technical_extract_model") or {}).get("chunks_attempted") or 0),
         "outline_source": (stored or {}).get("outline_source") or workflow.get("outline_source") or "",
         "tree_model_failed": bool((stored or {}).get("tree_model_failed") or workflow.get("tree_model_failed") or stale_failed),
         "outline_reason": str((stale_failed or {}).get("outline_reason") or (stored or {}).get("outline_reason") or workflow.get("outline_reason") or ""),

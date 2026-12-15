@@ -897,6 +897,10 @@ def _embedded_rows_from_entries(entries: list[tuple[int, str, str, list[dict]]])
             score = hit["score"]
             quote = line[hit["start"]:min(len(line), match.end() + 120)].strip()[:400]
             criteria_end = hits[index + 1]["start"] if index + 1 < len(hits) else len(line)
+            if index + 1 < len(hits) and criteria_end <= match.end():
+                criteria_end = max(criteria_end, int(hits[index + 1]["match"].start()))
+            if criteria_end <= match.end():
+                criteria_end = len(line)
             criteria = line[match.end():criteria_end].strip(" ，,；;|：:")[:400]
             found.append(TechnicalClause(
                 text=item, page=page_no, quote=quote, kind="scoring", extract_source="scoring_rule",
@@ -1089,6 +1093,113 @@ def _prune_sidecars_to_effective_files(workflow: dict) -> None:
             sidecar["rejection_lines"] = [line for line in sidecar["rejection_lines"] if str(line) not in removed_quotes]
 
 
+def _objective_rejection_scopes(payload: dict | None) -> list[dict]:
+    """主模型评分审计明确拒绝的客观/报价项作用域（同页/同主题）。"""
+    scopes: list[dict] = []
+    if not isinstance(payload, dict):
+        return scopes
+    rejected = list(payload.get("scoring_rejected") or [])
+    fallback = payload.get("scoring_fallback")
+    if isinstance(fallback, dict):
+        rejected.extend(fallback.get("rejected") or [])
+    for item in rejected:
+        if not isinstance(item, dict) or str(item.get("reason") or "") != "objective_or_price_item":
+            continue
+        name = str(item.get("item") or "").strip()
+        key = _matter_key(name)
+        if not key:
+            continue
+        try:
+            page = int(item.get("page") or 0)
+        except (TypeError, ValueError):
+            page = 0
+        scopes.append({"page": page, "key": key})
+    return scopes
+
+
+def _filter_model_rejected_objective(scoring_clauses: list[TechnicalClause], payload: dict | None) -> list[TechnicalClause]:
+    """评分单轨仲裁：模型审计已拒绝的同页/同主题客观项不得由规则侧补回。"""
+    scopes = _objective_rejection_scopes(payload)
+    if not scopes:
+        return list(scoring_clauses)
+    from icg.domain.scoring_table import objective_or_price_item
+    kept: list[TechnicalClause] = []
+    for clause in scoring_clauses:
+        item = str(clause.extra.get("score_item") or clause.text or "")
+        criteria = str(clause.extra.get("criteria") or "")
+        if not objective_or_price_item(item, criteria):
+            kept.append(clause)
+            continue
+        key = _matter_key(item)
+        rejected = any(
+            (not scope["page"] or not clause.page or scope["page"] == clause.page)
+            and _same(str(scope["key"]), str(key))
+            for scope in scopes
+        )
+        if not rejected:
+            kept.append(clause)
+    return kept
+
+
+def _superseded_source_file_ids(workflow: dict, file_id: str) -> set[str]:
+    """当前文件沿 supersedes_id 链向上追溯的旧版文件 ID。"""
+    files = workflow.get("files") if isinstance(workflow.get("files"), dict) else {}
+    out: set[str] = set()
+    current = files.get(str(file_id)) or {}
+    seen: set[str] = set()
+    previous_id = str(current.get("supersedes_id") or "")
+    while previous_id and previous_id not in seen:
+        seen.add(previous_id)
+        out.add(previous_id)
+        previous = files.get(previous_id) or {}
+        previous_id = str(previous.get("supersedes_id") or "")
+    return out
+
+
+def _is_superseded_history_row(workflow: dict, row: dict) -> bool:
+    """是否属于旧版文件替代产生的历史行；人工 rejected 活跃行不在此列。"""
+    if row.get("effective_status") == "superseded" or row.get("superseded_by_file"):
+        return True
+    source_file = str((row.get("source") or {}).get("file_id") or "")
+    record = (workflow.get("files") or {}).get(source_file) or {}
+    if record.get("superseded_by"):
+        return True
+    return row.get("status") == "rejected" and bool(row.get("pre_supersede"))
+
+
+def _inactive_superseded_hit(workflow: dict, key: str, file_id: str) -> dict | None:
+    """新版文件同 matter_key 命中旧版替代历史行；只用于审计，不参与活跃去重。"""
+    if not key:
+        return None
+    old_files = _superseded_source_file_ids(workflow, file_id)
+    if not old_files:
+        return None
+    for row in (workflow.get("requirements") or {}).values():
+        if not isinstance(row, dict) or str(row.get("matter_key") or "") != key:
+            continue
+        if not _is_superseded_history_row(workflow, row):
+            continue
+        if str((row.get("source") or {}).get("file_id") or "") in old_files:
+            return row
+    return None
+
+
+def _restore_superseded_user_removed(workflow: dict, row: dict, file_id: str) -> bool:
+    """新版文件重解析命中历史行时，旧版语境 user_removed 回归可自动挂载池并留审计。"""
+    if str(row.get("pool_origin") or "") != "user_removed":
+        return False
+    source_file = str((row.get("source") or {}).get("file_id") or "")
+    if not source_file or source_file == str(file_id) or source_file not in _superseded_source_file_ids(workflow, file_id):
+        return False
+    row.pop("pool_origin", None)
+    row["pool_restore_reason"] = "superseded_file_reparse"
+    audit = workflow.setdefault("supersede_mount_audit", [])
+    entry = {"requirement_id": row.get("id"), "old_file_id": source_file, "new_file_id": str(file_id), "action": "user_removed_reset"}
+    if entry not in audit:
+        audit.append(entry)
+    return True
+
+
 def apply_technical_extract(
     workflow: dict,
     file_id: str,
@@ -1213,6 +1324,7 @@ def apply_technical_extract(
         clauses = mounts + miss_patch(regex_clauses, model_clauses)
     else:
         clauses = regex_clauses
+    scoring_clauses = _filter_model_rejected_objective(scoring_clauses, payload)
     # ISSUE-069：确定性评分表抽取与模型/正则结果按事项去重合并（已有优先，确定性补漏），
     # 模型超时或正则误杀时评分项仍进入矩阵。
     # Devin Review 修复3：评分行命中既有占位行时执行元数据合并补全（kind/score_item/score/criteria），
@@ -1318,7 +1430,14 @@ def apply_technical_extract(
     refresh_scoring_extract_gate(workflow)
     if str(file_id) in (workflow.get("scoring_extract_files") or {}):
         workflow["scoring_extract_audit"]["llm_fallback"] = file_audit["llm_fallback"]
-    index = {row.get("matter_key"): row for row in workflow["requirements"].values() if row.get("technical_clause")}
+    # 活跃去重索引绝不收录 superseded/rejected 历史行：否则新版同 matter_key 会追加到
+    # 旧行 sources 后静默消失，无法进入新版目录挂载池。人工 rejected 但未因文件替代失效的行
+    # 仍保留原去重保护。
+    index = {
+        row.get("matter_key"): row
+        for row in workflow["requirements"].values()
+        if row.get("technical_clause") and not _is_superseded_history_row(workflow, row)
+    }
     for clause in clauses:
         key = _matter_key(clause.text)
         chunk_id = resolve_chunk_id(workflow, file_id, pages, clause.page, clause.quote)
@@ -1348,8 +1467,10 @@ def apply_technical_extract(
                 if not scoring_involved and same_context and _same(str(matter), key):
                     return row
             return None
+        superseded_history = _inactive_superseded_hit(workflow, key, file_id)
         hit = _dedupe_hit()
         if hit is not None:
+            _restore_superseded_user_removed(workflow, hit, file_id)
             sources = hit.setdefault("sources", [])
             if source not in sources:
                 sources.append(source)
@@ -1406,6 +1527,11 @@ def apply_technical_extract(
         workflow["requirements"][row["id"]] = row
         index[key] = row
         new_ids.add(row["id"])
+        if superseded_history is not None and _restore_superseded_user_removed(workflow, superseded_history, file_id):
+            for entry in reversed(workflow.get("supersede_mount_audit") or []):
+                if entry.get("requirement_id") == superseded_history.get("id") and not entry.get("new_requirement_id"):
+                    entry["new_requirement_id"] = row["id"]
+                    break
     # ISSUE-069 T02：整条豁免条款（「未要求驻场的标段不含本条」类）派生的条款行打标——
     # 招标原文已声明该条对本标段不适用，目录挂载/偏离表随之排除，不得当成本项目承诺。
     from icg.domain.technical_fact_prefill import exempted_conditional_segments

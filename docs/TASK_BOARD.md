@@ -10,7 +10,7 @@
 
 ## 当前基线（2026-10-28 按代码实况重定，2026-10-30 整治，[ISSUE-045](../issues/ISSUE-045.md)）
 
-2026-10-30 整治时为 455 项：done 100、in-review 185、in-progress 32、planned 64、blocked 0、cancelled 74、ready 0。2026-11-04 看板表为 464 项，其中 FLOW-3ROLE 与 OPS-M0-T03 为 in-review。这些数量不是产品完成率。状态括号内“2026-10-28 重定”说明依据；不把任何卡直接标 done，done 仍需专属交付文档与用户验收。这些数量不是产品完成率。
+2026-10-30 整治时为 455 项：done 100、in-review 185、in-review 32、planned 64、blocked 0、cancelled 74、ready 0。2026-11-04 看板表为 464 项，其中 FLOW-3ROLE 与 OPS-M0-T03 为 in-review。这些数量不是产品完成率。状态括号内“2026-10-28 重定”说明依据；不把任何卡直接标 done，done 仍需专属交付文档与用户验收。这些数量不是产品完成率。
 
 | 能力 | 实况 | 主要缺口 |
 |---|---|---|
@@ -19,7 +19,7 @@
 | 招标解析 | 解析作为后台任务运行，页面经事件流实时显示进度、断线改为轮询，RAGFlow 识别中的文件自动反复取回（T020）；PDF/Word 文字提取，扫描件/.doc/Excel/图片经 RAGFlow DeepDOC；响应矩阵含响应方式、风险、批量匹配、分流确认与 Excel；按章节与条目抽取条款，适配真实招标文件版式（展平表格、段内（1）…（8）、否决/无效/废标）；事实含前附表；条目置信度（公司阈值高亮）与“原文不可读”须补录 | 手工框选新增条目；条款合并拆分（T109）；按标题分块的模型抽取（规则 1，现为规则抽取） |
 | 知识库 | 每公司三类数据集、ICG 摄入流程、管控接口与管理页、检索带片号引用；内置解析评测定默认阈值 | 流程模式评测；历史标书批量导入（T080/T081） |
 | 生成与编辑 | 章节闭环、人工处理队列、交叉复核与定稿门禁、编辑台差异确认、选区改写（3～5 种写法、替换或插入、重新定位）；编辑台问题清单合并检查、章节循环与编辑后复查并按段落键双向定位（T166） | 编辑中的正文仍是纯文本框（变量取值与问题都在框外显示，持锁时定位为选中整段）；对话助手观察指标（T189）；章节模型评审目前不调用模型；手改提交不做增量复查 |
-| 合规规则 | R03、R07、R09、R11、R14、R19、R23～R25、R29～R31、R33、R35～R44 有与 PRD 同编号的检查；警告须负责人填理由逐项放行；R19 关联投标冲突在立项与导出前核对（T096） | **ISSUE-046 已关闭（2026-11-02）**：19 条规则 PRD 编号已重挂，错位逻辑在 `EXT-*`；规则单卡 in-progress 待 QA 产品签署（见 [矩阵](../docs/decisions/2026-11-02-issue-046-realignment-matrix.md)）**；R33 的人员证书有效期与学历证明附件、R38 的附件文字识别；R43 风格样例照抄与 R44 事实来源核对；R21、R22 为二期 |
+| 合规规则 | R03、R07、R09、R11、R14、R19、R23～R25、R29～R31、R33、R35～R44 有与 PRD 同编号的检查；警告须负责人填理由逐项放行；R19 关联投标冲突在立项与导出前核对（T096） | **ISSUE-046 已关闭（2026-11-02）**：19 条规则 PRD 编号已重挂，错位逻辑在 `EXT-*`；规则单卡 in-review 待 QA 产品签署（见 [矩阵](../docs/decisions/2026-11-02-issue-046-realignment-matrix.md)）**；R33 的人员证书有效期与学历证明附件、R38 的附件文字识别；R43 风格样例照抄与 R44 事实来源核对；R21、R22 为二期 |
 | 导出 | Word 版式、封面目录页码、公司 Word 模板、招标格式要求覆盖模板、一至八级标题与 Markdown 转换、附件扫描件按页插入与敏感水印、导出命名、分册定稿、递交门禁、合标核对清单与内部响应追溯表 Excel | 公司模板的四至八级标题样式未从模板读取（沿用三级标题字体）；招标规定的格式文件（投标函等）按格式填充；暗标封面；内部稿水印按用户决定不做 |
 | 管理 | 模型/RAGFlow 弹窗配置、任务与模型对应表、公司管理与公司设置、站内提醒、审计日志、SLA 模板 | 模型配置版本与回滚（T038）、公司模型开放（T041）、品牌页（T033/T034）、集团视图 |
 
@@ -176,7 +176,7 @@
 | `planned` | 已分解，尚未启动；范围/优先级或前置条件仍待核对 |
 | `blocked` | 明确等待已列出的基线、任务依赖、契约或真实服务 |
 | `ready` | 已关联 Issue，基线、依赖、范围、验收与接口条件均已满足，尚未开工 |
-| `in-progress` | 正在实施或验收；不能以文件已创建等同完成 |
+| `in-review` | 正在实施或验收；不能以文件已创建等同完成 |
 | `in-review` | 实现及完成材料已提交，等待任务验收 |
 | `done` | 验收通过、专属交付文件与代码/文档解释存在，Issue/进度/文档/索引已同步 |
 | `cancelled` | 已有明确取舍；链接关联 Issue 的取消决定，保留历史 |
@@ -202,7 +202,7 @@
 | [FE-M8 发布门禁](tasks/FE-M8.md) | ROADMAP §11 MVP Cut Line、§13 Gate A/B/C；贯穿发布 Milestone 1～5 | 3 | 3 cancelled（superseded-by-APP-M2，ISSUE-045） | 发布验证覆盖一期必需任务；无需等待可选 FE-M6/FE-M7。 |
 | [OPS-M0 工作区运维](tasks/OPS-M0.md) | ISSUE-004工作区同步；ISSUE-017内网部署草案；ISSUE-049 产品启动 | 3 | 2/3 | T01同步已验收。T02 已由用户 10-12 14:34 确认，标为 done，未部署。T03 为 in-review，本机改连 MySQL，虚拟机未部署。多副本仍 blocked 在 ISSUE-018。 |
 | [REV-M0 接手审查](tasks/REV-M0.md) | ISSUE-004目录与业务/技术审查；ISSUE-013 QA复跑；ISSUE-015 T06计划；ISSUE-013 签署；ISSUE-019 E2E、T001签署；ISSUE-034 最新分支复核 | 36 | 26/36 | 审查/brief交付完成，设计决定留ISSUE-005；QA复跑、T06计划及贯通冒烟/Word渲染完成。T22 为 T114 冲突刷新 QA，已 done。T23 与 T24 已 done。T06、T08、T25、T26、T27、T28、T29、T30、T31、T32、T33、T34、T35、T36 为 in-review。T32～T35 为 tip 90b2334 上 T04/T05/T16/T18 QA签署；T36 为 tip 0cb6c38 上 T06 QA签署，不标 done。 |
-| [BE-M0 后端链路](tasks/BE-M0.md) | ISSUE-006本地后端demo；ISSUE-005契约卡；ISSUE-018实施中；ISSUE-023已关闭；ISSUE-025托管MySQL作业；ISSUE-027版式；ISSUE-031错误码名字；ISSUE-032编辑锁对齐；ISSUE-033挂证据规则；ISSUE-035项目表对齐；ISSUE-021排队 | 19 | 10/19 | T01～T03已验收。T02与T03由项目经理于 10-12 12:28 在 QA 签署后确认。T08与T10由项目经理在 QA 签署 98c5129 后确认，标为 done；T04 与 T05 为 in-review（QA REV-M0-T32/T33 已签，等 PM），T06 为 in-review（QA REV-M0-T36 tip `0cb6c38` 已签，等 PM），T07 为 in-review；T09 planned。T11 回执与会话已依据 QA 5e4a627，PM 确认 REV-M0-T28 标为 done。T12 编辑租约已依据 QA ae6fd10，PM 15:32 确认 done。T13 项目聚合已依据 QA ae38ec3，PM 17:16 确认 done。T14 已依据 QA 签署 b20b844 标为 done。T15 Word 默认版式已由项目经理于 18:01 确认 done。用户已在 Word/WPS 目视确认。ISSUE-027 已 closed。T16 错误码名字为 in-review（QA REV-M0-T34 已签，等 PM）。T17 编辑锁对齐字典为 planned。T18 证据挂接规则为 in-review（QA REV-M0-T35 已签，等 PM）。T19 项目表对齐字典为 planned。ISSUE-005 仍 in-progress。ISSUE-023 已 closed。 |
+| [BE-M0 后端链路](tasks/BE-M0.md) | ISSUE-006本地后端demo；ISSUE-005契约卡；ISSUE-018实施中；ISSUE-023已关闭；ISSUE-025托管MySQL作业；ISSUE-027版式；ISSUE-031错误码名字；ISSUE-032编辑锁对齐；ISSUE-033挂证据规则；ISSUE-035项目表对齐；ISSUE-021排队 | 19 | 10/19 | T01～T03已验收。T02与T03由项目经理于 10-12 12:28 在 QA 签署后确认。T08与T10由项目经理在 QA 签署 98c5129 后确认，标为 done；T04 与 T05 为 in-review（QA REV-M0-T32/T33 已签，等 PM），T06 为 in-review（QA REV-M0-T36 tip `0cb6c38` 已签，等 PM），T07 为 in-review；T09 planned。T11 回执与会话已依据 QA 5e4a627，PM 确认 REV-M0-T28 标为 done。T12 编辑租约已依据 QA ae6fd10，PM 15:32 确认 done。T13 项目聚合已依据 QA ae38ec3，PM 17:16 确认 done。T14 已依据 QA 签署 b20b844 标为 done。T15 Word 默认版式已由项目经理于 18:01 确认 done。用户已在 Word/WPS 目视确认。ISSUE-027 已 closed。T16 错误码名字为 in-review（QA REV-M0-T34 已签，等 PM）。T17 编辑锁对齐字典为 planned。T18 证据挂接规则为 in-review（QA REV-M0-T35 已签，等 PM）。T19 项目表对齐字典为 planned。ISSUE-005 仍 in-review。ISSUE-023 已 closed。 |
 | [APP-M1 示例实现](tasks/APP-M1.md) | ISSUE-007示例与后台联调；ISSUE-008资料保护 | 16 | 9 done / 7 cancelled | T07及T09～16已本地验收；T01～T06、T08 随演示外壳删除标 cancelled（ISSUE-045）。 |
 | [AI-M0 模型接入准备](tasks/AI-M0.md) | ISSUE-010已关闭；ISSUE-011兼容适配器；ISSUE-016内存检索；ISSUE-037检索实现 | 6 | 2/6 | AI-01为in-review；AI-02为done，项目经理于 10-12 12:10 在 QA 签署后确认；AI-03为done，依据 QA 签署 2fe6198（REV-M0-T16）。AI-04、AI-05 与 AI-06 为 in-review：CI 假 RAGFlow 已记录 Authorization 与 base_url，只读客户端与证据候选改走 RAGFlow 接线完成，章节 AI 生成与建议端到端闭环贯通（test_chapter_generation_rag_flow.py 7 passed），真实连接须 ICG_RUN_REAL_RAGFLOW_TESTS=1，默认跳过。对话模型假服务仍须 ICG_RUN_REAL_MODEL_TESTS=1。不改 ISSUE-028/AI-01 为 done。ISSUE-029 保持 closed。 |
 
@@ -217,7 +217,7 @@
 |---|---|---|---|---|---|
 | [FE-M0-T01](tasks/FE-M0.md#fe-m0-t01) | 仓库整理与原型编辑锁修复 | done | — | [ISSUE-002](../issues/ISSUE-002.md) | [交付](delivery/FE-M0-T01.md) |
 | [FE-M0-T02](tasks/FE-M0.md#fe-m0-t02) | 任务治理与交付闭环 | done | [FE-M0-T01](tasks/FE-M0.md#fe-m0-t01) | [ISSUE-003](../issues/ISSUE-003.md) | [交付](delivery/FE-M0-T02.md) |
-| [FE-M0-T03](tasks/FE-M0.md#fe-m0-t03) | 评审系统与前端来源边界 | in-progress | [FE-M0-T02](tasks/FE-M0.md#fe-m0-t02) | [ISSUE-005](../issues/ISSUE-005.md) | `docs/delivery/FE-M0-T03.md` |
+| [FE-M0-T03](tasks/FE-M0.md#fe-m0-t03) | 评审系统与前端来源边界 | in-review | [FE-M0-T02](tasks/FE-M0.md#fe-m0-t02) | [ISSUE-005](../issues/ISSUE-005.md) | `docs/delivery/FE-M0-T03.md` |
 | [FE-M0-T04](tasks/FE-M0.md#fe-m0-t04) | 确认选型与首批接口边界（superseded-by-WP，已收口至 /api/v1 契约；禁止重建；仅允许补交付/验收） | cancelled | [FE-M0-T03](tasks/FE-M0.md#fe-m0-t03) | [ISSUE-005](../issues/ISSUE-005.md) | `docs/delivery/FE-M0-T04.md` |
 | [FE-M0-T05](tasks/FE-M0.md#fe-m0-t05) | 建立正式前端最小运行工程（superseded-by-WP，八域工程已建立；禁止重建；仅允许补交付/验收） | cancelled | [FE-M0-T04](tasks/FE-M0.md#fe-m0-t04) | [ISSUE-038](../issues/ISSUE-038.md) | `docs/delivery/FE-M0-T05.md` |
 | [FE-M0-T06](tasks/FE-M0.md#fe-m0-t06) | 登录与权限导航最小接入（superseded-by-WP，凭据登录与8角色已落地；禁止重建；仅允许补交付/验收） | cancelled | [FE-M0-T05](tasks/FE-M0.md#fe-m0-t05)、[FE-M0-T04](tasks/FE-M0.md#fe-m0-t04) | [ISSUE-038](../issues/ISSUE-038.md) | `docs/delivery/FE-M0-T06.md` |
@@ -362,7 +362,7 @@
 | [APP-M2-T008](tasks/APP-M2.md#app-m2-t008) | 主题运行时接口位与离线检查纳入 CI（应用级） | done | BE-M0-T01、APP-M2-T001 | [ISSUE-012](../issues/ISSUE-012.md) | [交付](delivery/APP-M2-T008.md) |
 | [APP-M2-T009](tasks/APP-M2.md#app-m2-t009) | 断点与侧栏记忆（1280 / 1440 / 1680）、面包屑 | in-review | BE-M0-T01、APP-M2-T001 | [ISSUE-007](../issues/ISSUE-007.md) | [交付](delivery/APP-M2-T009.md) |
 | [APP-M2-T010](tasks/APP-M2.md#app-m2-t010) | OIDC 登录跳转、会话续期、401 回登录并返回原页 | cancelled（PM 2026-10-30 决定不用 OIDC/Keycloak，内网只用账号口令登录；仍有效的登录验收移到 APP-M2-T260） | APP-M2-T001 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T010.md` |
-| [APP-M2-T011](tasks/APP-M2.md#app-m2-t011) | 会话超时处理、用户菜单与退出登录 | in-progress（2026-10-28 重定：部分已实现，缺口见本页工作包 WP-6） | APP-M2-T001、APP-M2-T010 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T011.md` |
+| [APP-M2-T011](tasks/APP-M2.md#app-m2-t011) | 会话超时处理、用户菜单与退出登录 | in-review（2026-10-28 重定：部分已实现，缺口见本页工作包 WP-6） | APP-M2-T001、APP-M2-T010 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T011.md` |
 | [APP-M2-T012](tasks/APP-M2.md#app-m2-t012) | Keycloak 自定义登录主题（离线；错误、锁定、超时，已有示例卡） | cancelled（PM 2026-10-30 决定不用 OIDC/Keycloak，内网只用账号口令登录；仍有效的登录验收移到 APP-M2-T260） | APP-M2-T010 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T012.md` |
 | [APP-M2-T013](tasks/APP-M2.md#app-m2-t013) | 登录主题：首次登录强制改密、公司停用提示、读取品牌设置 | cancelled（PM 2026-10-30 决定不用 OIDC/Keycloak，内网只用账号口令登录；仍有效的登录验收移到 APP-M2-T260） | APP-M2-T010 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T013.md` |
 | [APP-M2-T014](tasks/APP-M2.md#app-m2-t014) | 路由守卫与 403 页 | in-review | APP-M2-T010 | [ISSUE-007](../issues/ISSUE-007.md) | [交付](delivery/APP-M2-T014.md) |
@@ -386,31 +386,31 @@
 | [APP-M2-T032](tasks/APP-M2.md#app-m2-t032) | 17 类提醒的跳转目标映射与“对象已不存在”提示 | in-review（2026-10-29：17 类都有跳转方式，跳转时重核对象与权限） | APP-M2-T029、APP-M2-T031 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T032.md` |
 | [APP-M2-T033](tasks/APP-M2.md#app-m2-t033) | BrandProvider 运行时主题 + 品牌校验函数（对比度、ΔE） | planned | APP-M2-T008 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T033.md` |
 | [APP-M2-T034](tasks/APP-M2.md#app-m2-t034) | A-12 界面品牌页（表单 + 预览 + 恢复默认） | planned | APP-M2-T008、APP-M2-T033 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T034.md` |
-| [APP-M2-T035](tasks/APP-M2.md#app-m2-t035) | 全局搜索：顶栏下拉与结果页 | in-progress（2026-10-28 重定：部分已实现，缺口见本页工作包 WP-6） | APP-M2-T014 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T035.md` |
-| [APP-M2-T036](tasks/APP-M2.md#app-m2-t036) | A-08 模型列表与 `service_status`（用户要求弹窗配置；后端 API 已有、前端未接） | in-progress（2026-10-28 重定：部分已实现，缺口见本页工作包 WP-6） | APP-M2-T014 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T036.md` |
+| [APP-M2-T035](tasks/APP-M2.md#app-m2-t035) | 全局搜索：顶栏下拉与结果页 | in-review（2026-10-28 重定：部分已实现，缺口见本页工作包 WP-6） | APP-M2-T014 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T035.md` |
+| [APP-M2-T036](tasks/APP-M2.md#app-m2-t036) | A-08 模型列表与 `service_status`（用户要求弹窗配置；后端 API 已有、前端未接） | in-review（2026-10-28 重定：部分已实现，缺口见本页工作包 WP-6） | APP-M2-T014 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T036.md` |
 | [APP-M2-T037](tasks/APP-M2.md#app-m2-t037) | 模型登记表单与测试连接（用户要求弹窗配置；后端 API 已有、前端未接） | in-review（2026-10-28 重定：代码与测试已存在） | APP-M2-T014、APP-M2-T036 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T037.md` |
 | [APP-M2-T038](tasks/APP-M2.md#app-m2-t038) | 模型配置版本与回滚（用户要求弹窗配置；后端 API 已有、前端未接） | planned | APP-M2-T014、APP-M2-T037 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T038.md` |
-| [APP-M2-T039](tasks/APP-M2.md#app-m2-t039) | A-09 文档解析服务配置（用户要求弹窗配置；后端 API 已有、前端未接） | in-progress（2026-10-28 重定：部分已实现，缺口见本页工作包 WP-6） | APP-M2-T014、APP-M2-T021 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T039.md` |
+| [APP-M2-T039](tasks/APP-M2.md#app-m2-t039) | A-09 文档解析服务配置（用户要求弹窗配置；后端 API 已有、前端未接） | in-review（2026-10-28 重定：部分已实现，缺口见本页工作包 WP-6） | APP-M2-T014、APP-M2-T021 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T039.md` |
 | [APP-M2-T040](tasks/APP-M2.md#app-m2-t040) | A-10 任务与模型对应表（用户要求弹窗配置；后端 API 已有、前端未接） | in-review（2026-10-30：任务与模型对应表——章节写作、对话助手问答、修改样例各配首选与备用，首选本地则备用只能本地，未绑定模型的项目按表取） | APP-M2-T036 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T040.md` |
 | [APP-M2-T041](tasks/APP-M2.md#app-m2-t041) | A-05 公司模型开放（用户要求弹窗配置；后端 API 已有、前端未接） | planned | APP-M2-T036 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T041.md` |
-| [APP-M2-T042](tasks/APP-M2.md#app-m2-t042) | A-11 部署与服务状态页 | in-progress（2026-10-28 重定：部分已实现，缺口见本页工作包 WP-6） | APP-M2-T036 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T042.md` |
+| [APP-M2-T042](tasks/APP-M2.md#app-m2-t042) | A-11 部署与服务状态页 | in-review（2026-10-28 重定：部分已实现，缺口见本页工作包 WP-6） | APP-M2-T036 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T042.md` |
 | [APP-M2-T043](tasks/APP-M2.md#app-m2-t043) | CrossFieldHint 组件与 9.11 规则函数 | cancelled（superseded-by-APP-M2-T025：三条联动校验与保存置灰已在公司设置页实现，2026-10-30） | APP-M2-T025 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T043.md` |
 | [APP-M2-T044](tasks/APP-M2.md#app-m2-t044) | A-05 生成闭环参数 | planned | APP-M2-T025、APP-M2-T043 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T044.md` |
 | [APP-M2-T045](tasks/APP-M2.md#app-m2-t045) | 编辑台与对话助手参数（自动保存、心跳 15～120、锁超时） | cancelled（superseded-by-APP-M2-T025：自动保存、心跳、锁超时参数已在公司设置页保存并被编辑台读取，2026-10-30） | APP-M2-T025、APP-M2-T043 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T045.md` |
-| [APP-M2-T046](tasks/APP-M2.md#app-m2-t046) | 资料列表通用页 | in-progress（2026-10-28 重定：部分已实现，缺口见本页工作包 WP-2） | APP-M2-T005、APP-M2-T006、APP-M2-T017 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T046.md` |
-| [APP-M2-T047](tasks/APP-M2.md#app-m2-t047) | 资料详情通用页（附件槽位、来源） | in-progress（2026-10-28 重定：部分已实现，缺口见本页工作包 WP-2） | APP-M2-T005、APP-M2-T006、APP-M2-T017 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T047.md` |
-| [APP-M2-T048](tasks/APP-M2.md#app-m2-t048) | 确认 / 审核状态机界面（★ 字段重确认） | in-progress（2026-10-28 重定：部分已实现，缺口见本页工作包 WP-2） | APP-M2-T005、APP-M2-T006、APP-M2-T017、APP-M2-T047、APP-M2-T203 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T048.md` |
+| [APP-M2-T046](tasks/APP-M2.md#app-m2-t046) | 资料列表通用页 | in-review（2026-10-28 重定：部分已实现，缺口见本页工作包 WP-2） | APP-M2-T005、APP-M2-T006、APP-M2-T017 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T046.md` |
+| [APP-M2-T047](tasks/APP-M2.md#app-m2-t047) | 资料详情通用页（附件槽位、来源） | in-review（2026-10-28 重定：部分已实现，缺口见本页工作包 WP-2） | APP-M2-T005、APP-M2-T006、APP-M2-T017 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T047.md` |
+| [APP-M2-T048](tasks/APP-M2.md#app-m2-t048) | 确认 / 审核状态机界面（★ 字段重确认） | in-review（2026-10-28 重定：部分已实现，缺口见本页工作包 WP-2） | APP-M2-T005、APP-M2-T006、APP-M2-T017、APP-M2-T047、APP-M2-T203 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T048.md` |
 | [APP-M2-T049](tasks/APP-M2.md#app-m2-t049) | 受限资料与转交 | planned | APP-M2-T005、APP-M2-T006、APP-M2-T017、APP-M2-T047 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T049.md` |
 | [APP-M2-T050](tasks/APP-M2.md#app-m2-t050) | 变更历史与被引用情况 | planned | APP-M2-T005、APP-M2-T006、APP-M2-T017、APP-M2-T047 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T050.md` |
 | [APP-M2-T051](tasks/APP-M2.md#app-m2-t051) | 厂商产品树 | planned | APP-M2-T024 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T051.md` |
 | [APP-M2-T052](tasks/APP-M2.md#app-m2-t052) | 证书类别与附件槽位 | planned | APP-M2-T024、APP-M2-T051 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T052.md` |
 | [APP-M2-T053](tasks/APP-M2.md#app-m2-t053) | 中小企业划型标准 | planned | APP-M2-T024、APP-M2-T051 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T053.md` |
-| [APP-M2-T054](tasks/APP-M2.md#app-m2-t054) | 公司主体（含关联关系） | in-progress（2026-10-28 重定：部分已实现，缺口见本页工作包 WP-2） | APP-M2-T047 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T054.md` |
-| [APP-M2-T055](tasks/APP-M2.md#app-m2-t055) | 证明材料 | in-progress（2026-10-28 重定：部分已实现，缺口见本页工作包 WP-2） | APP-M2-T047 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T055.md` |
-| [APP-M2-T056](tasks/APP-M2.md#app-m2-t056) | 资质证书 | in-progress（2026-10-28 重定：部分已实现，缺口见本页工作包 WP-2） | APP-M2-T047 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T056.md` |
+| [APP-M2-T054](tasks/APP-M2.md#app-m2-t054) | 公司主体（含关联关系） | in-review（2026-10-28 重定：部分已实现，缺口见本页工作包 WP-2） | APP-M2-T047 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T054.md` |
+| [APP-M2-T055](tasks/APP-M2.md#app-m2-t055) | 证明材料 | in-review（2026-10-28 重定：部分已实现，缺口见本页工作包 WP-2） | APP-M2-T047 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T055.md` |
+| [APP-M2-T056](tasks/APP-M2.md#app-m2-t056) | 资质证书 | in-review（2026-10-28 重定：部分已实现，缺口见本页工作包 WP-2） | APP-M2-T047 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T056.md` |
 | [APP-M2-T057](tasks/APP-M2.md#app-m2-t057) | 安全与合规事件 | planned | APP-M2-T047 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T057.md` |
 | [APP-M2-T058](tasks/APP-M2.md#app-m2-t058) | 工具与设备 | planned | APP-M2-T047、APP-M2-T051 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T058.md` |
-| [APP-M2-T059](tasks/APP-M2.md#app-m2-t059) | 附件库 | in-progress（2026-10-30：资料附件扫描件加密保存、公司内指纹去重、页码范围与功能点标签可保存；人工盖章状态未做） | APP-M2-T047 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T059.md` |
+| [APP-M2-T059](tasks/APP-M2.md#app-m2-t059) | 附件库 | in-review（2026-10-30：资料附件扫描件加密保存、公司内指纹去重、页码范围与功能点标签可保存；人工盖章状态未做） | APP-M2-T047 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T059.md` |
 | [APP-M2-T060](tasks/APP-M2.md#app-m2-t060) | 人员列表 | planned | APP-M2-T047、APP-M2-T059 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T060.md` |
 | [APP-M2-T061](tasks/APP-M2.md#app-m2-t061) | 人员详情（MaskedField） | planned | APP-M2-T047、APP-M2-T059、APP-M2-T017 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T061.md` |
 | [APP-M2-T062](tasks/APP-M2.md#app-m2-t062) | 人员证书 | planned | APP-M2-T047、APP-M2-T059、APP-M2-T061、APP-M2-T052 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T062.md` |
@@ -425,15 +425,15 @@
 | [APP-M2-T071](tasks/APP-M2.md#app-m2-t071) | 资料库首页健康度卡片 | planned | APP-M2-T047 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T071.md` |
 | [APP-M2-T072](tasks/APP-M2.md#app-m2-t072) | Excel 批量导入与逐条 / 按批确认 | planned | APP-M2-T047、APP-M2-T046 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T072.md` |
 | [APP-M2-T073](tasks/APP-M2.md#app-m2-t073) | 有效期提醒与 A-04 资料库设置 | planned | APP-M2-T047 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T073.md` |
-| [APP-M2-T074](tasks/APP-M2.md#app-m2-t074) | 附件识别上传与进度 | in-progress（2026-10-28 重定：部分已实现，缺口见本页工作包 WP-2） | APP-M2-T047、APP-M2-T039 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T074.md` |
-| [APP-M2-T075](tasks/APP-M2.md#app-m2-t075) | 识别结果核对（“待核对”标记） | in-progress（2026-10-28 重定：部分已实现，缺口见本页工作包 WP-2） | APP-M2-T047、APP-M2-T039、APP-M2-T074 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T075.md` |
+| [APP-M2-T074](tasks/APP-M2.md#app-m2-t074) | 附件识别上传与进度 | in-review（2026-10-28 重定：部分已实现，缺口见本页工作包 WP-2） | APP-M2-T047、APP-M2-T039 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T074.md` |
+| [APP-M2-T075](tasks/APP-M2.md#app-m2-t075) | 识别结果核对（“待核对”标记） | in-review（2026-10-28 重定：部分已实现，缺口见本页工作包 WP-2） | APP-M2-T047、APP-M2-T039、APP-M2-T074 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T075.md` |
 | [APP-M2-T076](tasks/APP-M2.md#app-m2-t076) | 片段列表 | in-review（2026-10-28 重定：代码与测试已存在） | APP-M2-T047 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T076.md` |
-| [APP-M2-T077](tasks/APP-M2.md#app-m2-t077) | 片段编辑（变量校验） | in-progress（2026-10-28 重定：部分已实现，缺口见本页工作包 WP-2） | APP-M2-T047、APP-M2-T076、APP-M2-T070 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T077.md` |
+| [APP-M2-T077](tasks/APP-M2.md#app-m2-t077) | 片段编辑（变量校验） | in-review（2026-10-28 重定：部分已实现，缺口见本页工作包 WP-2） | APP-M2-T047、APP-M2-T076、APP-M2-T070 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T077.md` |
 | [APP-M2-T078](tasks/APP-M2.md#app-m2-t078) | 版本对比与发布（R31 拦截原因） | done | APP-M2-T047、APP-M2-T077、APP-M2-T238 | [ISSUE-022](../issues/ISSUE-022.md) | [交付](delivery/APP-M2-T078.md) |
 | [APP-M2-T079](tasks/APP-M2.md#app-m2-t079) | 同步状态与重新同步 | in-review（2026-10-28 重定：代码与测试已存在） | APP-M2-T047、APP-M2-T078 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T079.md` |
 | [APP-M2-T080](tasks/APP-M2.md#app-m2-t080) | 历史标书单个 / 批量导入 | planned | APP-M2-T021 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T080.md` |
 | [APP-M2-T081](tasks/APP-M2.md#app-m2-t081) | 入库状态派生显示与摘取为片段 | planned | APP-M2-T021、APP-M2-T080 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T081.md` |
-| [APP-M2-T082](tasks/APP-M2.md#app-m2-t082) | 版本条（发布、回滚） | in-progress（2026-10-28 重定：部分已实现，缺口见本页工作包 WP-3） | APP-M2-T025 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T082.md` |
+| [APP-M2-T082](tasks/APP-M2.md#app-m2-t082) | 版本条（发布、回滚） | in-review（2026-10-28 重定：部分已实现，缺口见本页工作包 WP-3） | APP-M2-T025 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T082.md` |
 | [APP-M2-T083](tasks/APP-M2.md#app-m2-t083) | 章节模板 | planned | APP-M2-T025、APP-M2-T082 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T083.md` |
 | [APP-M2-T084](tasks/APP-M2.md#app-m2-t084) | 叫法术语、语气称呼 | planned | APP-M2-T025、APP-M2-T082 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T084.md` |
 | [APP-M2-T085](tasks/APP-M2.md#app-m2-t085) | 句式规则 | planned | APP-M2-T025、APP-M2-T082 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T085.md` |
@@ -470,7 +470,7 @@
 | [APP-M2-T116](tasks/APP-M2.md#app-m2-t116) | P-18 分册分流确认 | in-review（2026-10-29：分册分流确认已实现） | APP-M1-T03、APP-M1-T14 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T116.md` |
 | [APP-M2-T117](tasks/APP-M2.md#app-m2-t117) | Excel 导出与确认闸门 | in-review（2026-10-29：矩阵 Excel 导出已实现） | APP-M1-T03、APP-M2-T113、APP-M2-T114、APP-M2-T116 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T117.md` |
 | [APP-M2-T118](tasks/APP-M2.md#app-m2-t118) | 挂证据候选的三路显示（结构化规则匹配 / 片段检索 / 历史标书仅参考） | in-review（2026-11-01：三路候选接口与抽屉分组已实现；历史与片段不可挂接；真实 RAGFlow 未验证，pytest/e2e 仅 CI） | APP-M2-T114、APP-M2-T078、APP-M2-T081 | [ISSUE-007](../issues/ISSUE-007.md) | [交付](delivery/APP-M2-T118.md) |
-| [APP-M2-T119](tasks/APP-M2.md#app-m2-t119) | SLA 矩阵表与判定 | in-progress（2026-11-02：增加判定汇总与传播；缺故障等级/服务时段三方值，缺口见本页工作包 WP-5） | APP-M1-T10、APP-M1-T12、APP-M2-T069 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T119.md` |
+| [APP-M2-T119](tasks/APP-M2.md#app-m2-t119) | SLA 矩阵表与判定 | in-review（2026-11-02：增加判定汇总与传播；缺故障等级/服务时段三方值，缺口见本页工作包 WP-5） | APP-M1-T10、APP-M1-T12、APP-M2-T069 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T119.md` |
 | [APP-M2-T120](tasks/APP-M2.md#app-m2-t120) | 模板取值与承诺函导出 | planned | APP-M1-T10、APP-M1-T12、APP-M2-T119 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T120.md` |
 | [APP-M2-T121](tasks/APP-M2.md#app-m2-t121) | 项目事实表 | in-review（2026-10-28 重定：代码与测试已存在） | APP-M1-T10、APP-M1-T12 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T121.md` |
 | [APP-M2-T122](tasks/APP-M2.md#app-m2-t122) | “需复核”传播提示 | in-review（2026-11-02：SLA 需复核原因与受影响章节只读接口及面板已实现；非 SLA 事实传播沿用既有机制，pytest/e2e 仅 CI） | APP-M1-T10、APP-M1-T12、APP-M2-T119、APP-M2-T121 | [ISSUE-007](../issues/ISSUE-007.md) | [交付](delivery/APP-M2-T122.md) |
@@ -492,18 +492,18 @@
 | [APP-M2-T138](tasks/APP-M2.md#app-m2-t138) | P-17 项目级折叠区 | planned | APP-M2-T131、APP-M2-T189 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T138.md` |
 | [APP-M2-T139](tasks/APP-M2.md#app-m2-t139) | 图表组件（AntV G2） | planned（PM 2026-10-30 定用 AntV G2） | APP-M2-T131、APP-M2-T189 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T139.md` |
 | [APP-M2-T140](tasks/APP-M2.md#app-m2-t140) | RuleIssueList | planned | APP-M1-T05 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T140.md` |
-| [APP-M2-T141](tasks/APP-M2.md#app-m2-t141) | 合规检查页布局与结论条 | in-progress（2026-10-28 重定：部分已实现，缺口见本页工作包 WP-6） | APP-M1-T05、APP-M2-T140 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T141.md` |
+| [APP-M2-T141](tasks/APP-M2.md#app-m2-t141) | 合规检查页布局与结论条 | in-review（2026-10-28 重定：部分已实现，缺口见本页工作包 WP-6） | APP-M1-T05、APP-M2-T140 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T141.md` |
 | [APP-M2-T142](tasks/APP-M2.md#app-m2-t142) | 警告放行（理由必填，阻断无放行） | in-review（2026-10-28：警告逐项放行已实现，理由必填、阻断不能放行） | APP-M1-T05、APP-M2-T140 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T142.md` |
 | [APP-M2-T143](tasks/APP-M2.md#app-m2-t143) | R18 段落相似度并排对比 | planned | APP-M1-T05、APP-M2-T223 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T143.md` |
 | [APP-M2-T144](tasks/APP-M2.md#app-m2-t144) | 分册检查 / 定稿 / 解锁 / 交叉复核（Wave 11：警告放行留痕未做） | in-review | APP-M1-T05、APP-M2-T142、APP-M2-T228、APP-M2-T229、APP-M2-T250、APP-M2-T251、APP-M2-T252、APP-M2-T255、APP-M2-T256、APP-M2-T257、APP-M2-T258 | [ISSUE-007](../issues/ISSUE-007.md)、[ISSUE-040](../issues/ISSUE-040.md) | [交付](delivery/APP-M2-T144.md) |
-| [APP-M2-T145](tasks/APP-M2.md#app-m2-t145) | 全文检查与“结果已过期”提示 | in-progress（2026-10-28 重定：部分已实现，缺口见本页工作包 WP-6） | APP-M1-T05、APP-M2-T144 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T145.md` |
+| [APP-M2-T145](tasks/APP-M2.md#app-m2-t145) | 全文检查与“结果已过期”提示 | in-review（2026-10-28 重定：部分已实现，缺口见本页工作包 WP-6） | APP-M1-T05、APP-M2-T144 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T145.md` |
 | [APP-M2-T146](tasks/APP-M2.md#app-m2-t146) | 合规规则页签（不可关闭锁、R43 无阻断） | planned | APP-M2-T025 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T146.md` |
 | [APP-M2-T147](tasks/APP-M2.md#app-m2-t147) | 规则参数、恢复平台默认、修改历史 | planned | APP-M2-T025、APP-M2-T146 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T147.md` |
 | [APP-M2-T148](tasks/APP-M2.md#app-m2-t148) | 兜底扫描词表（草稿、试扫、发布） | planned | APP-M2-T025、APP-M2-T146 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T148.md` |
 | [APP-M2-T149](tasks/APP-M2.md#app-m2-t149) | 导出前提检查 | in-review（2026-10-28 重定：代码与测试已存在） | APP-M1-T05、APP-M2-T145 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T149.md` |
 | [APP-M2-T150](tasks/APP-M2.md#app-m2-t150) | 导出类型、模板与命名 | in-review（2026-10-30：导出类型、Word 模板选择、附件选项与命名规则均已实现） | APP-M1-T05、APP-M2-T196、APP-M2-T197、APP-M2-T198 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T150.md` |
-| [APP-M2-T151](tasks/APP-M2.md#app-m2-t151) | 导出历史与下载（`export_status` 含排队） | in-progress（2026-10-28 重定：部分已实现，缺口见本页工作包 WP-6） | APP-M1-T05、APP-M2-T202 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T151.md` |
-| [APP-M2-T152](tasks/APP-M2.md#app-m2-t152) | 递交版：仅项目负责人可见、已确认完整值类别展示、内部稿掩码说明 | in-progress（2026-10-28 重定：部分已实现，缺口见本页工作包 WP-6） | APP-M2-T149、APP-M2-T100、APP-M2-T017、APP-M2-T196 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T152.md` |
+| [APP-M2-T151](tasks/APP-M2.md#app-m2-t151) | 导出历史与下载（`export_status` 含排队） | in-review（2026-10-28 重定：部分已实现，缺口见本页工作包 WP-6） | APP-M1-T05、APP-M2-T202 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T151.md` |
+| [APP-M2-T152](tasks/APP-M2.md#app-m2-t152) | 递交版：仅项目负责人可见、已确认完整值类别展示、内部稿掩码说明 | in-review（2026-10-28 重定：部分已实现，缺口见本页工作包 WP-6） | APP-M2-T149、APP-M2-T100、APP-M2-T017、APP-M2-T196 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T152.md` |
 | [APP-M2-T153](tasks/APP-M2.md#app-m2-t153) | 工作台 6 张统计卡（点击即筛选） | planned | APP-M2-T095 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T153.md` |
 | [APP-M2-T154](tasks/APP-M2.md#app-m2-t154) | 概览底部折叠区 | planned | APP-M2-T095 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T154.md` |
 | [APP-M2-T155](tasks/APP-M2.md#app-m2-t155) | 集团管理员公司切换与只读视图 | planned | APP-M2-T016 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T155.md` |
@@ -554,46 +554,46 @@
 | [APP-M2-T200](tasks/APP-M2.md#app-m2-t200) | 同批合标核对清单输出 | in-review（2026-10-28：递交版批次随附合标核对清单 Excel） | APP-M2-T149、APP-M2-T197、APP-M2-T192、APP-M2-T193 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T200.md` |
 | [APP-M2-T201](tasks/APP-M2.md#app-m2-t201) | 内部响应追溯Excel | in-review（2026-10-28：内部响应追溯表 Excel 已实现） | APP-M2-T117、APP-M2-T162、APP-M2-T165 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T201.md` |
 | [APP-M2-T202](tasks/APP-M2.md#app-m2-t202) | 递交批次原子输出和历史快照 | in-review（2026-10-29：批次号、一册失败整批作废、Word 快照过期仍可下载） | APP-M2-T152、APP-M2-T197、APP-M2-T198、APP-M2-T199、APP-M2-T200 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T202.md` |
-| [APP-M2-T203](tasks/APP-M2.md#app-m2-t203) | R01 不可引用的资料禁止引用 | in-progress（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T047、APP-M2-T077 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T203.md` |
-| [APP-M2-T204](tasks/APP-M2.md#app-m2-t204) | R02 资料来源分级与投标主体一致 | in-progress（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T054、APP-M2-T098 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T204.md` |
-| [APP-M2-T205](tasks/APP-M2.md#app-m2-t205) | R03 有效期覆盖投标截止时间 | in-progress（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T047、APP-M2-T099 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T205.md` |
-| [APP-M2-T206](tasks/APP-M2.md#app-m2-t206) | R04 临期与复审提醒 | in-progress（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T073、APP-M2-T031 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T206.md` |
-| [APP-M2-T207](tasks/APP-M2.md#app-m2-t207) | R05 年审/监督审核有效 | in-progress（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T056 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T207.md` |
-| [APP-M2-T208](tasks/APP-M2.md#app-m2-t208) | R06 持证单位与主体名称一致 | in-progress（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T056、APP-M2-T075 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T208.md` |
-| [APP-M2-T209](tasks/APP-M2.md#app-m2-t209) | R07 原厂授权覆盖招标涉及的全部产品，授权链逐级有效，地域覆盖到地 | in-progress（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T066、APP-M2-T051 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T209.md` |
-| [APP-M2-T210](tasks/APP-M2.md#app-m2-t210) | R08 拟派人员持有招标涉及产品的有效原厂认证 | in-progress（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T062、APP-M2-T099 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T210.md` |
-| [APP-M2-T211](tasks/APP-M2.md#app-m2-t211) | R09 故障等级与服务时段 | in-progress（2026-10-28 重定：规则方法已有，子范围待逐项核） | APP-M2-T119、APP-M2-T121、APP-M2-T069 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T211.md` |
-| [APP-M2-T212](tasks/APP-M2.md#app-m2-t212) | R09 全类别SLA及能力比较 | in-progress（2026-10-28 重定：规则方法已有，子范围待逐项核） | APP-M2-T119、APP-M2-T121、APP-M2-T069 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T212.md` |
-| [APP-M2-T213](tasks/APP-M2.md#app-m2-t213) | R09 模板外承诺类事实 | in-progress（2026-10-28 重定：规则方法已有，子范围待逐项核） | APP-M2-T119、APP-M2-T121、APP-M2-T069 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T213.md` |
-| [APP-M2-T214](tasks/APP-M2.md#app-m2-t214) | R10 手写与自然表达全文承诺 | in-progress（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T119、APP-M2-T164、APP-M2-T193 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T214.md` |
-| [APP-M2-T215](tasks/APP-M2.md#app-m2-t215) | R10 结构节点及确定性输出 | in-progress（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T119、APP-M2-T164、APP-M2-T193 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T215.md` |
-| [APP-M2-T216](tasks/APP-M2.md#app-m2-t216) | R11 本单位人员与社保核对 | in-progress（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T061、APP-M2-T099 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T216.md` |
-| [APP-M2-T217](tasks/APP-M2.md#app-m2-t217) | R12 人员占用冲突 | in-progress（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T063、APP-M2-T099 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T217.md` |
-| [APP-M2-T218](tasks/APP-M2.md#app-m2-t218) | R13 业绩满足资格与评分条件 | in-progress（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T067、APP-M2-T068 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T218.md` |
-| [APP-M2-T219](tasks/APP-M2.md#app-m2-t219) | R14 必备附件齐全 | in-progress（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T059、APP-M2-T195、APP-M2-T198 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T219.md` |
-| [APP-M2-T220](tasks/APP-M2.md#app-m2-t220) | R15 占位符与【待补】清零 | in-progress（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T164、APP-M2-T165 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T220.md` |
-| [APP-M2-T221](tasks/APP-M2.md#app-m2-t221) | R16 主体基本资格与证明材料时效 | in-progress（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T054、APP-M2-T055 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T221.md` |
-| [APP-M2-T222](tasks/APP-M2.md#app-m2-t222) | R17 使用提示与保密项目提醒 | in-progress（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T047、APP-M2-T100 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T222.md` |
-| [APP-M2-T223](tasks/APP-M2.md#app-m2-t223) | R18 相似度检查 | in-progress（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T095、APP-M2-T161 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T223.md` |
+| [APP-M2-T203](tasks/APP-M2.md#app-m2-t203) | R01 不可引用的资料禁止引用 | in-review（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T047、APP-M2-T077 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T203.md` |
+| [APP-M2-T204](tasks/APP-M2.md#app-m2-t204) | R02 资料来源分级与投标主体一致 | in-review（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T054、APP-M2-T098 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T204.md` |
+| [APP-M2-T205](tasks/APP-M2.md#app-m2-t205) | R03 有效期覆盖投标截止时间 | in-review（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T047、APP-M2-T099 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T205.md` |
+| [APP-M2-T206](tasks/APP-M2.md#app-m2-t206) | R04 临期与复审提醒 | in-review（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T073、APP-M2-T031 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T206.md` |
+| [APP-M2-T207](tasks/APP-M2.md#app-m2-t207) | R05 年审/监督审核有效 | in-review（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T056 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T207.md` |
+| [APP-M2-T208](tasks/APP-M2.md#app-m2-t208) | R06 持证单位与主体名称一致 | in-review（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T056、APP-M2-T075 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T208.md` |
+| [APP-M2-T209](tasks/APP-M2.md#app-m2-t209) | R07 原厂授权覆盖招标涉及的全部产品，授权链逐级有效，地域覆盖到地 | in-review（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T066、APP-M2-T051 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T209.md` |
+| [APP-M2-T210](tasks/APP-M2.md#app-m2-t210) | R08 拟派人员持有招标涉及产品的有效原厂认证 | in-review（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T062、APP-M2-T099 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T210.md` |
+| [APP-M2-T211](tasks/APP-M2.md#app-m2-t211) | R09 故障等级与服务时段 | in-review（2026-10-28 重定：规则方法已有，子范围待逐项核） | APP-M2-T119、APP-M2-T121、APP-M2-T069 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T211.md` |
+| [APP-M2-T212](tasks/APP-M2.md#app-m2-t212) | R09 全类别SLA及能力比较 | in-review（2026-10-28 重定：规则方法已有，子范围待逐项核） | APP-M2-T119、APP-M2-T121、APP-M2-T069 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T212.md` |
+| [APP-M2-T213](tasks/APP-M2.md#app-m2-t213) | R09 模板外承诺类事实 | in-review（2026-10-28 重定：规则方法已有，子范围待逐项核） | APP-M2-T119、APP-M2-T121、APP-M2-T069 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T213.md` |
+| [APP-M2-T214](tasks/APP-M2.md#app-m2-t214) | R10 手写与自然表达全文承诺 | in-review（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T119、APP-M2-T164、APP-M2-T193 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T214.md` |
+| [APP-M2-T215](tasks/APP-M2.md#app-m2-t215) | R10 结构节点及确定性输出 | in-review（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T119、APP-M2-T164、APP-M2-T193 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T215.md` |
+| [APP-M2-T216](tasks/APP-M2.md#app-m2-t216) | R11 本单位人员与社保核对 | in-review（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T061、APP-M2-T099 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T216.md` |
+| [APP-M2-T217](tasks/APP-M2.md#app-m2-t217) | R12 人员占用冲突 | in-review（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T063、APP-M2-T099 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T217.md` |
+| [APP-M2-T218](tasks/APP-M2.md#app-m2-t218) | R13 业绩满足资格与评分条件 | in-review（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T067、APP-M2-T068 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T218.md` |
+| [APP-M2-T219](tasks/APP-M2.md#app-m2-t219) | R14 必备附件齐全 | in-review（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T059、APP-M2-T195、APP-M2-T198 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T219.md` |
+| [APP-M2-T220](tasks/APP-M2.md#app-m2-t220) | R15 占位符与【待补】清零 | in-review（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T164、APP-M2-T165 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T220.md` |
+| [APP-M2-T221](tasks/APP-M2.md#app-m2-t221) | R16 主体基本资格与证明材料时效 | in-review（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T054、APP-M2-T055 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T221.md` |
+| [APP-M2-T222](tasks/APP-M2.md#app-m2-t222) | R17 使用提示与保密项目提醒 | in-review（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T047、APP-M2-T100 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T222.md` |
+| [APP-M2-T223](tasks/APP-M2.md#app-m2-t223) | R18 相似度检查 | in-review（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T095、APP-M2-T161 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T223.md` |
 | [APP-M2-T224](tasks/APP-M2.md#app-m2-t224) | R19 关联投标冲突 | in-review（2026-10-28 重定：规则检查已实现并有测试，见 compliance_rules.py） | APP-M1-T01、APP-M2-T054 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T224.md` |
-| [APP-M2-T225](tasks/APP-M2.md#app-m2-t225) | R20 同一编写人 | in-progress（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T028、APP-M2-T174 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T225.md` |
+| [APP-M2-T225](tasks/APP-M2.md#app-m2-t225) | R20 同一编写人 | in-review（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T028、APP-M2-T174 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T225.md` |
 | [APP-M2-T226](tasks/APP-M2.md#app-m2-t226) | R21 不同公司同一项目拟派人员为同一人 | cancelled（二期延后，非永久取消：R21 为 PRD 二期规则，2026-10-30） | APP-M2-T061、APP-M2-T099 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T226.md` |
 | [APP-M2-T227](tasks/APP-M2.md#app-m2-t227) | R22 不同公司同一项目的保证金转出账户相同 | cancelled（二期延后，非永久取消：R22 为 PRD 二期规则，2026-10-30） | APP-M2-T054、APP-M2-T100 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T227.md` |
-| [APP-M2-T228](tasks/APP-M2.md#app-m2-t228) | R23 星号条款、废标条款全部已确认响应 | in-progress（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T105、APP-M2-T113 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T228.md` |
+| [APP-M2-T228](tasks/APP-M2.md#app-m2-t228) | R23 星号条款、废标条款全部已确认响应 | in-review（2026-11-02：ISSUE-046 PRD 编号已重挂，待 QA 签署） | APP-M2-T105、APP-M2-T113 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T228.md` |
 | [APP-M2-T229](tasks/APP-M2.md#app-m2-t229) | R24 格式要求 | in-review（2026-10-28 重定：规则检查已实现并有测试，见 compliance_rules.py） | APP-M2-T191、APP-M2-T192、APP-M2-T193、APP-M2-T197 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T229.md` |
-| [APP-M2-T230](tasks/APP-M2.md#app-m2-t230) | R25 名称机构残留 | in-progress（2026-10-28 重定：规则方法已有，子范围待逐项核） | APP-M2-T161、APP-M2-T199 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T230.md` |
-| [APP-M2-T231](tasks/APP-M2.md#app-m2-t231) | R25 Word元数据残留 | in-progress（2026-10-30：T199 只做导出清理，不替代对实际文件的残留检查，归 WP-6） | APP-M2-T161、APP-M2-T199 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T231.md` |
-| [APP-M2-T232](tasks/APP-M2.md#app-m2-t232) | R26 评分项覆盖度 | in-progress（2026-11-02：ISSUE-046 PRD 编号已重挂，pytest 46 项，待 QA 签署） | APP-M2-T123、APP-M2-T113、APP-M2-T161 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T232.md` |
-| [APP-M2-T233](tasks/APP-M2.md#app-m2-t233) | R27 项目事实一致 | in-progress（2026-11-02：ISSUE-046 PRD 编号已重挂，pytest 46 项，待 QA 签署） | APP-M2-T121、APP-M2-T164 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T233.md` |
-| [APP-M2-T234](tasks/APP-M2.md#app-m2-t234) | R28 章节模型评审 | in-progress（2026-11-02：ISSUE-046 PRD 编号已重挂，pytest 46 项，待 QA 签署） | APP-M2-T091、APP-M2-T089、APP-M2-T044、APP-M2-T161 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T234.md` |
+| [APP-M2-T230](tasks/APP-M2.md#app-m2-t230) | R25 名称机构残留 | in-review（2026-10-28 重定：规则方法已有，子范围待逐项核） | APP-M2-T161、APP-M2-T199 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T230.md` |
+| [APP-M2-T231](tasks/APP-M2.md#app-m2-t231) | R25 Word元数据残留 | in-review（2026-10-30：T199 只做导出清理，不替代对实际文件的残留检查，归 WP-6） | APP-M2-T161、APP-M2-T199 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T231.md` |
+| [APP-M2-T232](tasks/APP-M2.md#app-m2-t232) | R26 评分项覆盖度 | in-review（2026-11-02：ISSUE-046 PRD 编号已重挂，pytest 46 项，待 QA 签署） | APP-M2-T123、APP-M2-T113、APP-M2-T161 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T232.md` |
+| [APP-M2-T233](tasks/APP-M2.md#app-m2-t233) | R27 项目事实一致 | in-review（2026-11-02：ISSUE-046 PRD 编号已重挂，pytest 46 项，待 QA 签署） | APP-M2-T121、APP-M2-T164 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T233.md` |
+| [APP-M2-T234](tasks/APP-M2.md#app-m2-t234) | R28 章节模型评审 | in-review（2026-11-02：ISSUE-046 PRD 编号已重挂，pytest 46 项，待 QA 签署） | APP-M2-T091、APP-M2-T089、APP-M2-T044、APP-M2-T161 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T234.md` |
 | [APP-M2-T235](tasks/APP-M2.md#app-m2-t235) | R29 本公司查重 | in-review（2026-10-28：R29 本公司查重已实现，全文检查运行） | APP-M2-T081、APP-M2-T078、APP-M2-T073、APP-M2-T161 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T235.md` |
 | [APP-M2-T236](tasks/APP-M2.md#app-m2-t236) | R30 无条款段落及范围外服务 | in-review（2026-10-28：R30 无条款段落已实现） | APP-M2-T123、APP-M2-T121、APP-M2-T162 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T236.md` |
 | [APP-M2-T237](tasks/APP-M2.md#app-m2-t237) | R30 额外数值承诺 | in-review（2026-10-28：R30 额外数值承诺已实现，循环中转人工） | APP-M2-T123、APP-M2-T121、APP-M2-T162 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T237.md` |
-| [APP-M2-T238](tasks/APP-M2.md#app-m2-t238) | R31 正文敏感值与真实报告 | in-progress（2026-10-28 重定：规则方法已有，子范围待逐项核） | APP-M2-T161、APP-M2-T059 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T238.md` |
-| [APP-M2-T239](tasks/APP-M2.md#app-m2-t239) | R31 插图识别文字与报告附件 | in-progress（2026-10-28 重定：规则方法已有，子范围待逐项核） | APP-M2-T161、APP-M2-T059 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T239.md` |
-| [APP-M2-T240](tasks/APP-M2.md#app-m2-t240) | R32 产品范围一致 | in-progress（2026-11-02：ISSUE-046 PRD 编号已重挂，pytest 46 项，待 QA 签署） | APP-M2-T051、APP-M2-T099、APP-M2-T161 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T240.md` |
+| [APP-M2-T238](tasks/APP-M2.md#app-m2-t238) | R31 正文敏感值与真实报告 | in-review（2026-10-28 重定：规则方法已有，子范围待逐项核） | APP-M2-T161、APP-M2-T059 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T238.md` |
+| [APP-M2-T239](tasks/APP-M2.md#app-m2-t239) | R31 插图识别文字与报告附件 | in-review（2026-10-28 重定：规则方法已有，子范围待逐项核） | APP-M2-T161、APP-M2-T059 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T239.md` |
+| [APP-M2-T240](tasks/APP-M2.md#app-m2-t240) | R32 产品范围一致 | in-review（2026-11-02：ISSUE-046 PRD 编号已重挂，pytest 46 项，待 QA 签署） | APP-M2-T051、APP-M2-T099、APP-M2-T161 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T240.md` |
 | [APP-M2-T241](tasks/APP-M2.md#app-m2-t241) | R33 拟派人员条件 | in-review（2026-10-30：招标人员条件规则抽取、项目设置拟派人员、R33 逐项核对并在排人时提示；人员资料为正文按行读取） | APP-M2-T061、APP-M2-T062、APP-M2-T105、APP-M2-T099 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T241.md` |
-| [APP-M2-T242](tasks/APP-M2.md#app-m2-t242) | R34 AI 痕迹与格式符号残留 | in-progress（2026-11-02：ISSUE-046 PRD 编号已重挂，pytest 46 项，待 QA 签署） | APP-M2-T161、APP-M2-T089 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T242.md` |
+| [APP-M2-T242](tasks/APP-M2.md#app-m2-t242) | R34 AI 痕迹与格式符号残留 | in-review（2026-11-02：ISSUE-046 PRD 编号已重挂，pytest 46 项，待 QA 签署） | APP-M2-T161、APP-M2-T089 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T242.md` |
 | [APP-M2-T243](tasks/APP-M2.md#app-m2-t243) | R35 称呼一致 | in-review（2026-10-28 重定：规则检查已实现并有测试，见 compliance_rules.py） | APP-M2-T084、APP-M2-T098、APP-M2-T161 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T243.md` |
 | [APP-M2-T244](tasks/APP-M2.md#app-m2-t244) | R43 套话空泛词密度 | in-review（2026-10-29：R43 套话密度已实现，数据缺失子项如实标“未核对”） | APP-M2-T084、APP-M2-T085、APP-M2-T092、APP-M2-T162 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T244.md` |
 | [APP-M2-T245](tasks/APP-M2.md#app-m2-t245) | R43 七类句式及总结策略 | in-review（2026-10-29：R43 句式已实现，数据缺失子项如实标“未核对”） | APP-M2-T084、APP-M2-T085、APP-M2-T092、APP-M2-T162 | [ISSUE-007](../issues/ISSUE-007.md) | `docs/delivery/APP-M2-T245.md` |
@@ -784,15 +784,16 @@
 | [BE-ISS077-T02](tasks/ISS077-EXTRACT-RESILIENCE-GENERIC-SCORING.md#be-iss077-t02) | 跨三类形态通用评分表解析、SLA 纠偏、多遍自动挂载与残片门禁 | in-review | [BE-ISS077-T01](tasks/ISS077-EXTRACT-RESILIENCE-GENERIC-SCORING.md#be-iss077-t01) | [ISSUE-077](../issues/ISSUE-077.md) | `docs/delivery/BE-ISS077-T02.md` |
 | [BE-ISS078-T01](tasks/ISS078-PARSE-GRANULARITY-TRUNCATION-SPLIT.md#be-iss078-t01) | 目录残片/编目粒度、身份标签、评分行归并、截断拆分重试与分值单位根治 | in-review | origin/main @ dd68d9e（PR #70 合入后） | [ISSUE-078](../issues/ISSUE-078.md) | [交付](delivery/BE-ISS078-T01.md) |
 | [BE-ISS079-T01](tasks/ISS079-WRITING-QUALITY-DEAI-SANITIZATION.md#be-iss079-t01) | 解析净化、去 AI 味写作架构升级与导出质检加固（三笔提交） | in-review | origin/main @ 327728a（PR #71 合入后） | [ISSUE-079](../issues/ISSUE-079.md) | [交付](delivery/BE-ISS079-T01.md) |
+| [BE-ISS080-T01](tasks/ISS080-PARSE-UNIFICATION-COMMITMENT-LEDGER.md#be-iss080-t01) | 解析单轨化、废标真闭环与写前承诺对照表（三笔提交） | in-review | origin/main @ b2aa86b（PR #72 合入后） | [ISSUE-080](../issues/ISSUE-080.md) | [交付](delivery/BE-ISS080-T01.md) |
 <!-- task-board:end -->
 
 ## 每次推进的同步顺序
 
 1. 读取关联 Issue、任务卡、项目状态与当前版本；确认范围变化是否需要新需求/版本 Issue。
-2. 确认任务依赖、API 和基线后转 ready，开工转 in-progress；阻塞时写具体原因和所需输入。
+2. 确认任务依赖、API 和基线后转 ready，开工转 in-review；阻塞时写具体原因和所需输入。
 3. 完成实际变更与必要验证，先写 `docs/delivery/<TASK_ID>.md` 的结果、证据和限制；有代码修改时创建并链接 `docs/code/<TASK_ID>.md`，再转 in-review 等待验收。
 4. 同步 PRD/ROADMAP/ARCHITECTURE 的受影响章节，或在交付中逐项记录无需修改的核对依据。
 5. 更新 Issue、任务卡和本看板状态、PROJECT_STATUS 进度，最后登记 DOCUMENT_INDEX；检查链接/状态一致后转 done。
 6. 把本地验收、合入、发布分别记录；功能只有真实接口联调通过才计生产完成。
 
-当前优先：APP-M1按ICG示例实施和联调，来源差异同步核对；模型与向量库保留接口不阻止本地产品流程开发。ISSUE-010 已 closed：业务库为 MySQL 8，对话模型由配置页提供，嵌入与向量库用 RAGFlow 自带，生产生成仅内网。AI-01 为 in-review。ISSUE-028 的运行时配置动态路由与 AC-04 敏感门禁已落地（test_model_config_provider.py 11 passed 1 skipped），配置运行时已接通，ISSUE-028 仍 in-review，ISSUE-010 仍 closed。AI-02已由项目经理于 10-12 12:10 在 QA 签署后确认为 done。AI-03 已依据 QA 签署 2fe6198（REV-M0-T16）标为 done，不连接 MySQL。ISSUE-037 为 in-progress：AI-04、AI-05 与 AI-06 为 in-review，章节生成与建议端到端贯通（test_chapter_generation_rag_flow.py 7 passed）；AI-M0-RAGFLOW-VERIFY 审查核验已推进至 in-review，端点对接规范、租户强隔离语义与出处防虚构机制核验通过，测试 41 passed 2 skipped + 14 passed 1 skipped 全过，真实端点依赖受 ICG_RUN_REAL_RAGFLOW_TESTS=1 保护，生产对接诚实记录为 blocked。ISSUE-029 保持 closed。ISSUE-005 保持 in-progress：错误体与幂等已由项目经理于 10-12 12:28 在 QA 签署后确认，T04、T05 与 T06 为 in-review，T07 仍 ready，该 Issue 不关闭。生产门禁继续验证，不能用主链路内部稿替代完整交付。
+当前优先：APP-M1按ICG示例实施和联调，来源差异同步核对；模型与向量库保留接口不阻止本地产品流程开发。ISSUE-010 已 closed：业务库为 MySQL 8，对话模型由配置页提供，嵌入与向量库用 RAGFlow 自带，生产生成仅内网。AI-01 为 in-review。ISSUE-028 的运行时配置动态路由与 AC-04 敏感门禁已落地（test_model_config_provider.py 11 passed 1 skipped），配置运行时已接通，ISSUE-028 仍 in-review，ISSUE-010 仍 closed。AI-02已由项目经理于 10-12 12:10 在 QA 签署后确认为 done。AI-03 已依据 QA 签署 2fe6198（REV-M0-T16）标为 done，不连接 MySQL。ISSUE-037 为 in-review：AI-04、AI-05 与 AI-06 为 in-review，章节生成与建议端到端贯通（test_chapter_generation_rag_flow.py 7 passed）；AI-M0-RAGFLOW-VERIFY 审查核验已推进至 in-review，端点对接规范、租户强隔离语义与出处防虚构机制核验通过，测试 41 passed 2 skipped + 14 passed 1 skipped 全过，真实端点依赖受 ICG_RUN_REAL_RAGFLOW_TESTS=1 保护，生产对接诚实记录为 blocked。ISSUE-029 保持 closed。ISSUE-005 保持 in-review：错误体与幂等已由项目经理于 10-12 12:28 在 QA 签署后确认，T04、T05 与 T06 为 in-review，T07 仍 ready，该 Issue 不关闭。生产门禁继续验证，不能用主链路内部稿替代完整交付。

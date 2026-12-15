@@ -19,6 +19,14 @@ SCOPE_FRAGMENT = "fragment_filtered"
 EXCLUDED_SCOPES = frozenset({SCOPE_NON_TECHNICAL, SCOPE_FRAGMENT})
 
 # ---------------------------------------------------------------- 非技术条款分流规则
+_INTEGRITY_BEHAVIOR = re.compile(
+    r"廉洁|廉政|回扣|商业贿赂|串通谋利|好处费|谋取不正当|"
+    r"送礼|宴请|娱乐消费|婚丧嫁娶|红白喜事|亲属.{0,6}(?:参与|任职|经商)|利益输送|"
+    r"报销.{0,4}(?:个人|私人)费用|个人.{0,4}费用.{0,4}报销|纪检监察|移交.{0,4}(?:纪检|司法|公安)|报案处理|"
+    r"(?:不得|不准|严禁|禁止|不允许).{0,40}(?:受贿|行贿|利益输送|回扣|好处费|礼品|礼金|现金|有价证券|私人便利|宴请|娱乐|婚丧嫁娶|亲属|利害关系人|廉洁纪律)|"
+    r"(?:受贿|行贿|利益输送|回扣|好处费|礼品|礼金|现金|有价证券|私人便利|宴请|娱乐|婚丧嫁娶|亲属|利害关系人|廉洁纪律).{0,40}(?:不得|不准|严禁|禁止|不允许)"
+)
+
 # 商务/资格/保证金/限价/付款/投标格式/装订签署密封修改类。命中即非技术，不进技术目录、
 # 偏离表与负偏离判定。保持保守：服务期/质保/SLA/运维属技术条款，规则不得误伤。
 _NON_TECH_RULES: list[tuple[re.Pattern[str], str]] = [
@@ -47,7 +55,10 @@ _NON_TECH_RULES: list[tuple[re.Pattern[str], str]] = [
     # 廉洁自律细化形态与「廉政合同/廉洁协议」整篇合同体，防止其穿透进技术卷目录与写作正文。
     (re.compile(r"廉洁|廉政|回扣|商业贿赂|串通谋利|好处费|谋取不正当|违约金|解除合同|没收.{0,4}保证金|"
                 r"送礼|宴请|娱乐消费|婚丧嫁娶|红白喜事|亲属.{0,6}(?:参与|任职|经商)|利益输送|"
-                r"报销.{0,4}(?:个人|私人)费用|个人.{0,4}费用.{0,4}报销|纪检监察|移交.{0,4}(?:纪检|司法|公安)|报案处理"), "integrity"),
+                r"报销.{0,4}(?:个人|私人)费用|个人.{0,4}费用.{0,4}报销|纪检监察|移交.{0,4}(?:纪检|司法|公安)|报案处理|"
+                # 通用行为约束句型：禁止性谓语与廉洁风险语义类组合，不依赖单一样本固定措辞。
+                r"(?:不得|不准|严禁|禁止|不允许).{0,40}(?:受贿|行贿|利益输送|回扣|好处费|礼品|礼金|现金|有价证券|私人便利|宴请|娱乐|婚丧嫁娶|亲属|利害关系人|廉洁纪律)|"
+                r"(?:受贿|行贿|利益输送|回扣|好处费|礼品|礼金|现金|有价证券|私人便利|宴请|娱乐|婚丧嫁娶|亲属|利害关系人|廉洁纪律).{0,40}(?:不得|不准|严禁|禁止|不允许)"), "integrity"),
     # 纯商务/资格程序条款（ISSUE-079）：经营范围匹配核查、行政处罚记录查询、总价包干结算、
     # 委托代理人授权、澄清文件获取下载、投标文件瑕疵处理——程序性事项不是技术方案响应内容。
     (re.compile(r"经营范围.{0,6}(?:匹配|相符|一致|查询)|国家企业信用信息公示系统|行政处罚.{0,4}(?:查询|记录|信息)|"
@@ -320,6 +331,9 @@ def non_tech_category(text: str) -> str:
     blob = str(text or "")
     if not blob.strip():
         return ""
+    if _INTEGRITY_BEHAVIOR.search(blob):
+        if not _has_independent_service_duration(blob) and not (_has_technical_obligation(blob) and _BIDDER_OBLIGATION.search(blob)):
+            return "integrity"
     for pattern, category in _NON_TECH_RULES:
         if pattern.search(blob):
             if _has_independent_service_duration(blob):
@@ -348,8 +362,15 @@ def non_tech_category(text: str) -> str:
 
 
 def row_non_tech_category(row: dict) -> str:
-    """行级非技术判定：先复用 row_is_non_tech 既有标记，再跑分流规则。"""
-    blob = f"{row.get('text') or ''} {row.get('extracted_summary') or ''}"
+    """行级非技术判定：先复用 row_is_non_tech 既有标记，再跑分流规则。
+
+    清洗后的 text 与原始 quote 必须同时参与判定：补全/压缩文本若丢失
+    「廉政/商务程序」关键词，原始引文仍能兜底分流；反向也兼容只改写摘要的存量行。
+    """
+    source = row.get("source") or {}
+    blob = " ".join(str(part or "") for part in (
+        row.get("text"), row.get("extracted_summary"), row.get("quote"), source.get("quote"),
+    ))
     if _has_independent_service_duration(blob):
         # 服务期/工期时长承诺优先于一切非技术标记（含存量 row_is_non_tech 付款关键词），
         # 保证清洗、矩阵响应与 R09 消费同一份生效范围判定。

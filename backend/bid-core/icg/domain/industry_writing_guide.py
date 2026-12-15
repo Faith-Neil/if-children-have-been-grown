@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 
 # 行业类别判定关键词：全部跨行业通用，按招标文本关键词形态匹配。
-# 顺序即优先级——先命中先采用；general 为兜底。
+# ISSUE-080：不再“先命中先采用”，而是按关键词命中数与行业区分度权重计算置信度。
 _INDUSTRY_RULES: list[tuple[str, tuple[str, ...]]] = [
     ("it_ops", (
         "运维", "巡检", "故障响应", "驻场", "数据库", "中间件", "服务器", "网络设备",
@@ -94,15 +94,45 @@ _INDUSTRY_GUIDES: dict[str, dict[str, object]] = {
 }
 
 
-def detect_industry(tender_text: str) -> str:
-    """依据招标文本关键词判定通用行业类别。纯本地静态、零公网依赖。"""
+# 行业区分度权重：泛技术词（数据库/系统/接口等）在医疗、建筑、制造标书中也常出现，
+# 只能给低权重；行业业务流程词给高权重。未列关键词默认 1 分。
+_INDUSTRY_KEYWORD_WEIGHTS: dict[str, dict[str, int]] = {
+    "it_ops": {"运维": 3, "巡检": 3, "故障响应": 3, "驻场": 3, "备份恢复": 3, "漏洞扫描": 3, "机房": 2, "数据库": 1, "中间件": 1, "服务器": 1, "信息系统": 1, "应用系统": 1},
+    "software_dev": {"软件开发": 3, "系统开发": 3, "需求分析": 3, "迭代开发": 3, "代码评审": 3, "单元测试": 2, "接口开发": 2, "功能模块": 2, "平台建设": 2},
+    "medical": {"医院": 3, "医疗": 3, "病区": 3, "门诊": 3, "住院": 3, "临床": 3, "医技": 3, "药事": 3, "护理": 3, "患者": 3, "诊疗": 3},
+    "construction": {"施工": 3, "土建": 3, "安装工程": 3, "市政": 3, "路桥": 3, "监理": 3, "竣工验收": 3, "工程量清单": 3, "图纸会审": 3, "桩基": 3, "混凝土": 3},
+    "manufacturing": {"生产线": 3, "车间": 3, "工艺": 2, "数控": 3, "装配": 3, "质检": 2, "物料": 2, "精益": 3, "设备点检": 3},
+    "logistics": {"仓储": 3, "配送": 3, "运输": 2, "供应链": 2, "冷链": 3, "分拣": 3, "承运": 3, "干线": 3},
+}
+
+
+def industry_confidence(tender_text: str) -> dict[str, dict[str, int]]:
+    """返回各行业命中数与加权置信分；纯本地静态、零公网依赖。"""
     text = str(tender_text or "")[:20000]
-    best, best_hits = "general", 0
+    scores: dict[str, dict[str, int]] = {}
     for industry, keywords in _INDUSTRY_RULES:
+        weights = _INDUSTRY_KEYWORD_WEIGHTS.get(industry, {})
         hits = sum(1 for kw in keywords if kw in text)
-        if hits > best_hits:
-            best, best_hits = industry, hits
-    return best if best_hits >= 2 else "general"
+        score = sum(int(weights.get(kw, 1)) for kw in keywords if kw in text)
+        scores[industry] = {"hits": hits, "score": score}
+    return scores
+
+
+def detect_industry(tender_text: str) -> str:
+    """依据关键词命中数/权重判定通用行业类别。
+
+    低区分度技术词单独出现时不得抢占行业；至少累计 3 分才接受非 general 结论。
+    平分优先比较命中词数量，再按 _INDUSTRY_RULES 稳定顺序兜底，保证结果可复现。
+    """
+    scores = industry_confidence(tender_text)
+    best, best_hits, best_score = "general", 0, 0
+    for industry, _keywords in _INDUSTRY_RULES:
+        item = scores.get(industry) or {}
+        hits = int(item.get("hits") or 0)
+        score = int(item.get("score") or 0)
+        if (score, hits) > (best_score, best_hits):
+            best, best_hits, best_score = industry, hits, score
+    return best if best_score >= 3 else "general"
 
 
 def industry_guide(industry: str) -> dict[str, object]:

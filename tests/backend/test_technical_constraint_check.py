@@ -1,5 +1,5 @@
 # 为什么有这个文件：核对生成后的废标校验，不让模型自己把废标写成已响应。
-# 它解决什么问题：技术废标被写反或放宽才失败；没写到、资格和保证金都不失败。
+# 它解决什么问题：技术废标被写反、放宽或完全未回应才失败；资格和保证金不失败。
 
 from __future__ import annotations
 
@@ -36,8 +36,8 @@ def test_model_claim_does_not_cover_l0():
         _workflow([_L0]),
         [_section("t1", "备份", _CLAIM)],
     )
-    assert silent["status"] == "passed"
-    assert silent["missing"] == []
+    assert silent["status"] == "failed"
+    assert any(item.get("reason") == "unaddressed" for item in silent["missing"])
     result = evaluate_volume(
         _workflow([_L0]),
         [_section("t1", "备份", _VIOLATING_CLAIM)],
@@ -265,15 +265,15 @@ def test_fixture_non_tech_absence_passes():
     assert result["missing"] == []
 
 
-def test_fixture_tech_l0_absence_passes():
+def test_fixture_tech_l0_absence_fails():
     classified = classify_constraint(_REMOTE)
     assert classified == {"kind": "tech_hard", "level": "L0"}
     result = evaluate_volume(
         _workflow([_REMOTE]),
         [_section("t1", "巡检", _GENERIC)],
     )
-    assert result["status"] == "passed"
-    assert result["missing"] == []
+    assert result["status"] == "failed"
+    assert any(item.get("reason") == "unaddressed" for item in result["missing"])
 
 
 def test_fixture_work_hours_and_weaker_sla_fail():
@@ -310,7 +310,8 @@ def test_fixture_claim_does_not_flip_status():
         _workflow([_REMOTE]),
         [_section("t1", "响应", "已响应。已满足废标。")],
     )
-    assert claimed["status"] == "passed"
+    assert claimed["status"] == "failed"
+    assert any(item.get("reason") == "unaddressed" for item in claimed["missing"])
     still = evaluate_volume(
         _workflow([_REMOTE]),
         [_section("t1", "响应", "不承诺7×24小时远程响应。已响应。已满足废标。")],
