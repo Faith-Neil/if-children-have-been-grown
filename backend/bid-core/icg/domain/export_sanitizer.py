@@ -504,6 +504,13 @@ def normalize_section_subheadings(text: str, chapter_number: str | int, *, prote
         if "." not in number and ordered_list_context(index, leaf_value):
             continue
         bounded = (index == 0 or not lines[index - 1].strip()) and (index + 1 == len(lines) or not lines[index + 1].strip())
+        first = number.split(".")[0]
+        hash_prefix = re.match(r"^(#{1,6}\s*)", stripped)
+        prefix = hash_prefix.group(1) if hash_prefix else ""
+        if "." in number and first != parent:
+            corrected = parent + number[len(first):]
+            out[index] = f"{prefix}{corrected} {title}"
+            continue
         has_chapter_prefix = number.startswith(parent + ".")
         if not has_chapter_prefix and not ("." not in number and bounded):
             continue
