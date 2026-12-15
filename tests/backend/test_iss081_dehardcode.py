@@ -65,3 +65,26 @@ def test_ticket_and_dispatch_are_generic_it_terms():
     data = json.loads((Path(__file__).resolve().parents[2] / 'backend' / 'bid-core' / 'icg' / 'taxonomy' / 'industry_lexicon.json').read_text(encoding='utf-8'))
     assert "工单" in data["generic_it"]
     assert "调度" in data["generic_it"]
+
+
+def test_negative_or_unfinished_recovery_is_not_positive_coverage():
+    constraint = "核心系统故障后2小时内完成恢复，不满足则作废标处理"
+    negative = evaluate_volume(workflow([constraint]), [{"key": "s1", "title": "应急", "body": "核心系统发生故障后1小时内未完成恢复。", "rows": []}])
+    positive = evaluate_volume(workflow([constraint]), [{"key": "s1", "title": "应急", "body": "核心系统发生故障后1小时内完成恢复。", "rows": []}])
+    assert negative["status"] == "failed"
+    assert positive["status"] == "passed"
+
+
+def test_inverted_mixed_unit_range_never_covers_redline():
+    constraint = "核心系统故障恢复不得超过2小时，不满足则作废标处理"
+    inverted = evaluate_volume(workflow([constraint]), [{"key": "s1", "title": "应急", "body": "核心系统发生故障后3小时至30分钟完成恢复。", "rows": []}])
+    normal = evaluate_volume(workflow([constraint]), [{"key": "s1", "title": "应急", "body": "核心系统发生故障后30分钟至1.5小时完成恢复。", "rows": []}])
+    assert inverted["status"] == "failed"
+    assert normal["status"] == "passed"
+
+
+def test_comma_prefixed_staffing_and_frequency_commitments_survive_humanizer():
+    text = "\u6211\u65b9\u5145\u5206\u54cd\u5e94\u62db\u6807\u8981\u6c42\uff0c\u73b0\u573a\u914d\u59073\u540d\u4e13\u804c\u5de5\u7a0b\u5e08\u3002\n\u6309\u6708\u63d0\u4ea4\u670d\u52a1\u62a5\u544a\u3002"
+    cleaned = humanize_text(text)
+    assert "\u73b0\u573a\u914d\u59073\u540d\u4e13\u804c\u5de5\u7a0b\u5e08" in cleaned
+    assert "\u6309\u6708\u63d0\u4ea4\u670d\u52a1\u62a5\u544a" in cleaned

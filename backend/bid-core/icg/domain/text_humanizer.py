@@ -35,7 +35,8 @@ _SUBSTANTIVE_COMMITMENT = re.compile(
     r"等保\s*(?:[一二三四五六七八九十\d]+)\s*级|ITSS|ITIL|ISO\s*\d+|IEC\s*\d+|"
     r"GB\s*/?\s*T?\s*\d+|GB/T\s*\d+|《[^》\n]{2,80}》|"
     r"网络安全法|数据安全法|个人信息保护法|密码法|保密法|招标投标法|政府采购法|"
-    r"\d+(?:\.\d+)?\s*(?:分钟|小时|个工作日|工作日|天|日|周|个月|月|年|%|％)|"
+    r"\d+(?:\.\d+)?\s*(?:分钟|小时|个工作日|工作日|天|日|周|个月|月|年|%|％|名|人|次|份|套|个)|"
+    r"每(?:日|天|周|月|季度|半年|年)|"
     r"(?:[一二三四五六七八九十\d]+级|甲级|乙级|A级|B级|C级)|"
     r"(?:故障|迁移|割接|部署|安装调试|调优|安全加固|培训|文档交付|通过验收|验收合格|巡检|备份|恢复)"
 )
@@ -145,7 +146,7 @@ def _remove_ai_openers(text: str) -> str:
                 if _SUBSTANTIVE_COMMITMENT.search(prefix):
                     return sentence
                 suffix = suffix.strip()
-                if suffix and _SUBSTANTIVE_COMMITMENT.search(suffix):
+                if suffix:
                     return suffix
         return sentence
 

@@ -1496,6 +1496,11 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
     blueprints.update(build_volume_blueprints(all_outline_leaves, rows, tasks, ledger_entries(workflow)))
     from icg.domain.technical_blueprint import build_document_blueprint
     document_blueprint = build_document_blueprint(all_outline_leaves, rows, tasks)
+    for section_key, card in blueprints.items():
+        target = (document_blueprint.get("sections") or {}).get(section_key)
+        if isinstance(target, dict):
+            target["owned_commitments"] = list(card.get("owned_commitments") or [])
+            target["referenced_commitments"] = list(card.get("referenced_commitments") or [])
     workflow["document_blueprint"] = document_blueprint
     workflow["writing_blueprints"] = blueprints
     current = chapter.content or ""

@@ -255,6 +255,9 @@ def quantities(text: str) -> list[dict]:
         high_value = float(match.group("second") or match.group("first"))
         low = low_value * scale
         high = high_value * scale
+        if match.group("second") and low > high:
+            last_quantity_end = match.end()
+            continue
         qualifier = (match.group("qual") or "") + local_prefix + local_suffix
         if match.group("second"):
             direction = "range"
@@ -266,6 +269,12 @@ def quantities(text: str) -> list[dict]:
         else:
             direction = "exact"
         action = _nearest_action(masked, match.start(), match.end())
+        clause_end_candidates = [masked.find(mark, match.end()) for mark in bounds if masked.find(mark, match.end()) >= 0]
+        clause_end = min(clause_end_candidates) if clause_end_candidates else len(masked)
+        clause_text = masked[clause_start:clause_end]
+        if re.search(r"未完成|未能|无法在|未在|超时", clause_text):
+            last_quantity_end = match.end()
+            continue
         out.append({
             "kind": kind,
             "value": low,
@@ -286,6 +295,10 @@ def quantity_ok(required: dict, actual: dict) -> bool:
     """正文承诺区间必须完全包含于条款允许区间。"""
     if required.get("kind") != actual.get("kind"):
         return False
+    for item in (required, actual):
+        item_low = item.get("low"); item_high = item.get("high")
+        if item_low is not None and item_high is not None and float(item_low) > float(item_high):
+            return False
     req_low = float(required.get("low") if required.get("low") is not None else 0.0)
     req_high = required.get("high")
     got_low = actual.get("low")

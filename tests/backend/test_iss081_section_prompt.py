@@ -59,3 +59,21 @@ def test_structural_tables_and_private_evidence_placeholders_are_distinct():
     assert "必须直接输出规范 Markdown 表格" in SECTION_SYSTEM_V2
     assert "事实性私有证据" in SECTION_SYSTEM_V2
     assert "严禁用占位符替代" in SECTION_SYSTEM_V2
+
+
+def test_dual_blueprint_commitments_reach_real_section_user_prompt():
+    from icg.domain.technical_volume import build_volume_blueprints, _section_user
+    from icg.domain.technical_blueprint import build_document_blueprint
+    leaf = {"number": "2", "title": "应急恢复", "task_id": "t2", "requirement_ids": ["r1"]}
+    rows = {"r1": {"id": "r1", "text": "故障2小时内恢复", "status": "confirmed"}}
+    tasks = {"t2": {"task_id": "t2", "title": "应急恢复", "response_points": ["故障恢复"]}}
+    commitments = [{"commitment_key": "sla.recovery", "frozen_value": "2小时内恢复", "stance": "comply", "evidence_status": "tender_only", "owner_chapter_id": "t2", "source_requirement_ids": ["r1"]}]
+    cards = build_volume_blueprints([leaf], rows, tasks, commitments)
+    document = build_document_blueprint([leaf], rows, tasks)
+    for key, card in cards.items():
+        document["sections"][key]["owned_commitments"] = list(card.get("owned_commitments") or [])
+        document["sections"][key]["referenced_commitments"] = list(card.get("referenced_commitments") or [])
+    wf = workflow(); wf["document_blueprint"] = document; wf["writing_blueprints"] = cards
+    prompt = _section_user("应急恢复", [rows["r1"]], tasks["t2"], wf, "", path="2 应急恢复")
+    assert "冻结承诺账本" in prompt
+    assert "sla.recovery: 2小时内恢复" in prompt
