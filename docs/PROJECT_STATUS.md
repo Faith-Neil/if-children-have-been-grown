@@ -8,6 +8,11 @@
 
 
 
+## ISSUE-081 写作引擎、导出修复与全局去硬适配（2026-12-14，in-review）
+
+[ISSUE-081](../issues/ISSUE-081.md) 已登记，任务卡 [BE-ISS081-T01](tasks/ISS081-WRITING-ENGINE-EXPORT-DE-HARDCODE.md#be-iss081-t01) 为 in-review；分支 `feat/iss-081-writing-engine-export-and-de-hardcode` 基于 PR #73 合入后的 `origin/main`（`b0873dd`）。本阶段收口写作 Prompt 的 other_outline 与承诺账本接线、结构表/占位符边界、动态章号、Word 星号/串号/超长标题导出缺陷、假人名通用形态检测、空洞开场白泛化、核验误报与 PR #73 遗留覆盖缺陷；三笔实现提交与本地验证已完成；待 PR CI 与人工复核。
+
+
 ## ISSUE-080 解析单轨化、废标真闭环与写前承诺对照表（2026-12-14，in-review）
 
 [ISSUE-080](../issues/ISSUE-080.md) 已完成本地实现、PR #73 创建与本轮 Devin Review 4 项 P0 封板修复，最高仍保持 in-review：分支 `feat/iss-080-parse-unification-commitment-ledger` 基于 `origin/main`（`b2aa86b`），任务卡 [BE-ISS080-T01](tasks/ISS080-PARSE-UNIFICATION-COMMITMENT-LEDGER.md#be-iss080-t01) 为 in-review。三笔实现提交已完成解析去硬适配与评分单轨仲裁、`supersede` 挂载解耦、废标项 L0/L1 全卷真闭环，以及后台自动冻结写前承诺对照表；封板修复进一步保证 Prompt 读取 live `commitment_ledger`、新版重解析不复用 rejected/superseded 旧行、废标红线按主体 + 动作 + 英文指标/型号 + 量化门槛做实质覆盖判定、写后蒸馏必须先核验正文兑现冻结值再投影 `comply`/`exceed`。门禁实录：418 项定向回归 0 failed，`smoke_t06.py`、OpenAPI `--check`、治理检查、12 项治理测试与 `git diff --check` 全部 exit 0。写作 Prompt 改写、`other_outline` 接线、假人名形态合并、`text_humanizer` 与 Word 导出修复仍明确留到 ISSUE-081；未覆盖真实 RAGFlow、真实内网模型、生产 MySQL 或生产重部署，不建议 PM 标 done。

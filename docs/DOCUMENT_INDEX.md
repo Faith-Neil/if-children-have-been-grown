@@ -1623,3 +1623,8 @@
 | D-1268 | 2026-12-14 | [BE-ISS080-T01 交付说明](delivery/BE-ISS080-T01.md) | 交付 | parse-unification-commitment-ledger-r1 | in-review | ISSUE-080 / BE-ISS080-T01 | 三笔架构收口与 Review P0 封板交付记录 |
 | D-1269 | 2026-12-14 | [BE-ISS080-T01 代码说明](code/BE-ISS080-T01.md) | 代码 | parse-unification-commitment-ledger-r1 | in-review | ISSUE-080 / BE-ISS080-T01 | 解析、实质覆盖、承诺账本与写后蒸馏实现说明 |
 | D-1270 | 2026-12-14 | [ISSUE-080 验证记录](testing/iss080-parse-unification-commitment-ledger-2026-12-14.md) | 测试 | parse-unification-commitment-ledger-r1 | in-review | ISSUE-080 | Review P0 回归、门禁与边界实跑记录 |
+| D-1271 | 2026-12-14 | [ISSUE-081](../issues/ISSUE-081.md) | Issue | writing-engine-export-de-hardcode-r1 | in-progress | ISSUE-081 / BE-ISS081-T01 | 写作引擎、导出修复与全局去硬适配登记 |
+| D-1272 | 2026-12-14 | [ISS081 任务卡](tasks/ISS081-WRITING-ENGINE-EXPORT-DE-HARDCODE.md) | 任务 | writing-engine-export-de-hardcode-r1 | in-progress | ISSUE-081 / BE-ISS081-T01 | BE-ISS081-T01 三笔提交范围、约束与验收 |
+| D-1273 | 2026-12-14 | [BE-ISS081-T01 交付说明](delivery/BE-ISS081-T01.md) | 交付 | writing-engine-export-de-hardcode-r1 | in-progress | ISSUE-081 / BE-ISS081-T01 | 写作、导出与去硬适配交付记录 |
+| D-1274 | 2026-12-14 | [BE-ISS081-T01 代码说明](code/BE-ISS081-T01.md) | 代码 | writing-engine-export-de-hardcode-r1 | in-progress | ISSUE-081 / BE-ISS081-T01 | 写作 Prompt、导出净化与核验实现说明 |
+| D-1275 | 2026-12-14 | [ISSUE-081 验证记录](testing/iss081-writing-engine-export-de-hardcode-2026-12-14.md) | 测试 | writing-engine-export-de-hardcode-r1 | in-progress | ISSUE-081 | 跨行业回归与门禁实跑记录 |

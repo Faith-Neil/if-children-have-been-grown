@@ -27,7 +27,10 @@ _AI_OPENER_PATTERNS = [
 # 「本项目严格遵循……」可能是真实合规承诺的开头，不允许整句盲删。
 # 只有不含具体标准/法规/等级/量化指标的空洞套话才清除；含等保三级、ITSS、
 # 具体国标编号、法规名称或明确 SLA/比例承诺时原样保留实质承诺。
-_STRICT_COMPLIANCE_OPENER = re.compile(r"^本项目严格遵循[^。\n]{0,80}。(?=\s|$)", re.MULTILINE)
+_STRICT_COMPLIANCE_OPENER = re.compile(
+    r"^(?:本项目|本方案|我公司|我方)?(?:严格遵循|充分响应|始终秉承|全面贯彻)[^。\n]{0,80}。(?=\s|$)",
+    re.MULTILINE,
+)
 _SUBSTANTIVE_COMMITMENT = re.compile(
     r"等保\s*(?:[一二三四五六七八九十\d]+)\s*级|ITSS|ITIL|ISO\s*\d+|IEC\s*\d+|"
     r"GB\s*/?\s*T?\s*\d+|GB/T\s*\d+|《[^》\n]{2,80}》|"

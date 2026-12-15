@@ -68,7 +68,6 @@ def _hit(workflow: dict, leaf: dict, reason: str, hint: str) -> dict:
             "outline_title": str(leaf.get("title") or ""), "reason": reason, "rewrite_hint": hint}
 
 
-_FAKE_NAMES = ("张伟", "李娜", "王强", "刘洋", "陈晨", "赵莉", "吴涛", "周婷")
 _AI_CERTIFICATION = re.compile(r"无任何虚构与夸大|不引用历史项目[、，].*不编造|不编造人员数量或能力参数")
 
 
@@ -109,12 +108,10 @@ def _subheading_numbering_issues(body: str, chapter_number: str) -> list[str]:
 
 
 def _fake_name_hits(body: str) -> list[str]:
-    hits: list[str] = []
-    for line in str(body or "").splitlines():
-        names = [name for name in _FAKE_NAMES if name in line]
-        if len(set(names)) >= 3:
-            hits.append("、".join(dict.fromkeys(names)))
-    return hits
+    """复用单一人员姓名形态检测源；质量侧按章节聚合为一条复核命中。"""
+    from icg.domain.personnel_name_guard import unregistered_person_names
+    names = unregistered_person_names(body)
+    return ["、".join(names)] if names else []
 
 
 def _metric_mentions(body: str) -> dict[str, str]:

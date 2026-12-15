@@ -229,10 +229,15 @@ def quantities(text: str) -> list[dict]:
     for match in _QUANT.finditer(masked):
         unit = match.group("unit")
         first_unit = match.group("firstunit")
-        if first_unit and first_unit.lower() != unit.lower():
-            continue
         first = _unit_class(unit)
         if first is None:
+            continue
+        first_meta = _unit_class(first_unit) if first_unit else None
+        endpoint_factor = 1.0
+        if first_unit and first_meta is not None and first_meta["kind"] == first["kind"] and first_meta["factor"] != first["factor"]:
+            # “30分钟至2小时”两端可独立带单位；统一换算到后一个单位的基准。
+            endpoint_factor = float(first_meta["factor"]) / float(first["factor"])
+        elif first_unit and first_unit.lower() != unit.lower():
             continue
         prefix = masked[max(0, match.start() - 10):match.start()]
         suffix = masked[match.end():match.end() + 6]
@@ -246,14 +251,15 @@ def quantities(text: str) -> list[dict]:
             continue
         kind = first["kind"]
         scale = float(first["factor"])
-        low_value = float(match.group("first"))
+        low_value = float(match.group("first")) * endpoint_factor
         high_value = float(match.group("second") or match.group("first"))
         low = low_value * scale
         high = high_value * scale
         qualifier = (match.group("qual") or "") + local_prefix + local_suffix
         if match.group("second"):
             direction = "range"
-        elif re.search(r"不超过|不大于|不得超过|不超|至多|最多|以内|≤|<=", qualifier):
+        elif (re.search(r"不超过|不大于|不得超过|不超|至多|最多|以内|≤|<=", qualifier) or local_suffix.startswith("内")
+                or ("超过" in qualifier and local_suffix.startswith("未"))):
             low, high, direction = 0.0, low, "upper"
         elif re.search(r"不少于|不低于|至少|以上|≥|>=", qualifier):
             high, direction = None, "lower"
