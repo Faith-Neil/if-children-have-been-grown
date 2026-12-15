@@ -138,16 +138,37 @@ def _remove_ai_openers(text: str) -> str:
         sentence = match.group(0)
         if not _SUBSTANTIVE_COMMITMENT.search(sentence):
             return ""
-        # 可无损拆分时只去掉套话前缀，保留逗号/分号后的实质承诺；无法拆分时整句保留。
-        for separator in ("，", ",", "；", ";"):
-            if separator in sentence:
-                prefix, suffix = sentence.split(separator, 1)
-                # 待删前缀本身含具名标准/量化指标/技术义务时，整句都是实质承诺，不能裁。
-                if _SUBSTANTIVE_COMMITMENT.search(prefix):
-                    return sentence
-                suffix = suffix.strip()
-                if suffix:
-                    return suffix
+        # 可无损拆分时只去掉套话前缀；逗号/分号必须位于书名号、括号、引号外部。
+        depth = 0
+        quote_close = ""
+        split_at = -1
+        pairs = {"《": "》", "（": "）", "(": ")"}
+        closers = set(pairs.values())
+        quote_pairs = {"“": "”", '"': '"', "「": "」"}
+        for index, char in enumerate(sentence):
+            if quote_close:
+                if char == quote_close:
+                    quote_close = ""
+                continue
+            if char in quote_pairs:
+                quote_close = quote_pairs[char]
+                continue
+            if char in pairs:
+                depth += 1
+                continue
+            if char in closers:
+                depth = max(0, depth - 1)
+                continue
+            if depth == 0 and char in ("，", ",", "；", ";"):
+                split_at = index
+                break
+        if split_at >= 0:
+            prefix, suffix = sentence[:split_at], sentence[split_at + 1:]
+            if _SUBSTANTIVE_COMMITMENT.search(prefix):
+                return sentence
+            suffix = suffix.strip()
+            if suffix:
+                return suffix
         return sentence
 
     out = _STRICT_COMPLIANCE_OPENER.sub(clean_sentence, text)

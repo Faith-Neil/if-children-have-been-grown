@@ -88,3 +88,22 @@ def test_comma_prefixed_staffing_and_frequency_commitments_survive_humanizer():
     cleaned = humanize_text(text)
     assert "\u73b0\u573a\u914d\u59073\u540d\u4e13\u804c\u5de5\u7a0b\u5e08" in cleaned
     assert "\u6309\u6708\u63d0\u4ea4\u670d\u52a1\u62a5\u544a" in cleaned
+
+
+def test_tender_negated_deadline_is_kept_but_body_negation_is_excluded():
+    constraint = "\u6838\u5fc3\u7cfb\u7edf\u6545\u969c\u540e2\u5c0f\u65f6\u5185\u672a\u5b8c\u6210\u6062\u590d\u89c6\u4e3a\u65e0\u6548\u6295\u6807"
+    missing = evaluate_volume(workflow([constraint]), [{"key": "s1", "title": "\u5e94\u6025", "body": "\u6838\u5fc3\u7cfb\u7edf\u6545\u969c\u540e\u5b8c\u6210\u6062\u590d\u3002", "rows": []}])
+    covered = evaluate_volume(workflow([constraint]), [{"key": "s1", "title": "\u5e94\u6025", "body": "\u6838\u5fc3\u7cfb\u7edf\u6545\u969c\u540e1\u5c0f\u65f6\u5185\u5b8c\u6210\u6062\u590d\u3002", "rows": []}])
+    assert missing["status"] == "failed"
+    assert covered["status"] == "passed"
+
+
+def test_timeout_alarm_and_prevention_phrases_are_positive():
+    constraint = "\u6838\u5fc3\u7cfb\u7edf\u6545\u969c\u540e2\u5c0f\u65f6\u5185\u5b8c\u6210\u6062\u590d\uff0c\u4e0d\u6ee1\u8db3\u5219\u4f5c\u5e9f\u6807\u5904\u7406"
+    for body in ("\u6838\u5fc3\u7cfb\u7edf\u53d1\u751f\u6545\u969c\u540e1\u5c0f\u65f6\u5185\u5b8c\u6210\u6062\u590d\u5e76\u8bb0\u5f55\u8d85\u65f6\u544a\u8b66\u3002", "1\u5c0f\u65f6\u5185\u5b8c\u6210\u6062\u590d\uff0c\u786e\u4fdd\u4e0d\u8d85\u65f6\u3002"):
+        assert evaluate_volume(workflow([constraint]), [{"key": "s1", "title": "\u5e94\u6025", "body": body, "rows": []}])["status"] == "passed"
+
+
+def test_humanizer_does_not_split_comma_inside_book_title_parentheses():
+    text = "\u672c\u9879\u76ee\u4e25\u683c\u9075\u5faa\u300a\u503c\u73ed\u7ba1\u7406\u529e\u6cd5\uff08V1.0\uff0c\u8bd5\u884c\uff09\u300b\u3002"
+    assert text in humanize_text(text)

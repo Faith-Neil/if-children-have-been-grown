@@ -220,7 +220,7 @@ def _quantity_subject(text: str, start: int, end: int, action: str) -> str:
     return prefix[-12:] if len(prefix) >= 2 else ""
 
 
-def quantities(text: str) -> list[dict]:
+def quantities(text: str, exclude_negated: bool = False) -> list[dict]:
     """提取带方向的量化承诺区间：上界 [0,v]、下界 [v,∞)、范围 [a,b]、点值 [v,v]。"""
     value = str(text or "")
     out: list[dict] = []
@@ -272,7 +272,9 @@ def quantities(text: str) -> list[dict]:
         clause_end_candidates = [masked.find(mark, match.end()) for mark in bounds if masked.find(mark, match.end()) >= 0]
         clause_end = min(clause_end_candidates) if clause_end_candidates else len(masked)
         clause_text = masked[clause_start:clause_end]
-        if re.search(r"未完成|未能|无法在|未在|超时", clause_text):
+        positive_timeout = re.search(r"超时(?:告警|预警|提醒|升级)|不超时|避免超时|防止超时", clause_text)
+        negated_context = re.search(r"未完成|未能|无法在|未在|(?<!不)超时(?!告警|预警|提醒|升级)", clause_text) and not positive_timeout
+        if exclude_negated and negated_context:
             last_quantity_end = match.end()
             continue
         out.append({
@@ -508,7 +510,7 @@ def _quantities_covered(features: dict, evidence: str) -> bool:
             required_subject = str(required.get("subject") or "")
             if required_subject and not _subject_matches(required_subject, clause) and not _implicit_subject_prefix(clause):
                 continue
-            actual_items = quantities(clause)
+            actual_items = quantities(clause, exclude_negated=True)
             if required.get("action"):
                 actual_items = [item for item in actual_items if item.get("action") == required.get("action")]
             if any(quantity_ok(required, actual) for actual in actual_items):
