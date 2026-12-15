@@ -393,56 +393,11 @@ _CURRENT_CLIENT_TARGET = re.compile(r"(?:为|向)(?:招标人|采购人|甲方|�
 _ORGANIZATION_TOKEN = re.compile(r"[一-鿿]{2,12}(?:医院|银行|公司|集团|局|中心|大学|学院|单位)")
 
 
-def _fake_person_name_warnings(body: str) -> list[str]:
-    """典型 AI 占位姓名出现在人员配置/拟派人员语境时提示人工复核。"""
-    warnings: list[str] = []
-    text = str(body or "")
-    lines = text.splitlines()
-    # 人员表常把「姓名/岗位」放在表头，数据行只剩 `| 张伟 | 本科 |`。
-    # 表头后的连续表格行同样视为人员配置语境；正文则保留就近词窗口判断。
-    personnel_table_rows: set[int] = set()
-    table_tail = 0
-    for index, line in enumerate(lines):
-        stripped = line.strip()
-        if not stripped:
-            table_tail = 0
-            continue
-        if _PERSONNEL_CONTEXT.search(line):
-            personnel_table_rows.add(index)
-            if "|" in line or "人员配置" in line or "人员表" in line:
-                table_tail = 8
-            continue
-        if table_tail and "|" in line:
-            personnel_table_rows.add(index)
-            if not re.fullmatch(r"[|\s:\-—]+", stripped):
-                table_tail -= 1
-        elif table_tail and not re.fullmatch(r"[|\s:\-—]+", stripped):
-            table_tail = 0
-    found: list[str] = []
-    offset = 0
-    line_numbers: dict[int, int] = {}
-    for index, line in enumerate(lines):
-        line_numbers[index] = offset
-        offset += len(line) + 1
-    for name in _AI_PLACEHOLDER_NAMES:
-        for match in re.finditer(re.escape(name), text):
-            start = max(0, match.start() - 36)
-            end = min(len(text), match.end() + 36)
-            context = text[start:end]
-            line_index = 0
-            for index, line_start in line_numbers.items():
-                if line_start <= match.start():
-                    line_index = index
-                else:
-                    break
-            if line_index not in personnel_table_rows and not _PERSONNEL_CONTEXT.search(context):
-                continue
-            if name not in found:
-                found.append(name)
-            break
-    if found:
-        warnings.append("疑似 AI 占位假人名：{}出现在人员配置/拟派人员语境，请人工复核真实人员材料".format("、".join(found[:4])))
-    return warnings
+def _fake_person_name_warnings(body: str, evidence_text: str = "") -> list[str]:
+    """人员语境中的未登记姓名提示人工复核；不维护样本姓名黑名单。"""
+    from icg.domain.personnel_name_guard import personnel_name_warning
+    warning = personnel_name_warning(body, evidence_text)
+    return [warning] if warning else []
 
 
 def _material_corpus(workflow: dict | None) -> str:
@@ -532,8 +487,8 @@ def _year_achievement_sentences(body: str) -> list[str]:
 
 def _fabrication_warnings(body: str, workflow: dict | None) -> list[str]:
     """轻量防造假核验：假人名与无材料佐证的具体年份客户战绩，仅提示不阻断。"""
-    warnings = _fake_person_name_warnings(body)
     corpus = _material_corpus(workflow)
+    warnings = _fake_person_name_warnings(body, corpus)
     for sentence in _year_achievement_sentences(body):
         if _achievement_supported(sentence, corpus):
             continue

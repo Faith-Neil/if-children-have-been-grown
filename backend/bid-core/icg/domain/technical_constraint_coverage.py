@@ -220,7 +220,7 @@ def _quantity_subject(text: str, start: int, end: int, action: str) -> str:
     return prefix[-12:] if len(prefix) >= 2 else ""
 
 
-def quantities(text: str) -> list[dict]:
+def quantities(text: str, exclude_negated: bool = False) -> list[dict]:
     """提取带方向的量化承诺区间：上界 [0,v]、下界 [v,∞)、范围 [a,b]、点值 [v,v]。"""
     value = str(text or "")
     out: list[dict] = []
@@ -229,10 +229,15 @@ def quantities(text: str) -> list[dict]:
     for match in _QUANT.finditer(masked):
         unit = match.group("unit")
         first_unit = match.group("firstunit")
-        if first_unit and first_unit.lower() != unit.lower():
-            continue
         first = _unit_class(unit)
         if first is None:
+            continue
+        first_meta = _unit_class(first_unit) if first_unit else None
+        endpoint_factor = 1.0
+        if first_unit and first_meta is not None and first_meta["kind"] == first["kind"] and first_meta["factor"] != first["factor"]:
+            # “30分钟至2小时”两端可独立带单位；统一换算到后一个单位的基准。
+            endpoint_factor = float(first_meta["factor"]) / float(first["factor"])
+        elif first_unit and first_unit.lower() != unit.lower():
             continue
         prefix = masked[max(0, match.start() - 10):match.start()]
         suffix = masked[match.end():match.end() + 6]
@@ -246,20 +251,32 @@ def quantities(text: str) -> list[dict]:
             continue
         kind = first["kind"]
         scale = float(first["factor"])
-        low_value = float(match.group("first"))
+        low_value = float(match.group("first")) * endpoint_factor
         high_value = float(match.group("second") or match.group("first"))
         low = low_value * scale
         high = high_value * scale
+        if match.group("second") and low > high:
+            last_quantity_end = match.end()
+            continue
         qualifier = (match.group("qual") or "") + local_prefix + local_suffix
         if match.group("second"):
             direction = "range"
-        elif re.search(r"不超过|不大于|不得超过|不超|至多|最多|以内|≤|<=", qualifier):
+        elif (re.search(r"不超过|不大于|不得超过|不超|至多|最多|以内|≤|<=", qualifier) or local_suffix.startswith("内")
+                or ("超过" in qualifier and local_suffix.startswith("未"))):
             low, high, direction = 0.0, low, "upper"
         elif re.search(r"不少于|不低于|至少|以上|≥|>=", qualifier):
             high, direction = None, "lower"
         else:
             direction = "exact"
         action = _nearest_action(masked, match.start(), match.end())
+        clause_end_candidates = [masked.find(mark, match.end()) for mark in bounds if masked.find(mark, match.end()) >= 0]
+        clause_end = min(clause_end_candidates) if clause_end_candidates else len(masked)
+        clause_text = masked[clause_start:clause_end]
+        positive_timeout = re.search(r"超时(?:告警|预警|提醒|升级)|不超时|避免超时|防止超时", clause_text)
+        negated_context = re.search(r"未完成|未能|无法在|未在|(?<!不)超时(?!告警|预警|提醒|升级)", clause_text) and not positive_timeout
+        if exclude_negated and negated_context:
+            last_quantity_end = match.end()
+            continue
         out.append({
             "kind": kind,
             "value": low,
@@ -280,6 +297,10 @@ def quantity_ok(required: dict, actual: dict) -> bool:
     """正文承诺区间必须完全包含于条款允许区间。"""
     if required.get("kind") != actual.get("kind"):
         return False
+    for item in (required, actual):
+        item_low = item.get("low"); item_high = item.get("high")
+        if item_low is not None and item_high is not None and float(item_low) > float(item_high):
+            return False
     req_low = float(required.get("low") if required.get("low") is not None else 0.0)
     req_high = required.get("high")
     got_low = actual.get("low")
@@ -489,7 +510,7 @@ def _quantities_covered(features: dict, evidence: str) -> bool:
             required_subject = str(required.get("subject") or "")
             if required_subject and not _subject_matches(required_subject, clause) and not _implicit_subject_prefix(clause):
                 continue
-            actual_items = quantities(clause)
+            actual_items = quantities(clause, exclude_negated=True)
             if required.get("action"):
                 actual_items = [item for item in actual_items if item.get("action") == required.get("action")]
             if any(quantity_ok(required, actual) for actual in actual_items):

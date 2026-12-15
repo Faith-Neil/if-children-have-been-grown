@@ -389,6 +389,13 @@ def compare(fact: Slot, body: Slot) -> str:
     left, right = fact.value, body.value
     if _same_interval(left, right):
         return "ok"
+
+    def point_inside(container: Interval, point: Interval) -> bool:
+        singleton = point.low is not None and point.high is not None and point.low == point.high
+        return singleton and _inside(point, container)
+
+    if point_inside(left, right) or point_inside(right, left):
+        return "ok"
     direction = fact.normalized_direction()
     if direction == "exact":
         if right.low == left.low and right.high is None:

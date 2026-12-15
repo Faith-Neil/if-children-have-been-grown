@@ -27,12 +27,16 @@ _AI_OPENER_PATTERNS = [
 # 「本项目严格遵循……」可能是真实合规承诺的开头，不允许整句盲删。
 # 只有不含具体标准/法规/等级/量化指标的空洞套话才清除；含等保三级、ITSS、
 # 具体国标编号、法规名称或明确 SLA/比例承诺时原样保留实质承诺。
-_STRICT_COMPLIANCE_OPENER = re.compile(r"^本项目严格遵循[^。\n]{0,80}。(?=\s|$)", re.MULTILINE)
+_STRICT_COMPLIANCE_OPENER = re.compile(
+    r"^(?:本项目|本方案|我公司|我方)?(?:严格遵循|充分响应|始终秉承|全面贯彻)[^。\n]{0,80}。(?=\s|$)",
+    re.MULTILINE,
+)
 _SUBSTANTIVE_COMMITMENT = re.compile(
     r"等保\s*(?:[一二三四五六七八九十\d]+)\s*级|ITSS|ITIL|ISO\s*\d+|IEC\s*\d+|"
     r"GB\s*/?\s*T?\s*\d+|GB/T\s*\d+|《[^》\n]{2,80}》|"
     r"网络安全法|数据安全法|个人信息保护法|密码法|保密法|招标投标法|政府采购法|"
-    r"\d+(?:\.\d+)?\s*(?:分钟|小时|个工作日|工作日|天|日|周|个月|月|年|%|％)|"
+    r"\d+(?:\.\d+)?\s*(?:分钟|小时|个工作日|工作日|天|日|周|个月|月|年|%|％|名|人|次|份|套|个)|"
+    r"每(?:日|天|周|月|季度|半年|年)|"
     r"(?:[一二三四五六七八九十\d]+级|甲级|乙级|A级|B级|C级)|"
     r"(?:故障|迁移|割接|部署|安装调试|调优|安全加固|培训|文档交付|通过验收|验收合格|巡检|备份|恢复)"
 )
@@ -134,16 +138,37 @@ def _remove_ai_openers(text: str) -> str:
         sentence = match.group(0)
         if not _SUBSTANTIVE_COMMITMENT.search(sentence):
             return ""
-        # 可无损拆分时只去掉套话前缀，保留逗号/分号后的实质承诺；无法拆分时整句保留。
-        for separator in ("，", ",", "；", ";"):
-            if separator in sentence:
-                prefix, suffix = sentence.split(separator, 1)
-                # 待删前缀本身含具名标准/量化指标/技术义务时，整句都是实质承诺，不能裁。
-                if _SUBSTANTIVE_COMMITMENT.search(prefix):
-                    return sentence
-                suffix = suffix.strip()
-                if suffix and _SUBSTANTIVE_COMMITMENT.search(suffix):
-                    return suffix
+        # 可无损拆分时只去掉套话前缀；逗号/分号必须位于书名号、括号、引号外部。
+        depth = 0
+        quote_close = ""
+        split_at = -1
+        pairs = {"《": "》", "（": "）", "(": ")"}
+        closers = set(pairs.values())
+        quote_pairs = {"“": "”", '"': '"', "「": "」"}
+        for index, char in enumerate(sentence):
+            if quote_close:
+                if char == quote_close:
+                    quote_close = ""
+                continue
+            if char in quote_pairs:
+                quote_close = quote_pairs[char]
+                continue
+            if char in pairs:
+                depth += 1
+                continue
+            if char in closers:
+                depth = max(0, depth - 1)
+                continue
+            if depth == 0 and char in ("，", ",", "；", ";"):
+                split_at = index
+                break
+        if split_at >= 0:
+            prefix, suffix = sentence[:split_at], sentence[split_at + 1:]
+            if _SUBSTANTIVE_COMMITMENT.search(prefix):
+                return sentence
+            suffix = suffix.strip()
+            if suffix:
+                return suffix
         return sentence
 
     out = _STRICT_COMPLIANCE_OPENER.sub(clean_sentence, text)

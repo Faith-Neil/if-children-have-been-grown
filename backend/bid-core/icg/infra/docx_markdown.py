@@ -17,7 +17,7 @@ _TABLE_RULE = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$")
 _BULLET = re.compile(r"^\s*[-*+]\s+(.+)$")
 _ORDERED = re.compile(r"^\s*(\d{1,3})[.)、]\s+(.+)$")
 _BOLD = re.compile(r"\*\*(.+?)\*\*|__(.+?)__")
-_LEFTOVER = re.compile(r"(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?![\w*])|`([^`]+)`")
+_LEFTOVER = re.compile(r"(?<!\d)\*(?!\s)(.+?)(?<!\s)\*(?!\d)|`([^`]+)`")
 
 
 @dataclass
@@ -37,16 +37,42 @@ class Block:
 def runs(text: str) -> list[tuple[str, bool]]:
     """“**加粗**”拆成加粗片段；单个 * 包着的强调和 `代码` 去掉符号保留文字。`<u>` 只留给编辑台，导出时去掉标签。"""
     text = re.sub(r"</?u>", "", text, flags=re.IGNORECASE)
-    text = _LEFTOVER.sub(lambda m: m.group(1) or m.group(2), text)
+
+    def clean(fragment: str) -> str:
+        return _LEFTOVER.sub(lambda m: m.group(1) or m.group(2), fragment)
+
     out, last = [], 0
     for match in _BOLD.finditer(text):
         if match.start() > last:
-            out.append((text[last:match.start()], False))
-        out.append((match.group(1) or match.group(2), True))
+            out.append((clean(text[last:match.start()]), False))
+        out.append((clean(match.group(1) or match.group(2)), True))
         last = match.end()
     if last < len(text):
-        out.append((text[last:], False))
+        out.append((clean(text[last:]), False))
     return [(t, b) for t, b in out if t] or [("", False)]
+
+
+def _append_heading_blocks(result: list[Block], level: int, text: str, line_index: int) -> None:
+    """标题进入 Word 前做确定性防污染：无编号一级标题降级加粗正文；超长/粘连正文标题拆分或降级。"""
+    clean_text = str(text or "").strip()
+    if not clean_text:
+        return
+    numbered = bool(re.match(r"^(?:第?[一二三四五六七八九十百]+[章节部分篇]|\d+(?:\.\d+)*)[、.\s]", clean_text))
+    if level == 1 and not numbered and line_index > 0:
+        result.append(Block("para", (line_index, line_index), runs=[(clean_text, True)]))
+        return
+    sentence_at = clean_text.find("。")
+    too_long = len(clean_text) > 60
+    if too_long or (sentence_at >= 0 and sentence_at < len(clean_text) - 1):
+        prefix = clean_text[:sentence_at].strip() if sentence_at >= 0 else ""
+        rest = clean_text[sentence_at + 1:].strip() if sentence_at >= 0 else ""
+        if prefix and len(prefix) <= 60 and numbered and rest:
+            result.append(Block("heading", (line_index, line_index), level=level, runs=runs(prefix)))
+            result.append(Block("para", (line_index, line_index), runs=runs(rest)))
+        else:
+            result.append(Block("para", (line_index, line_index), runs=runs(clean_text)))
+        return
+    result.append(Block("heading", (line_index, line_index), level=level, runs=runs(clean_text)))
 
 
 def _cells(line: str) -> list[str]:
@@ -64,7 +90,7 @@ def blocks(content: str) -> list[Block]:
         line = lines[index]
         heading = _HEADING.match(line)
         if heading:
-            result.append(Block("heading", (index, index), level=len(heading.group(1)), runs=runs(heading.group(2))))
+            _append_heading_blocks(result, len(heading.group(1)), heading.group(2), index)
             index += 1
             continue
         if _TABLE_ROW.match(line) and index + 1 < len(lines) and _TABLE_RULE.match(lines[index + 1]):

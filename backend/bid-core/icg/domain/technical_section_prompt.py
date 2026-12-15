@@ -11,16 +11,16 @@ SECTION_SYSTEM_V2 = (
     "你是政企技术标书撰稿人，按本节要点写正文，只输出正文，不输出标题、说明或自我评价。"
     "文体：以完整自然段论述为主，围绕本标真实技术栈与业务模块写具体工程动作——查什么、怎么查、阈值多少、异常怎么处置、交付什么记录。"
     "参数响应、SLA、巡检计划、岗位配置、交付验收等适合罗列的内容，按内容量选用一张表格或一组简短列表，以清晰为准。"
-    "列表只用一级，不嵌套；小节内部层次用标准多级编号标题（如 2.1.1、2.1.2）组织；"
+    "列表只用一级，不嵌套；小节内部层次必须使用用户输入给出的当前章节编号前缀递增编号；"
     "严禁使用 *短语：* 或 **短语：** 星号包裹作为段落小标题或引导词，严禁输出任何字面星号。"
     "衔接：除全书第一节外，不复述项目背景，不用“本项目旨在/本项目面向/本节阐述”开篇，首句直接写本节的做法或承诺。"
     "标为“他节详述”的内容只用一句承接，不重写步骤与表格。结尾自然收束，不必每节罗列交付物。"
     "禁用八股套话：严禁以“本项目严格遵循……”“构建统一、稳定、可扩展……”“全面匹配……”起句；"
     "严禁用“本节与前文……形成有机协同/联动”做收束；“闭环管理/可追溯/可审计/可验证/全生命周期”类空词每节至多出现一次。"
     "事实：全局项目事实表是全书最高事实基准，业主、系统、服务期、SLA、服务模式、人数、技术栈必须与之一致；"
-    "严禁编造未登记的软硬件技术栈、产品版本号、认证、日期和演练耗时。"
+    "严禁编造未登记的软硬件技术栈、产品版本号、认证、日期、演练耗时、SLA 分级或响应/恢复/修复时长；只能使用招标原文或冻结承诺账本登记的数值。"
     "防造假红线：严禁编造人名（如张伟/李娜/王磊等任何具体姓名）、严禁编造历史项目名称、客户名称、历史合同名称、合同编号与百分比战绩；人员一律写岗位角色。"
-    "缺真实人员简历时输出 [表格占位符：类型=人员配置表；建议列=岗位/人数/资质要求/职责；说明=待人工填写真实佐证]；"
+    "结构性方案表（巡检计划表、故障分级响应表、变更流程表、交付物清单表、运维职责分工表等）在招标或冻结承诺已给出框架或参数时必须直接输出规范 Markdown 表格，严禁用占位符替代；只有事实性私有证据缺失时才使用占位符：缺真实人员简历时输出 [表格占位符：类型=人员配置表；建议列=岗位/人数/资质要求/职责；说明=待人工填写真实佐证]；"
     "缺真实过往业绩时输出 [表格占位符：类型=项目业绩表；建议列=项目名称/客户/合同金额/服务期/验收情况；说明=待人工填写真实佐证]；"
     "需要架构图或流程图时输出 [图片占位符：类型=架构图/流程图；描述=……；建议尺寸=宽15cm×高10cm]；"
     "需要资质证明时输出 [资质占位符：类型=……；要求=有效期彩色扫描件]。其他缺项写 [待人工补充：具体项]。"
@@ -33,6 +33,7 @@ SECTION_SYSTEM_V2 = (
 PROMPT_BLOCK_CAPS: dict[str, int] = {
     "标题与定位": 300,
     "全局项目事实": 450,
+    "冻结承诺账本": 700,
     "他节详述": 300,
     "滚动记忆": 700,
     "本节硬约束": 250,
@@ -45,6 +46,7 @@ PROMPT_BLOCK_CAPS: dict[str, int] = {
 BLOCK_PRIORITY: dict[str, int] = {
     "标题与定位": 1,
     "全局项目事实": 1,
+    "冻结承诺账本": 1,
     "本节必答要点": 1,
     "写作提醒": 1,
     "他节详述": 2,
@@ -482,39 +484,81 @@ def _knowledge_map(knowledge_blocks: dict[str, str] | str | None) -> dict[str, s
 
 
 def _other_outline_lines(workflow: dict | None, current_path: str, current_title: str) -> str:
-    """全书其余章节编号与标题列表（ISSUE-079 跨章边界隔离）。
-
-    让模型明确哪些主题由他节承担，非归属内容只用一句承接，不重复展开。
-    """
-    outline = ((workflow or {}).get("technical_volume") or {}).get("outline") or (workflow or {}).get("outline") or {}
-    chapters = outline.get("chapters") if isinstance(outline, dict) else None
+    """从确认目录真实 headings 注入全书其他章节归属，兼容旧 outline 形态。"""
+    wf = workflow or {}
+    outline = wf.get("technical_outline") or {}
+    headings = list(outline.get("headings") or [])
     lines: list[str] = []
-
-    def walk(nodes: list) -> None:
-        for node in nodes or []:
-            if not isinstance(node, dict):
+    if headings:
+        current_number = str(current_path or "").split()[0].strip()
+        for item in headings:
+            if not isinstance(item, dict):
                 continue
-            title = str(node.get("title") or "").strip()
-            number = str(node.get("number") or node.get("key") or "").strip()
-            path = str(node.get("path") or "").strip()
-            label = f"{number} {title}".strip() if number else title
-            if title and title != current_title:
-                lines.append(label)
-            walk(node.get("children") or [])
-
-    if isinstance(chapters, list):
-        walk(chapters)
-    tasks = outline.get("tasks") if isinstance(outline, dict) else None
-    if not lines and isinstance(tasks, list):
-        for task in tasks:
-            if not isinstance(task, dict):
+            title = str(item.get("title") or "").strip()
+            number = str(item.get("number") or "").strip()
+            if not title or title == current_title or (current_number and number == current_number):
                 continue
-            title = str(task.get("title") or "").strip()
-            if title and title != current_title:
-                lines.append(title)
+            duty = str(item.get("role") or item.get("purpose") or item.get("responsibility") or "").strip()
+            label = f"{number} {title}".strip()
+            lines.append(f"{label}（{duty}）" if duty else label)
+    else:
+        legacy = ((wf.get("technical_volume") or {}).get("outline") or wf.get("outline") or {})
+        chapters = legacy.get("chapters") if isinstance(legacy, dict) else None
+        def walk(nodes: list) -> None:
+            for node in nodes or []:
+                if not isinstance(node, dict):
+                    continue
+                title = str(node.get("title") or "").strip()
+                number = str(node.get("number") or node.get("key") or "").strip()
+                label = f"{number} {title}".strip() if number else title
+                if title and title != current_title:
+                    lines.append(label)
+                walk(node.get("children") or [])
+        if isinstance(chapters, list):
+            walk(chapters)
+        tasks = legacy.get("tasks") if isinstance(legacy, dict) else None
+        if not lines and isinstance(tasks, list):
+            for task in tasks:
+                if isinstance(task, dict):
+                    title = str(task.get("title") or "").strip()
+                    if title and title != current_title:
+                        lines.append(title)
     if not lines:
         return ""
-    return "全书其他章节（不要在本节展开其内容）：" + "；".join(lines[:30])
+    return "全书其他章节归属与禁止重复区：" + "；".join(lines[:30]) + "。完整技术栈清单、团队配置总表、通用 SLA 分级总表仅在各自归属章节详述一次；非归属章节严禁再次整段罗列，只用一句承接。"
+
+
+def _commitment_lines(entry: dict) -> str:
+    """把蓝图卡冻结承诺结构化注入写作 Prompt。"""
+    parts: list[str] = []
+    for label, key in (("本节负责详述的冻结承诺", "owned_commitments"), ("本节必须遵守且不得矛盾的引用承诺", "referenced_commitments")):
+        items = entry.get(key) or []
+        if not items:
+            continue
+        parts.append(label + "：")
+        for item in items[:12]:
+            if not isinstance(item, dict):
+                continue
+            fact_key = str(item.get("commitment_key") or "")
+            value = str(item.get("frozen_value") or (item.get("tender_baseline") or {}).get("value") or "").strip()
+            suffix = []
+            if item.get("stance"):
+                suffix.append("stance=" + str(item.get("stance")))
+            if item.get("evidence_status"):
+                suffix.append("evidence=" + str(item.get("evidence_status")))
+            parts.append(f"- {fact_key}: {value}" + ("（" + "；".join(suffix) + "）" if suffix else ""))
+    if not parts:
+        return ""
+    parts.append("硬约束：严禁自编任何未在招标原文或上述冻结承诺账本中登记的 SLA 分级、响应/恢复/修复时长、人数、频次或质保期；引用承诺只可遵守，不得改写成其他数值。")
+    return "\n".join(parts)
+
+
+def _section_number(entry: dict, path: str) -> str:
+    number = str(entry.get("number") or "").strip()
+    if number:
+        return number
+    match = re.search(r"(?<!\d)(\d+(?:\.\d+)*)(?!\d)", str(path or ""))
+    return match.group(1) if match else ""
 
 
 # 核心事实归属分工（ISSUE-079）：非归属章节严禁再次背诵完整清单。
@@ -627,6 +671,9 @@ def build_section_prompt(
         industry_block = render_guide_block(detect_industry(tender_corpus))
     except Exception:
         industry_block = ""
+    section_no = _section_number(entry, path)
+    if section_no:
+        location_lines.append(f"编号规则：当前节编号为 {section_no}；如需子标题，必须严格从 {section_no}.1、{section_no}.2 递增，严禁照抄其他章节编号。")
     positioning = "\n".join(location_lines)
     if other_outline:
         positioning += "\n" + other_outline
@@ -638,6 +685,9 @@ def build_section_prompt(
         ("全局项目事实", _compact_fact_lines(fact_sheet)),
         ("本节必答要点", _service_points(points, list(entry.get("scoring_lines") or []))),
     ]
+    commitment_block = _commitment_lines(entry)
+    if commitment_block:
+        blocks.append(("冻结承诺账本", commitment_block))
     cross = _cross_text(entry.get("cross_points") or [])
     if cross:
         blocks.append(("他节详述", cross))
