@@ -786,6 +786,7 @@
 | [BE-ISS079-T01](tasks/ISS079-WRITING-QUALITY-DEAI-SANITIZATION.md#be-iss079-t01) | 解析净化、去 AI 味写作架构升级与导出质检加固（三笔提交） | in-review | origin/main @ 327728a（PR #71 合入后） | [ISSUE-079](../issues/ISSUE-079.md) | [交付](delivery/BE-ISS079-T01.md) |
 | [BE-ISS080-T01](tasks/ISS080-PARSE-UNIFICATION-COMMITMENT-LEDGER.md#be-iss080-t01) | 解析单轨化、废标真闭环与写前承诺对照表（三笔提交） | in-review | origin/main @ b2aa86b（PR #72 合入后） | [ISSUE-080](../issues/ISSUE-080.md) | [交付](delivery/BE-ISS080-T01.md) |
 | [BE-ISS081-T01](tasks/ISS081-WRITING-ENGINE-EXPORT-DE-HARDCODE.md#be-iss081-t01) | 写作引擎、导出修复与全局去硬适配（三笔提交） | in-review | origin/main @ b0873dd（PR #73 合入后） | [ISSUE-081](../issues/ISSUE-081.md) | [交付](delivery/BE-ISS081-T01.md) |
+| [BE-ISS082-T01](tasks/ISS082-WRITING-FOCUS-TOC-CLEAN-LEDGER-PRECISION.md#be-iss082-t01) | 承诺账本提纯、整句标题根治与核验蒸馏精准化（三笔提交） | in-review | origin/main @ fddaa03 | [ISSUE-082](../issues/ISSUE-082.md) | [交付](delivery/BE-ISS082-T01.md) |
 <!-- task-board:end -->
 
 ## 每次推进的同步顺序
