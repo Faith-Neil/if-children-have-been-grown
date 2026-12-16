@@ -17,6 +17,8 @@ SECTION_SYSTEM_V2 = (
     "标为“他节详述”的内容只用一句承接，不重写步骤与表格。结尾自然收束，不必每节罗列交付物。"
     "禁用八股套话：严禁以“本项目严格遵循……”“构建统一、稳定、可扩展……”“全面匹配……”起句；"
     "严禁用“本节与前文……形成有机协同/联动”做收束；“闭环管理/可追溯/可审计/可验证/全生命周期”类空词每节至多出现一次。"
+    "子标题必须是简洁名词短语（建议4～16字），严禁写完整句子，严禁包含逗号、句号、冒号，严禁以「如下：」类引导语收尾；标题单独成行，正文另起一行。"
+    "结构性表格必须使用标准 Markdown 管道表格（| 列1 | 列2 |），严禁用分号拼接纯文本伪装表格。"
     "事实：全局项目事实表是全书最高事实基准，业主、系统、服务期、SLA、服务模式、人数、技术栈必须与之一致；"
     "严禁编造未登记的软硬件技术栈、产品版本号、认证、日期、演练耗时、SLA 分级或响应/恢复/修复时长；只能使用招标原文或冻结承诺账本登记的数值。"
     "防造假红线：严禁编造人名（如张伟/李娜/王磊等任何具体姓名）、严禁编造历史项目名称、客户名称、历史合同名称、合同编号与百分比战绩；人员一律写岗位角色。"
@@ -528,6 +530,50 @@ def _other_outline_lines(workflow: dict | None, current_path: str, current_title
     return "全书其他章节归属与禁止重复区：" + "；".join(lines[:30]) + "。完整技术栈清单、团队配置总表、通用 SLA 分级总表仅在各自归属章节详述一次；非归属章节严禁再次整段罗列，只用一句承接。"
 
 
+# 承诺账本机器键 → 人类可读标签：写作模型只看中文标签与冻结值，
+# 原始哈希键（sla.response / technical_spec.b9fd67b2 / redline.908e5b68）绝不进正文写作 Prompt。
+_COMMITMENT_KEY_LABELS: tuple[tuple[str, str], ...] = (
+    ("sla.recovery.severe", "SLA-严重故障恢复"),
+    ("sla.recovery.general", "SLA-故障恢复"),
+    ("sla.recovery", "SLA-故障恢复"),
+    ("sla.arrival", "SLA-到场"),
+    ("sla.response", "SLA-响应"),
+    ("sla", "SLA"),
+    ("headcount", "人数"),
+    ("frequency", "频次"),
+    ("headcount.onsite", "人数-驻场"),
+    ("headcount.total", "人数-团队"),
+    ("frequency.inspection", "频次-巡检"),
+    ("frequency.backup", "频次-备份"),
+    ("frequency.drill", "频次-演练"),
+    ("warranty.period", "质保期"),
+    ("service_duration", "服务期"),
+    ("delivery_deadline", "交付时限"),
+    ("deliverable", "交付物"),
+    ("qualification_or_case", "企业私有证据"),
+    ("redline", "硬红线"),
+    ("technical_spec", "技术要求"),
+)
+
+
+def _commitment_label(fact_key: str) -> str:
+    """机器键转人类可读标签；哈希后缀与序号去机化，不残留 sha 片段。"""
+    key = str(fact_key or "").strip()
+    best = ""
+    label = "承诺"
+    for prefix, name in _COMMITMENT_KEY_LABELS:
+        if (key == prefix or key.startswith(prefix + ".")) and len(prefix) > len(best):
+            best, label = prefix, name
+    suffix = key[len(best):].lstrip(".") if best else ""
+    if not suffix:
+        return label
+    if re.fullmatch(r"\d+", suffix):
+        return f"{label}#{suffix}"
+    if re.fullmatch(r"[0-9a-f]{4,}", suffix, re.IGNORECASE):
+        return label
+    return f"{label}-{suffix[:24]}"
+
+
 def _commitment_lines(entry: dict) -> str:
     """把蓝图卡冻结承诺结构化注入写作 Prompt。"""
     parts: list[str] = []
@@ -539,7 +585,7 @@ def _commitment_lines(entry: dict) -> str:
         for item in items[:12]:
             if not isinstance(item, dict):
                 continue
-            fact_key = str(item.get("commitment_key") or "")
+            fact_key = _commitment_label(item.get("commitment_key") or "")
             value = str(item.get("frozen_value") or (item.get("tender_baseline") or {}).get("value") or "").strip()
             suffix = []
             if item.get("stance"):
@@ -668,9 +714,21 @@ def build_section_prompt(
                     for page in (record.get("pages") or [])[:6]:
                         chunks.append(str(page.get("text") if isinstance(page, dict) else page or ""))
             tender_corpus = "\n".join(chunks)
-        industry_block = render_guide_block(detect_industry(tender_corpus))
+        industry_block = render_guide_block(
+            detect_industry(tender_corpus),
+            section_title=str(title or ""),
+            section_role=role,
+        )
     except Exception:
         industry_block = ""
+    # tech_route 只在总体架构/技术匹配主责节及确需技术栈操作的节注入；
+    # 报告沟通、人员配置、通用承诺、服务制度类节不再反复喂完整技术栈清单。
+    if isinstance(fact_sheet, dict) and str(fact_sheet.get("tech_route") or "").strip():
+        title_text = str(title or "")
+        _NON_STACK = re.compile(r"报告|汇报|沟通|人员|团队|岗位|承诺|制度|培训|保障|管理措施|服务管理")
+        _STACK_OP = re.compile(r"架构|总体|技术|系统|平台|网络|安全|数据库|中间件|运维|巡检|监控|备份|迁移|部署|割接|故障")
+        if _NON_STACK.search(title_text) and not _STACK_OP.search(title_text):
+            fact_sheet = {key: value for key, value in fact_sheet.items() if key != "tech_route"}
     section_no = _section_number(entry, path)
     if section_no:
         location_lines.append(f"编号规则：当前节编号为 {section_no}；如需子标题，必须严格从 {section_no}.1、{section_no}.2 递增，严禁照抄其他章节编号。")

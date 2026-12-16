@@ -11,6 +11,15 @@ from icg.domain.domain import iso_time
 
 _PRIVATE_FACT = re.compile(r"姓名|履历|简历|业绩|合同|证书|资质|案例|社保|职称|项目经理|负责人")
 _NUMERIC = re.compile(r"\d+(?:\.\d+)?\s*(?:分钟|小时|天|日|周|个月|月|年|人|名|次|台|套|%|％)")
+# 量化门槛判定：sla/headcount/frequency 类目必须有明确数字阈值或周期量级才成立，
+# 否则「数据备份与恢复检测」「提供运维技术培训」这类普通功能/伴随服务条款会被误归。
+_QUANTIFIED = re.compile(
+    r"\d+(?:\.\d+)?\s*(?:分钟|小时|天|日|周|个月|月|年|人|名|次|台|套|%|％)"
+    r"|7\s*[×xX\*]\s*24|24\s*小时|每(?:日|天|周|月|季度|半年|年|满)"
+)
+# 招标原文留空/待填的量化指标（如「不少于（　）人」「__名」）：企业档案缺失时必须
+# 标 missing_evidence，防止模型跨章各自编造人数或 SLA。
+_BLANK_QUANTITY = re.compile(r"[（(][\s　_＿—-]*[)）]\s*(?:人|名|分钟|小时|天|日|个月|月|年)|_＿—{2,}\s*(?:人|名|分钟|小时|天|日|年)|不少于[\s　_＿]{1,4}(?:人|名)")
 
 
 def _compact(text: Any) -> str:
@@ -25,23 +34,24 @@ def _classification(text: str, row: dict) -> tuple[str, str]:
     blob = _compact(text)
     if row.get("is_rejection_criterion") or str(row.get("importance") or "").lower() in ("star", "disqualification") or row.get("star"):
         return "redline", "redline." + _digest(blob)
-    if re.search(r"严重|重大|一级|紧急", blob) and re.search(r"恢复|修复|排除故障", blob):
+    quantified = bool(_QUANTIFIED.search(blob) or _BLANK_QUANTITY.search(blob))
+    if quantified and re.search(r"严重|重大|一级|紧急", blob) and re.search(r"恢复|修复|排除故障", blob):
         return "sla", "sla.recovery.severe"
-    if re.search(r"恢复|修复|排除故障", blob):
+    if quantified and re.search(r"恢复|修复|排除故障", blob):
         return "sla", "sla.recovery.general"
-    if re.search(r"到场|现场到达|抵达现场", blob):
+    if quantified and re.search(r"到场|现场到达|抵达现场", blob):
         return "sla", "sla.arrival"
-    if re.search(r"响应|应答|受理", blob) and re.search(r"分钟|小时|7×24|24小时", blob):
+    if quantified and re.search(r"响应|应答|受理", blob) and re.search(r"分钟|小时|7×24|24小时", blob):
         return "sla", "sla.response"
-    if re.search(r"驻场", blob) and re.search(r"人数|\d+\s*(?:人|名)", blob):
+    if re.search(r"驻场", blob) and (re.search(r"人数|\d+\s*(?:人|名)", blob) or _BLANK_QUANTITY.search(blob)):
         return "headcount", "headcount.onsite"
-    if re.search(r"团队|人员|人数|\d+\s*(?:人|名)", blob) and not _PRIVATE_FACT.search(blob):
+    if quantified and re.search(r"团队|人员|人数|\d+\s*(?:人|名)", blob) and not _PRIVATE_FACT.search(blob):
         return "headcount", "headcount.total"
-    if re.search(r"巡检|巡查", blob) and re.search(r"每|频次|次", blob):
+    if quantified and re.search(r"巡检|巡查", blob) and re.search(r"每|频次|次", blob):
         return "frequency", "frequency.inspection"
-    if re.search(r"备份", blob) and re.search(r"每|频次|次", blob):
+    if quantified and re.search(r"备份", blob) and re.search(r"每|频次|次", blob):
         return "frequency", "frequency.backup"
-    if re.search(r"演练|演习", blob) and re.search(r"每|频次|次", blob):
+    if quantified and re.search(r"演练|演习", blob) and re.search(r"每|频次|次", blob):
         return "frequency", "frequency.drill"
     if re.search(r"质保|保修|维保期|免费保修", blob):
         return "warranty", "warranty.period"
@@ -103,14 +113,15 @@ def _history_exceeds(baseline: str, quote: str) -> bool:
 
 
 def _owner_chapter(workflow: dict, rid: str) -> str:
+    """归属落到实际生成节（叶子任务 ID 优先）；堆在父级章 ID 会让全章每节都拿到同一份承诺列表。"""
     for task in (workflow.get("response_tasks") or {}).values():
         if not isinstance(task, dict) or rid not in [str(x) for x in (task.get("requirement_ids") or [])]:
             continue
-        return str(task.get("chapter_id") or task.get("outline_number") or task.get("task_id") or "")
+        return str(task.get("task_id") or task.get("outline_number") or task.get("chapter_id") or "")
     outline = workflow.get("technical_outline") or {}
     for heading in outline.get("headings") or []:
         if rid in [str(x) for x in (heading.get("requirement_ids") or [])]:
-            return str(heading.get("chapter_id") or heading.get("task_id") or heading.get("number") or "")
+            return str(heading.get("task_id") or heading.get("number") or heading.get("chapter_id") or "")
     return ""
 
 
@@ -160,6 +171,11 @@ def entries_from_workflow(workflow: dict) -> list[dict[str, Any]]:
             frozen = manual
             evidence_status = "company_profile"
             stance = "exceed" if history_exceed and manual != baseline else "comply"
+        elif _BLANK_QUANTITY.search(text):
+            # 原文留空待填的量化指标：即使企业资料存在也不得替它猜一个数。
+            frozen = baseline
+            evidence_status = "missing_evidence"
+            stance = "missing_evidence"
         elif needs_private and not has_company:
             frozen = baseline
             evidence_status = "missing_evidence"

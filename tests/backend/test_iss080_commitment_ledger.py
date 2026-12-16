@@ -17,7 +17,7 @@ def test_it_ops_sla_freezes_comply_and_projects_to_fact_sheet():
     item=ledger["entries"][0]
     assert item["commitment_key"]=="sla.response"
     assert item["category"]=="sla" and item["stance"]=="comply" and item["evidence_status"]=="tender_only"
-    assert item["owner_chapter_id"]=="c1"
+    assert item["owner_chapter_id"]=="t1"  # ISSUE-082：归属落到实际生成节（叶子任务），不再堆父级章 ID
     wf["global_fact_sheet_snapshot"]={"commitment_ledger":ledger}
     assert prompt_fact_sheet_json(wf)["commitment_ledger"]["entries"][0]["commitment_key"]=="sla.response"
 
