@@ -345,12 +345,60 @@ def conflict_selection_valid(workflow: dict, conflict: dict) -> bool:
     return True
 
 
+def reconcile_merge_metadata(workflow: dict, now: str) -> dict:
+    """合并元数据一致性修复（ISSUE-082 实证死锁，跨行业通用）。
+
+    成员行带 merged_into 但主条目缺失 merged_ids 时，正式 API 三头堵死：
+    成员 PATCH 被 REQUIREMENT_MERGED 拦、主条目 split 报 NOT_MERGED、merge 报
+    REQUIREMENT_NOT_READY，成员行永久 pending 且 parse/confirm 永不过。
+    确定性修复：主条目健在 → 补齐 merged_ids 与 primary 标记；主条目已被
+    文件替代等清理掉 → 解除 merged_into 让成员回到独立可处理状态。
+    """
+    rows = workflow.get("requirements") or {}
+    repaired: list[str] = []
+    orphans: list[str] = []
+    for rid, row in list(rows.items()):
+        if not isinstance(row, dict):
+            continue
+        primary_id = str(row.get("merged_into") or "")
+        if not primary_id:
+            continue
+        primary = rows.get(primary_id)
+        if primary is None or primary is row:
+            previous = row.pop("pre_merge", None) or {"status": "pending", "reason": ""}
+            for field in ("merge_status", "merged_into", "merged_at"):
+                row.pop(field, None)
+            row["status"] = previous["status"] if previous["status"] != "rejected" else "pending"
+            if previous.get("reason"):
+                row["reason"] = previous["reason"]
+            orphans.append(rid)
+            continue
+        merged_ids = primary.setdefault("merged_ids", [])
+        if rid not in merged_ids:
+            merged_ids.append(rid)
+            repaired.append(rid)
+        if primary.get("merge_status") != "primary":
+            primary["merge_status"] = "primary"
+        # 对齐 _attach 语义：成员行必须进入 merged+rejected 终态，
+        # 否则响应填充与 parse/confirm 门禁会把已并入条款当成永挂 pending。
+        row["pre_merge"] = row.get("pre_merge") or {"status": row.get("status") or "pending", "reason": row.get("reason") or ""}
+        if row.get("merge_status") != "merged" or row.get("status") != "rejected":
+            row["merge_status"] = "merged"
+            row["status"] = "rejected"
+            row.setdefault("reason", "合并元数据自动修复：并入主条目")
+            row["merged_at"] = row.get("merged_at") or now
+            if rid not in repaired:
+                repaired.append(rid)
+    return {"repaired": repaired, "orphans_released": orphans, "checked_at": now}
+
+
 def after_extraction(workflow: dict, new_requirement_ids: set[str], new_fact_ids: set[str], now: str) -> dict:
-    """§5.2.4 后处理顺序：补遗覆盖 → 去重合并 → 结构化字段冲突（兜底扫描在解析时逐文件执行）。"""
+    """§5.2.4 后处理顺序：补遗覆盖 → 去重合并 → 合并元数据一致性修复 → 结构化字段冲突（兜底扫描在解析时逐文件执行）。"""
     amendments = apply_amendments(workflow, new_requirement_ids, new_fact_ids, now)
     merges = apply_merges(workflow, now)
+    merge_integrity = reconcile_merge_metadata(workflow, now)
     refresh_fact_conflicts(workflow, now)
-    summary = {"amendments": amendments, **merges, "finished_at": now}
+    summary = {"amendments": amendments, **merges, "merge_integrity": merge_integrity, "finished_at": now}
     from .post_process import store
     store(workflow)["last_run"] = summary
     return summary

@@ -1122,22 +1122,16 @@ def _filter_model_rejected_objective(scoring_clauses: list[TechnicalClause], pay
     scopes = _objective_rejection_scopes(payload)
     if not scopes:
         return list(scoring_clauses)
-    from icg.domain.scoring_table import objective_or_price_item
     kept: list[TechnicalClause] = []
     for clause in scoring_clauses:
         item = str(clause.extra.get("score_item") or clause.text or "")
-        criteria = str(clause.extra.get("criteria") or "")
-        if not objective_or_price_item(item, criteria):
-            kept.append(clause)
-            continue
         key = _matter_key(item)
-        rejected = any(
-            (not scope["page"] or not clause.page or scope["page"] == clause.page)
-            and _same(str(scope["key"]), str(key))
-            for scope in scopes
-        )
-        if not rejected:
-            kept.append(clause)
+        # 跨分块拒收记忆（ISSUE-082）：scopes 全部来自 objective_or_price_item 明确拒收；
+        # 另一分块缺细则/截断上下文导致本侧规则判不出客观属性时，同主题仍以拒收为准。
+        # 作用域本身是客观项拒收记录，同主题命中即拒，不再要求本侧复述客观判定。
+        if any(_same(str(scope["key"]), str(key)) for scope in scopes):
+            continue
+        kept.append(clause)
     return kept
 
 

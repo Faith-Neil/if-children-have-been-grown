@@ -142,6 +142,10 @@ def effective_response_type(row: dict, task: dict, section_body: str, workflow: 
     if manual:
         return manual
     if not section_body or not section_body.strip() or section_body.strip() == "待补":
+        # 已挂载到生成任务的技术条款：正文缺失或未生成时写后口径只能是「待核」，
+        # 绝不回填空字符串把覆盖视图打成大片空白（ISSUE-082）。
+        if task is not None and row.get("technical_clause"):
+            return PENDING
         return None
     from icg.domain.technical_volume import _content_response_detail
     _text, status = _content_response_detail(section_body, {}, row)
