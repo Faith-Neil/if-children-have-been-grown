@@ -52,8 +52,18 @@ def runs(text: str) -> list[tuple[str, bool]]:
     return [(t, b) for t, b in out if t] or [("", False)]
 
 
+_SENTENCE_PUNCT = re.compile(r"[。！？；;，,]")
+_NUM_PREFIX = re.compile(r"^\d+(?:\.\d+)*[.、]?\s+")
+
+
+def _demote_to_para(result: list[Block], clean_text: str, line_index: int) -> None:
+    """整句式伪标题降级为正文；剥掉其携带的编号前缀，避免正文出现游离编号。"""
+    body = _NUM_PREFIX.sub("", clean_text).strip() or clean_text
+    result.append(Block("para", (line_index, line_index), runs=runs(body)))
+
+
 def _append_heading_blocks(result: list[Block], level: int, text: str, line_index: int) -> None:
-    """标题进入 Word 前做确定性防污染：无编号一级标题降级加粗正文；超长/粘连正文标题拆分或降级。"""
+    """标题进入 Word 前做确定性防污染：无编号一级标题降级加粗正文；整句式/超长/引导语伪标题降级正文。"""
     clean_text = str(text or "").strip()
     if not clean_text:
         return
@@ -61,16 +71,19 @@ def _append_heading_blocks(result: list[Block], level: int, text: str, line_inde
     if level == 1 and not numbered and line_index > 0:
         result.append(Block("para", (line_index, line_index), runs=[(clean_text, True)]))
         return
+    # 整句式伪标题（ISSUE-082）：超 24 字、含句读标点、或以「如下：」类引导语收尾的
+    # 「标题」一律降级正文，绝不进 Word Heading 与目录；编号+短前缀+长正文才允许拆分。
     sentence_at = clean_text.find("。")
-    too_long = len(clean_text) > 60
-    if too_long or (sentence_at >= 0 and sentence_at < len(clean_text) - 1):
+    too_long = len(clean_text) > 24
+    sentence_style = bool(_SENTENCE_PUNCT.search(clean_text)) or clean_text.endswith(("：", ":"))
+    if too_long or sentence_style:
         prefix = clean_text[:sentence_at].strip() if sentence_at >= 0 else ""
         rest = clean_text[sentence_at + 1:].strip() if sentence_at >= 0 else ""
-        if prefix and len(prefix) <= 60 and numbered and rest:
+        if prefix and len(prefix) <= 24 and numbered and rest and not _SENTENCE_PUNCT.search(prefix):
             result.append(Block("heading", (line_index, line_index), level=level, runs=runs(prefix)))
             result.append(Block("para", (line_index, line_index), runs=runs(rest)))
         else:
-            result.append(Block("para", (line_index, line_index), runs=runs(clean_text)))
+            _demote_to_para(result, clean_text, line_index)
         return
     result.append(Block("heading", (line_index, line_index), level=level, runs=runs(clean_text)))
 
@@ -80,6 +93,33 @@ def _cells(line: str) -> list[str]:
     inner = inner[1:] if inner.startswith("|") else inner
     inner = inner[:-1] if inner.endswith("|") else inner
     return [cell.strip() for cell in inner.split("|")]
+
+
+def _renumber_headings(result: list[Block]) -> None:
+    """同一父级下保留下来的合法编号子标题按出现顺序连续重排，消灭伪标题降级后的跳号。
+
+    只重写多级编号（N.k、N.k.m 等）的最末一级；顶级单数字编号不动，避免跨章串号。
+    """
+    counters: dict[str, int] = {}
+    for block in result:
+        if block.kind != "heading":
+            continue
+        match = re.match(r"^(\d+(?:\.\d+)*)([、.\s]\s*)(.+)$", block.text)
+        if not match:
+            continue
+        parts = match.group(1).split(".")
+        if len(parts) < 2:
+            counters.clear()
+            continue
+        parent = ".".join(parts[:-1])
+        counters[parent] = counters.get(parent, 0) + 1
+        new_number = parent + "." + str(counters[parent])
+        if new_number != match.group(1) and block.runs:
+            first_text, first_bold = block.runs[0]
+            if first_text.startswith(match.group(1)):
+                block.runs = [(new_number + first_text[len(match.group(1)):], first_bold), *block.runs[1:]]
+            else:
+                block.runs = [(new_number, first_bold), *block.runs[1:]]
 
 
 def blocks(content: str) -> list[Block]:
@@ -110,4 +150,5 @@ def blocks(content: str) -> list[Block]:
         else:
             result.append(Block("para", (index, index), runs=runs(line)))
         index += 1
+    _renumber_headings(result)
     return result
