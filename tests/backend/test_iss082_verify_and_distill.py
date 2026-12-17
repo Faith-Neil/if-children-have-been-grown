@@ -161,6 +161,26 @@ def test_cross_chunk_objective_rejection_wins_over_later_allow():
     assert _filter_model_rejected_objective([clause], payload) == []
 
 
+def test_shared_review_boilerplate_does_not_reject_distinct_subjective_row():
+    from icg.domain.technical_clause_extract import _filter_model_rejected_objective, TechnicalClause
+    boiler = "评标委员会依据投标文件中提供的相关材料进行评审，未提供材料的不得分"
+    rejected_line = f"人员证书（2分）{boiler}"
+    payload = {"scoring_rejected": [
+        {"item": "人员证书", "reason": "objective_or_price_item", "page": 5, "quote": rejected_line},
+    ]}
+    personnel = TechnicalClause(
+        kind="scoring", text="人员证书", quote=rejected_line, page=5,
+        extra={"score_item": "人员证书", "criteria": "每提供一份人员证书加1分", "score": 2},
+    )
+    emergency = TechnicalClause(
+        kind="scoring", text="应急响应方案", quote=f"应急响应方案（5分）{boiler}", page=5,
+        extra={"score_item": "应急响应方案", "criteria": "按响应流程完整性和处置措施合理性评审", "score": 5},
+    )
+    kept = _filter_model_rejected_objective([personnel, emergency], payload)
+    assert [row.extra["score_item"] for row in kept] == ["应急响应方案"]
+    assert kept[0].extra["score"] == 5
+
+
 def test_same_page_same_source_quote_objective_rejection_is_not_bypassed():
     from icg.domain.technical_clause_extract import _filter_model_rejected_objective, TechnicalClause
     source_line = "人员配置｜5｜每提供一份人员证书加1分"

@@ -1109,6 +1109,27 @@ def _same_source_line(left: str, right: str) -> bool:
     return matched / min(len(a), len(b)) >= 0.75
 
 
+def _row_score(text: str) -> float | None:
+    piped = re.search(r"[|｜]\s*(\d+(?:\.\d+)?)\s*[|｜]", str(text or ""))
+    return float(piped.group(1)) if piped else _score_of(str(text or ""))
+
+
+def _compatible_scoring_key(left: str, right: str) -> bool:
+    if _same(left, right):
+        return True
+    longest = max((block.size for block in SequenceMatcher(None, left, right).get_matching_blocks()), default=0)
+    return longest >= 4 and longest / max(1, min(len(left), len(right))) >= 0.6
+
+
+def _same_scoring_identity(scope: dict, key: str, item: str, score: float | None) -> bool:
+    quoted_name = _quote_key(item)
+    name_hit = _compatible_scoring_key(str(scope["key"]), key) or bool(len(quoted_name) >= 4 and quoted_name in str(scope.get("quote") or ""))
+    if not name_hit:
+        return False
+    rejected_score = scope.get("score")
+    return rejected_score is None or score is None or float(rejected_score) == float(score)
+
+
 def _objective_rejection_scopes(payload: dict | None) -> list[dict]:
     """主模型评分审计明确拒绝的客观/报价项作用域（同页/同主题/同原文）。"""
     scopes: list[dict] = []
@@ -1129,7 +1150,9 @@ def _objective_rejection_scopes(payload: dict | None) -> list[dict]:
             page = int(item.get("page") or 0)
         except (TypeError, ValueError):
             page = 0
-        scopes.append({"page": page, "key": key, "quote": _quote_key(str(item.get("quote") or ""))})
+        quote = str(item.get("quote") or "")
+        score = item.get("score") if _valid_score_value(item.get("score")) else _row_score(f"{name} {quote}")
+        scopes.append({"page": page, "key": key, "quote": _quote_key(quote), "score": score})
     return scopes
 
 
@@ -1147,6 +1170,8 @@ def _filter_model_rejected_objective(scoring_clauses: list[TechnicalClause], pay
         quantified_objective = objective_or_price_item(item, criteria)
         # 拥有独立主观评审细则的评分行不是客观/报价项，同名称相近的拒收不传播。
         subjective_rules = bool(str(criteria).strip()) and not quantified_objective
+        score_value = clause.extra.get("score")
+        clause_score = float(score_value) if _valid_score_value(score_value) else _row_score(clause.quote or item)
         rejected = False
         for scope in scopes:
             try:
@@ -1155,6 +1180,8 @@ def _filter_model_rejected_objective(scoring_clauses: list[TechnicalClause], pay
             except (TypeError, ValueError):
                 same_row = True
             same_source_line = bool(same_row and scope.get("quote") and _same_source_line(str(scope["quote"]), clause.quote))
+            if same_source_line and subjective_rules and not _same_scoring_identity(scope, key, item, clause_score):
+                continue
             if not same_source_line and not _same(str(scope["key"]), str(key)):
                 continue
             # 同页/相邻页且原文高度重合即确认同一评分行，严格服从模型客观拒收；
