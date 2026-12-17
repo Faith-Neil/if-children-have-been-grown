@@ -379,6 +379,14 @@ def reconcile_merge_metadata(workflow: dict, now: str) -> dict:
             repaired.append(rid)
         if primary.get("merge_status") != "primary":
             primary["merge_status"] = "primary"
+        # 幂等补齐合并来源（与 _attach 契约一致）：缺 sources 的主条目会让
+        # 正式 split 按 member.id 过滤时抛 KeyError。
+        sources = primary.setdefault("sources", [])
+        if not any(str(item.get("requirement_id") or "") == primary_id for item in sources):
+            sources.insert(0, {**(primary.get("source") or {}), "requirement_id": primary_id, "own": True})
+        if not any(str(item.get("requirement_id") or "") == rid for item in sources):
+            sources.append({**(row.get("source") or {}), "requirement_id": rid,
+                            "own": False, "text": row.get("text", "")})
         # 对齐 _attach 语义：成员行必须进入 merged+rejected 终态，
         # 否则响应填充与 parse/confirm 门禁会把已并入条款当成永挂 pending。
         row["pre_merge"] = row.get("pre_merge") or {"status": row.get("status") or "pending", "reason": row.get("reason") or ""}

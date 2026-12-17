@@ -9,7 +9,7 @@
 | Task ID | BE-ISS082-T01 |
 | 状态 | in-review |
 | 关联 Issue | [ISSUE-082](../../issues/ISSUE-082.md) |
-| 实际修改 | 三笔提交：29957e3 账本提纯与机器键屏蔽；8fbe62e 伪标题降级与同级重排；cc22528 核验/蒸馏/拒收/合并态收口 |
+| 实际修改 | 三笔提交：29957e3 账本提纯与机器键屏蔽；8fbe62e 伪标题降级与同级重排；cc22528 核验/蒸馏/拒收/合并态收口；封板提交修复 CI 契约 2 失败与 Review 4 Bug（无正文不投影契约、正式标题免重排、混合商技红线保留、split sources 补齐、跨分块拒收收紧） |
 | 验收证据 | tests/backend/test_iss082_*.py 两组 21 例、受影响回归 0 failed、smoke/OpenAPI/治理检查；详见验证记录 |
 | 项目进度 | 本地实现与验证完成，最高 in-review；待 PR CI 与人工复核 |
 | 代码解释 | [BE-ISS082-T01](../code/BE-ISS082-T01.md) |

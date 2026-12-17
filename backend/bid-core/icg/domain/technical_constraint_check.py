@@ -139,11 +139,18 @@ _FRAGMENT_LEADIN = re.compile(r"^(?:\d+(?:\.\d+)*)?[一-鿿，,、\s()（）]{0,
 
 
 def _tech_line_ok(text: str, classified: dict) -> bool:
-    """技术废标线判定：非技术分流类目与残缺引导句都不进入缺失/冲突比对池。"""
+    """技术废标线判定：纯非技术分流类目与残缺引导句不进入缺失/冲突比对池；
+    同时含商务/合同措辞与投标人侧独立可执行技术义务的混合废标红线必须保留。"""
     if classified["kind"] != "tech_hard":
         return False
-    from icg.domain.technical_clause_cleaning import non_tech_category
-    if non_tech_category(text):
+    from icg.domain.technical_clause_cleaning import (
+        _BIDDER_OBLIGATION,
+        _has_executable_technical_obligation,
+        non_tech_category,
+    )
+    if non_tech_category(text) and not (
+        _has_executable_technical_obligation(text) and _BIDDER_OBLIGATION.search(text)
+    ):
         return False
     if _FRAGMENT_LEADIN.match(text.strip()):
         return False

@@ -24,6 +24,18 @@
 | constraint/verifier/distill/extract/parse/merge/coverage/scoring 套件（-k） | 453 passed, 7 skipped |
 | `smoke_t06.py` / `export_openapi.py --check` / 治理检查 / 治理测试 / `git diff --check` | 见下节实跑记录 |
 
+## 封板修补（PR #75 CI/Devin Review 反馈，封板提交）
+
+| # | 缺陷 | 修复 | 回归 |
+|---|---|---|---|
+| 1 | `effective_response_type` 破坏「无正文不投影」契约（CI 2 failed） | 恢复空正文/`待补` 返回 `None`；非空正文下 matched→comply/exceed、未覆盖→pending_review | `test_session_patches_each_task_from_generating_to_responded`、`test_no_body_no_projection` 复跑通过；三态回归新增 |
+| 2 | `_renumber_headings` 误重排正式目录标题致偏离表引用错位 | `#`/`##` 且 ≤2 段编号的确认目录标题免降级免重排；仅 `###` 以下/≥3 段内部子标题重排并级联迁移下级父前缀 | e2e：3.1/3.2/3.3 不变 + 「详见第 3.2 节」一致 + `3.2.2.3`→`3.2.1.1` |
+| 3 | L0 过滤误删混合商技废标红线 | `non_tech_category` 命中后，含投标人侧独立可执行技术义务（`_has_executable_technical_obligation`+`_BIDDER_OBLIGATION`）者保留 | 混合红线漏写时限报 `failed`+`missing`；纯程序/资格仍排除 |
+| 4 | `reconcile_merge_metadata` 缺 `sources` 致 split KeyError | 幂等补齐主条目 `sources`（自身来源+成员来源，契约同 `_attach`） | 孤儿态→调和→拆分全流程回归通过 |
+| 5 | 跨分块拒收凭名称子串误删主观评分项 | 传播条件收紧：明确客观量化计分，或同页/相邻页且无独立主观细则才传播 | 「人员配置」拒收（商务页）不误删「人员配置方案」5 分主观项（技术页） |
+
+封板门禁实跑：两条 CI 失败用例通过；`test_iss082_*` 三组 32 例；受影响套件 530 passed, 3 skipped；`smoke_t06.py`、OpenAPI `--check`、治理检查、12 项治理测试、`git diff --check` 全部 exit 0。
+
 ## 边界与局限
 
 - 全部为合成样本与单元/组件级验证；未连真实 RAGFlow、真实内网模型或生产 MySQL。

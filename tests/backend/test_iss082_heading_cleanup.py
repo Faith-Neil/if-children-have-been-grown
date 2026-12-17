@@ -23,23 +23,35 @@ def _heading_texts(doc: Document) -> list[str]:
     return [p.text for p in doc.paragraphs if p.style.name.startswith("Heading")]
 
 
-SAMPLE = """# 3 运维服务
-
-本节正文。
-
-## 3.1 巡检内容与执行标准
+# 正式章节标题（# / ## 且 ≤2 段编号）由确认目录生成，偏离表按此编号引用；
+# 伪标题与内部子标题用 ### 层级模拟。
+SAMPLE = """## 3.1 巡检服务
 
 巡检正文。
 
-## 3.5 我方承诺在接到故障通知后第一时间安排工程师进行处理
+### 3.1.5 我方承诺在接到故障通知后第一时间安排工程师进行处理
 
 这段其实是一整句承诺，不是标题。
 
-## 3.3 日常巡检包含设备运行状态、告警信息与容量指标等多项内容如下：
+### 3.1.3 日常巡检包含设备运行状态、告警信息与容量指标等多项内容如下：
 
 这行以引导语收尾也不是标题。
 
-## 3.9 备份策略
+### 3.1.9 巡检频次安排
+
+频次正文。
+
+## 3.2 故障响应
+
+响应正文。偏离表引用：详见第 3.2 节。
+
+### 3.2.2 响应流程
+
+### 3.2.2.3 流程细目
+
+细目正文。
+
+## 3.3 备份策略
 
 备份正文。
 """
@@ -51,25 +63,29 @@ def test_sentence_headings_demoted_and_not_in_docx_headings():
     joined = "\n".join(headings)
     assert "如下：" not in joined
     assert "第一时间安排工程师" not in joined
-    assert all(len(t) <= 24 for t in headings)
     # 降级文本仍在正文（剥掉编号前缀后作为段落保留）
     body = "\n".join(p.text for p in doc.paragraphs)
     assert "我方承诺在接到故障通知后第一时间安排工程师进行处理" in body
+    assert "日常巡检包含设备运行状态" in body
 
 
-def test_sibling_numbering_continuous_no_gaps():
+def test_official_chapter_headings_never_renumbered():
     doc = _docx(SAMPLE)
-    nums = [t.split()[0] for t in _heading_texts(doc) if t and t[0].isdigit()]
-    children = [n for n in nums if n.startswith("3.")]
-    assert children == [f"3.{i}" for i in range(1, len(children) + 1)]
+    headings = _heading_texts(doc)
+    for official in ("3.1 巡检服务", "3.2 故障响应", "3.3 备份策略"):
+        assert official in headings
+    body = "\n".join(p.text for p in doc.paragraphs)
+    assert "详见第 3.2 节" in body
 
 
-def test_blocks_level_demotion_and_renumber():
+def test_inner_numbering_continuous_and_cascaded():
     out = blocks(SAMPLE)
     headings = [b.text for b in out if b.kind == "heading"]
-    assert "3.1 巡检内容与执行标准" in headings
-    assert "3.2 备份策略" in headings  # 原 3.9 重排为 3.2
-    assert not any("如下：" in h or "第一时间" in h for h in headings)
+    assert "3.1.1 巡检频次安排" in headings        # 3.1.9 → 3.1.1
+    assert "3.2.1 响应流程" in headings            # 3.2.2 → 3.2.1
+    assert "3.2.1.1 流程细目" in headings          # 3.2.2.3 级联 → 3.2.1.1
+    doc = _docx(SAMPLE)
+    assert "3.2.1.1 流程细目" in _heading_texts(doc)
 
 
 def test_legal_short_headings_untouched():

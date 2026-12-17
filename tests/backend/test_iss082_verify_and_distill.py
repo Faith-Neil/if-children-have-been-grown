@@ -32,6 +32,17 @@ def test_evaluate_ignores_fragment_leadins():
     assert result["status"] == "passed"
 
 
+def test_mixed_business_tech_redline_stays_in_l0():
+    line = "投标人须在接到故障通知后30分钟内恢复服务，合同总金额不变，否则否决投标"
+    workflow = {"technical_sidecars": {"rejection_lines": [line]}}
+    lines = _l0_lines(workflow)
+    assert line in lines
+    # 正文漏写恢复时限 → 必须报 missing/unaddressed
+    result = evaluate_volume(workflow, [{"key": "s1", "title": "服务方案", "body": "每季度巡检一次。"}])
+    assert result["status"] == "failed"
+    assert any("恢复" in str(item.get("text") or "") for item in result["missing"])
+
+
 # ---- 工单/调度 跨行业误报清零 ----
 
 def test_generic_it_terms_never_foreign_for_it_projects():
@@ -57,11 +68,29 @@ def test_genuinely_foreign_term_still_flagged():
 
 # ---- 覆盖视图不再大面积空 response_type ----
 
-def test_mounted_technical_row_without_body_distills_pending_not_empty():
+def test_no_body_no_projection_contract():
     row = {"id": "r1", "technical_clause": True, "text": "提供数据库巡检服务"}
     task = {"task_id": "t1", "requirement_ids": ["r1"]}
-    assert effective_response_type(row, task, "", None) == "pending_review"
-    assert effective_response_type(row, task, "待补", None) == "pending_review"
+    assert effective_response_type(row, task, "", None) is None
+    assert effective_response_type(row, task, "待补", None) is None
+    assert effective_response_type(row, task, "   ", None) is None
+
+
+def test_body_matched_distills_comply_not_empty():
+    row = {"id": "r1", "technical_clause": True,
+           "text": "提供每季度一次的系统巡检服务", "extracted_summary": "提供每季度一次的系统巡检服务"}
+    task = {"task_id": "t1", "requirement_ids": ["r1"]}
+    body = "按季度制定巡检计划，每季度完成一次覆盖全部系统的深度巡检并出具巡检报告。"
+    value = effective_response_type(row, task, body, None)
+    assert value in ("comply", "exceed")
+    assert value not in (None, "")
+
+
+def test_body_not_covering_distills_pending_review():
+    row = {"id": "r1", "technical_clause": True,
+           "text": "提供每周一次的安全漏洞扫描服务", "extracted_summary": "提供每周一次的安全漏洞扫描服务"}
+    task = {"task_id": "t1", "requirement_ids": ["r1"]}
+    assert effective_response_type(row, task, "本节阐述数据库巡检对象与执行标准。", None) == "pending_review"
 
 
 def test_manual_response_type_still_wins():
@@ -93,6 +122,31 @@ def test_reconcile_releases_orphan_when_primary_gone():
     assert "merged_into" not in row and row["status"] == "confirmed"
 
 
+def test_reconciled_merge_survives_formal_split_without_keyerror():
+    # 近重复清洗产出的孤儿合并态：成员指向主条目、主条目无 merged_ids 与 sources
+    wf = {"requirements": {
+        "p": {"id": "p", "status": "confirmed", "text": "提供每季度一次巡检服务",
+              "source": {"page": 3, "quote": "提供每季度一次巡检服务"}},
+        "m": {"id": "m", "merged_into": "p", "status": "pending", "text": "提供每季度一次巡检服务",
+              "source": {"page": 3, "quote": "每季度巡检不少于1次"}},
+    }}
+    reconcile_merge_metadata(wf, "now")
+    primary = wf["requirements"]["p"]
+    # 正式 split 依赖的契约字段必须全部就位（KeyError 防线）
+    assert primary["merge_status"] == "primary" and primary["merged_ids"] == ["m"]
+    assert {s.get("requirement_id") for s in primary["sources"]} == {"p", "m"}
+    # 模拟 split 的核心写路径：成员还原 pre_merge 状态并解除合并
+    member = wf["requirements"]["m"]
+    previous = member.pop("pre_merge", None) or {"status": "pending", "reason": ""}
+    for field in ("merge_status", "merged_into", "merged_at"):
+        member.pop(field, None)
+    member["status"] = previous["status"] if previous["status"] != "rejected" else "pending"
+    primary["merged_ids"] = [i for i in primary["merged_ids"] if i != "m"]
+    primary["sources"] = [s for s in primary["sources"] if s.get("requirement_id") != "m"]
+    assert member["status"] in ("pending", "confirmed") and "merged_into" not in member
+    assert primary["sources"] and all(s.get("requirement_id") == "p" for s in primary["sources"])
+
+
 # ---- 跨分块拒收记忆 ----
 
 def test_cross_chunk_objective_rejection_wins_over_later_allow():
@@ -100,9 +154,33 @@ def test_cross_chunk_objective_rejection_wins_over_later_allow():
     payload = {"scoring_rejected": [
         {"item": "项目经理具备高级工程师职称加分", "reason": "objective_or_price_item", "page": 3},
     ]}
-    kept_clause = TechnicalClause(
+    clause = TechnicalClause(
         kind="scoring", text="项目经理具备高级工程师职称加分", quote="项目经理具备高级工程师职称加分",
-        page=9, extra={"score_item": "项目经理具备高级工程师职称加分", "criteria": ""},
+        page=4, extra={"score_item": "项目经理具备高级工程师职称加分", "criteria": ""},
     )
-    kept = _filter_model_rejected_objective([kept_clause], payload)
-    assert kept == []
+    assert _filter_model_rejected_objective([clause], payload) == []
+
+
+def test_similar_named_subjective_scoring_row_survives():
+    from icg.domain.technical_clause_extract import _filter_model_rejected_objective, TechnicalClause
+    payload = {"scoring_rejected": [
+        {"item": "人员配置", "reason": "objective_or_price_item", "page": 3},
+    ]}
+    clause = TechnicalClause(
+        kind="scoring", text="人员配置方案", quote="人员配置方案",
+        page=9, extra={"score_item": "人员配置方案", "criteria": "按岗位分工和调配方案合理性评审", "score": 5},
+    )
+    kept = _filter_model_rejected_objective([clause], payload)
+    assert len(kept) == 1 and kept[0].extra["score"] == 5
+
+
+def test_objective_quantified_rejection_still_propagates_cross_page():
+    from icg.domain.technical_clause_extract import _filter_model_rejected_objective, TechnicalClause
+    payload = {"scoring_rejected": [
+        {"item": "人员配置", "reason": "objective_or_price_item", "page": 3},
+    ]}
+    clause = TechnicalClause(
+        kind="scoring", text="人员配置", quote="人员配置",
+        page=9, extra={"score_item": "人员配置", "criteria": "每具备1名高级工程师证书得2分"},
+    )
+    assert _filter_model_rejected_objective([clause], payload) == []

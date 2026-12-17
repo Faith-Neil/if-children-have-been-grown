@@ -1122,16 +1122,31 @@ def _filter_model_rejected_objective(scoring_clauses: list[TechnicalClause], pay
     scopes = _objective_rejection_scopes(payload)
     if not scopes:
         return list(scoring_clauses)
+    from icg.domain.scoring_table import objective_or_price_item
     kept: list[TechnicalClause] = []
     for clause in scoring_clauses:
         item = str(clause.extra.get("score_item") or clause.text or "")
+        criteria = str(clause.extra.get("criteria") or "")
         key = _matter_key(item)
-        # 跨分块拒收记忆（ISSUE-082）：scopes 全部来自 objective_or_price_item 明确拒收；
-        # 另一分块缺细则/截断上下文导致本侧规则判不出客观属性时，同主题仍以拒收为准。
-        # 作用域本身是客观项拒收记录，同主题命中即拒，不再要求本侧复述客观判定。
-        if any(_same(str(scope["key"]), str(key)) for scope in scopes):
-            continue
-        kept.append(clause)
+        quantified_objective = objective_or_price_item(item, criteria)
+        # 拥有独立主观评审细则的评分行不是客观/报价项，同名称相近的拒收不传播。
+        subjective_rules = bool(str(criteria).strip()) and not quantified_objective
+        rejected = False
+        for scope in scopes:
+            if not _same(str(scope["key"]), str(key)):
+                continue
+            try:
+                same_row = (not scope["page"] or not clause.page
+                            or abs(int(scope["page"]) - int(clause.page)) <= 1)
+            except (TypeError, ValueError):
+                same_row = True
+            # 明确客观量化计分，或同页/相邻页可确认同一评分行/续表且无独立主观细则时，
+            # 拒收才跨分块传播；仅靠名称双向子串包含不得跨页删除主观评分项。
+            if quantified_objective or (same_row and not subjective_rules):
+                rejected = True
+                break
+        if not rejected:
+            kept.append(clause)
     return kept
 
 
