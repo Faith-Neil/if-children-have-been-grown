@@ -161,14 +161,28 @@ def test_cross_chunk_objective_rejection_wins_over_later_allow():
     assert _filter_model_rejected_objective([clause], payload) == []
 
 
+def test_same_page_same_source_quote_objective_rejection_is_not_bypassed():
+    from icg.domain.technical_clause_extract import _filter_model_rejected_objective, TechnicalClause
+    source_line = "人员配置｜5｜每提供一份人员证书加1分"
+    payload = {"scoring_rejected": [
+        {"item": "人员配置", "reason": "objective_or_price_item", "page": 5, "quote": source_line},
+    ]}
+    clause = TechnicalClause(
+        kind="scoring", text="人员配置", quote="人员配置 | 5 | 每提供一份人员证书加1分",
+        page=5, extra={"score_item": "人员配置", "criteria": "每提供一份人员证书加1分", "score": 5},
+    )
+    assert _filter_model_rejected_objective([clause], payload) == []
+
+
 def test_similar_named_subjective_scoring_row_survives():
     from icg.domain.technical_clause_extract import _filter_model_rejected_objective, TechnicalClause
     payload = {"scoring_rejected": [
-        {"item": "人员配置", "reason": "objective_or_price_item", "page": 3},
+        {"item": "人员配置", "reason": "objective_or_price_item", "page": 3,
+         "quote": "人员配置（2分）每提供一份人员证书加1分"},
     ]}
     clause = TechnicalClause(
-        kind="scoring", text="人员配置方案", quote="人员配置方案",
-        page=9, extra={"score_item": "人员配置方案", "criteria": "按岗位分工和调配方案合理性评审", "score": 5},
+        kind="scoring", text="人员配置方案", quote="人员配置方案（5分）按岗位分工和调配方案合理性评审",
+        page=4, extra={"score_item": "人员配置方案", "criteria": "按岗位分工和调配方案合理性评审", "score": 5},
     )
     kept = _filter_model_rejected_objective([clause], payload)
     assert len(kept) == 1 and kept[0].extra["score"] == 5

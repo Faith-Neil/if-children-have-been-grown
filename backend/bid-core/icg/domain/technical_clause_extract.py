@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 
 from icg.domain.domain import new_id
 
@@ -1093,8 +1094,23 @@ def _prune_sidecars_to_effective_files(workflow: dict) -> None:
             sidecar["rejection_lines"] = [line for line in sidecar["rejection_lines"] if str(line) not in removed_quotes]
 
 
+def _quote_key(text: str) -> str:
+    return re.sub(r"[\s|｜:：,，、;；。.()（）【】\[\]<>《》_\-—]+", "", str(text or ""))
+
+
+def _same_source_line(left: str, right: str) -> bool:
+    """规范化原文高度重合才视为同一评分行；标题级短碎片不足为凭。"""
+    a, b = _quote_key(left), _quote_key(right)
+    if min(len(a), len(b)) < 8:
+        return False
+    if a in b or b in a:
+        return True
+    matched = sum(block.size for block in SequenceMatcher(None, a, b).get_matching_blocks())
+    return matched / min(len(a), len(b)) >= 0.75
+
+
 def _objective_rejection_scopes(payload: dict | None) -> list[dict]:
-    """主模型评分审计明确拒绝的客观/报价项作用域（同页/同主题）。"""
+    """主模型评分审计明确拒绝的客观/报价项作用域（同页/同主题/同原文）。"""
     scopes: list[dict] = []
     if not isinstance(payload, dict):
         return scopes
@@ -1113,7 +1129,7 @@ def _objective_rejection_scopes(payload: dict | None) -> list[dict]:
             page = int(item.get("page") or 0)
         except (TypeError, ValueError):
             page = 0
-        scopes.append({"page": page, "key": key})
+        scopes.append({"page": page, "key": key, "quote": _quote_key(str(item.get("quote") or ""))})
     return scopes
 
 
@@ -1133,16 +1149,17 @@ def _filter_model_rejected_objective(scoring_clauses: list[TechnicalClause], pay
         subjective_rules = bool(str(criteria).strip()) and not quantified_objective
         rejected = False
         for scope in scopes:
-            if not _same(str(scope["key"]), str(key)):
-                continue
             try:
                 same_row = (not scope["page"] or not clause.page
                             or abs(int(scope["page"]) - int(clause.page)) <= 1)
             except (TypeError, ValueError):
                 same_row = True
-            # 明确客观量化计分，或同页/相邻页可确认同一评分行/续表且无独立主观细则时，
-            # 拒收才跨分块传播；仅靠名称双向子串包含不得跨页删除主观评分项。
-            if quantified_objective or (same_row and not subjective_rules):
+            same_source_line = bool(same_row and scope.get("quote") and _same_source_line(str(scope["quote"]), clause.quote))
+            if not same_source_line and not _same(str(scope["key"]), str(key)):
+                continue
+            # 同页/相邻页且原文高度重合即确认同一评分行，严格服从模型客观拒收；
+            # 否则仅明确客观量化计分，或可确认同一续表且无独立主观细则时才传播。
+            if same_source_line or quantified_objective or (same_row and not subjective_rules):
                 rejected = True
                 break
         if not rejected:

@@ -36,6 +36,15 @@
 
 封板门禁实跑：两条 CI 失败用例通过；`test_iss082_*` 三组 32 例；受影响套件 530 passed, 3 skipped；`smoke_t06.py`、OpenAPI `--check`、治理检查、12 项治理测试、`git diff --check` 全部 exit 0。
 
+## 极简修补（PR #75 Devin Review 第二轮反馈）
+
+| # | 缺陷 | 修复 | 回归 |
+|---|---|---|---|
+| 1 | 父标题改号后，仅父前缀变化而末位不变的子标题未写回（`3.2.2.1` 残留） | 跳过判断改为与原始编号 `match.group(1)` 比较，级联后的临时编号不再吞掉写回 | `test_iss082_heading_cleanup.py` python-docx 端到端覆盖 `3.2.2.1`→`3.2.1.1`，目录与正文均无 `3.2.2.1`/`3.2.2.3` 残留 |
+| 2 | 同页同原文客观拒收被“细则非空”绕过，规则侧可能补回客观评分行 | 拒收作用域保留规范化 `quote`；同页/相邻页且原文高度重合时优先确认同一评分行并严格拒收；不同原文的独立主观项仍保护 | `test_iss082_verify_and_distill.py` 新增正反回归：同原文「人员配置」客观行不补回；相近名称「人员配置方案」5 分主观项保留 |
+
+极简修补门禁实跑：`tests/backend/test_iss082_*.py` + `tests/backend/test_iss080_*.py` 76 passed；评分/导出受影响套件 145 passed；ISSUE-076～082 相关套件 355 passed；`smoke_t06.py`、OpenAPI `--check`、治理检查、12 项治理测试、`git diff --check` 全部 exit 0。
+
 ## 边界与局限
 
 - 全部为合成样本与单元/组件级验证；未连真实 RAGFlow、真实内网模型或生产 MySQL。

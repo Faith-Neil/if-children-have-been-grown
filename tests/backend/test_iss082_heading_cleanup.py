@@ -47,9 +47,13 @@ SAMPLE = """## 3.1 巡检服务
 
 ### 3.2.2 响应流程
 
-### 3.2.2.3 流程细目
+### 3.2.2.1 流程细目
 
 细目正文。
+
+### 3.2.2.3 备用流程细目
+
+备用细目正文。
 
 ## 3.3 备份策略
 
@@ -83,9 +87,15 @@ def test_inner_numbering_continuous_and_cascaded():
     headings = [b.text for b in out if b.kind == "heading"]
     assert "3.1.1 巡检频次安排" in headings        # 3.1.9 → 3.1.1
     assert "3.2.1 响应流程" in headings            # 3.2.2 → 3.2.1
-    assert "3.2.1.1 流程细目" in headings          # 3.2.2.3 级联 → 3.2.1.1
+    assert "3.2.1.1 流程细目" in headings          # 3.2.2.1 仅父前缀变化也写回
+    assert "3.2.1.2 备用流程细目" in headings      # 3.2.2.3 级联并连续重排
     doc = _docx(SAMPLE)
-    assert "3.2.1.1 流程细目" in _heading_texts(doc)
+    doc_headings = _heading_texts(doc)
+    assert "3.2.1.1 流程细目" in doc_headings
+    assert "3.2.1.2 备用流程细目" in doc_headings
+    all_text = "\n".join(p.text for p in doc.paragraphs)
+    assert "3.2.2.1" not in all_text
+    assert "3.2.2.3" not in all_text
 
 
 def test_legal_short_headings_untouched():

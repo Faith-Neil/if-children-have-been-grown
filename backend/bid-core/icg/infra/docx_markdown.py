@@ -143,7 +143,7 @@ def _renumber_headings(result: list[Block]) -> None:
         parent = ".".join(parts[:-1])
         counters[parent] = counters.get(parent, 0) + 1
         new_number = parent + "." + str(counters[parent])
-        if new_number == old_number:
+        if new_number == match.group(1):
             continue
         prefix_map[match.group(1)] = new_number
         if block.runs:
