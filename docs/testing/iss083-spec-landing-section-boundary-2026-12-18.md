@@ -38,6 +38,8 @@
 | 后端全量套件 | `python -m pytest tests/backend`（系统 Python 3.12 真实依赖） | **2210 passed, 58 skipped, 0 failed**，2595.61s，exit 0 |
 | 新增切节测试 | `python -m pytest tests/backend/test_iss083_section_boundary.py` | 9 passed，0.78s，exit 0 |
 | 受影响回归（先行） | 蒸馏/覆盖/账本/导出/大纲/追溯相关 71 例 | 71 passed，14.21s，exit 0 |
+| 点名受影响套件（逐文件实跑） | `test_generation_session.py`、`test_iss076_*.py`（8 文件）～`test_iss082_*.py`（iss077×2/iss078×1/iss079×3/iss080×3/iss081×3/iss082×3）、`test_response_trace.py`、`test_technical_coverage_view.py` | **394 passed，0 failed**，52.51s，exit 0 |
+| 矩阵与熔断补充 | `test_matrix.py`、`test_iss069_matrix_verifier.py`、`test_iss071_circuit_sse.py` | 22 passed，0 failed，33.94s，exit 0 |
 | OpenAPI 契约零漂移 | `python backend/bid-core/export_openapi.py --check` | 契约 100% 一致，exit 0 |
 | 端到端冒烟 | `python backend/bid-core/smoke_t06.py` | exit 0（`real_model_called: false`，本地模型替身属预期） |
 | 治理检查 | `node scripts/check-project-governance.cjs` | exit 0（验证记录落盘后复跑，见下方收尾记录） |
