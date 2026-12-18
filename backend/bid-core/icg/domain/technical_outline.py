@@ -14,6 +14,24 @@ HEADING_LINE = re.compile(r"^(\d+(?:\.\d+)*)\s+(\S.*)$")
 EARLY = ("健康检查", "故障", "巡检", "例行", "升级", "性能")
 
 
+def demote_colliding_body_lines(body: str, markers: frozenset) -> str:
+    """正文写回新骨架前的消歧改写（ISSUE-083 封板）：逐行按行内归一化口径检查是否与
+    任意新目录 marker 精确碰撞（重排后新编号标题与遗留正文同文子标题相撞的场景）。
+    碰撞行改写为全角括号编号形式 `（N.N.N）标题`——保留原文字与层级语义，
+    但绝不会再被 section_body 误认成目录标题行而截断/串章覆写真实正文。"""
+    from icg.domain.technical_volume import normalize_heading_line
+    rewritten: list[str] = []
+    for line in str(body or "").splitlines():
+        normalized = normalize_heading_line(line)
+        if normalized and normalized in markers:
+            match = re.match(r"^(\d+(?:\.\d+)*)\s+(.*)$", normalized)
+            if match:
+                rewritten.append(f"（{match.group(1)}）{match.group(2).strip()}")
+                continue
+        rewritten.append(line)
+    return "\n".join(rewritten)
+
+
 def detect_title(workflow: dict) -> str:
     """招标文件单独成行的标题优先。没有时用「服务方案」。"""
     for record in (workflow.get("files") or {}).values():
@@ -471,7 +489,8 @@ def replace_outline(state: Any, project_id: str, workflow: dict, headings: list[
     # 按 task_id（优先）或标题从旧正文提取节体，注入新骨架对应标题行之后。
     # ISSUE-083：提取必须走 section_body_for（内部按上一版目录标题行作边界），
     # 否则旧节正文以编号小标题（如 1.1.1）开头时整节被误切为空串，迁移即静默丢正文。
-    from icg.domain.technical_volume import section_body_for
+    from icg.domain.technical_volume import outline_heading_markers, section_body_for
+    new_markers = outline_heading_markers({"headings": cleaned})
     previous_outline = workflow.get("technical_outline") or {}
     old_content = chapter.content or ""
     old_headings = {
@@ -490,6 +509,7 @@ def replace_outline(state: Any, project_id: str, workflow: dict, headings: list[
             continue
         body = section_body_for(old_content, previous_outline, source)
         if body and body.strip() and body.strip() != "待补":
+            body = demote_colliding_body_lines(body, new_markers)
             preserved[str(item.get("number") or "") + " " + str(item.get("title") or "")] = body
     if preserved:
         lines = text.splitlines()

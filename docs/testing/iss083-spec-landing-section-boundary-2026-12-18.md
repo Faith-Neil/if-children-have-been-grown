@@ -78,6 +78,38 @@
 - **生产现算成本量化（如实登记）**：修复后节正文非空，`coverage_response_type` 现算路径（哈希失配或无落盘投影时）实测约 24ms/行（5.8KB SLA 密集节体坏情形合成基准；`sla_slots` 占 57%、`_content_response_detail` 占 43%；提取本身新旧同速约 0.8ms/行，无回退）。存量项目（修复前落盘哈希为空串哈希）与手工编辑后未再生成的状态下，每次 workspace 加载按行现算且读路径不回写（518 行级项目约数秒）；下次生成/重写刷新哈希后读取走 stored 命中（约 1ms/行）。该成本是补上原本应做而被缺陷跳过的投影计算的固有正确性成本，与设计文档 §7.3 读时修复、§8.6 预期感知一致，随刷新自愈。
 - **优化空间（不在本卡范围）**：同一任务下各行共享节体，`sla_slots(body)` 可按节体记忆化去除重复扫描（约可削去现算成本一半）；`effective_response_type` 的 SSOT 回流重构属设计文档 §6.4/PR-3 范畴，本卡不提前实现，供 PR-2/PR-3 设计时一并裁决。
 
+## 封板修复实跑记录（PR #77 最终提交，2026-12-18）
+
+本轮清零 Devin Review 在 PR #77 上复核出的 2 个 P0 真实缺陷，TDD 流程：先落失败回归（3 例全红，复现机理与断言见下），再实现修复转绿。
+
+### P0-1 行内格式化标题串节泄漏（`technical_volume.py`）
+
+- **机理**：`section_body` 起始行与 `_boundary` 边界行均为精确字符串比对；编辑器行内修饰标题（`1.2 **应急**`、`**1.2 应急**` 等）永不命中 → 上一节正文泄漏吞并下一节承诺，空节被误判 `comply`（R252 串节根因）。
+- **修复**：新增 `normalize_heading_line`（剥离 `**`/`__`/`*`/`` ` `` 并规整空白，仅用于比对、绝不改写正文），统一切换 5 处同口径比对位：`section_body` 起始行、共享 `_boundary`、`replace_section_body` 起始行（避免加粗节重写静默落空）、`_content_response_detail` 的 `section_exists` 判定（否则加粗节误判扁平回退借用整章）、`preamble` 首个标题定位；`outline_heading_markers` 构造侧同步归一化（全部消费方均经 `_boundary` 归一化比对，标题含修饰时语义闭环）。「编号 + 标题」完整匹配语义保留；正文内编号子标题（如 `1.1.1 巡检内容`）不在 markers 内不受影响。
+- **回归**：`test_bolded_heading_is_boundary_and_start_line`（4 种修饰变体：起始行+边界行双角色识别）、`test_bolded_next_heading_does_not_leak_commitment_into_placeholder_section`（1.1 仅「待补」保持 `None`，绝不借用 1.2 的 30 分钟承诺误判 comply；1.2 正常投影）。修复前两例均红。
+
+### P0-2 `replace_outline` 重排碰撞覆写（`technical_outline.py`）
+
+- **机理实证**：重排后新编号叶标题（原 `1.1.1 执行步骤` 变为 `2.1.1 执行步骤`）与他章遗留正文里的同文子标题行精确碰撞；二次保存按 markers 切节时起始行匹配到串章位置——实测修复前 tA 节提取出的是任务B正文（串章覆写）。
+- **修复**：新增 `demote_colliding_body_lines`——正文写回新骨架前逐行按同一归一化口径检查与任意新目录 marker 的精确碰撞，碰撞行改写为全角括号编号形式 `（N.N.N）标题`（保留原文字与层级语义，归一化后绝不等于任何 `{number} {title}` marker）。
+- **回归**：`test_replace_outline_twice_no_collision_overwrite_across_chapters` 连续两次保存调序载荷，两章正文各自完整归属原 `task_id`。修复前实证 `body_a` 内容为任务B正文（红）。附加探针：三次保存幂等（save2 == save3 逐字节一致），碰撞行终态为 `（2.1.1）执行步骤`。
+- **夹具说明**：`response_tasks` 须先于目录编辑存在——`_sync_response_tasks` 按既有契约清空未挂载且未预存任务的 `task_id`（ISSUE-061 不变量），非本次缺陷。
+
+### 封板门禁实跑（全部 0 failed / exit 0）
+
+| 门禁 | 结果 |
+|---|---|
+| `test_iss083_section_boundary.py` | 12 passed（原 9 + 封板新增 3） |
+| 点名套件第一批（generation_session、iss080×3、iss082×3、response_trace、technical_coverage_view、matrix、iss069_matrix_verifier、iss071_circuit_sse） | 131 passed / 0 failed（78.1s） |
+| 受影响宽网第二批（technical_assistant/constraint_check/digest/only/quality/rag/sources/tender_ground、tv_m0_t23/26/28/30/32、compliance_rules、iss059×2/060/064/065/066/068/069×2/076×3/081、section_stream、parse_jobs、prerelease_hotfix 共 30 文件） | 473 passed / 0 failed / 2 skipped（163.8s） |
+| `smoke_t06.py` | exit 0 |
+| `export_openapi.py --check` | exit 0（契约零漂移） |
+| `check-project-governance.cjs` | exit 0（1085 份 Markdown、576 项任务、83 项 Issue） |
+| `node --test tests/governance/*.test.cjs` | exit 0 |
+| `git diff --check` | exit 0 |
+
+说明：仓库无 `tests/backend/test_technical_outline*.py` 独立文件，目录编辑逻辑回归由上述 `test_tv_m0_t32_outline_two_stage.py`、`test_iss083_section_boundary.py` 及各 ISSUE 套件中的 `replace_outline` 驱动用例覆盖。
+
 ## 边界与局限
 
 - 全部为合成样本与单元/组件级验证；未连真实 RAGFlow、真实内网模型或生产 MySQL。

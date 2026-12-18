@@ -993,23 +993,34 @@ def outline_heading_markers(outline: dict) -> frozenset:
     """已确认目录的真实标题行集合（`{number} {title}`）。章节正文边界只能以它们为准：
     成功节正文里内嵌的编号小标题（如 `1.1.1 巡检步骤`）不是目录标题行，绝不能当成节边界截断。"""
     return frozenset(
-        f"{item.get('number')} {item.get('title')}".strip()
+        normalize_heading_line(f"{item.get('number')} {item.get('title')}")
         for item in outline.get("headings") or []
         if item.get("number") and item.get("title")
     )
 
 
+def normalize_heading_line(line: str) -> str:
+    """切节比对专用的行内归一化（ISSUE-083 封板）：剥离编辑器支持的行内 Markdown
+    强调记号（`**`、`__`、`*`、`` ` ``）并规整空白，只用于比对、绝不改写正文。
+    「编号 + 标题」完整匹配语义保留：`1.2 **应急**`、`**1.2 应急**` 与 `1.2 应急`
+    视同同一标题行；正文内的编号子标题（如 `1.1.1 巡检内容`）不在 markers 内，不受影响。"""
+    text = str(line or "").strip()
+    for token in ("**", "__", "*", "`"):
+        text = text.replace(token, "")
+    return " ".join(text.split())
+
+
 def _boundary(line: str, markers: frozenset | None) -> bool:
-    stripped = line.strip()
+    normalized = normalize_heading_line(line)
     if markers:
-        return stripped in markers
-    return bool(HEADING.match(stripped))
+        return normalized in markers
+    return bool(HEADING.match(normalized))
 
 
 def section_body(content: str, number: str, title: str, markers: frozenset | None = None) -> str:
     lines = (content or "").splitlines()
     marker = f"{number} {title}"
-    start = next((index + 1 for index, line in enumerate(lines) if line.strip() == marker), None)
+    start = next((index + 1 for index, line in enumerate(lines) if normalize_heading_line(line) == normalize_heading_line(marker)), None)
     if start is None:
         return ""
     end = next((index for index in range(start, len(lines)) if _boundary(lines[index], markers)), len(lines))
@@ -1036,7 +1047,7 @@ def replace_section_body(content: str, number: str, title: str, body: str, marke
     传入 markers（已确认目录真实标题行）时按目录边界截断，正文内嵌编号小标题不再误作节边界。"""
     lines = (content or "").splitlines()
     marker = f"{number} {title}"
-    start = next((index for index, line in enumerate(lines) if line.strip() == marker), None)
+    start = next((index for index, line in enumerate(lines) if normalize_heading_line(line) == normalize_heading_line(marker)), None)
     if start is None:
         return content or ""
     end = next((index for index in range(start + 1, len(lines)) if _boundary(lines[index], markers)), len(lines))
@@ -1188,7 +1199,7 @@ def preamble(content: str, outline: dict) -> str:
         return ""
     marker = f"{first.get('number')} {first.get('title')}"
     lines = (content or "").splitlines()
-    index = next((i for i, line in enumerate(lines) if line.strip() == marker), None)
+    index = next((i for i, line in enumerate(lines) if normalize_heading_line(line) == normalize_heading_line(marker)), None)
     return "\n".join(lines[:index]).strip() if index else ""
 
 
@@ -2122,7 +2133,7 @@ def _content_response_detail(content: str, heading: dict, row: dict, markers: fr
         # a) 目标小节标题明确存在但正文为待补/空——真源未生成，禁止回退整章提炼，
         #    直接保持 unavailable，避免拿别节内容冒充本节响应；
         marker = f"{number} {title}".strip()
-        section_exists = bool(number) and any(line.strip() == marker for line in content.splitlines())
+        section_exists = bool(number) and any(normalize_heading_line(line) == normalize_heading_line(marker) for line in content.splitlines())
         if section_exists:
             return "待生成后回填", "unavailable"
         # b) 无小节结构的扁平正文（编辑台直写/短章）：按整章正文提炼。

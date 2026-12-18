@@ -89,6 +89,7 @@
 1. 接入 `require_parse_confirmed` 时必须同步清查并更新受影响的历史后端单测与 Playwright E2E 夹具，按正式顺序先调 `parse/confirm`；**严禁为迁就旧测试而放宽状态机守卫**。
 2. 质量 8 条用户面下线必须发生在 PR-2 Evidence Gate 合并之后；底层检测函数下沉给 L3 自愈与门禁复用，不得物理删除检测能力。
 3. 编码前先核查 `domain/compliance_rules.py` 与 `domain/chapter_generation.py` 影响面并记录结论。
+4. 性能优化要点（PR-0 实测登记）：实现 SSOT 回流时按 `section_body_hash` 对 `sla_slots` 做节级记忆化，压降存量/手工编辑后的现算耗时（PR-0 实测坏情形基准约 24ms/行，节体未变时可整节跳过重算，预计削约一半以上成本；详见 `docs/testing/iss083-spec-landing-section-boundary-2026-12-18.md` 性能核查节）。
 
 ## 交付与门禁（各卡通用）
 

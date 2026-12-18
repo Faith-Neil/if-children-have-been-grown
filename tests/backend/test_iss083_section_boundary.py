@@ -178,3 +178,122 @@ def test_trace_locates_paragraph_in_section_starting_with_subheadings():
     assert isinstance(row[8], int) and row[8] >= 1
     assert row[5] != "待生成后回填"
     assert "巡检" in str(row[5])
+
+
+def test_bolded_heading_is_boundary_and_start_line():
+    """ISSUE-083 封板（Devin Review P0）：编辑器行内修饰不得破坏切节——
+    `1.2 **应急**`（局部加粗）与 `**1.2 应急**`（整行加粗）都必须同时被识别为
+    本节的起始行与上一节的边界行；否则上一节正文泄漏吞并下节承诺（R252 串节）。"""
+    outline = {"headings": [
+        {"number": "1.1", "title": "巡检服务", "task_id": "t1"},
+        {"number": "1.2", "title": "应急", "task_id": "t2"},
+    ]}
+    for decorated in ("1.2 **应急**", "**1.2 应急**", "1.2 __应急__", "**1.2** **应急**"):
+        content = "\n".join([
+            "1.1 巡检服务",
+            "待补",
+            decorated,
+            "1.2.1 响应时限",
+            "接到故障通知后30分钟内响应。",
+        ])
+        markers = outline_heading_markers(outline)
+        body_prev = section_body(content, "1.1", "巡检服务", markers)
+        assert "应急响应" not in body_prev and "30分钟" not in body_prev, decorated
+        body_next = section_body(content, "1.2", "应急", markers)
+        assert "接到故障通知后30分钟内响应" in body_next, decorated
+
+
+def test_bolded_next_heading_does_not_leak_commitment_into_placeholder_section():
+    """ISSUE-083 封板（Devin Review P0）复现：1.1 正文仅「待补」，其后紧跟加粗标题
+    `1.2 **应急**`（含 30 分钟响应承诺）。加粗标题若不被识别为边界，1.1 的正文会
+    泄漏吞并 1.2 的承诺，把本应保持 None 的投影误判为 comply。"""
+    outline = {"headings": [
+        {"number": "1.1", "title": "巡检服务", "task_id": "t1"},
+        {"number": "1.2", "title": "应急", "task_id": "t2"},
+    ]}
+    content = "\n".join([
+        "1.1 巡检服务",
+        "待补",
+        "1.2 **应急**",
+        "接到故障通知后30分钟内响应，2小时内恢复。",
+    ])
+    workflow = {
+        "technical_outline": outline,
+        "requirements": {
+            "r1": {"id": "r1", "text": "接到故障通知后30分钟内响应"},
+            "r2": {"id": "r2", "text": "接到故障通知后30分钟内响应"},
+        },
+        "response_tasks": {
+            "t1": {"task_id": "t1", "requirement_ids": ["r1"]},
+            "t2": {"task_id": "t2", "requirement_ids": ["r2"]},
+        },
+    }
+    row1 = workflow["requirements"]["r1"]
+    row2 = workflow["requirements"]["r2"]
+    task1 = workflow["response_tasks"]["t1"]
+    task2 = workflow["response_tasks"]["t2"]
+    # 1.1 正文仅为「待补」：绝不借用 1.2 的承诺误判 comply，必须保持 None（无正文不投影）。
+    assert coverage_response_type(row1, task1, content, outline, workflow) is None
+    # 1.2 自身正常投影。
+    assert coverage_response_type(row2, task2, content, outline, workflow) in ("comply", "exceed")
+
+
+def test_replace_outline_twice_no_collision_overwrite_across_chapters():
+    """ISSUE-083 封板（Devin Review P0）：重排后新目录叶标题编号（原 1.1.1 执行步骤
+    变为 2.1.1 执行步骤）与另一章遗留正文里的同文子标题行精确碰撞；若写回时不消歧，
+    下一次保存按 markers 切节会在碰撞行处截断（丢正文）且起始行匹配到串章位置
+    （串章覆写）。连续保存两次，两章原始正文必须各自完整归属原 task_id。"""
+    from icg.domain.technical_outline import replace_outline
+
+    previous_outline = {
+        "chapter_id": "c1",
+        "headings": [
+            {"number": "1", "title": "巡检保障", "level": 1},
+            {"number": "1.1", "title": "巡检服务", "level": 2},
+            {"number": "1.1.1", "title": "执行步骤", "level": 3, "task_id": "tA"},
+            {"number": "2", "title": "应急响应", "level": 1},
+            {"number": "2.1", "title": "应急保障", "level": 2, "task_id": "tB"},
+        ],
+    }
+    content = "\n".join([
+        "1 巡检保障",
+        "1.1 巡检服务",
+        "1.1.1 执行步骤",
+        "任务A正文：按登记、派单、现场、复核四步开展巡检。",
+        "2 应急响应",
+        "2.1 应急保障",
+        "2.1.1 执行步骤",
+        "任务B正文：应急按接报、研判、处置、复盘四步执行。",
+    ])
+    workflow = {
+        "technical_outline": previous_outline,
+        "requirements": {},
+        # 任务须先于目录编辑存在（否则 _sync_response_tasks 按契约清空未挂载任务的 task_id）。
+        "response_tasks": {
+            "tA": {"task_id": "tA", "requirement_ids": []},
+            "tB": {"task_id": "tB", "requirement_ids": []},
+        },
+    }
+    chapter = SimpleNamespace(id="c1", project_id="p1", content=content, assignee_id=None, title="技术分册")
+    state = SimpleNamespace(chapters={"c1": chapter})
+    # 第 2 章调序到第 1 章之前：原叶标题 1.1.1 执行步骤 新编号变为 2.1.1 执行步骤，
+    # 与应急章遗留正文里的同文子标题行精确碰撞。
+    reordered = [
+        {"title": "应急响应", "level": 1},
+        {"title": "应急保障", "level": 2, "task_id": "tB"},
+        {"title": "巡检保障", "level": 1},
+        {"title": "巡检服务", "level": 2},
+        {"title": "执行步骤", "level": 3, "task_id": "tA"},
+    ]
+    replace_outline(state, "p1", workflow, reordered)
+    # 连续保存第二次（同一编辑载荷），碰撞行若未消歧将在本轮截断/串章。
+    replace_outline(state, "p1", workflow, reordered)
+
+    outline_now = workflow["technical_outline"]
+    headings_now = {str(item.get("task_id") or ""): item for item in outline_now.get("headings") or []}
+    body_a = section_body_for(chapter.content, outline_now, headings_now["tA"])
+    body_b = section_body_for(chapter.content, outline_now, headings_now["tB"])
+    assert "任务A正文：按登记、派单、现场、复核四步开展巡检。" in body_a
+    assert "任务B正文" not in body_a
+    assert "任务B正文：应急按接报、研判、处置、复盘四步执行。" in body_b
+    assert "任务A正文" not in body_b
