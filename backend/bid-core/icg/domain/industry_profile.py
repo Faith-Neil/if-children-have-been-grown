@@ -50,11 +50,17 @@ def foreign_domain_terms(text: str, profile: dict | None) -> list[str]:
     prof = profile or {}
     own = str(prof.get("industry") or "generic")
     corpus = str(prof.get("corpus") or "")
+    lexicon = industry_lexicon()
+    # 本行业词与通用 IT 词（如「工单」「调度」在 IT 运维与制造/能源词典中均有收录）
+    # 绝不构成跨行业残留——先按词排除，再逐域比对。
+    native: set[str] = set(lexicon.get("generic_it") or ()) | set(lexicon.get(own) or ())
     foreign: list[str] = []
-    for domain, terms in industry_lexicon().items():
+    for domain, terms in lexicon.items():
         if domain in (own, "generic_it"):
             continue
         for term in terms:
+            if term in native:
+                continue
             if term in str(text or "") and term not in corpus and term not in foreign:
                 foreign.append(term)
     return sorted(foreign, key=len, reverse=True)

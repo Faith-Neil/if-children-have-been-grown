@@ -8,6 +8,10 @@
 
 
 
+## ISSUE-082 承诺账本提纯、整句标题根治与核验蒸馏精准化（2026-12-16，in-review）
+
+[ISSUE-082](../issues/ISSUE-082.md) 已登记，任务卡 [BE-ISS082-T01](tasks/ISS082-WRITING-FOCUS-TOC-CLEAN-LEDGER-PRECISION.md#be-iss082-t01) 为 in-review；分支 `feat/iss-082-writing-focus-toc-clean-and-ledger-precision` 基于 `origin/main`（`fddaa03`）。本阶段收口四川农商生产运行标真实验收暴露的共性缺陷：承诺账本量化门禁与叶子节归属、留空指标 missing_evidence、机器键屏蔽与行业指南按节切片、tech_route 限定注入、整句式伪标题降级与同级连续重排、非技术废标过滤、`工单`/`调度` 误报清零、覆盖视图 pending_review 回填、跨分块拒收记忆与合并元数据死锁修复；三笔实现提交与本地验证已完成；待 PR CI 与人工复核，最高保持 in-review，不建议 PM 标 done。
+
 ## ISSUE-081 写作引擎、导出修复与全局去硬适配（2026-12-14，in-review）
 
 [ISSUE-081](../issues/ISSUE-081.md) 已登记，任务卡 [BE-ISS081-T01](tasks/ISS081-WRITING-ENGINE-EXPORT-DE-HARDCODE.md#be-iss081-t01) 为 in-review；分支 `feat/iss-081-writing-engine-export-and-de-hardcode` 基于 PR #73 合入后的 `origin/main`（`b0873dd`）。本阶段收口写作 Prompt 的 other_outline 与承诺账本接线、结构表/占位符边界、动态章号、Word 星号/串号/超长标题导出缺陷、假人名通用形态检测、空洞开场白泛化、核验误报与 PR #73 遗留覆盖缺陷；三笔实现提交与本地验证已完成；待 PR CI 与人工复核。

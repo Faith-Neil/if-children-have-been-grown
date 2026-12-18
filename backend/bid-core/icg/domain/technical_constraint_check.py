@@ -133,6 +133,30 @@ def _catalog(l0_lines: list[str], l1_lines: list[str]) -> list[tuple[str, str]]:
     return catalog
 
 
+# 残缺引导句（如「3.1.2 投标人有以下情形之一的，应当否决其投标：」）本身不是
+# 可验证的技术红线；技术 constraint_check 只审真正落到条款文本上的 L0/L1。
+_FRAGMENT_LEADIN = re.compile(r"^(?:\d+(?:\.\d+)*)?[一-鿿，,、\s()（）]{0,80}(?:情形|下列|以下)[一-鿿，,、\s()（）]{0,40}[：:]$")
+
+
+def _tech_line_ok(text: str, classified: dict) -> bool:
+    """技术废标线判定：纯非技术分流类目与残缺引导句不进入缺失/冲突比对池；
+    同时含商务/合同措辞与投标人侧独立可执行技术义务的混合废标红线必须保留。"""
+    if classified["kind"] != "tech_hard":
+        return False
+    from icg.domain.technical_clause_cleaning import (
+        _BIDDER_OBLIGATION,
+        _has_executable_technical_obligation,
+        non_tech_category,
+    )
+    if non_tech_category(text) and not (
+        _has_executable_technical_obligation(text) and _BIDDER_OBLIGATION.search(text)
+    ):
+        return False
+    if _FRAGMENT_LEADIN.match(text.strip()):
+        return False
+    return True
+
+
 def _l0_lines(workflow: dict | None) -> list[str]:
     kept: list[str] = []
     seen: list[str] = []
@@ -142,7 +166,7 @@ def _l0_lines(workflow: dict | None) -> list[str]:
         if not text:
             continue
         classified = classify_constraint(text)
-        if classified["kind"] != "tech_hard" or classified["level"] not in ("L0", "L1"):
+        if not _tech_line_ok(text, classified) or classified["level"] not in ("L0", "L1"):
             continue
         key = _matter_key(text)
         if key and any(_same(key, item) for item in seen):
@@ -163,7 +187,7 @@ def _l1_lines(rows: list[dict]) -> list[str]:
         if not text:
             continue
         classified = classify_constraint(text, item)
-        if classified["kind"] != "tech_hard" or classified["level"] != "L1":
+        if not _tech_line_ok(text, classified) or classified["level"] != "L1":
             continue
         key = _matter_key(text)
         if key and any(_same(key, item_key) for item_key in seen):

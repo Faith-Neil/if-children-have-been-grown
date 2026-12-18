@@ -103,9 +103,22 @@ def _strip_citation_phrases(match) -> str:
     return "招标文件" if "[标" in token or "[标：" in token else ""
 
 
+# 内部机器承诺键泄露兜底（ISSUE-082）：承诺账本 sha 键/点号命名空间键绝不进导出稿。
+_MACHINE_KEY = re.compile(
+    r"[（(【\[]?\s*(?:"
+    r"(?:sla|redline|headcount|frequency|warranty|deliverable|service_duration|delivery_deadline"
+    r"|technical_spec|qualification_or_case|commitment)\.[0-9a-zA-Z_.]{1,40}"
+    r"|技术规范[0-9a-zA-Z_]{4,24}"
+    r")\s*[)）】\]]?"
+)
+_CN_PLACEHOLDER = re.compile(r"【\s*待人工补充\s*[：:]\s*([^】\n]{0,80}?)】")
+
+
 def strip_internal_markers(text: str) -> str:
     """清除引用、风险标签、hex ID、核验标记。保留占位符【待确认】/[待人工补充]（那是给用户看的）。"""
     out = _PREP_CITATION.sub(_strip_citation_phrases, str(text or ""))
+    out = _CN_PLACEHOLDER.sub(lambda m: "[待人工补充：" + m.group(1).strip() + "]", out)
+    out = _MACHINE_KEY.sub("", out)
     out = _INTERNAL_LABEL_PAREN.sub("", out)
     out = _CN_HANDLE.sub("", out)
     out = _CITATION.sub("", out)

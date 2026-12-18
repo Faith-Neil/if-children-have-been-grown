@@ -39,8 +39,8 @@ def test_commitment_ledger_is_injected_with_no_invented_sla_constraint():
         entry={"number": "2", "target_words": 200, "owned_commitments": owned, "referenced_commitments": referenced}, path="2 巡检服务",
     )
     assert "冻结承诺账本" in prompt
-    assert "frequency.inspection: 每月至少巡检1次" in prompt
-    assert "sla.recovery: 2小时内恢复" in prompt
+    assert "频次-巡检: 每月至少巡检1次" in prompt
+    assert "SLA-故障恢复: 2小时内恢复" in prompt
     assert "严禁自编任何未在招标原文或上述冻结承诺账本中登记" in prompt
 
 
@@ -76,4 +76,4 @@ def test_dual_blueprint_commitments_reach_real_section_user_prompt():
     wf = workflow(); wf["document_blueprint"] = document; wf["writing_blueprints"] = cards
     prompt = _section_user("应急恢复", [rows["r1"]], tasks["t2"], wf, "", path="2 应急恢复")
     assert "冻结承诺账本" in prompt
-    assert "sla.recovery: 2小时内恢复" in prompt
+    assert "SLA-故障恢复: 2小时内恢复" in prompt

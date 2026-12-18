@@ -142,6 +142,8 @@ def effective_response_type(row: dict, task: dict, section_body: str, workflow: 
     if manual:
         return manual
     if not section_body or not section_body.strip() or section_body.strip() == "待补":
+        # SSOT 契约：章节尚未生成正文且无人工矩阵判定时不得投影任何 response_type；
+        # 只有正文已生成时，matched→comply、未覆盖/冲突/缺证据→pending_review。
         return None
     from icg.domain.technical_volume import _content_response_detail
     _text, status = _content_response_detail(section_body, {}, row)

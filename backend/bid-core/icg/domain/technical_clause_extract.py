@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 
 from icg.domain.domain import new_id
 
@@ -1093,8 +1094,44 @@ def _prune_sidecars_to_effective_files(workflow: dict) -> None:
             sidecar["rejection_lines"] = [line for line in sidecar["rejection_lines"] if str(line) not in removed_quotes]
 
 
+def _quote_key(text: str) -> str:
+    return re.sub(r"[\s|｜:：,，、;；。.()（）【】\[\]<>《》_\-—]+", "", str(text or ""))
+
+
+def _same_source_line(left: str, right: str) -> bool:
+    """规范化原文高度重合才视为同一评分行；标题级短碎片不足为凭。"""
+    a, b = _quote_key(left), _quote_key(right)
+    if min(len(a), len(b)) < 8:
+        return False
+    if a in b or b in a:
+        return True
+    matched = sum(block.size for block in SequenceMatcher(None, a, b).get_matching_blocks())
+    return matched / min(len(a), len(b)) >= 0.75
+
+
+def _row_score(text: str) -> float | None:
+    piped = re.search(r"[|｜]\s*(\d+(?:\.\d+)?)\s*[|｜]", str(text or ""))
+    return float(piped.group(1)) if piped else _score_of(str(text or ""))
+
+
+def _compatible_scoring_key(left: str, right: str) -> bool:
+    if _same(left, right):
+        return True
+    longest = max((block.size for block in SequenceMatcher(None, left, right).get_matching_blocks()), default=0)
+    return longest >= 4 and longest / max(1, min(len(left), len(right))) >= 0.6
+
+
+def _same_scoring_identity(scope: dict, key: str, item: str, score: float | None) -> bool:
+    quoted_name = _quote_key(item)
+    name_hit = _compatible_scoring_key(str(scope["key"]), key) or bool(len(quoted_name) >= 4 and quoted_name in str(scope.get("quote") or ""))
+    if not name_hit:
+        return False
+    rejected_score = scope.get("score")
+    return rejected_score is None or score is None or float(rejected_score) == float(score)
+
+
 def _objective_rejection_scopes(payload: dict | None) -> list[dict]:
-    """主模型评分审计明确拒绝的客观/报价项作用域（同页/同主题）。"""
+    """主模型评分审计明确拒绝的客观/报价项作用域（同页/同主题/同原文）。"""
     scopes: list[dict] = []
     if not isinstance(payload, dict):
         return scopes
@@ -1113,7 +1150,9 @@ def _objective_rejection_scopes(payload: dict | None) -> list[dict]:
             page = int(item.get("page") or 0)
         except (TypeError, ValueError):
             page = 0
-        scopes.append({"page": page, "key": key})
+        quote = str(item.get("quote") or "")
+        score = item.get("score") if _valid_score_value(item.get("score")) else _row_score(f"{name} {quote}")
+        scopes.append({"page": page, "key": key, "quote": _quote_key(quote), "score": score})
     return scopes
 
 
@@ -1127,15 +1166,29 @@ def _filter_model_rejected_objective(scoring_clauses: list[TechnicalClause], pay
     for clause in scoring_clauses:
         item = str(clause.extra.get("score_item") or clause.text or "")
         criteria = str(clause.extra.get("criteria") or "")
-        if not objective_or_price_item(item, criteria):
-            kept.append(clause)
-            continue
         key = _matter_key(item)
-        rejected = any(
-            (not scope["page"] or not clause.page or scope["page"] == clause.page)
-            and _same(str(scope["key"]), str(key))
-            for scope in scopes
-        )
+        quantified_objective = objective_or_price_item(item, criteria)
+        # 拥有独立主观评审细则的评分行不是客观/报价项，同名称相近的拒收不传播。
+        subjective_rules = bool(str(criteria).strip()) and not quantified_objective
+        score_value = clause.extra.get("score")
+        clause_score = float(score_value) if _valid_score_value(score_value) else _row_score(clause.quote or item)
+        rejected = False
+        for scope in scopes:
+            try:
+                same_row = (not scope["page"] or not clause.page
+                            or abs(int(scope["page"]) - int(clause.page)) <= 1)
+            except (TypeError, ValueError):
+                same_row = True
+            same_source_line = bool(same_row and scope.get("quote") and _same_source_line(str(scope["quote"]), clause.quote))
+            if same_source_line and subjective_rules and not _same_scoring_identity(scope, key, item, clause_score):
+                continue
+            if not same_source_line and not _same(str(scope["key"]), str(key)):
+                continue
+            # 同页/相邻页且原文高度重合即确认同一评分行，严格服从模型客观拒收；
+            # 否则仅明确客观量化计分，或可确认同一续表且无独立主观细则时才传播。
+            if same_source_line or quantified_objective or (same_row and not subjective_rules):
+                rejected = True
+                break
         if not rejected:
             kept.append(clause)
     return kept

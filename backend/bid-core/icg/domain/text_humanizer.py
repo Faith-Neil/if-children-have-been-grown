@@ -57,6 +57,18 @@ _REPEAT_SUFFIX = re.compile(r"([\u4e00-\u9fff]{2,4})(\1)(?=[\u4e00-\u9fff，。�
 # 模板拼贴重复：同一段内「短语A：内容；短语A：」或紧邻重复的引导短语。
 _DUP_LEADIN = re.compile(r"([一-鿿]{2,12}[：:][^；。\n]{0,80}[；;])\s*\1?")
 
+# 内部机器承诺键泄露（ISSUE-082）：承诺账本 sha 键与点号命名空间键不得进入交付正文，
+# 含其括号包裹形态，如「技术规范b9fd67b2」「（sla.response）」「redline.908e5b68」。
+_MACHINE_KEY = re.compile(
+    r"[（(【\[]?\s*(?:"
+    r"(?:sla|redline|headcount|frequency|warranty|deliverable|service_duration|delivery_deadline"
+    r"|technical_spec|qualification_or_case|commitment)\.[0-9a-zA-Z_.]{1,40}"
+    r"|技术规范[0-9a-zA-Z_]{4,24}"
+    r")\s*[)）】\]]?"
+)
+# 模型偶发用中文方括号输出占位符：统一规范为导出层识别的人工补录占位符。
+_CN_PLACEHOLDER = re.compile(r"【\s*待人工补充\s*[：:]\s*([^】\n]{0,80}?)】")
+
 
 def _fix_reduplication(text: str) -> str:
     """消除「服务团队团队」型叠词：仅当短语以名词后缀收尾且重复紧邻时合并。"""
@@ -197,6 +209,8 @@ def humanize_text(text: str) -> str:
     value = _strip_inline_stars(value)
     value = _remove_ai_openers(value)
     value = _clean_dangling_placeholders(value)
+    value = _CN_PLACEHOLDER.sub(lambda m: "[待人工补充：" + m.group(1).strip() + "]", value)
+    value = _MACHINE_KEY.sub("", value)
     # 压缩 3 个及以上连续换行为 2 个
     value = re.sub(r"\n{3,}", "\n\n", value)
     # 清理行尾空格

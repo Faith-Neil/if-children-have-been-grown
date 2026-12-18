@@ -140,13 +140,52 @@ def industry_guide(industry: str) -> dict[str, object]:
     return _INDUSTRY_GUIDES.get(industry) or _INDUSTRY_GUIDES["general"]
 
 
-def render_guide_block(industry: str) -> str:
-    """渲染为可注入写作 Prompt 的紧凑文本块。"""
+def _practice_topic_key(practice: str) -> str:
+    """实操要求的前缀主题（如「巡检章节必须…」→「巡检」）；无主题前缀返回空串。"""
+    text = str(practice or "").strip()
+    match = re.match(r"^([一-鿿]{1,10}?)(?:章节|章|节|方案)(?:必须|须|应当|要)", text)
+    topic = match.group(1) if match else ""
+    # 「每节」「服务方案」这类泛化前缀不算可切片主题。
+    if not topic or topic in ("每", "服务", "项目", "本"):
+        return ""
+    return topic
+
+
+def _topic_matches(topic: str, section_title: str, section_role: str) -> bool:
+    """节标题/角色是否命中实操主题：主题词或其二字子串出现在节标题中即命中。"""
+    title = str(section_title or "") + str(section_role or "")
+    topic = str(topic or "")
+    if not topic:
+        return False
+    if topic in title:
+        return True
+    return any(len(part) >= 2 and part in title for part in re.findall(r"[一-鿿]{2,}", topic))
+
+
+def render_guide_block(industry: str, section_title: str = "", section_role: str = "") -> str:
+    """渲染为可注入写作 Prompt 的紧凑文本块。
+
+    ISSUE-082：实操要求与典型交付物按本节主题切片——巡检节只拿巡检实操，
+    故障节只拿故障矩阵，人员/报告节不再被塞巡检+故障+备份+安全四件套。
+    """
     guide = industry_guide(industry)
     lines = [
         f"【行业写作指南（{industry}）】",
         f"术语风格：{guide['terminology']}",
-        "典型交付物：" + "；".join(str(item) for item in guide.get("deliverables") or []),
-        "实操要求：" + "；".join(str(item) for item in guide.get("section_practices") or []),
     ]
+    practices = [str(item) for item in guide.get("section_practices") or []]
+    if str(section_title or "").strip() or str(section_role or "").strip():
+        matched = [
+            item for item in practices
+            if _topic_matches(_practice_topic_key(item), section_title, section_role)
+        ]
+        unmatched_topic = [item for item in practices if not _practice_topic_key(item)]
+        practices = matched + unmatched_topic
+    if practices:
+        lines.append("本节实操要求：" + "；".join(practices))
+        deliverables = [str(item) for item in guide.get("deliverables") or []]
+        if deliverables:
+            lines.append("典型交付物：" + "；".join(deliverables))
+    else:
+        lines.append("本节为非专项章节：仅参考术语风格，不得罗列他节实操要求或交付清单。")
     return "\n".join(lines)

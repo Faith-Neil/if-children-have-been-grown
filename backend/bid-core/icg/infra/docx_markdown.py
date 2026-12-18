@@ -52,25 +52,54 @@ def runs(text: str) -> list[tuple[str, bool]]:
     return [(t, b) for t, b in out if t] or [("", False)]
 
 
+_SENTENCE_PUNCT = re.compile(r"[。！？；;，,]")
+_NUM_PREFIX = re.compile(r"^\d+(?:\.\d+)*[.、]?\s+")
+
+
+def _demote_to_para(result: list[Block], clean_text: str, line_index: int) -> None:
+    """整句式伪标题降级为正文；剥掉其携带的编号前缀，避免正文出现游离编号。"""
+    body = _NUM_PREFIX.sub("", clean_text).strip() or clean_text
+    result.append(Block("para", (line_index, line_index), runs=runs(body)))
+
+
+def _official_heading(numbered_match: re.Match | None, level: int) -> bool:
+    """确认目录生成的正式章节标题形态：`#`/`##` 且编号不超过两段（`3`、`3.2`）。
+
+    这类标题由确认目录产出、供偏离表/追溯表引用，严禁降级与重编号；
+    `###` 及以下层级或 ≥3 段编号一律视为正文内部子标题。
+    """
+    if not numbered_match or level > 2:
+        return False
+    token = numbered_match.group(0).strip("、. ")
+    return token[:1].isdigit() and token.count(".") <= 1
+
+
 def _append_heading_blocks(result: list[Block], level: int, text: str, line_index: int) -> None:
-    """标题进入 Word 前做确定性防污染：无编号一级标题降级加粗正文；超长/粘连正文标题拆分或降级。"""
+    """标题进入 Word 前做确定性防污染：无编号一级标题降级加粗正文；整句式/超长/引导语伪标题降级正文。"""
     clean_text = str(text or "").strip()
     if not clean_text:
         return
-    numbered = bool(re.match(r"^(?:第?[一二三四五六七八九十百]+[章节部分篇]|\d+(?:\.\d+)*)[、.\s]", clean_text))
+    numbered_match = re.match(r"^(?:第?[一二三四五六七八九十百]+[章节部分篇]|\d+(?:\.\d+)*)[、.\s]", clean_text)
+    numbered = bool(numbered_match)
     if level == 1 and not numbered and line_index > 0:
         result.append(Block("para", (line_index, line_index), runs=[(clean_text, True)]))
         return
+    # 整句式伪标题（ISSUE-082）：超 24 字、含句读标点、或以「如下：」类引导语收尾的
+    # 「标题」一律降级正文，绝不进 Word Heading 与目录；编号+短前缀+长正文才允许拆分。
+    # 正式章节标题（# / ## 且编号 ≤2 段）仅按句读标点降级，不因超长误伤——
+    # 偏离表/追溯表按确认目录编号引用。
+    official = _official_heading(numbered_match, level)
     sentence_at = clean_text.find("。")
-    too_long = len(clean_text) > 60
-    if too_long or (sentence_at >= 0 and sentence_at < len(clean_text) - 1):
+    too_long = len(clean_text) > 24 and not official
+    sentence_style = bool(_SENTENCE_PUNCT.search(clean_text)) or clean_text.endswith(("：", ":"))
+    if too_long or sentence_style:
         prefix = clean_text[:sentence_at].strip() if sentence_at >= 0 else ""
         rest = clean_text[sentence_at + 1:].strip() if sentence_at >= 0 else ""
-        if prefix and len(prefix) <= 60 and numbered and rest:
+        if prefix and len(prefix) <= 24 and numbered and rest and not _SENTENCE_PUNCT.search(prefix):
             result.append(Block("heading", (line_index, line_index), level=level, runs=runs(prefix)))
             result.append(Block("para", (line_index, line_index), runs=runs(rest)))
         else:
-            result.append(Block("para", (line_index, line_index), runs=runs(clean_text)))
+            _demote_to_para(result, clean_text, line_index)
         return
     result.append(Block("heading", (line_index, line_index), level=level, runs=runs(clean_text)))
 
@@ -80,6 +109,50 @@ def _cells(line: str) -> list[str]:
     inner = inner[1:] if inner.startswith("|") else inner
     inner = inner[:-1] if inner.endswith("|") else inner
     return [cell.strip() for cell in inner.split("|")]
+
+
+def _renumber_headings(result: list[Block]) -> None:
+    """正文内部编号子标题按同一父级出现顺序连续重排，消灭伪标题降级后的跳号。
+
+    只处理内部子标题（`###` 及以下层级，或 ≥3 段编号）；`#`/`##` 且 ≤2 段的
+    确认目录正式章标题不重排——偏离表/追溯表按确认编号引用。重排某内部标题时，
+    其更深下级标题的父前缀按新编号级联迁移（`3.2.2.1` 随 `3.2.2`→`3.2.1` 变为 `3.2.1.1`）。
+    """
+    counters: dict[str, int] = {}
+    prefix_map: dict[str, str] = {}
+    for block in result:
+        if block.kind != "heading":
+            continue
+        match = re.match(r"^(\d+(?:\.\d+)*)([、.\s]\s*)(.+)$", block.text)
+        if not match:
+            continue
+        old_number = match.group(1)
+        parts = old_number.split(".")
+        official = block.level <= 2 and len(parts) <= 2
+        # 先按已生效的父级重排映射级联迁移（孙级随父级改号换前缀）
+        for old_prefix in sorted(prefix_map, key=len, reverse=True):
+            if old_number == old_prefix or old_number.startswith(old_prefix + "."):
+                old_number = prefix_map[old_prefix] + old_number[len(old_prefix):]
+                parts = old_number.split(".")
+                break
+        if official or len(parts) < 2:
+            if official:
+                counters.clear()
+                prefix_map.clear()
+            continue
+        parent = ".".join(parts[:-1])
+        counters[parent] = counters.get(parent, 0) + 1
+        new_number = parent + "." + str(counters[parent])
+        if new_number == match.group(1):
+            continue
+        prefix_map[match.group(1)] = new_number
+        if block.runs:
+            literal = match.group(1)
+            first_text, first_bold = block.runs[0]
+            if first_text.startswith(literal):
+                block.runs = [(new_number + first_text[len(literal):], first_bold), *block.runs[1:]]
+            elif block.text.startswith(literal):
+                block.runs = [(new_number + block.text[len(literal):], False)]
 
 
 def blocks(content: str) -> list[Block]:
@@ -110,4 +183,5 @@ def blocks(content: str) -> list[Block]:
         else:
             result.append(Block("para", (index, index), runs=runs(line)))
         index += 1
+    _renumber_headings(result)
     return result

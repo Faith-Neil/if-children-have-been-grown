@@ -1628,3 +1628,8 @@
 | D-1273 | 2026-12-14 | [BE-ISS081-T01 交付说明](delivery/BE-ISS081-T01.md) | 交付 | writing-engine-export-de-hardcode-r1 | in-progress | ISSUE-081 / BE-ISS081-T01 | 写作、导出与去硬适配交付记录 |
 | D-1274 | 2026-12-14 | [BE-ISS081-T01 代码说明](code/BE-ISS081-T01.md) | 代码 | writing-engine-export-de-hardcode-r1 | in-progress | ISSUE-081 / BE-ISS081-T01 | 写作 Prompt、导出净化与核验实现说明 |
 | D-1275 | 2026-12-14 | [ISSUE-081 验证记录](testing/iss081-writing-engine-export-de-hardcode-2026-12-14.md) | 测试 | writing-engine-export-de-hardcode-r1 | in-progress | ISSUE-081 | 跨行业回归与门禁实跑记录 |
+| D-1276 | 2026-12-16 | [ISSUE-082](../issues/ISSUE-082.md) | Issue | writing-focus-toc-clean-ledger-precision-r1 | in-review | ISSUE-082 / BE-ISS082-T01 | 承诺账本提纯、整句标题根治与核验蒸馏精准化登记 |
+| D-1277 | 2026-12-16 | [ISS082 任务卡](tasks/ISS082-WRITING-FOCUS-TOC-CLEAN-LEDGER-PRECISION.md) | 任务 | writing-focus-toc-clean-ledger-precision-r1 | in-review | ISSUE-082 / BE-ISS082-T01 | BE-ISS082-T01 三笔提交范围、约束与验收 |
+| D-1278 | 2026-12-16 | [BE-ISS082-T01 交付说明](delivery/BE-ISS082-T01.md) | 交付 | writing-focus-toc-clean-ledger-precision-r1 | in-review | ISSUE-082 / BE-ISS082-T01 | 账本、标题与核验收口交付记录 |
+| D-1279 | 2026-12-16 | [BE-ISS082-T01 代码说明](code/BE-ISS082-T01.md) | 代码 | writing-focus-toc-clean-ledger-precision-r1 | in-review | ISSUE-082 / BE-ISS082-T01 | 账本提纯、伪标题降级与核验实现说明 |
+| D-1280 | 2026-12-16 | [ISSUE-082 验证记录](testing/iss082-writing-focus-toc-clean-ledger-precision-2026-12-16.md) | 测试 | writing-focus-toc-clean-ledger-precision-r1 | in-review | ISSUE-082 | 合成回归与门禁实跑记录 |
