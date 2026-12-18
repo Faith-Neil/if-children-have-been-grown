@@ -1017,6 +1017,19 @@ def section_body(content: str, number: str, title: str, markers: frozenset | Non
     return "\n".join(kept).strip()
 
 
+def section_body_for(content: str, outline: dict, heading: dict) -> str:
+    """按大纲标题行切取节正文的统一薄封装（ISSUE-083）：内部固定传入
+    `outline_heading_markers(outline)`，节正文以编号小标题（如 1.1.1）开头时
+    不再被误作节边界截空。所有按大纲切节的调用方统一走此封装，
+    禁止再直接调用不带 markers 的 `section_body`。"""
+    return section_body(
+        content,
+        str(heading.get("number") or ""),
+        str(heading.get("title") or ""),
+        outline_heading_markers(outline),
+    )
+
+
 def replace_section_body(content: str, number: str, title: str, body: str, markers: frozenset | None = None) -> str:
     """把 content 中 `{number} {title}` 一节的正文原位替换为 body（与 _assemble 同版式：
     标题行 + 正文行 + 空行）。找不到该标题行时原样返回，绝不拼错位置覆盖别节。

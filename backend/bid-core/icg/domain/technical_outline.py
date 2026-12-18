@@ -469,7 +469,9 @@ def replace_outline(state: Any, project_id: str, workflow: dict, headings: list[
     text = render(cleaned)
     # 已生成正文保留：目录重排/重挂不得静默丢弃节体（真机数据丢失根因）。
     # 按 task_id（优先）或标题从旧正文提取节体，注入新骨架对应标题行之后。
-    from icg.domain.technical_volume import section_body
+    # ISSUE-083：提取必须走 section_body_for（内部按上一版目录标题行作边界），
+    # 否则旧节正文以编号小标题（如 1.1.1）开头时整节被误切为空串，迁移即静默丢正文。
+    from icg.domain.technical_volume import section_body_for
     previous_outline = workflow.get("technical_outline") or {}
     old_content = chapter.content or ""
     old_headings = {
@@ -486,7 +488,7 @@ def replace_outline(state: Any, project_id: str, workflow: dict, headings: list[
         source = old_headings.get(str(item.get("task_id") or "")) or old_by_title.get(str(item.get("title") or ""))
         if not source:
             continue
-        body = section_body(old_content, str(source.get("number") or ""), str(source.get("title") or ""))
+        body = section_body_for(old_content, previous_outline, source)
         if body and body.strip() and body.strip() != "待补":
             preserved[str(item.get("number") or "") + " " + str(item.get("title") or "")] = body
     if preserved:
