@@ -1633,3 +1633,9 @@
 | D-1278 | 2026-12-16 | [BE-ISS082-T01 交付说明](delivery/BE-ISS082-T01.md) | 交付 | writing-focus-toc-clean-ledger-precision-r1 | in-review | ISSUE-082 / BE-ISS082-T01 | 账本、标题与核验收口交付记录 |
 | D-1279 | 2026-12-16 | [BE-ISS082-T01 代码说明](code/BE-ISS082-T01.md) | 代码 | writing-focus-toc-clean-ledger-precision-r1 | in-review | ISSUE-082 / BE-ISS082-T01 | 账本提纯、伪标题降级与核验实现说明 |
 | D-1280 | 2026-12-16 | [ISSUE-082 验证记录](testing/iss082-writing-focus-toc-clean-ledger-precision-2026-12-16.md) | 测试 | writing-focus-toc-clean-ledger-precision-r1 | in-review | ISSUE-082 | 合成回归与门禁实跑记录 |
+| D-1281 | 2026-12-18 | [ISSUE-083](../issues/ISSUE-083.md) | Issue | spec-landing-section-boundary-r1 | in-review | ISSUE-083 / BE-ISS083-T00、T01、T02、T03 | RAG 精准选库、四层写作约束、Evidence Gate 与覆盖视图收口登记 |
+| D-1282 | 2026-12-18 | [ISS083 任务卡](tasks/ISS083-SYSTEM-CONVERGENCE.md) | 任务 | spec-landing-section-boundary-r1 | in-review | ISSUE-083 / BE-ISS083-T00、T01、T02、T03 | PR-0～PR-3 四卡范围、边界修正验收条件与依赖 |
+| D-1283 | 2026-12-18 | [ISSUE-083 架构与实施设计方案（定稿）](superpowers/specs/2026-12-18-iss083-architecture-design.md) | 设计 | spec-landing-section-boundary-r1 | 已确认 | ISSUE-083 | GitHub Issue #76 评审原稿经 2026-12-18 拍板（4 项决定 + 5 条边界修正）修订定稿 |
+| D-1284 | 2026-12-18 | [BE-ISS083-T00 交付说明](delivery/BE-ISS083-T00.md) | 交付 | spec-landing-section-boundary-r1 | in-review | ISSUE-083 / BE-ISS083-T00 | 方案落盘、治理同步与切节修复交付记录 |
+| D-1285 | 2026-12-18 | [BE-ISS083-T00 代码说明](code/BE-ISS083-T00.md) | 代码 | spec-landing-section-boundary-r1 | in-review | ISSUE-083 / BE-ISS083-T00 | section_body_for 封装与单轨收口实现说明 |
+| D-1286 | 2026-12-18 | [ISSUE-083 验证记录](testing/iss083-spec-landing-section-boundary-2026-12-18.md) | 测试 | spec-landing-section-boundary-r1 | in-review | ISSUE-083 | 合成回归与门禁实跑记录 |

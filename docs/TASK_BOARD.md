@@ -787,6 +787,10 @@
 | [BE-ISS080-T01](tasks/ISS080-PARSE-UNIFICATION-COMMITMENT-LEDGER.md#be-iss080-t01) | 解析单轨化、废标真闭环与写前承诺对照表（三笔提交） | in-review | origin/main @ b2aa86b（PR #72 合入后） | [ISSUE-080](../issues/ISSUE-080.md) | [交付](delivery/BE-ISS080-T01.md) |
 | [BE-ISS081-T01](tasks/ISS081-WRITING-ENGINE-EXPORT-DE-HARDCODE.md#be-iss081-t01) | 写作引擎、导出修复与全局去硬适配（三笔提交） | in-review | origin/main @ b0873dd（PR #73 合入后） | [ISSUE-081](../issues/ISSUE-081.md) | [交付](delivery/BE-ISS081-T01.md) |
 | [BE-ISS082-T01](tasks/ISS082-WRITING-FOCUS-TOC-CLEAN-LEDGER-PRECISION.md#be-iss082-t01) | 承诺账本提纯、整句标题根治与核验蒸馏精准化（三笔提交） | in-review | origin/main @ fddaa03 | [ISSUE-082](../issues/ISSUE-082.md) | [交付](delivery/BE-ISS082-T01.md) |
+| [BE-ISS083-T00](tasks/ISS083-SYSTEM-CONVERGENCE.md#be-iss083-t00) | PR-0 方案落盘与切节修复（S5） | in-review | origin/main @ 760512e（PR #75 合入后） | [ISSUE-083](../issues/ISSUE-083.md) | [交付](delivery/BE-ISS083-T00.md) |
+| [BE-ISS083-T01](tasks/ISS083-SYSTEM-CONVERGENCE.md#be-iss083-t01) | PR-1 RAG 精准选库、四维标签、章节路由与净化 | planned | [BE-ISS083-T00](tasks/ISS083-SYSTEM-CONVERGENCE.md#be-iss083-t00) | [ISSUE-083](../issues/ISSUE-083.md) | `docs/delivery/BE-ISS083-T01.md` |
+| [BE-ISS083-T02](tasks/ISS083-SYSTEM-CONVERGENCE.md#be-iss083-t02) | PR-2 事实表纠偏、四层写作约束、Evidence Gate、承诺分级与跨章去重 | planned | [BE-ISS083-T00](tasks/ISS083-SYSTEM-CONVERGENCE.md#be-iss083-t00) | [ISSUE-083](../issues/ISSUE-083.md) | `docs/delivery/BE-ISS083-T02.md` |
+| [BE-ISS083-T03](tasks/ISS083-SYSTEM-CONVERGENCE.md#be-iss083-t03) | PR-3 状态机、SSOT 回流、上游三分流、红线台与下线质量 8 条用户面 | planned | [BE-ISS083-T02](tasks/ISS083-SYSTEM-CONVERGENCE.md#be-iss083-t02) | [ISSUE-083](../issues/ISSUE-083.md) | `docs/delivery/BE-ISS083-T03.md` |
 <!-- task-board:end -->
 
 ## 每次推进的同步顺序
