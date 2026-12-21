@@ -4,9 +4,13 @@
 
 # 项目状态
 
-维护日期：2026-12-14（UTC+8）。
+维护日期：2026-12-18（UTC+8）。
 
 
+
+## ISSUE-083 RAG 精准选库、四层写作约束、Evidence Gate 与覆盖视图收口（2026-12-18，in-review）
+
+[ISSUE-083](../issues/ISSUE-083.md) 已登记，任务卡 [BE-ISS083-T00](tasks/ISS083-SYSTEM-CONVERGENCE.md#be-iss083-t00) 为 in-review，T01/T02/T03 为 planned；分支 `feat/iss-083-spec-landing-and-section-boundary-fix` 基于 `origin/main`（`760512e`，PR #75 合入后）。本阶段为四阶段收敛的 PR-0：外部只读核查（GitHub Issue #76）经仓库所有者 2026-12-18 拍板修订的架构设计定稿正式落盘 [docs/superpowers/specs/2026-12-18-iss083-architecture-design.md](superpowers/specs/2026-12-18-iss083-architecture-design.md)（严格保留原稿 8 节架构、SSOT 表、16 项减法清单与验收标准，合入 4 项拍板决定与 5 条边界修正），并落地切节修复（S5）——`technical_volume.py` 新增 `section_body_for` 薄封装，`technical_response_distill.py` 三处与 `technical_outline.py` 目录重排保留处统一切换，修复节正文以编号子标题开头时整节截空（覆盖视图 451 行响应类型为空的真因）；`response_trace.py` 经核查已正确传入 markers 仅以回归测试锁定。新增合成测试 9 例全绿，受影响回归 0 failed，OpenAPI 契约零漂移；待 PR CI 与人工复核，最高保持 in-review，不建议 PM 标 done。PR-1（RAG）与 PR-2（事实表/约束/门禁）待本卡合入后并行，PR-3 最后；全部合入 main 后统一发版 `.17`。
 
 ## ISSUE-082 承诺账本提纯、整句标题根治与核验蒸馏精准化（2026-12-16，in-review）
 

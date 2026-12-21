@@ -190,7 +190,7 @@ def distill_response_types(workflow: dict, content: str, outline: dict) -> dict[
 
     只对挂载到叶子任务的条款投影；未挂载/无正文节不产生条目。
     """
-    from icg.domain.technical_volume import section_body
+    from icg.domain.technical_volume import section_body_for
     reqs = workflow.get("requirements") or {}
     headings = {str(item.get("task_id") or ""): item for item in (outline.get("headings") or []) if item.get("task_id")}
     out: dict[str, dict[str, str]] = {}
@@ -199,7 +199,7 @@ def distill_response_types(workflow: dict, content: str, outline: dict) -> dict[
             continue
         task_id = str(task.get("task_id") or "")
         heading = headings.get(task_id) or {}
-        body = section_body(content, str(heading.get("number") or ""), str(heading.get("title") or "")) if heading else ""
+        body = section_body_for(content, outline, heading) if heading else ""
         projection: dict[str, str] = {}
         for rid in task.get("requirement_ids") or []:
             row = reqs.get(rid)
@@ -219,14 +219,14 @@ def refresh_distilled_types(workflow: dict, content: str) -> None:
     """
     outline = workflow.get("technical_outline") or {}
     projection = distill_response_types(workflow, content, outline)
-    from icg.domain.technical_volume import section_body
+    from icg.domain.technical_volume import section_body_for
     headings = {str(item.get("task_id") or ""): item for item in (outline.get("headings") or []) if item.get("task_id")}
     for task in (workflow.get("response_tasks") or {}).values():
         if not isinstance(task, dict):
             continue
         task_id = str(task.get("task_id") or "")
         heading = headings.get(task_id) or {}
-        body = section_body(content, str(heading.get("number") or ""), str(heading.get("title") or "")) if heading else ""
+        body = section_body_for(content, outline, heading) if heading else ""
         task["distilled_body_hash"] = section_body_hash(body)
         ledger = ((workflow.get("technical_facts") or {}).get("commitment_ledger") or {})
         if ledger.get("version") is not None:
@@ -248,8 +248,8 @@ def coverage_response_type(row: dict, task: dict, content: str, outline: dict, w
     rid = str(row.get("id") or "")
     headings = {str(item.get("task_id") or ""): item for item in (outline.get("headings") or []) if item.get("task_id")}
     heading = headings.get(str(task.get("task_id") or "")) or {}
-    from icg.domain.technical_volume import section_body
-    body = section_body(content, str(heading.get("number") or ""), str(heading.get("title") or "")) if heading else ""
+    from icg.domain.technical_volume import section_body_for
+    body = section_body_for(content, outline, heading) if heading else ""
     stored = (task.get("distilled_response_types") or {}).get(rid)
     ledger = (((workflow or {}).get("technical_facts") or {}).get("commitment_ledger") or {})
     ledger_version = ledger.get("version")
