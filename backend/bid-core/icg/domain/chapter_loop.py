@@ -436,7 +436,7 @@ def record_loop(workflow: dict, chapter: Any, chapter_number: int, outcome: dict
             sequence = store["sequence"].get(chapter.id, 0) + 1
             store["sequence"][chapter.id] = sequence
             issue = {"id": f"hq-{chapter.id}-{sequence}", "number": f"{chapter_number}-{sequence:03d}",
-                     "chapter_id": chapter.id, "volume": chapter.volume, "fingerprint": fp,
+                     "chapter_id": chapter.id, "volume": getattr(chapter, "volume", None) or "technical", "fingerprint": fp,
                      "history": [], "created_at": now_iso}
             store["issues"][issue["id"]] = issue
         issue.update({key: finding[key] for key in (
