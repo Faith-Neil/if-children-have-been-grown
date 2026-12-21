@@ -38,6 +38,9 @@ def release_key(issue: dict) -> str:
     details = issue.get("details") or {}
     basis = "|".join(str(x) for x in (issue.get("rule_id") or "", issue.get("code"), issue.get("chapter_id") or "",
                                       issue.get("requirement_id") or "", details.get("paragraph_index", ""),
+                                      # 终修 #5：Evidence Gate 命中身份（类别+位置/entry_id+指纹）进放行键，
+                                      # 同章相同摘录的不同命中绝不连带放行；重查与定稿共用本函数，口径一致。
+                                      details.get("hit_key") or "",
                                       details.get("quote") or issue.get("message", "")))
     return hashlib.sha1(basis.encode("utf-8")).hexdigest()[:16]
 
@@ -221,8 +224,11 @@ class CheckOrchestratorMixin(ComplianceRulesMixin):
             # blocker，其余为可逐条审计放行的 warning。
             if workflow.get("technical_outline"):
                 try:
-                    from icg.domain.evidence_gate import gate_issues
-                    issues.extend(gate_issues(workflow, chapters=[c for c in chapters if c.volume == "technical"]))
+                    from icg.domain.evidence_gate import enterprise_materials_view, gate_issues
+                    issues.extend(gate_issues(
+                        workflow, chapters=[c for c in chapters if c.volume == "technical"],
+                        materials=enterprise_materials_view(state, project_id, workflow),
+                    ))
                 except Exception:
                     pass
             from icg.domain.system_chapters import stale_system_chapters

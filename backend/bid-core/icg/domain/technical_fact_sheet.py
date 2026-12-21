@@ -127,6 +127,9 @@ def _tender_corpus(workflow: dict | None) -> str:
     for record in records or []:
         if not isinstance(record, dict) or record.get("file_role") not in ("tender", "tech_spec"):
             continue
+        if record.get("superseded_by"):
+            # 终修 #1：已废止（被新版替代）文件不再进入事实表取值语料。
+            continue
         for page in record.get("pages") or []:
             parts.append(str(page.get("text") if isinstance(page, dict) else page or ""))
     return "\n".join(parts)
@@ -296,11 +299,16 @@ def build_global_fact_sheet(state: Any, project_id: str, workflow: dict) -> dict
             slot_sentences = [sentence for sentence in sentences if sla_slots(sentence)]
         except Exception:
             slot_sentences = []
+        # 终修 #1：先在整列表上剔除评分行/评分加分条件，再取前 3 句拼接——
+        # 严禁在跳过评分行后仍拼接未过滤原列表的 [:3]。
+        obligation_sentences: list[str] = []
         for sentence in slot_sentences:
             if is_scoring_row_text(sentence):
                 _reject_scoring("sla_response", sentence)
                 continue
-            return "；".join(slot_sentences[:3])[:300], "tender_clause", "tender_pages"
+            obligation_sentences.append(sentence)
+        if obligation_sentences:
+            return "；".join(obligation_sentences[:3])[:300], "tender_clause", "tender_pages"
         ledger = (workflow.get("technical_facts") or {}).get("commitment_ledger") or {}
         sla_values: list[str] = []
         for entry in ledger.get("entries") or []:

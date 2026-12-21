@@ -76,3 +76,38 @@ def test_manual_update_marks_manual_source():
     if isinstance(entry, dict):
         assert fact_value(entry) == "自合同签订起 3 年"
         assert entry.get("source_kind") in ("manual", "legacy")
+
+def test_sla_auto_excludes_scoring_rows_from_joined_text():
+    # 终修 #1：正式条款 30 分钟响应 + 评分表 15 分钟加分同页时，
+    # 事实表 SLA 句不得包含评分行文本（严禁跳过评分行后仍拼接未过滤原列表）。
+    state = _State()
+    wf = _workflow()
+    wf["files"] = {
+        "f1": {
+            "file_role": "tender",
+            "pages": [{"text": "故障响应时间不得超过30分钟。\n评分标准：响应时间15分钟以内得满分加2分。",
+                        "page": 3}],
+        },
+    }
+    sheet = build_global_fact_sheet(state, "p1", wf)
+    sla = fact_value(sheet.get("sla_response")) or ""
+    assert "15分钟" not in sla and "15 分钟" not in sla, f"评分行不得进入事实表：{sla}"
+    assert "评分" not in sla
+    if sla:
+        assert "30" in sla
+
+
+def test_fact_sheet_skips_superseded_files():
+    # 终修 #1：已废止（superseded_by 非空）文件不进入事实表取值语料。
+    state = _State()
+    wf = _workflow()
+    wf["files"] = {
+        "old": {"file_role": "tender", "superseded_by": "new",
+                "pages": [{"text": "一级故障 2 小时内恢复。", "page": 1}]},
+        "new": {"file_role": "tender",
+                "pages": [{"text": "一级故障 4 小时内恢复。", "page": 1}]},
+    }
+    sheet = build_global_fact_sheet(state, "p1", wf)
+    sla = fact_value(sheet.get("sla_response")) or ""
+    if sla:
+        assert "2 小时" not in sla.replace("4 小时", ""), f"废止版本条款不得进入事实表：{sla}"

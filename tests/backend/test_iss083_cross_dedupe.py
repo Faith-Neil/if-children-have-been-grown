@@ -166,3 +166,56 @@ def test_write_volume_retry_never_rewrites_unselected_section():
     assert "相关机制见" not in sec2_body, "未选中节绝不能被替换为承接句"
     # 失败节已重生成：旧占位正文被移除。
     assert "（失败节旧正文）" not in final
+
+def test_write_volume_failed_retry_section_byte_preserved():
+    # 终修 #6：重试第 2 节且模型失败（保留与第 1 节重复的旧正文）→
+    # 最终装配后第 2 节旧正文逐字节不变，去重绝不改写失败节。
+    from types import SimpleNamespace
+    from icg.domain.technical_volume import outline_heading_markers, section_body, write_volume
+
+    para = _long_para()
+    other = "本节围绕保障措施阐述独立内容，与任何其他章节均不重复。" * 6
+    headings = [
+        {"level": 1, "number": "1", "title": "服务机制", "task_id": "t1", "requirement_id": "r1", "requirement_ids": ["r1"]},
+        {"level": 1, "number": "2", "title": "保障措施", "task_id": "t2", "requirement_id": "r2", "requirement_ids": ["r2"]},
+    ]
+    workflow = {
+        "plan_confirmed": True,
+        "technical_outline": {"chapter_id": "c1", "headings": headings},
+        "requirements": {
+            "r1": {"id": "r1", "technical_clause": True, "text": "服务机制要求", "status": "confirmed"},
+            "r2": {"id": "r2", "technical_clause": True, "text": "保障措施要求", "status": "confirmed"},
+        },
+        "response_tasks": {
+            "t1": {"task_id": "t1", "requirement_ids": ["r1"], "response_points": ["服务机制要求"], "generation_status": "generated"},
+            "t2": {"task_id": "t2", "requirement_ids": ["r2"], "response_points": ["保障措施要求"], "generation_status": "failed"},
+        },
+        "files": {},
+    }
+    # 两节旧正文完全重复（第 2 节上次失败，遗留了与第 1 节相同的占位正文）。
+    chapter = SimpleNamespace(
+        id="c1",
+        content="1 服务机制\n\n" + para + "\n\n2 保障措施\n\n" + para + "\n",
+        revision=3,
+    )
+    state = SimpleNamespace(
+        chapters={"c1": chapter},
+        projects={"p": SimpleNamespace(id="p", name="合成项目", company_id="alpha")},
+    )
+
+    class FailingModel:
+        is_real_model = True
+        is_local = True
+
+        def suggest(self, _system, _user):
+            raise RuntimeError("合成模型故障")
+
+    result = write_volume(state, "p", workflow, None, FailingModel(), retry_failed=True)
+    assert result["failed"], "模型失败时节必须进入失败清单"
+    final = chapter.content
+    markers = outline_heading_markers(workflow["technical_outline"])
+    sec2_body = section_body(final, "2", "保障措施", markers)
+    assert sec2_body == para, "失败节旧正文必须逐字节保留，去重严禁改写"
+    assert "相关机制见" not in sec2_body
+    sec1_body = section_body(final, "1", "服务机制", markers)
+    assert sec1_body == para, "未选中的第 1 节同样逐字节不变"

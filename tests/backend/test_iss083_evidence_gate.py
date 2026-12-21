@@ -224,3 +224,154 @@ def test_certification_requires_claim_context():
         healed, report = run_heal(positive, workflow=_wf())
         assert "[资质占位符" in healed
         assert "ISO27001" not in healed and "系统集成三级资质" not in healed
+
+# ---------------------------------------------------------- 终修轮回归（7 项修复）
+
+def test_sla_superseded_file_version_not_baseline():
+    # 终修 #1：旧版招标 2 小时恢复被新版 4 小时替代（superseded_by 非空），
+    # 正文写 4 小时 → 内部评审稿与递交稿均不被误拦。
+    wf = {
+        "files": {
+            "old": {"file_role": "tender", "superseded_by": "new",
+                    "pages": [{"text": "一级故障 2 小时内恢复。"}]},
+            "new": {"file_role": "tender", "pages": [{"text": "一级故障 4 小时内恢复。"}]},
+        },
+        "technical_facts": {"commitment_ledger": {"entries": [], "version": 1}},
+    }
+    body = "我公司承诺一级故障 4 小时内恢复。"
+    assert sla_deviation_hits(body, workflow=wf) == []
+    issues = gate_issues_for_body(body, workflow=wf)
+    assert internal_hard_blockers(issues) == []
+    assert not any((i["details"] or {}).get("gate_category") == "sla_deviation" for i in issues)
+
+
+def test_sla_scoring_bonus_row_not_baseline():
+    # 终修 #1：正式条款 30 分钟响应、评分表 15 分钟加分；正文写 30 分钟 → 不误判负偏离。
+    wf = {
+        "files": {"t": {"file_role": "tender", "pages": [
+            {"text": "故障响应时间不得超过30分钟。\n评分标准：响应时间15分钟以内得满分加2分。"},
+        ]}},
+        "technical_facts": {"commitment_ledger": {"entries": [], "version": 1}},
+    }
+    assert sla_deviation_hits("我公司承诺故障响应时间30分钟。", workflow=wf) == []
+    issues = gate_issues_for_body("我公司承诺故障响应时间30分钟。", workflow=wf)
+    assert not any((i["details"] or {}).get("gate_category") == "sla_deviation" for i in issues)
+
+
+def test_cert_replacement_preserves_delivery_action():
+    # 终修 #2：替换区间严格限于「声称动词 + 证书标识 + 后缀」本体——
+    # 并列连接词后的交付动作逐字完整保留。
+    body = "我公司持有ISO27001认证并每月提交巡检报告。"
+    healed, _report = run_heal(body, workflow=_wf())
+    assert "ISO27001" not in healed
+    assert "并每月提交巡检报告。" in healed
+
+
+def test_matrix_bound_cert_evidence_passes_gate():
+    # 终修 #4：项目在矩阵中绑定本公司有效 ISO 27001 资料（招标页与事实表均无证书文本），
+    # 正文持证声明判定有据放行，不误替换为资质占位符。
+    from types import SimpleNamespace
+    from icg.domain.evidence_gate import certification_hits, enterprise_materials_view
+    state = SimpleNamespace(
+        projects={"p1": SimpleNamespace(company_id="alpha", deadline="2027-01-01")},
+        library={
+            "ev1": {"company_id": "alpha", "type": "certificate", "status": "confirmed",
+                    "name": "ISO 27001 信息安全管理体系认证证书",
+                    "content": "本公司持有 ISO 27001 认证证书，编号 IA-2026-001。",
+                    "valid_until": "2028-01-01"},
+        },
+    )
+    wf = {
+        "requirements": {"r1": {"evidence_ids": ["ev1"]}},
+        "files": {"t": {"file_role": "tender", "pages": [{"text": "投标人须具备信息安全管理能力。"}]}},
+        "technical_facts": {"commitment_ledger": {"entries": [], "version": 1}},
+    }
+    materials = enterprise_materials_view(state, "p1", wf)
+    assert "ISO 27001" in materials
+    body = "我公司已通过ISO27001认证，建立信息安全管理体系。"
+    assert certification_hits(body, workflow=wf, materials=materials) == []
+    healed, report = run_heal(body, workflow=wf, materials=materials)
+    assert healed == body and not report["healed"]
+
+
+def test_enterprise_materials_view_excludes_unusable():
+    # 终修 #4 反例：他公司/已拒绝/历史类/已过期资料一律不进视图。
+    from types import SimpleNamespace
+    from icg.domain.evidence_gate import enterprise_materials_view
+    state = SimpleNamespace(
+        projects={"p1": SimpleNamespace(company_id="alpha", deadline="2027-01-01")},
+        library={
+            "other": {"company_id": "beta", "type": "certificate", "status": "confirmed",
+                      "name": "x", "content": "ISO9001 他公司证书"},
+            "rejected": {"company_id": "alpha", "type": "certificate", "status": "rejected",
+                         "name": "x", "content": "ISO20000 已拒绝"},
+            "history": {"company_id": "alpha", "type": "history", "status": "confirmed",
+                        "name": "x", "content": "ISO14001 历史"},
+            "expired": {"company_id": "alpha", "type": "certificate", "status": "confirmed",
+                        "name": "x", "content": "ISO45001 过期", "valid_until": "2020-01-01"},
+        },
+    )
+    view = enterprise_materials_view(state, "p1", {"requirements": {}, "files": {}})
+    for banned in ("ISO9001", "ISO20000", "ISO14001", "ISO45001"):
+        assert banned not in view, banned
+
+
+def test_hit_identity_distinct_and_finalize_partial_release():
+    # 终修 #5①：同章两节各有 [待人工补充：真实案例]——命中 id 与 release_key 互不冲突；
+    # 仅放行第一节后，定稿扫描仍拦截第二节。
+    import pytest
+    from types import SimpleNamespace
+    from icg.domain.check_orchestrator import release_key
+    from icg.domain.evidence_gate import gate_issues
+    from icg.domain.volume_finalize import check_volume_blockers
+    content = (
+        "1 服务机制\n\n本节内容甲，围绕服务机制展开论述。[待人工补充：真实案例] 其余正文。\n\n"
+        "2 保障措施\n\n本节内容乙，围绕保障措施展开论述。[待人工补充：真实案例] 其余正文。\n"
+    )
+    chapter = SimpleNamespace(id="c1", project_id="p1", volume="technical", content=content)
+    state = SimpleNamespace(
+        chapters={"c1": chapter}, library={},
+        projects={"p1": SimpleNamespace(company_id="alpha", deadline="")},
+    )
+    wf = {
+        "technical_outline": {"chapter_id": "c1"}, "requirements": {}, "checks": {},
+        "files": {}, "technical_facts": {"commitment_ledger": {"entries": [], "version": 1}},
+    }
+    issues = gate_issues(wf, chapters=[chapter])
+    placeholders = [i for i in issues if (i["details"] or {}).get("gate_category") == "placeholder_gap"]
+    assert len(placeholders) == 2, placeholders
+    keys = [release_key(i) for i in placeholders]
+    ids = [str(i["id"]) for i in placeholders]
+    assert len(set(keys)) == 2, "相同摘录不同命中的 release_key 必须不同"
+    assert len(set(ids)) == 2, "相同摘录不同命中的 id 必须不同"
+    # 放行第一节命中 → 定稿扫描仍拦截第二节（不连带放行）。
+    wf["check_releases"] = {keys[0]: {"reason": "人工确认第一节占位由商务补齐"}}
+    with pytest.raises(Exception) as err:
+        check_volume_blockers(state, "p1", "technical", wf)
+    assert "EVIDENCE_GATE_BLOCKED" in str(getattr(err.value, "code", "") or err.value)
+    assert "共 1 项" in str(getattr(err.value, "detail", "") or err.value), "放行一节后仅剩第二节一项拦截"
+    # 两节均放行 → 不再拦截。
+    wf["check_releases"] = {key: {"reason": "人工确认"} for key in keys}
+    check_volume_blockers(state, "p1", "technical", wf)
+
+
+def test_t2_pending_identical_excerpts_distinct_identity():
+    # 终修 #5②：两条摘录完全相同的待拍板承诺生成不同 id 与不同 release_key。
+    from icg.domain.check_orchestrator import release_key
+    from icg.domain.evidence_gate import gate_issues
+    wf = {
+        "files": {},
+        "technical_facts": {"commitment_ledger": {"entries": [
+            {"commitment_key": "sla.boost.a", "tier": "T2", "frozen_value": "一级故障 1 小时内恢复"},
+            {"commitment_key": "sla.boost.b", "tier": "T2", "frozen_value": "一级故障 1 小时内恢复"},
+        ], "version": 1}},
+    }
+    issues = gate_issues(wf, chapters=[])
+    pendings = [i for i in issues if (i["details"] or {}).get("gate_category") == "commitment_t2_pending"]
+    assert len(pendings) == 2
+    assert pendings[0]["id"] != pendings[1]["id"]
+    assert release_key(pendings[0]) != release_key(pendings[1])
+    # 同一命中重复扫描幂等：id 与 key 稳定不变。
+    again = gate_issues(wf, chapters=[])
+    same = [i for i in again if (i["details"] or {}).get("gate_category") == "commitment_t2_pending"]
+    assert [i["id"] for i in same] == [i["id"] for i in pendings]

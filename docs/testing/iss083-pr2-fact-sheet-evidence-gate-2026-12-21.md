@@ -80,3 +80,37 @@
 | `python backend/bid-core/export_openapi.py --check` | exit 0（契约零漂移，本轮无 schema 变化） |
 | `python backend/bid-core/smoke_t06.py` | exit 0（passed=true） |
 | `node scripts/check-project-governance.cjs` / `node --test tests/governance/*.test.cjs` / `git diff --check` | exit 0 / 12 pass / exit 0 |
+
+---
+
+# 终修轮（Devin Review 7 项修复，2026-12-21 追加，PR #79 最后一笔）
+
+## 修复明细与回归证据
+
+| # | 缺陷 | 修复 | 回归用例 |
+|---|---|---|---|
+| 1 | `sla_baseline_corpus` 与事实表构造混入已废止（`superseded_by` 非空）文件/条款；`_sla_auto` 跳过评分行后仍拼接未过滤原列表 `[:3]`，评分加分条件渗入 SLA 基准 | ① `evidence_gate.sla_baseline_corpus`/`evidence_corpus`/`_tender_corpus`、② `technical_fact_sheet._tender_corpus`、③ `technical_fact_prefill` 两处页遍历、④ `commitment_ledger.entries_from_workflow` 全部严格跳过废止文件/条款（重冻账本不带回已替代义务）；`_sla_auto` 先在整列表剔除评分行再取前 3 句拼接，强约束基准与派生槽位同源 | `test_sla_superseded_file_version_not_baseline`（旧版 2h 被新版 4h 替代，正文 4h → 内部/递交均不误拦）、`test_sla_scoring_bonus_row_not_baseline`（条款 30 分钟 + 评分 15 分钟加分，正文 30 分钟 → 不误判负偏离；机制实证：不过滤时 `compare` 判定 weaker）、`test_sla_auto_excludes_scoring_rows_from_joined_text`、`test_fact_sheet_skips_superseded_files` |
+| 2 | 认证正则替换区间可吞噬同句并列交付动作 | `_CERT_STRONG`/`_CERT_GENERIC` 过渡字符非贪婪且不超过 12 字、排除句读逗号，替换严格限于「声称动词 + 证书/体系标识 + 认证/资质后缀」本体；`_CERT_SUFFIX` 复合后缀（`认证证书`/`资质证书`）交替优先，杜绝截半残留孤儿「证书」 | `test_cert_replacement_preserves_delivery_action`：`我公司持有ISO27001认证并每月提交巡检报告。` 自愈后证书声称替换、`并每月提交巡检报告。` 逐字完整保留；手工复验复合后缀无残留 |
+| 3 | 重冻账本只续存 approve、reject 丢失退回待拍板；值/依据变化仍沿用旧批准 | 决策复用绑定「稳定条款身份（commitment_key）+ 归一化承诺值（frozen_value 去空白）+ 有效依据（tender_baseline.value）」：两者均未变才同时续存 approve/reject 及 `approved_by`/`approved_at`/`decision_note`；任一变化即不继承、重新判级待拍板；已拒绝条目不退回待拍板（`t2_pending_hits` 经 `approved_by` 天然跳过） | `test_reject_preserved_across_refreeze_and_no_repend`（拒绝 4h→2h 缩短后重冻：decision=reject、审计字段留痕、不再触发待拍板拦截）、`test_approve_preserved_across_refreeze`、`test_value_or_basis_change_requires_redecision`（批准 2h 后重匹配变 1h：不继承、回待拍板） |
+| 4 | 门禁无企业资料视图，`state.library` 已登记证书/人员/产品材料不作证据，误替换合规持证声明 | 新增 `enterprise_materials_view(state, project_id, workflow)`：复用 `check_orchestrator`/`staff_proof_rules` 解析语义（company_id 匹配 + status confirmed + type != history + 未过期，`evidence_expired` 复用），纳入矩阵已绑定证据、拟派人员、适用公司证书/产品材料；生成（`write_volume`→`_draft_one`→`produce_section`→`run_heal`）、检查（`run_check`）、定稿（`check_volume_blockers`）、导出（`export_service`）四入口统一构造传入；证书核验按规范化证书/体系标识（`ISO27001`/`ISO 27001` 去空白大写归一）比对**企业证据侧**——招标原文出现的证书名是「要求」而非「持有证据」，明确不得据此放行 | `test_matrix_bound_cert_evidence_passes_gate`（矩阵绑定本公司有效 ISO 27001、招标页与事实表均无证书文本 → 持证声明有据放行、不误替换）、`test_enterprise_materials_view_excludes_unusable`（他公司/已拒绝/历史类/已过期一律排除）；手工实证：仅招标提及证书时仍命中不误放行 |
+| 5 | 门禁 id/`release_key` 不区分具体命中，同章相同摘录连带放行 | `hit_key_for`：category + 命中位置（span 起始，无 span 时 entry_id）+ 摘录指纹（sha1-8）；进 `details.hit_key` 与 `gate_issue_id` 种子；`release_key` 统一纳入 `hit_key`——重查与 `volume_finalize` 共用同一函数口径一致 | `test_hit_identity_distinct_and_finalize_partial_release`（同章两节各 `[待人工补充：真实案例]` → id/key 两两不同；仅放行第一节 → `check_volume_blockers` 仍 EVIDENCE_GATE_BLOCKED 且「共 1 项」；两节均放行 → 通过）、`test_t2_pending_identical_excerpts_distinct_identity`（同摘录两条 T2 → 不同 id/key 且重复扫描幂等） |
+| 6 | 部分重试/整卷生成时去重可改写失败（保留旧正文）/取消/跳过节 | `write_volume` 计算 `editable` 为「本轮成功生成并应用正文补丁」的节编号集合（patch 有 body 且非 failed/cancelled），无论整卷还是部分重试；失败/取消/跳过节只作只读参考参与归属与相似判定 | `test_write_volume_failed_retry_section_byte_preserved`（重试第 2 节模型故障 → 最终装配后第 2 节与第 1 节重复旧正文均逐字节不变）；既有 `test_write_volume_retry_never_rewrites_unselected_section` 持续通过 |
+
+## 过程修错
+
+- `materials` 穿线首版误引用 `write_volume` 闭包变量 `gate_materials` 于模块级 `_draft_one` 内部（NameError 致全部生成失败）：既有回归 `test_write_volume_retry_never_rewrites_unselected_section` 立即变红暴露，改为 `_draft_one` 显式 `materials` 形参逐级传递后全绿——穿线错误被既有套件当场拦截，未流入提交。
+- 证书标识比对首版作用于全证据语料（含招标原文），自查发现「招标要求某证书 ≠ 企业持有证据」语义越界，收窄为企业证据侧（资料视图 + 已登记档案字段）比对并补反正手工实证。
+
+## 终修轮门禁实跑
+
+| 门禁 | 结果 |
+|---|---|
+| 全部 12 个 `test_iss083_*.py` 套件（含新增 13 例终修回归） | 111 passed / 0 failed |
+| checks_export_blocker_gate/checks_exports_persistence/volume_finalize_gate/submission_finalize_gate/generation_session/section_stream/workflow_orchestrator_modular/volume_cross_review | 43 passed / 8 skipped（真机门控）/ 0 failed |
+| iss080/081/082 + iss068_volume_blueprint_prompt/reference_flow/technical_constraint_check/tv_m0_t28/t29 | 171 passed / 0 failed |
+| tv_m0_t25/t26/t30 + candidate_write_guard/error_idempotency/system_chapters/technical_coverage_view/evidence_candidates/generation_context/outline_generation/ai_outline_expand/chapter_generation_rag_flow | 128 passed / 0 failed |
+| iss079/iss081_dehardcode/iss081_export_cleanup/iss080_parse_unification/export_batch/export_snapshot/export_naming | 39 passed / 0 failed |
+| iss064/065/066/069/071/076 系列（含 conditional_prefill/metric_slots/matrix_verifier 等 13 套件） | 233 passed / 0 failed |
+| `python backend/bid-core/export_openapi.py --check` | exit 0（契约零漂移，本轮无 schema 变化） |
+| `python backend/bid-core/smoke_t06.py` | exit 0（passed=true） |
+| `node scripts/check-project-governance.cjs` / `node --test tests/governance/*.test.cjs` / `git diff --check` | exit 0（1091 文档）/ 12 pass / exit 0 |

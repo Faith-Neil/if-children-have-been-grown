@@ -302,8 +302,11 @@ class ExportServiceMixin(CheckOrchestratorMixin):
         if chapter is None or not (chapter.content or "").strip():
             raise DomainError(409, "REQUIREMENT_NOT_READY", "还没有可导出的技术分册正文。")
         # ISSUE-083 PR-2 §5.2：技术分册内部稿同样执行 T3/SLA 负偏离硬阻断。
-        from icg.domain.evidence_gate import gate_issues_for_body, internal_hard_blockers
-        hard = internal_hard_blockers(gate_issues_for_body(chapter.content, workflow=workflow))
+        from icg.domain.evidence_gate import enterprise_materials_view, gate_issues_for_body, internal_hard_blockers
+        hard = internal_hard_blockers(gate_issues_for_body(
+            chapter.content, workflow=workflow,
+            materials=enterprise_materials_view(state, project_id, workflow),
+        ))
         if hard:
             raise DomainError(
                 409, "EVIDENCE_GATE_BLOCKED",

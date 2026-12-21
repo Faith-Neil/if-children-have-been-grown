@@ -81,6 +81,9 @@ def _pages(workflow: dict | None) -> list[str]:
     for record in records:
         if not isinstance(record, dict) or record.get("file_role") not in ("tender", "tech_spec"):
             continue
+        if record.get("superseded_by"):
+            # 终修 #1：已废止（被新版替代）文件不再进入事实表预填语料。
+            continue
         for page in record.get("pages") or []:
             if isinstance(page, dict):
                 text = str(page.get("text") or "")
@@ -130,6 +133,8 @@ def _file_blobs(workflow: dict | None) -> list[str]:
     out: list[str] = []
     for record in records:
         if not isinstance(record, dict) or record.get("file_role") not in ("tender", "tech_spec"):
+            continue
+        if record.get("superseded_by"):
             continue
         pieces: list[str] = []
         for page in record.get("pages") or []:

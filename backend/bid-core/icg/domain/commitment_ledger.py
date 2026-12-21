@@ -163,6 +163,9 @@ def entries_from_workflow(workflow: dict) -> list[dict[str, Any]]:
     for row in (workflow.get("requirements") or {}).values():
         if not isinstance(row, dict) or row.get("merged_into") or not row.get("technical_clause"):
             continue
+        if row.get("superseded_by") or str(row.get("effective_status") or "") == "superseded":
+            # 终修 #1：已替代/废止条款不再进入账本——重冻也不会带回旧版义务。
+            continue
         if str(row.get("requirement_scope") or "") in ("non_technical", "fragment_filtered"):
             continue
         text = str(row.get("extracted_summary") or row.get("text") or "").strip()
@@ -218,21 +221,35 @@ def entries_from_workflow(workflow: dict) -> list[dict[str, Any]]:
             "owner_chapter_id": _owner_chapter(workflow, rid),
             "source_requirement_ids": [rid] if rid else [],
         })
-    # 已拍板的 T2 决策跨重冻结保留（拍板后转 T1，连同审批记录一并续存）。
+    # 已拍板决策跨重冻结保留（终修 #3）：approve 与 reject 连同审批记录一并续存，
+    # 但严格绑定「稳定条款身份 + 归一化承诺值 + 有效依据」——承诺值或招标依据
+    # 发生变化时绝不沿用旧批准/旧拒绝，重新判级并要求重新拍板。
+    def _norm_value(value: object) -> str:
+        import re as _re
+        return _re.sub(r"\s+", "", str(value or ""))
+
     previous_entries = (
         ((workflow.get("technical_facts") or {}).get("commitment_ledger") or {}).get("entries") or []
     )
-    approved = {
+    decided = {
         str(item.get("commitment_key") or ""): item
         for item in previous_entries
-        if isinstance(item, dict) and item.get("decision") == "approve"
+        if isinstance(item, dict) and str(item.get("decision") or "") in ("approve", "reject")
     }
     for entry in entries:
-        prior = approved.get(str(entry.get("commitment_key") or ""))
-        if prior is not None:
-            for field in ("decision", "decision_note", "approved_by", "approved_at"):
-                if prior.get(field):
-                    entry[field] = prior[field]
+        prior = decided.get(str(entry.get("commitment_key") or ""))
+        if prior is None:
+            continue
+        prior_baseline = str((prior.get("tender_baseline") or {}).get("value") or "")
+        entry_baseline = str((entry.get("tender_baseline") or {}).get("value") or "")
+        same_value = _norm_value(prior.get("frozen_value")) == _norm_value(entry.get("frozen_value"))
+        same_basis = _norm_value(prior_baseline) == _norm_value(entry_baseline)
+        if not (same_value and same_basis):
+            continue
+        for field in ("decision", "decision_note", "approved_by", "approved_at"):
+            if prior.get(field):
+                entry[field] = prior[field]
+        if str(prior.get("decision") or "") == "approve":
             entry["tier"] = "T1"
     return entries
 

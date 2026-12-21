@@ -22,14 +22,29 @@ _PLACEHOLDER = re.compile(r"\[(?:资质占位符[^\]]*|待人工补充[^\]]*|待
 # 「采用系统集成方案完成数据交换」这类普通工程表述。替换区间仅限无证据的声称短语本身。
 _CERT_TOKEN = r"(?:ISO\s?\d{3,6}|CMMI\s?\d?|ITSS|等保\s?\d?级?|高新技术企业|软件能力成熟度|GB/?T\s?\d{3,6}|IEC\s?\d{3,6})"
 _CERT_CLAIM_VERB = r"(?:通过|获得|取得|具备|持有|获证|取证)"
-_CERT_SUFFIX = r"(?:认证|证书|资质|评估|测评|备案)"
+_CERT_SUFFIX = r"(?:认证证书|资质证书|认证|证书|资质|评估|测评|备案)"
+# 终修 #2：带后缀与不带后缀模式明确分离，替换区间严格限于「声称动词 + 证书/体系标识
+# + 认证/资质后缀」本体——后缀前的过渡字符非贪婪且不超过 12 字，严禁吞噬并列连接词
+# 之后的交付动作（如「并每月提交巡检报告」）。
 _CERT_STRONG = re.compile(
-    r"(?:" + _CERT_CLAIM_VERB + r"\s*" + _CERT_TOKEN + r"[^。；;，,\n]{0,40}(?:" + _CERT_SUFFIX + r"|体系|级)?"
-    r"|" + _CERT_TOKEN + r"[^。；;，,\n]{0,30}" + _CERT_SUFFIX + r")"
+    r"(?:" + _CERT_CLAIM_VERB + r"\s*" + _CERT_TOKEN + r"[^。；;，,\n]{0,12}?" + _CERT_SUFFIX +
+    r"|" + _CERT_TOKEN + r"[^。；;，,\n]{0,12}?" + _CERT_SUFFIX +
+    r"|" + _CERT_CLAIM_VERB + r"\s*" + _CERT_TOKEN + r")"
 )
 _CERT_GENERIC = re.compile(
-    _CERT_CLAIM_VERB + r"[^。；;，,\n]{0,12}系统集成[^。；;，,\n]{0,20}" + _CERT_SUFFIX
+    _CERT_CLAIM_VERB + r"[^。；;，,\n]{0,12}?系统集成[^。；;，,\n]{0,12}?" + _CERT_SUFFIX
 )
+
+
+def _cert_token_set(text: str) -> set[str]:
+    """文本中出现的证书/体系标识规范化集合（去空白并大写）：
+    `ISO 27001` 与 `ISO27001` 归一为同一标识，用于按标识比对资料视图。"""
+    out: set[str] = set()
+    for match in re.finditer(_CERT_TOKEN, str(text or "")):
+        normalized = re.sub(r"\s+", "", match.group(0)).upper()
+        if normalized:
+            out.add(normalized)
+    return out
 
 
 def _sentences(text: str) -> list[tuple[int, int, str]]:
@@ -54,14 +69,20 @@ def _in_protected(spans: list[tuple[int, int]], start: int, end: int) -> bool:
     return any(s <= start and end <= e for s, e in spans)
 
 
-def evidence_corpus(workflow: dict | None) -> str:
-    """三证据源合并语料：① 招标原文页 ② 冻结账本/事实表 ③ 企业已登记档案。"""
+def _file_superseded(record: dict) -> bool:
+    """已被新版替代的废止文件（`superseded_by` 非空）——门禁与事实表一律不得再读。"""
+    return bool((record or {}).get("superseded_by"))
+
+
+def evidence_corpus(workflow: dict | None, materials: str = "") -> str:
+    """三证据源合并语料：① 招标原文页（剔除已废止文件）② 冻结账本/事实表 ③ 企业已登记档案。
+    materials 为门禁入口构造的企业资料视图（矩阵已绑定证据/拟派人员/公司证书产品材料）。"""
     wf = workflow or {}
     parts: list[str] = []
     files = wf.get("files") or {}
     records = files.values() if isinstance(files, dict) else files
     for record in records or []:
-        if not isinstance(record, dict):
+        if not isinstance(record, dict) or _file_superseded(record):
             continue
         for page in record.get("pages") or []:
             parts.append(str(page.get("text") if isinstance(page, dict) else page or ""))
@@ -97,6 +118,66 @@ def evidence_corpus(workflow: dict | None) -> str:
                 parts.append(_json.dumps(value, ensure_ascii=False, default=str))
             except (TypeError, ValueError):
                 parts.append(str(value))
+    if str(materials or "").strip():
+        parts.append(str(materials))
+    return "\n".join(parts)
+
+
+def enterprise_materials_view(state: Any, project_id: str, workflow: dict | None) -> str:
+    """门禁企业资料视图（终修 #4）：在项目与公司权限范围内汇总
+    ① 矩阵已绑定证据（requirements.evidence_ids 指向的本公司已确认资料）；
+    ② 已登记拟派人员（proposed_staff 指向的资料库人员，含证书行）；
+    ③ 适用的公司证书/产品材料（本公司已确认的非历史类资料条目：名称+内容+类型元数据）。
+    生成、检查、定稿三入口统一构造传入，绝不读写项目外/公司外资料。"""
+    parts: list[str] = []
+    library = getattr(state, "library", None) or {}
+    project = (getattr(state, "projects", None) or {}).get(project_id)
+    company_id = str(getattr(project, "company_id", "") or "")
+    deadline = str(getattr(project, "deadline", "") or "") or None
+    wf = workflow or {}
+    try:
+        from icg.domain.generation_context import evidence_expired
+    except Exception:
+        def evidence_expired(_item: dict, _deadline: object) -> bool:
+            return False
+
+    def usable(item: dict) -> bool:
+        """复用 check_orchestrator/staff_proof_rules 既有解析语义：
+        company_id 匹配 + status confirmed + type != history + 未过期。"""
+        if not isinstance(item, dict) or str(item.get("company_id") or "") != company_id:
+            return False
+        if str(item.get("status") or "") != "confirmed" or str(item.get("type") or "") == "history":
+            return False
+        return not evidence_expired(item, deadline)
+
+    emitted: set[str] = set()
+
+    def emit(item_id: str, item: dict) -> None:
+        key = str(item_id or id(item))
+        if key in emitted:
+            return
+        emitted.add(key)
+        parts.append("\n".join(str(piece) for piece in (
+            item.get("name") or "", item.get("type") or "", item.get("content") or "",
+        ) if str(piece or "").strip()))
+
+    for row in (wf.get("requirements") or {}).values():
+        if not isinstance(row, dict):
+            continue
+        for evidence_id in row.get("evidence_ids") or []:
+            item = library.get(evidence_id)
+            if isinstance(item, dict) and usable(item):
+                emit(str(evidence_id), item)
+    for entry in (wf.get("proposed_staff") or []):
+        if not isinstance(entry, dict):
+            continue
+        person_id = str(entry.get("person_id") or "")
+        item = library.get(person_id)
+        if isinstance(item, dict) and usable(item):
+            emit(person_id, item)
+    for item_id, item in library.items():
+        if usable(item):
+            emit(str(item_id), item)
     return "\n".join(parts)
 
 
@@ -132,11 +213,11 @@ def legal_t3_hits(body: str, *, workflow: dict | None = None) -> list[dict]:
     return hits
 
 
-def commitment_percent_hits(body: str, *, workflow: dict | None = None) -> list[dict]:
+def commitment_percent_hits(body: str, *, workflow: dict | None = None, materials: str = "") -> list[dict]:
     """承诺性/战绩性百分比必须有证据；监控告警阈值上下文明确放行（拍板修正 #2）。"""
     from icg.domain.taxonomy_data import commitment_percent_contexts, monitoring_context_terms
     text = str(body or "")
-    corpus = evidence_corpus(workflow)
+    corpus = evidence_corpus(workflow, materials)
     corpus_compact = re.sub(r"[\s%％]+", "", corpus)
     monitors = monitoring_context_terms()
     contexts = commitment_percent_contexts()
@@ -173,13 +254,22 @@ def sla_baseline_corpus(workflow: dict | None) -> str:
     parts: list[str] = []
     files = wf.get("files") or {}
     records = files.values() if isinstance(files, dict) else files
+    try:
+        from icg.domain.technical_fact_sheet import is_scoring_row_text
+    except Exception:
+        def is_scoring_row_text(_text: str) -> bool:
+            return False
     for record in records or []:
-        if not isinstance(record, dict):
+        if not isinstance(record, dict) or _file_superseded(record):
+            # 已废止（被新版替代）文件严禁再进强约束基准——重冻账本也不得带回已替代条款。
             continue
         if str(record.get("file_role") or "tender") not in ("tender", "clarification", "addendum", "tech_spec"):
             continue
         for page in record.get("pages") or []:
-            parts.append(str(page.get("text") if isinstance(page, dict) else page or ""))
+            text = str(page.get("text") if isinstance(page, dict) else page or "")
+            # 评分表行/评分加分条件不是强制义务，彻底退出 SLA 基准语料。
+            kept = [line for line in text.splitlines() if line.strip() and not is_scoring_row_text(line)]
+            parts.append("\n".join(kept))
     ledger = (wf.get("technical_facts") or {}).get("commitment_ledger") or wf.get("commitment_ledger") or {}
     for entry in (ledger.get("entries") or ledger.get("ledger_entries") or []):
         if not isinstance(entry, dict):
@@ -225,11 +315,32 @@ def sla_deviation_hits(body: str, *, workflow: dict | None = None) -> list[dict]
     return hits
 
 
-def certification_hits(body: str, *, workflow: dict | None = None) -> list[dict]:
-    """证书/体系认证声明：企业已登记档案无此条目即缺口。"""
+def certification_hits(body: str, *, workflow: dict | None = None, materials: str = "") -> list[dict]:
+    """证书/体系认证声明：企业已登记档案无此条目即缺口。
+    证据核验按规范化证书/体系标识（`ISO27001`/`ISO 27001` 归一）比对资料视图，
+    不要求资料中出现带动词的完整声称前缀。"""
     text = str(body or "")
-    corpus = evidence_corpus(workflow)
+    corpus = evidence_corpus(workflow, materials)
     corpus_compact = re.sub(r"\s+", "", corpus)
+    # 证书标识比对只针对企业证据侧（资料视图 + 已登记档案字段）——
+    # 招标原文出现的证书名是「要求」而非「持有证据」，不得据此放行。
+    enterprise_side = str(materials or "")
+    wf = workflow or {}
+    for key in ("enterprise_materials", "project_materials", "company_materials", "materials",
+                "materials_corpus", "library", "certificate_library", "registered_products",
+                "product_registry", "staff_registry", "case_registry"):
+        value = wf.get(key)
+        if not value:
+            continue
+        if isinstance(value, str):
+            enterprise_side += "\n" + value
+        else:
+            import json as _json
+            try:
+                enterprise_side += "\n" + _json.dumps(value, ensure_ascii=False, default=str)
+            except (TypeError, ValueError):
+                enterprise_side += "\n" + str(value)
+    corpus_tokens = _cert_token_set(enterprise_side)
     spans = _protected_spans(text)
     hits: list[dict] = []
     matches = list(_CERT_STRONG.finditer(text)) + list(_CERT_GENERIC.finditer(text))
@@ -239,6 +350,9 @@ def certification_hits(body: str, *, workflow: dict | None = None) -> list[dict]
             continue
         phrase = match.group(0).strip()
         compact = re.sub(r"\s+", "", phrase)
+        phrase_tokens = _cert_token_set(phrase)
+        if phrase_tokens and phrase_tokens <= corpus_tokens:
+            continue
         if len(compact) >= 6 and compact[:12] in corpus_compact:
             continue
         hits.append({"category": "certification", "excerpt": phrase[:60],
@@ -248,11 +362,11 @@ def certification_hits(body: str, *, workflow: dict | None = None) -> list[dict]
     return hits
 
 
-def achievement_hits(body: str, *, workflow: dict | None = None) -> list[dict]:
+def achievement_hits(body: str, *, workflow: dict | None = None, materials: str = "") -> list[dict]:
     """客户名/项目名/年份战绩与案例数量：证据源查无佐证即命中。"""
     from icg.domain.technical_verifier import _achievement_supported, _year_achievement_sentences
     text = str(body or "")
-    corpus = evidence_corpus(workflow)
+    corpus = evidence_corpus(workflow, materials)
     spans = _protected_spans(text)
     hits: list[dict] = []
     for sentence in _year_achievement_sentences(text):
@@ -268,11 +382,11 @@ def achievement_hits(body: str, *, workflow: dict | None = None) -> list[dict]:
     return hits
 
 
-def person_name_hits(body: str, *, workflow: dict | None = None) -> list[dict]:
+def person_name_hits(body: str, *, workflow: dict | None = None, materials: str = "") -> list[dict]:
     """未登记人员姓名（复用单一形态检测源 personnel_name_guard）。
     合并为一条命中，消息口径与 personnel_name_warning 一致（疑似 AI 占位假人名）。"""
     from icg.domain.personnel_name_guard import unregistered_person_names
-    corpus = evidence_corpus(workflow)
+    corpus = evidence_corpus(workflow, materials)
     names = [name for name in unregistered_person_names(str(body or ""), corpus)
              if name and name not in corpus]
     if not names:
@@ -325,7 +439,7 @@ def t2_pending_hits(workflow: dict | None) -> list[dict]:
 _CATEGORY_HEALERS = {"certification", "achievement", "person_name", "commitment_percent"}
 
 
-def scan_body(body: str, *, workflow: dict | None = None) -> list[dict]:
+def scan_body(body: str, *, workflow: dict | None = None, materials: str = "") -> list[dict]:
     """单节正文全类别扫描（判定唯一入口；verifier 只消费，不另判）。"""
     text = str(body or "")
     if not text.strip():
@@ -333,23 +447,23 @@ def scan_body(body: str, *, workflow: dict | None = None) -> list[dict]:
     hits: list[dict] = []
     hits.extend(legal_t3_hits(text, workflow=workflow))
     hits.extend(sla_deviation_hits(text, workflow=workflow))
-    hits.extend(commitment_percent_hits(text, workflow=workflow))
-    hits.extend(certification_hits(text, workflow=workflow))
-    hits.extend(achievement_hits(text, workflow=workflow))
-    hits.extend(person_name_hits(text, workflow=workflow))
+    hits.extend(commitment_percent_hits(text, workflow=workflow, materials=materials))
+    hits.extend(certification_hits(text, workflow=workflow, materials=materials))
+    hits.extend(achievement_hits(text, workflow=workflow, materials=materials))
+    hits.extend(person_name_hits(text, workflow=workflow, materials=materials))
     hits.extend(foreign_stack_hits(text, workflow=workflow))
     hits.extend(placeholder_hits(text))
     return hits
 
 
 def run_heal(body: str, *, workflow: dict | None = None,
-             task: dict | None = None) -> tuple[str, dict[str, Any]]:
+             task: dict | None = None, materials: str = "") -> tuple[str, dict[str, Any]]:
     """mode="heal"：能自愈的直接改正文，结果随返回报告写 task.evidence_gate。"""
     text = str(body or "")
     report: dict[str, Any] = {"mode": "heal", "hits": [], "healed": [], "gaps": []}
     if not text.strip():
         return text, report
-    hits = scan_body(text, workflow=workflow)
+    hits = scan_body(text, workflow=workflow, materials=materials)
     # 重叠消解（拍板封板 #7）：外层整句替换（achievement）包裹内层短区间（认证/百分比）时，
     # 仅保留外层整句区间并丢弃被包含的内层区间；保证待替换区间严格互不重叠后再降序替换。
     healable = [
@@ -395,28 +509,42 @@ def run_heal(body: str, *, workflow: dict | None = None,
     return text, report
 
 
-def gate_issue_id(code: str, category: str, chapter_id: str, quote: str, ordinal: int = 0) -> str:
+def hit_key_for(hit: dict, category: str) -> str:
+    """每条门禁发现的稳定命中身份（终修 #5）：类别 + 命中位置（或 entry_id）+ 内容指纹。
+    同章两节相同摘录的占位/命中按位置区分；待拍板承诺按 entry_id 区分——
+    放行其一绝不连带放行其余。"""
+    import hashlib
+    span = hit.get("span")
+    position = str(int(span[0])) if span else ""
+    entry = str(hit.get("entry_id") or "")
+    fingerprint = hashlib.sha1(str(hit.get("excerpt") or "").encode("utf-8")).hexdigest()[:8]
+    return "|".join([str(category or ""), position or entry, fingerprint])
+
+
+def gate_issue_id(code: str, category: str, chapter_id: str, quote: str, ordinal: int = 0,
+                  hit_key: str = "") -> str:
     """Evidence Gate 条目的确定性 id：同一正文重复扫描得到同一 id，可按 id 稳定放行；
     同一位置同类重复命中以 ordinal 去重。读取侧对历史缺 id 条目用同一口径兜底。"""
     import hashlib
-    seed = "|".join([str(code or ""), str(category or ""), str(chapter_id or ""), str(quote or "")[:200], str(ordinal)])
+    seed = "|".join([str(code or ""), str(category or ""), str(chapter_id or ""), str(quote or "")[:200], str(ordinal), str(hit_key or "")])
     return "gate-" + hashlib.sha1(seed.encode("utf-8")).hexdigest()[:16]
 
 
 def gate_issues_for_body(body: str, *, workflow: dict | None = None,
-                         chapter_id: str = "", section_no: str = "") -> list[dict]:
+                         chapter_id: str = "", section_no: str = "", materials: str = "") -> list[dict]:
     """mode="block" 的单节判定：返回 check_orchestrator 形态的 issue dict（含必填 id）。"""
     issues: list[dict] = []
     ordinals: dict[str, int] = {}
-    for hit in scan_body(body, workflow=workflow):
+    for hit in scan_body(body, workflow=workflow, materials=materials):
         category = str(hit.get("category") or "")
         severity = "blocker" if category in INTERNAL_HARD_CATEGORIES else "warning"
         quote = str(hit.get("excerpt") or "")[:200]
         seed_key = f"{category}|{quote}"
         ordinal = ordinals.get(seed_key, 0)
         ordinals[seed_key] = ordinal + 1
+        hit_key = hit_key_for(hit, category)
         issues.append({
-            "id": gate_issue_id(GATE_ISSUE_CODE, category, chapter_id, quote, ordinal),
+            "id": gate_issue_id(GATE_ISSUE_CODE, category, chapter_id, quote, ordinal, hit_key),
             "code": GATE_ISSUE_CODE,
             "severity": severity,
             "message": str(hit.get("message") or ""),
@@ -425,27 +553,32 @@ def gate_issues_for_body(body: str, *, workflow: dict | None = None,
                 "gate_category": category,
                 "section_no": section_no,
                 "quote": str(hit.get("excerpt") or "")[:200],
+                "hit_key": hit_key,
                 "missing_evidence": str(hit.get("missing_evidence") or ""),
             },
         })
     return issues
 
 
-def gate_issues(workflow: dict | None, *, chapters: list[Any] | None = None) -> list[dict]:
+def gate_issues(workflow: dict | None, *, chapters: list[Any] | None = None,
+                materials: str = "") -> list[dict]:
     """全书级 block 判定：逐章正文扫描 + T2 未拍板承诺。"""
     issues: list[dict] = []
     for chapter in chapters or []:
         content = str(getattr(chapter, "content", "") or "")
         chapter_id = str(getattr(chapter, "id", "") or "")
-        issues.extend(gate_issues_for_body(content, workflow=workflow, chapter_id=chapter_id))
+        issues.extend(gate_issues_for_body(content, workflow=workflow, chapter_id=chapter_id, materials=materials))
     for hit in t2_pending_hits(workflow):
+        hit_key = hit_key_for(hit, "commitment_t2_pending")
         issues.append({
-            "id": gate_issue_id(GATE_ISSUE_CODE, "commitment_t2_pending", "", str(hit.get("excerpt") or "")[:200]),
+            "id": gate_issue_id(GATE_ISSUE_CODE, "commitment_t2_pending", "", str(hit.get("excerpt") or "")[:200],
+                                hit_key=hit_key),
             "code": GATE_ISSUE_CODE,
             "severity": "warning",
             "message": str(hit.get("message") or ""),
             "details": {"gate_category": "commitment_t2_pending",
                         "quote": str(hit.get("excerpt") or ""),
+                        "hit_key": hit_key,
                         "entry_id": str(hit.get("entry_id") or ""),
                         "missing_evidence": "commitment_decision"},
         })
