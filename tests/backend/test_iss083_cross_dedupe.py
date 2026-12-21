@@ -58,3 +58,111 @@ def test_product_name_paragraph_protected():
     out, audits = dedupe_cross_sections(_content(para, para), _outline(), workflow={})
     # 若产品词表命中则保护；未登记产品名时按普通规则处理——本例主要验证不崩坏。
     assert isinstance(out, str) and isinstance(audits, list)
+
+
+# ---------------------------------------------------------- 封板轮回归（#2/#3）
+
+def _long_para() -> str:
+    return (
+        "本项目建立完善的运维服务机制，涵盖日常巡检、故障响应、变更管理、发布管理、配置管理与知识库沉淀，"
+        "确保系统长期稳定运行并持续改进服务质量与运维成熟度水平，同时通过标准化流程与规范化操作手册"
+        "保障各项服务工作有序开展与交付质量的一致性。我公司将按照既定的服务级别协议逐项落实资源配置"
+        "与人员排班，确保响应及时到位。"
+    )
+
+
+def _two_section_outline() -> dict:
+    return {"headings": [
+        {"number": "1", "title": "服务机制", "task_id": "t1"},
+        {"number": "2", "title": "保障措施", "task_id": "t2"},
+    ]}
+
+
+def test_section_boundary_precise_replacement():
+    # 封板 #2：相同 150 字段落落在第 1/2 节 → 审计 1 条（2 → 1），
+    # 第 1 节正文逐字节保留原段，第 2 节精确替换为承接句，其余内容不动。
+    para = _long_para()
+    assert len(para) >= 150
+    outline = _two_section_outline()
+    content = f"1 服务机制\n\n{para}\n\n2 保障措施\n\n{para}\n\n本节其余特有内容保留。"
+    new_content, audits = dedupe_cross_sections(content, outline)
+    assert len(audits) == 1
+    assert audits[0]["from_section"] == "2" and audits[0]["to_section"] == "1"
+    sec1 = new_content.split("1 服务机制", 1)[1].split("2 保障措施", 1)[0]
+    sec2 = new_content.split("2 保障措施", 1)[1]
+    assert para in sec1, "归属节（第 1 节）必须完整保留原段"
+    assert para not in sec2, "非归属节（第 2 节）原段必须被替换"
+    assert "相关机制见 1 节。" in sec2
+    assert "本节其余特有内容保留。" in sec2
+    # 除替换区间外其余字节不动：第 1 节切片与原文完全一致。
+    original_sec1 = content.split("1 服务机制", 1)[1].split("2 保障措施", 1)[0]
+    assert sec1 == original_sec1
+
+
+def test_editable_sections_unselected_readonly():
+    # 封板 #3 单元级：未选中节只读——参与归属与相似判定但正文绝不替换。
+    para = _long_para()
+    outline = _two_section_outline()
+    content = f"1 服务机制\n\n{para}\n\n2 保障措施\n\n{para}\n"
+    same, audits = dedupe_cross_sections(content, outline, editable_sections={"1"})
+    assert audits == [] and same == content
+    # 可编辑集合含 2 时正常替换。
+    changed, audits = dedupe_cross_sections(content, outline, editable_sections={"1", "2"})
+    assert len(audits) == 1 and para not in changed.split("2 保障措施", 1)[1]
+
+
+def test_write_volume_retry_never_rewrites_unselected_section():
+    # 封板 #3 集成级：retry_failed 只重生成失败节；新段与未选中且已审阅的节重复时，
+    # 未选中节正文逐字节不变。
+    from types import SimpleNamespace
+    from icg.domain.technical_volume import write_volume
+
+    para = _long_para()
+    headings = [
+        {"level": 1, "number": "1", "title": "服务机制", "task_id": "t1", "requirement_id": "r1", "requirement_ids": ["r1"]},
+        {"level": 1, "number": "2", "title": "保障措施", "task_id": "t2", "requirement_id": "r2", "requirement_ids": ["r2"]},
+    ]
+    workflow = {
+        "plan_confirmed": True,
+        "technical_outline": {"chapter_id": "c1", "headings": headings},
+        "requirements": {
+            "r1": {"id": "r1", "technical_clause": True, "text": "服务机制要求", "status": "confirmed"},
+            "r2": {"id": "r2", "technical_clause": True, "text": "保障措施要求", "status": "confirmed"},
+        },
+        "response_tasks": {
+            "t1": {"task_id": "t1", "requirement_ids": ["r1"], "response_points": ["服务机制要求"], "generation_status": "failed"},
+            "t2": {"task_id": "t2", "requirement_ids": ["r2"], "response_points": ["保障措施要求"], "generation_status": "generated"},
+        },
+        "files": {},
+    }
+    reviewed_sec2 = "2 保障措施\n\n" + para + "\n"
+    chapter = SimpleNamespace(
+        id="c1",
+        content="1 服务机制\n\n（失败节旧正文）\n\n" + reviewed_sec2,
+        revision=3,
+    )
+    state = SimpleNamespace(
+        chapters={"c1": chapter},
+        projects={"p": SimpleNamespace(id="p", name="合成项目", company_id="alpha")},
+    )
+
+    class Model:
+        is_real_model = True
+        is_local = True
+
+        def suggest(self, _system, _user):
+            # 失败节重试生成的新段与未选中节已审阅段落完全相同。
+            return para
+
+    result = write_volume(state, "p", workflow, None, Model(), retry_failed=True)
+    assert result["failed"] == []
+    final = chapter.content
+    # 未选中节正文逐字节不变（按节正文口径比对：section_body 剥离质量复核标记——
+    # 跨节重复无法自动消解时质量系统故意标「需要核对」留人工，属既有设计而非改写）。
+    from icg.domain.technical_volume import outline_heading_markers, section_body
+    markers = outline_heading_markers(workflow["technical_outline"])
+    sec2_body = section_body(final, "2", "保障措施", markers)
+    assert sec2_body == para, "未选中节正文必须逐字节不变"
+    assert "相关机制见" not in sec2_body, "未选中节绝不能被替换为承接句"
+    # 失败节已重生成：旧占位正文被移除。
+    assert "（失败节旧正文）" not in final

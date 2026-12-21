@@ -96,6 +96,26 @@ def annotate_check_issues(state: DemoState, issues: list[dict]) -> None:
             issue["paragraph_key"] = block["key"]
 
 
+def backfill_gate_issue_ids(issues: list[dict]) -> None:
+    """读取侧兼容兜底（ISSUE-083 PR-2 封板 #1）：历史检查记录里缺 id 的条目按
+    Evidence Gate 确定性口径补 id，保证旧批次工作区可读、可按 id 稳定放行。"""
+    from icg.domain.evidence_gate import gate_issue_id
+    ordinals: dict[str, int] = {}
+    for issue in issues or []:
+        if not isinstance(issue, dict) or issue.get("id"):
+            continue
+        details = issue.get("details") or {}
+        category = str(details.get("gate_category") or "")
+        quote = str(details.get("quote") or "")[:200]
+        seed_key = f"{category}|{quote}|{issue.get('chapter_id') or ''}"
+        ordinal = ordinals.get(seed_key, 0)
+        ordinals[seed_key] = ordinal + 1
+        issue["id"] = gate_issue_id(
+            str(issue.get("code") or ""), category,
+            str(issue.get("chapter_id") or ""), quote, ordinal,
+        )
+
+
 def locate(blocks: list[dict], *, key: str | None, quote: str | None, line: int | None,
            line_trusted: bool) -> tuple[dict | None, str]:
     """返回 (段落, 定位方式)。定位方式：key / quote / line / none / chapter。"""

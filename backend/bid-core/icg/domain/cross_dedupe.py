@@ -72,12 +72,45 @@ def _numeric_conflict_candidate(paragraph: str) -> bool:
     return len(_NUMERIC_DENSE.findall(paragraph)) >= 2
 
 
+def _section_spans(content: str, leaves: list[dict], markers: frozenset) -> dict[str, tuple[int, int]]:
+    """按大纲标题行一次性解析每个叶子节在整章正文内的全局 (start, end) 边界。
+    start 为标题行结束位置（含换行），end 为下一个目录标题行的起始位置或文末。
+    段落去重的替换区间必须落在所属节边界内，严禁在整章文本上子串搜索首个匹配。"""
+    from icg.domain.technical_volume import normalize_heading_line
+    lines = content.splitlines(keepends=True)
+    offsets: list[int] = []
+    pos = 0
+    for line in lines:
+        offsets.append(pos)
+        pos += len(line)
+    heading_lines: list[tuple[int, str]] = []
+    for index, line in enumerate(lines):
+        normalized = normalize_heading_line(line)
+        if normalized in markers:
+            heading_lines.append((index, normalized))
+    spans: dict[str, tuple[int, int]] = {}
+    for leaf in leaves:
+        number = str(leaf.get("number") or "").strip()
+        title = str(leaf.get("title") or "").strip()
+        marker = normalize_heading_line(f"{number} {title}")
+        hit = next((index for index, normalized in heading_lines if normalized == marker), None)
+        if hit is None:
+            continue
+        start = offsets[hit] + len(lines[hit])
+        nxt = next((index for index, _ in heading_lines if index > hit), None)
+        end = offsets[nxt] if nxt is not None else len(content)
+        spans[number] = (start, end)
+    return spans
+
+
 def dedupe_cross_sections(content: str, outline: dict, *, workflow: dict | None = None,
-                          now_iso: str = "") -> tuple[str, list[dict[str, Any]]]:
+                          now_iso: str = "", editable_sections: set | None = None) -> tuple[str, list[dict[str, Any]]]:
     """跨节段落去重。返回 (新正文, 审计记录)。
 
     归属判定：蓝图 owned_themes 覆盖段内关键词的节为归属节；无归属信号时
     按目录顺序先出现的节保留原段，其余节替换为承接句。
+    editable_sections 限定本轮允许改写正文的节编号集合；未列出的节仍作为
+    只读参考参与归属与相似判定，但其正文绝不替换。None 表示全部可编辑。
     """
     from icg.domain.technical_volume import _leaves, outline_heading_markers, section_body
 
@@ -94,11 +127,15 @@ def dedupe_cross_sections(content: str, outline: dict, *, workflow: dict | None 
         product_terms = set()
 
     blueprint = ((workflow or {}).get("document_blueprint") or {}).get("sections") or {}
+    spans = _section_spans(str(content or ""), leaves, markers)
     paragraphs: list[dict[str, Any]] = []
     for order, leaf in enumerate(leaves):
         number = str(leaf.get("number") or "")
         title = str(leaf.get("title") or "")
-        body = section_body(content, number, title, markers)
+        span = spans.get(number.strip())
+        if span is None:
+            continue
+        body = str(content or "")[span[0]:span[1]]
         if not body.strip():
             continue
         key = str(leaf.get("task_id") or leaf.get("requirement_id") or number)
@@ -118,6 +155,8 @@ def dedupe_cross_sections(content: str, outline: dict, *, workflow: dict | None 
             text = para.strip()
             if len(_norm(text)) < MIN_PARAGRAPH_CHARS:
                 continue
+            s += span[0]
+            e += span[0]
             scoring_point = any(sp and sp[:20] in _norm(text) for sp in scoring_points) or bool(_SCORING_MARK.search(text))
             theme_hits = sum(1 for word in theme_words if word and word in text)
             paragraphs.append({
@@ -156,6 +195,9 @@ def dedupe_cross_sections(content: str, outline: dict, *, workflow: dict | None 
         for item in cluster:
             if item is owner or item["protected"]:
                 continue
+            if editable_sections is not None and str(item["section"]).strip() not in editable_sections:
+                # 只读参考节参与归属与相似判定，但绝不替换其正文。
+                continue
             reference = _REFERENCE_TEMPLATE.format(section=owner["section"] or owner["title"])
             fingerprint = hashlib.sha256(_norm(item["text"]).encode("utf-8")).hexdigest()[:16]
             similarity = _similarity(item["hash"], owner["hash"])
@@ -167,35 +209,22 @@ def dedupe_cross_sections(content: str, outline: dict, *, workflow: dict | None 
                 "replacement": reference,
                 "similarity": round(similarity, 4),
                 "at": now_iso or "",
+                "_span": (item["start"], item["end"]),
             })
 
     if not audits:
         return str(content or ""), audits
 
-    # 段落区间是各节局部坐标——须先映射回全书正文区间再替换。
+    # 段落区间已是全书全局坐标（限定在所属节边界内解析）；按起始偏移降序应用，
+    # 保证前方替换不影响后方区间。未选中/保留节绝不替换。
+    replacements: list[tuple[int, int, str]] = []
+    for audit in audits:
+        span = audit.get("_span")
+        if span:
+            replacements.append((int(span[0]), int(span[1]), str(audit["replacement"])))
     new_content = str(content or "")
-    for order, leaf in enumerate(leaves):
-        number = str(leaf.get("number") or "")
-        title = str(leaf.get("title") or "")
-        body = section_body(new_content, number, title, markers)
-        if not body.strip():
-            continue
-        anchor = new_content.find(body)
-        if anchor < 0:
-            continue
-        # 重新在该节内按审计指纹找段替换（段落坐标是节内局部坐标）。
-        local: list[tuple[int, int, str]] = []
-        for audit in audits:
-            if str(audit["from_section"]) != number:
-                continue
-            for s, e, para in _paragraphs(body):
-                fp = hashlib.sha256(_norm(para.strip()).encode("utf-8")).hexdigest()[:16]
-                if fp == audit["fingerprint"]:
-                    local.append((s, e, str(audit["replacement"])))
-        if not local:
-            continue
-        rebuilt = body
-        for s, e, rep in sorted(local, key=lambda item: item[0], reverse=True):
-            rebuilt = rebuilt[:s] + rep + rebuilt[e:]
-        new_content = new_content[:anchor] + rebuilt + new_content[anchor + len(body):]
+    for start, end, rep in sorted(replacements, key=lambda item: item[0], reverse=True):
+        new_content = new_content[:start] + rep + new_content[end:]
+    for audit in audits:
+        audit.pop("_span", None)
     return new_content, audits

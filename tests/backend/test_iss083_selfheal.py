@@ -53,3 +53,22 @@ def test_table_placeholder_cell_collapsed():
 def test_bidder_self_name_default():
     assert bidder_self_name({}) == "我公司"
     assert bidder_self_name({"export_settings": {"bidder_self_name": "投标人"}}) == "投标人"
+
+
+def test_table_plain_long_cell_preserved_placeholder_collapsed():
+    # 封板 #6：100 字无占位符的实施/验收说明单元格完整无损；超长占位符单元格收敛。
+    from icg.domain.section_selfheal import _collapse_table_placeholders
+    normal = (
+        "实施阶段按照项目里程碑逐周推进，每周五输出进度周报与风险清单，"
+        "验收时对照需求逐项确认并签署验收记录表单归档，全部过程资料纳入项目文档库统一管理备查。"
+    ) * 2
+    assert len(normal) > 100
+    placeholder = "[待人工补充：此处需要填写项目经理姓名、执业资格证书编号、联系方式与驻场时间安排等详细信息]"
+    line = "| 项目 | 说明 |\n| --- | --- |\n| 实施安排 | " + normal + " |\n| 人员 | " + placeholder + " |"
+    out, count = _collapse_table_placeholders(line)
+    assert normal in out, "无占位符的普通长单元格严禁截断"
+    normal_row = next(line for line in out.splitlines() if "实施安排" in line)
+    assert "…" not in normal_row, "普通长单元格不得出现截断省略号"
+    assert placeholder not in out, "超长占位符单元格必须收敛"
+    assert "[待人工补充]" in out
+    assert count == 1

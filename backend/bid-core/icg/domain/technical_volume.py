@@ -1791,8 +1791,11 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
     # 专属评分点段不替换；替换写审计日志；数值冲突段交 metric_slots.compare）。
     try:
         from icg.domain.cross_dedupe import dedupe_cross_sections
+        # 单节/多节/失败重试场景：仅本轮实际重生成的节允许被去重改写；
+        # 未选中的保留节作为只读参考参与归属与相似判定，正文逐字节不动。
+        editable = {str(item.get("number") or "").strip() for item in headings} if (section or sections or retry_failed) else None
         chapter.content, dedupe_audit = dedupe_cross_sections(
-            chapter.content, outline, workflow=workflow, now_iso=_now_iso())
+            chapter.content, outline, workflow=workflow, now_iso=_now_iso(), editable_sections=editable)
         if dedupe_audit:
             workflow.setdefault("cross_dedupe_audit", []).extend(dedupe_audit)
     except Exception:

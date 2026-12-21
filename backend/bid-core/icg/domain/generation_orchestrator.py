@@ -675,6 +675,7 @@ class GenerationOrchestratorMixin:
                         provider = self.demo.resolve_model_provider(snapshot, project_id, "chapter_generation")
                     except Exception:
                         provider = None
+                generation_anchors = _generation_anchors(workflow)
                 result = write_volume(
                     snapshot, project_id, workflow, (payload.get("section") or "").strip() or None, provider,
                     knowledge_base=getattr(self.demo, "knowledge_base", None),
@@ -717,6 +718,7 @@ class GenerationOrchestratorMixin:
                     "chapter_memory": workflow.get("chapter_memory"),
                     "cross_dedupe_audit": workflow.get("cross_dedupe_audit"),
                     "fact_source_audit": workflow.get("fact_source_audit"),
+                    **_draft_ledger_payload(workflow, generation_anchors),
                 }
                 def live_revision() -> str:
                     return str(self.repository.read().projects[project_id].revision)
@@ -770,6 +772,7 @@ class GenerationOrchestratorMixin:
             except Exception:
                 provider = None
         knowledge_base = getattr(self.demo, "knowledge_base", None)
+        generation_anchors = _generation_anchors(workflow)
         result = write_volume(
             state, project_id, workflow, (payload.get("section") or "").strip() or None, provider,
             knowledge_base=knowledge_base,
@@ -778,6 +781,7 @@ class GenerationOrchestratorMixin:
         )
         drafted_chapter = state.chapters[result["chapter_id"]]
         return {
+            **_draft_ledger_payload(workflow, generation_anchors),
             "result": result,
             "content": drafted_chapter.content,
             "revision": drafted_chapter.revision,
@@ -812,6 +816,19 @@ class GenerationOrchestratorMixin:
         for key in VOLUME_DRAFT_KEYS:
             if drafted.get(key) is not None:
                 actual[key] = drafted[key]
+        # 承诺账本随正文持久化（ISSUE-083 PR-2 封板 #5）——防覆盖守卫：
+        # 生成期间若发生了更新的人工拍板（账本版本变化）或事实表编辑（哈希变化），
+        # 绝不以生成快照的旧账本覆盖更新的活态状态。
+        drafted_ledger = drafted.get("commitment_ledger")
+        if isinstance(drafted_ledger, dict):
+            live_ledger_version = _ledger_version(actual)
+            live_sheet_hash = _fact_sheet_hash(actual.get("global_fact_sheet"))
+            anchor_version = drafted.get("commitment_ledger_anchor", -1)
+            anchor_sheet = drafted.get("fact_sheet_anchor", "")
+            if live_ledger_version == anchor_version and live_sheet_hash == anchor_sheet:
+                facts = actual.setdefault("technical_facts", {})
+                if isinstance(facts, dict):
+                    facts["commitment_ledger"] = deepcopy(drafted_ledger)
         touched = result.get("task_ids")
         if touched is not None and drafted.get("response_tasks") is not None:
             actual["response_tasks"] = merge_volume_tasks(live_tasks, drafted["response_tasks"], touched)
@@ -823,6 +840,41 @@ class GenerationOrchestratorMixin:
         message = completion_message(message, result.get("constraint_check"))
         job = self._job(state, chapter.project_id, "generate", message)
         return {"job": job, "chapters": [self._chapter_summary(state, actual, chapter, principal.user.id)]}
+
+
+def _fact_sheet_hash(sheet: Any) -> str:
+    """事实表版本锚点哈希：生成开始与落盘时各算一次，不一致即视为生成期间发生过人工编辑。"""
+    if not isinstance(sheet, dict):
+        return ""
+    try:
+        return hashlib.sha1(json.dumps(sheet, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+    except (TypeError, ValueError):
+        return ""
+
+
+def _ledger_version(workflow: Any) -> int:
+    if not isinstance(workflow, dict):
+        return -1
+    ledger = (workflow.get("technical_facts") or {}).get("commitment_ledger") or {}
+    return int(ledger.get("version") or 0) if isinstance(ledger, dict) else -1
+
+
+def _generation_anchors(workflow: Any) -> dict:
+    """生成开始前捕获的账本/事实表锚点（ISSUE-083 PR-2 封板 #5）。"""
+    return {
+        "ledger_version": _ledger_version(workflow),
+        "fact_sheet_hash": _fact_sheet_hash((workflow or {}).get("global_fact_sheet") if isinstance(workflow, dict) else None),
+    }
+
+
+def _draft_ledger_payload(workflow: Any, anchors: dict) -> dict:
+    """随正文草稿携带的账本快照与锚点：写回时仅在活态账本/事实表未变动时落库。"""
+    ledger = ((workflow or {}).get("technical_facts") or {}).get("commitment_ledger")
+    return {
+        "commitment_ledger": deepcopy(ledger) if isinstance(ledger, dict) else None,
+        "commitment_ledger_anchor": (anchors or {}).get("ledger_version", -1),
+        "fact_sheet_anchor": (anchors or {}).get("fact_sheet_hash", ""),
+    }
 
 
 VOLUME_DRAFT_KEYS = (

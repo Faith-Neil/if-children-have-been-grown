@@ -16,9 +16,19 @@ _TENDER_QUOTE = re.compile(r"\[标:[^\]\n]*\][^\n]*")
 _QUOTED = re.compile(r"[「『\"“][^」』\"”\n]{0,400}[」』\"”]")
 _PERCENT = re.compile(r"\d+(?:\.\d+)?\s*[%％]")
 _PLACEHOLDER = re.compile(r"\[(?:资质占位符[^\]]*|待人工补充[^\]]*|待商务确认[^\]]*)\]")
-_CERT = re.compile(
-    r"(?:通过|获得|取得|具备|持有)?\s*(?:ISO\s?\d{3,6}|CMMI\s?\d?|ITSS|等保\s?\d?级?|高新技术企业|"
-    r"软件能力成熟度|系统集成|GB/?T\s?\d{3,6}|IEC\s?\d{3,6})[^。；;，,\n]{0,40}(?:认证|证书|资质|体系|评估|测评|备案|级)?"
+# 拍板封板（#8）：证书命中必须具备持证声称语境——声称动词与证书后缀不得同时缺省。
+# _CERT_STRONG：强证书名（ISO/CMMI/ITSS/等保/GB-IEC 标准号等）要求动词或后缀至少其一；
+# _CERT_GENERIC：「系统集成」等通用工程术语必须动词+后缀同时具备，避免误伤
+# 「采用系统集成方案完成数据交换」这类普通工程表述。替换区间仅限无证据的声称短语本身。
+_CERT_TOKEN = r"(?:ISO\s?\d{3,6}|CMMI\s?\d?|ITSS|等保\s?\d?级?|高新技术企业|软件能力成熟度|GB/?T\s?\d{3,6}|IEC\s?\d{3,6})"
+_CERT_CLAIM_VERB = r"(?:通过|获得|取得|具备|持有|获证|取证)"
+_CERT_SUFFIX = r"(?:认证|证书|资质|评估|测评|备案)"
+_CERT_STRONG = re.compile(
+    r"(?:" + _CERT_CLAIM_VERB + r"\s*" + _CERT_TOKEN + r"[^。；;，,\n]{0,40}(?:" + _CERT_SUFFIX + r"|体系|级)?"
+    r"|" + _CERT_TOKEN + r"[^。；;，,\n]{0,30}" + _CERT_SUFFIX + r")"
+)
+_CERT_GENERIC = re.compile(
+    _CERT_CLAIM_VERB + r"[^。；;，,\n]{0,12}系统集成[^。；;，,\n]{0,20}" + _CERT_SUFFIX
 )
 
 
@@ -152,10 +162,45 @@ def commitment_percent_hits(body: str, *, workflow: dict | None = None) -> list[
     return hits
 
 
+def sla_baseline_corpus(workflow: dict | None) -> str:
+    """强约束 SLA 基准语料（拍板封板 #4）：仅纳入
+    ① 生效招标正文义务——招标/补遗/澄清/技术规格书文件页（辅助参考上传的合同模板、
+       附件等 role 一律不纳入，避免辅助文件里的增强表述误拦合规正文）；
+    ② 已生效/已批准账本承诺——tier 为 T0/T1 且未被拒绝（decision != reject），
+       待拍板/已拒绝的 T2 与全部 T3 一律排除。
+    比对时由 metric_slots.compare 按适用范围（dimension）与故障严重等级（severity）匹配。"""
+    wf = workflow or {}
+    parts: list[str] = []
+    files = wf.get("files") or {}
+    records = files.values() if isinstance(files, dict) else files
+    for record in records or []:
+        if not isinstance(record, dict):
+            continue
+        if str(record.get("file_role") or "tender") not in ("tender", "clarification", "addendum", "tech_spec"):
+            continue
+        for page in record.get("pages") or []:
+            parts.append(str(page.get("text") if isinstance(page, dict) else page or ""))
+    ledger = (wf.get("technical_facts") or {}).get("commitment_ledger") or wf.get("commitment_ledger") or {}
+    for entry in (ledger.get("entries") or ledger.get("ledger_entries") or []):
+        if not isinstance(entry, dict):
+            continue
+        tier = str(entry.get("tier") or "T1").upper()
+        if tier not in ("T0", "T1"):
+            continue
+        if str(entry.get("decision") or "") == "reject":
+            continue
+        parts.extend(str(entry.get(k) or "") for k in ("frozen_value", "value", "text"))
+        baseline = entry.get("tender_baseline") or {}
+        if isinstance(baseline, dict):
+            parts.append(str(baseline.get("value") or ""))
+    return "\n".join(parts)
+
+
 def sla_deviation_hits(body: str, *, workflow: dict | None = None) -> list[dict]:
-    """正文 SLA 与招标原文/冻结账本同维度槽位冲突（负偏离）——内部稿也硬阻断。"""
+    """正文 SLA 与强约束基准（生效招标义务 + 已生效/已批准账本承诺）同维度槽位冲突
+    （负偏离）——内部稿也硬阻断。辅助上传文件与未决/拒决承诺不参与基准。"""
     from icg.domain.metric_slots import compare, sla_slots
-    corpus = evidence_corpus(workflow)
+    corpus = sla_baseline_corpus(workflow)
     if not corpus.strip():
         return []
     fact_slots = sla_slots(corpus)
@@ -187,7 +232,9 @@ def certification_hits(body: str, *, workflow: dict | None = None) -> list[dict]
     corpus_compact = re.sub(r"\s+", "", corpus)
     spans = _protected_spans(text)
     hits: list[dict] = []
-    for match in _CERT.finditer(text):
+    matches = list(_CERT_STRONG.finditer(text)) + list(_CERT_GENERIC.finditer(text))
+    matches.sort(key=lambda m: m.start())
+    for match in matches:
         if _in_protected(spans, match.start(), match.end()):
             continue
         phrase = match.group(0).strip()
@@ -303,12 +350,34 @@ def run_heal(body: str, *, workflow: dict | None = None,
     if not text.strip():
         return text, report
     hits = scan_body(text, workflow=workflow)
+    # 重叠消解（拍板封板 #7）：外层整句替换（achievement）包裹内层短区间（认证/百分比）时，
+    # 仅保留外层整句区间并丢弃被包含的内层区间；保证待替换区间严格互不重叠后再降序替换。
+    healable = [
+        hit for hit in hits
+        if hit.get("span") and str(hit.get("category") or "") in _CATEGORY_HEALERS
+    ]
+    resolved: list[dict] = []
+    for hit in healable:
+        s, e = int(hit["span"][0]), int(hit["span"][1])
+        if any(
+            int(other["span"][0]) <= s and e <= int(other["span"][1])
+            and (int(other["span"][0]), int(other["span"][1])) != (s, e)
+            for other in healable
+        ):
+            hit["action"] = "absorbed"
+            continue
+        resolved.append(hit)
+    final: list[dict] = []
+    for hit in sorted(resolved, key=lambda h: -(int(h["span"][1]) - int(h["span"][0]))):
+        s, e = int(hit["span"][0]), int(hit["span"][1])
+        if any(s < int(kept["span"][1]) and int(kept["span"][0]) < e for kept in final):
+            hit["action"] = "absorbed"
+            continue
+        final.append(hit)
     # 倒序替换保证 span 有效。
-    for hit in sorted(hits, key=lambda h: (h.get("span") or [0, 0])[0], reverse=True):
+    for hit in sorted(final, key=lambda h: (h.get("span") or [0, 0])[0], reverse=True):
         span = hit.get("span")
         category = str(hit.get("category") or "")
-        if not span or category not in _CATEGORY_HEALERS:
-            continue
         start, end = int(span[0]), int(span[1])
         if category == "certification":
             text = text[:start] + "[资质占位符：类型=证书]" + text[end:]
@@ -326,14 +395,28 @@ def run_heal(body: str, *, workflow: dict | None = None,
     return text, report
 
 
+def gate_issue_id(code: str, category: str, chapter_id: str, quote: str, ordinal: int = 0) -> str:
+    """Evidence Gate 条目的确定性 id：同一正文重复扫描得到同一 id，可按 id 稳定放行；
+    同一位置同类重复命中以 ordinal 去重。读取侧对历史缺 id 条目用同一口径兜底。"""
+    import hashlib
+    seed = "|".join([str(code or ""), str(category or ""), str(chapter_id or ""), str(quote or "")[:200], str(ordinal)])
+    return "gate-" + hashlib.sha1(seed.encode("utf-8")).hexdigest()[:16]
+
+
 def gate_issues_for_body(body: str, *, workflow: dict | None = None,
                          chapter_id: str = "", section_no: str = "") -> list[dict]:
-    """mode="block" 的单节判定：返回 check_orchestrator 形态的 issue dict。"""
+    """mode="block" 的单节判定：返回 check_orchestrator 形态的 issue dict（含必填 id）。"""
     issues: list[dict] = []
+    ordinals: dict[str, int] = {}
     for hit in scan_body(body, workflow=workflow):
         category = str(hit.get("category") or "")
         severity = "blocker" if category in INTERNAL_HARD_CATEGORIES else "warning"
+        quote = str(hit.get("excerpt") or "")[:200]
+        seed_key = f"{category}|{quote}"
+        ordinal = ordinals.get(seed_key, 0)
+        ordinals[seed_key] = ordinal + 1
         issues.append({
+            "id": gate_issue_id(GATE_ISSUE_CODE, category, chapter_id, quote, ordinal),
             "code": GATE_ISSUE_CODE,
             "severity": severity,
             "message": str(hit.get("message") or ""),
@@ -357,6 +440,7 @@ def gate_issues(workflow: dict | None, *, chapters: list[Any] | None = None) -> 
         issues.extend(gate_issues_for_body(content, workflow=workflow, chapter_id=chapter_id))
     for hit in t2_pending_hits(workflow):
         issues.append({
+            "id": gate_issue_id(GATE_ISSUE_CODE, "commitment_t2_pending", "", str(hit.get("excerpt") or "")[:200]),
             "code": GATE_ISSUE_CODE,
             "severity": "warning",
             "message": str(hit.get("message") or ""),

@@ -27,6 +27,7 @@ from icg.domain.idempotency import lookup, remember
 from icg.domain.outline_orchestrator import OutlineOrchestratorMixin, OutlineOrchestrator
 from icg.domain.generation_orchestrator import GenerationOrchestratorMixin, GenerationOrchestrator
 from icg.domain.check_orchestrator import CheckOrchestratorMixin, CheckOrchestrator
+from icg.domain.chapter_issues import backfill_gate_issue_ids
 from icg.domain.commitment_ledger import CommitmentLedgerMixin
 from icg.domain.export_service import ExportServiceMixin
 from icg.domain.volume_finalize import VolumeFinalizeMixin
@@ -268,6 +269,9 @@ class WorkflowService(
             public_rules.append(item)
         if public_rules:
             result["rules"] = public_rules
+        issues = result.get("issues")
+        if isinstance(issues, list):
+            backfill_gate_issue_ids(issues)
         if check["fingerprint"] != self._fingerprint(state, project_id):
             result["status"] = "stale"
         return result

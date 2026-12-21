@@ -86,7 +86,10 @@ def _strip_mechanical_prefix(text: str) -> tuple[str, int]:
 
 
 def _collapse_table_placeholders(text: str) -> tuple[str, int]:
-    """表格单元格内长占位符收敛为 `[待人工补充：xx]`；仅动占位类单元格。"""
+    """表格单元格内超长占位符收敛为 `[待人工补充]`。
+    拍板红线（封板 #6）：仅当单元格确实包含占位符标记（`[待人工补充…]` /
+    `[表格占位符…]` / `[资质占位符…]` / `【待人工补充…】` / 待填写/待确认/XXX 等）
+    且超长时才收敛；无占位符的普通长单元格（实施/验收说明等）严禁截断。"""
     lines = text.splitlines()
     changed = 0
     for index, line in enumerate(lines):
@@ -100,9 +103,6 @@ def _collapse_table_placeholders(text: str) -> tuple[str, int]:
             raw = cell.strip()
             if len(raw) > 16 and _PLACEHOLDER_CELL.search(raw):
                 rebuilt.append(" [待人工补充] ")
-                touched = True
-            elif len(raw) > 60:
-                rebuilt.append(" " + raw[:57].rstrip() + "… ")
                 touched = True
             else:
                 rebuilt.append(cell if cell.startswith(" ") or not raw else " " + raw + " ")
