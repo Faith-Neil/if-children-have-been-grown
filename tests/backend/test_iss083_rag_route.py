@@ -261,3 +261,86 @@ def test_comprehensive_materials_route_with_subkinds():
     assert kb.calls.count("manuals") == 1
     names = {c["name"] for c in chunks}
     assert "std" in names and "man" in names
+
+
+def test_candidate_pool_expanded_before_family_filter():
+    """封板#2：启用产品族过滤时候选池放大到 max(top_k*4,12)，先过滤再截断——
+    前 3 条全是异族手册、第 4 条才是本标族时必须成功召回第 4 条，而非返回空。"""
+    mw = "中间件运维手册的操作步骤与注意事项。" * 30
+    db = "数据库运维手册的巡检项目与阈值。" * 30
+    hits = [
+        _Hit("manuals", "mw-1", 0.95, meta={"product_family": "middleware"}, content=mw),
+        _Hit("manuals", "mw-2", 0.93, meta={"product_family": "middleware"}, content=mw),
+        _Hit("manuals", "mw-3", 0.91, meta={"product_family": "middleware"}, content=mw),
+        _Hit("manuals", "db-1", 0.89, meta={"product_family": "database"}, content=db),
+    ]
+
+    class _PagedKb(_CondKb):
+        """模拟 RAGFlow 页大小行为：只返回前 limit 条。"""
+
+        def search(self, company_id, query, *, limit=4, kinds=None, metadata_condition=None,
+                   max_chunks_per_doc=2):
+            kind = next(iter(kinds or {"history"}))
+            self.calls.append(kind)
+            self.conditions.append(metadata_condition)
+            return list(self.results.get(kind, []))[:limit], ""
+
+    kb = _PagedKb({"manuals": hits})
+    kb.conditions = []
+
+    class Repo:
+        def read(self):
+            return SimpleNamespace(service_stores={
+                "kb_index": {"alpha": {"datasets": {
+                    "history": {"dataset_id": "h"}, "manuals": {"dataset_id": "m"}}}}})
+    kb.repository = Repo()
+    chunks, audit = retrieve_dual(kb, "alpha", "数据库巡检", section_type="operation_maintenance",
+                                  bid_families={"database"})
+    assert any(c["name"] == "db-1" for c in chunks), "第 4 条本标族手册必须穿透候选池被召回"
+    assert not any(c["name"].startswith("mw-") for c in chunks)
+
+
+def test_mixed_query_never_classified_as_section_title():
+    """封板#4：query 由标题+要点关键词混拼，严禁回退当作标题——
+    「日常运维 + 明确容灾目标」即使缺省 section_title 也不得触发 fault_cases。"""
+    from icg.domain.technical_rag import retrieve_for_section, section_query
+
+    def full_kb():
+        return _kb_with_subkinds({k: [_Hit(k, f"{k}-doc", 0.8, content=f"{k} 专用正文内容。" * 40)]
+                                  for k in ("history", "manuals", "fault_cases", "products")})
+
+    query = section_query("日常运维", points=["明确容灾目标"])
+    assert "容灾" in query, "混合 query 中确含要点关键词，防止测试退化"
+    _, audit = retrieve_for_section(full_kb(), "alpha", query, {"files": {}},
+                                    points=["明确容灾目标"], section_title="日常运维")
+    assert audit["section_type"] == "operation_maintenance"
+    assert not any(r["route"] == "fault_cases" for r in audit["routes"])
+    # 缺省标题时按蓝图/空标题分类，query 文本不参与应急判定
+    _, audit2 = retrieve_for_section(full_kb(), "alpha", query, {"files": {}},
+                                     points=["明确容灾目标"])
+    assert audit2["section_type"] != "emergency_plan"
+
+
+def test_fault_cap_preserves_history_share():
+    """封板#5：700 字手册 + 798 字历史 + 140 字故障 → 故障被非历史余额拒收，
+    最终 history 占比 ≥50% 且故障占比 ≤20%。"""
+    # 注：history 单块存在 600 字块级上限（存量 GROUP_CAPS 设计），798 字历史以两片计入。
+    chunks = [
+        {"chunk_id": "m1", "dataset_kind": "manuals", "name": "manual",
+         "content": "册" * 700, "score": 0.9},
+        {"chunk_id": "h1", "dataset_kind": "history", "name": "hist-a",
+         "content": "史" * 500, "score": 0.9, "reference_only": True},
+        {"chunk_id": "h2", "dataset_kind": "history", "name": "hist-b",
+         "content": "料" * 298, "score": 0.85, "reference_only": True},
+        {"chunk_id": "f1", "dataset_kind": "fault_cases", "name": "case",
+         "content": "障" * 140, "score": 0.95},
+    ]
+    selected, injected = select_for_prompt(chunks, section_key="s1", entry={}, usage=None, workflow=None)
+    history_chars = sum(len(c["content"]) for c in selected["history"])
+    material_chars = sum(len(c["content"]) for c in selected["materials"])
+    fault_chars = sum(len(c["content"]) for c in selected["materials"]
+                      if str(c.get("dataset_kind")) == "fault_cases")
+    knowledge = history_chars + material_chars
+    assert knowledge > 0
+    assert history_chars / knowledge >= 0.5 - 1e-9, f"history {history_chars}/{knowledge}"
+    assert fault_chars <= knowledge * 0.2 + 1

@@ -101,6 +101,31 @@
 | 治理检查 + 治理测试 | 通过 / 12 pass |
 | `git diff --check` | exit 0 |
 
+## Devin Review 最终止损轮（2026-12-21，PR #78 三审 5 项 + R636 核查）
+
+单笔极简修补提交清零 5 处真实回归并复核综合库权重顺序，新增 5 例回归测试。
+
+| # | 问题 | 修复 | 回归用例 |
+|---|---|---|---|
+| 1 | PATCH 只写 user_meta，本地索引 `meta_fields` 陈旧值在检索合并时把新标签顶回 | `kb_admin.update_document` 同一次索引更新同步 `meta_fields`：覆写新值、删除显式清空键，提取器派生字段原样保留 | `test_patch_document_syncs_local_meta_fields`（middleware→database 即时生效；清空后两侧同步删除、model 保留） |
+| 2 | 产品族过滤在固定 top_k=3 候选池内执行，前列全异族即归零；回退阶梯以过滤前结果为准提前终止 | 启用 `_family_allowed` 时候选上限放大到 `max(top_k×4, 12)`（仍在 RAGFlow 页大小限制内）；`post_filter` 传入 `_call_kb_search`，阶梯回退以过滤后非空为准，先过滤再截断 | `test_candidate_pool_expanded_before_family_filter`（前 3 条异族 + 第 4 条本标族 → 成功召回 db-1） |
+| 3 | 前端清空标签后省略该键，被后端当作「未传入」保留旧值 | 抽取纯函数 `documentTagPayload`：清空字段显式提交空串，与后端空串删除语义对齐 | `kb-admin-core.test.mjs` 新增用例（清空提交 `""`、既有 model 保留、系统键剔除） |
+| 4 | 写作助手检索缺省标题，混合要点关键词的 query 被当作标题分类，「日常运维+容灾要点」误判 emergency | `technical_assistant.rewrite` 显式传 `section_title` 与 `section_key`（`_leaf_key`）；`retrieve_for_section` 分类不再回退到 query，缺标题仅凭蓝图 owned_themes | `test_rewrite_passes_real_section_title_and_key`（端点级捕获传参）+ `test_mixed_query_never_classified_as_section_title` |
+| 5 | 追加故障案例把 history 占比挤到 50% 以下 | 由 H/(H+M+F) ≥ share 推得非历史字数余额 `H×(1-share)/share − M`，与 20% 上限取较小值；零历史入选时不约束 | `test_fault_cap_preserves_history_share`（700 手册 + 798 历史（两片，单块上限 600）+ 140 故障 → 故障拒收，占比双合规） |
+| 6 | R636 综合 materials 权重顺序核查 | 已确认 `9e27db5` 在零权重跳过前为兼容分路确定权重；本轮补一处修正：materials 兼容过滤（`dataset_kind=="materials"`）仅在子库模式生效——legacy 无子库时不存在展开重复，products 兼容标签切片必须保留，否则产品简介抑制统计失真（`test_iss066` 回归锁定） | `test_comprehensive_materials_route_with_subkinds` + `test_product_intro_is_suppressed_for_irrelevant_sections_and_prompt_has_redlines` |
+
+### 最终止损轮门禁实跑
+
+| 门禁 | 结果 |
+|---|---|
+| 4 个 ISS083 套件 + RAG/KB/写作助手/ISS066～082/切节/体积卷回归（25 个套件） | 270 passed, 1 skipped（真机门控）, 0 failed，exit 0 |
+| `export_openapi.py --check` | exit 0（无 API 字段变化，契约零漂移） |
+| `smoke_t06.py` | exit 0 |
+| `pnpm --dir frontend/web test` | 811 passed，0 failed（+1 新用例） |
+| `pnpm --dir frontend/web lint` | exit 0 |
+| 治理检查 + 治理测试 | 通过 / 12 pass |
+| `git diff --check` | exit 0 |
+
 ## 红线核查
 
 - `git diff` 确认 `backend/bid-core/icg/infra/ragflow_client.py`、tender 临时库建/查/销毁逻辑、`technical_section_prompt.py` 零改动；无 `evidence_gate.py`。

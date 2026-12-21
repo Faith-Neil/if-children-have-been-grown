@@ -191,3 +191,67 @@ def test_patch_document_merges_partial_metadata():
         assert meta["product_family"] == "database"
         assert meta["model"] == "Model-X800"
         assert meta["version"] == "V3"
+
+
+def test_patch_document_syncs_local_meta_fields():
+    """封板#1：PATCH 后本地索引 meta_fields 与 user_meta 同步——检索合并时
+    旧 meta_fields 不得把新标签顶回去；清空标签两侧同步删除。"""
+    import base64
+
+    from fastapi.testclient import TestClient
+
+    from fake_ragflow_v1 import FakeRagflowV1
+    from icg.app.main import create_app
+    from test_reference_flow import login
+
+    fake = FakeRagflowV1()
+    app = create_app()
+    kb = app.state.service.knowledge_base
+    kb._client_factory = lambda state, company_id: fake.client()
+    kb.background = False
+
+    with TestClient(app) as client:
+        admin = login(client, "alpha-company-admin")
+        client.post("/api/v1/kb-admin/pipelines/deploy", headers=admin, json={"kinds": ["manuals"]})
+        client.post(
+            "/api/v1/kb-admin/datasets/manuals/documents",
+            headers=admin,
+            json={"filename": "X800运维手册.md",
+                  "content_base64": base64.b64encode(("# 手册" + chr(10) * 2 + "巡检流程正文。").encode()).decode(),
+                  "metadata": {"model": "Model-X800", "product_family": "middleware"}},
+        )
+        docs = client.get("/api/v1/kb-admin/datasets/manuals/documents", headers=admin).json()
+        doc_id = docs["items"][0]["document_id"]
+
+        resp = client.patch(
+            f"/api/v1/kb-admin/datasets/manuals/documents/{doc_id}",
+            headers=admin,
+            json={"metadata": {"product_family": "database"}},
+        )
+        assert resp.status_code == 200
+
+        # 检索合并顺序为 user_meta → meta_fields（meta_fields 覆盖）：两侧都必须已是新值。
+        from icg.domain.knowledge_base import read_index
+        index = read_index(kb.repository.read(), "alpha")
+        entry = next(e for e in index["files"].values() if e.get("document_id") == doc_id)
+        merged = {**dict(entry.get("user_meta") or {}), **dict(entry.get("meta_fields") or {})}
+        assert merged["product_family"] == "database"
+        assert merged["model"] == "Model-X800"
+        assert entry["meta_fields"]["product_family"] == "database", entry["meta_fields"]
+
+        # 列表展示同步生效
+        docs2 = client.get("/api/v1/kb-admin/datasets/manuals/documents", headers=admin).json()
+        assert (docs2["items"][0]["meta_fields"] or {})["product_family"] == "database"
+
+        # 清空标签：meta_fields 与 user_meta 同步删除
+        resp2 = client.patch(
+            f"/api/v1/kb-admin/datasets/manuals/documents/{doc_id}",
+            headers=admin,
+            json={"metadata": {"product_family": ""}},
+        )
+        assert resp2.status_code == 200
+        index2 = read_index(kb.repository.read(), "alpha")
+        entry2 = next(e for e in index2["files"].values() if e.get("document_id") == doc_id)
+        assert "product_family" not in dict(entry2.get("user_meta") or {})
+        assert "product_family" not in dict(entry2.get("meta_fields") or {})
+        assert entry2["meta_fields"].get("model") == "Model-X800"

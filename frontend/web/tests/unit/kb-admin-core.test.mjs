@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   FOUR_KB_DEPLOY_KINDS, KB_KIND_LABEL, KB_UPLOAD_ACCEPT, MATERIAL_SUBKIND_LABEL,
-  canUploadHistory, datasetWarnings, embeddingChangeWarning, kbApi, kbPermissions,
+  canUploadHistory, datasetWarnings, documentTagPayload, embeddingChangeWarning, kbApi, kbPermissions,
   metadataValueLabel, settingsDiff,
 } from '../../src/library/kb-admin-core.ts';
 
@@ -55,4 +55,19 @@ test('dataset warnings and urls', () => {
   assert.equal(kbApi.chunk('history', 'd 1', 'c'), '/api/v1/kb-admin/datasets/history/documents/d%201/chunks/c');
   assert.deepEqual(FOUR_KB_DEPLOY_KINDS, ['history', 'manuals', 'fault_cases', 'products']);
   assert.equal(MATERIAL_SUBKIND_LABEL.products, '产品手册/参数');
+});
+
+test('documentTagPayload keeps empty string for cleared tags (ISSUE-083 #3)', () => {
+  // 用户清空「产品族」「标杆」后必须提交空串：后端以空串删除该键，省略键会被当作未传入而保留旧值。
+  const cleared = documentTagPayload(
+    { product_family: 'database', quality_tier: 'benchmark', model: 'X800' },
+    { product_family: undefined, quality_tier: '' },
+  );
+  assert.equal(cleared.product_family, '');
+  assert.equal(cleared.quality_tier, '');
+  assert.equal(cleared.model, 'X800');
+  const updated = documentTagPayload({ model: 'X800' }, { product_family: 'middleware' });
+  assert.equal(updated.product_family, 'middleware');
+  assert.equal(updated.quality_tier, '');
+  assert.ok(!('company_id' in documentTagPayload({ company_id: 'alpha' }, {})));
 });

@@ -663,6 +663,8 @@ class KbAdminService:
         if kind == "library" and user_meta is not None:
             raise DomainError(409, "MANAGED_DOCUMENT", "资料与片段文档的元数据由系统维护，请在资料库中修改资料。")
         meta = None
+        merged: dict[str, str] = {}
+        cleared_keys: list[str] = []
         if user_meta is not None:
             if entry is None:
                 raise DomainError(409, "MANAGED_DOCUMENT", "该文档不是本系统上传的原件，不能修改元数据。")
@@ -674,6 +676,7 @@ class KbAdminService:
                 key = str(raw_key)[:64]
                 if not str(raw_val or "").strip():
                     merged.pop(key, None)
+                    cleared_keys.append(key)
                 else:
                     merged[key] = str(raw_val)[:500]
             meta = {**merged, "company_id": principal.user.company_id, "source_type": SOURCE_FILE,
@@ -693,6 +696,15 @@ class KbAdminService:
                 if meta is not None:
                     target["user_meta"] = {k: v for k, v in meta.items()
                                            if k not in ("company_id", "source_type", "source_id", "knowledge_kind")}
+                    # 同步检索用 meta_fields（ISSUE-083 封板 #1）：检索合并时 meta_fields 覆盖
+                    # user_meta，若只写 user_meta 会导致旧 meta_fields 把新标签顶回去；
+                    # 覆写新值、删除显式清空的键，其余提取器派生字段原样保留。
+                    fields = dict(target.get("meta_fields") or {})
+                    for key in cleared_keys:
+                        fields.pop(key, None)
+                    for key, value in merged.items():
+                        fields[key] = value
+                    target["meta_fields"] = fields
             self.kb._update_index(principal.user.company_id, apply)
         self._audit(principal, "document.update", document_id, {"kind": kind, "enabled": enabled,
                                                                 "metadata_keys": sorted((user_meta or {}).keys())})

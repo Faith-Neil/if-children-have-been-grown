@@ -371,9 +371,11 @@ def _call_kb_search(
     kinds: set[str],
     metadata_condition: dict[str, Any] | None = None,
     max_chunks_per_doc: int = 2,
+    post_filter: Any = None,
 ) -> tuple[list[Any], str]:
     if not _kb_search_supports_meta(kb):
-        return kb.search(company_id, query, limit=limit, kinds=kinds)
+        hits, why = kb.search(company_id, query, limit=limit, kinds=kinds)
+        return (post_filter(hits) if post_filter and hits else hits), why
     kind_key = next(iter(kinds), "")
     # 逐级放宽阶梯：精确型号 → 型号写法变体 → doc_type 级 → 不过滤，避免型号写法细微差异导致子库空窗
     attempts = _metadata_fallback_ladder(metadata_condition, kind_key)
@@ -388,8 +390,12 @@ def _call_kb_search(
             metadata_condition=cond,
             max_chunks_per_doc=max_chunks_per_doc,
         )
-        if hits or index == len(attempts) - 1:
-            break
+        # 阶梯回退以「应用侧过滤后」结果是否为空为准（ISSUE-083 封板 #2）：
+        # 严禁看到过滤前原始结果非空就提前终止——例如前 3 条全是异族手册、
+        # 第 4 条才是本标产品族时，必须继续放宽阶梯让合格手册浮现。
+        kept = post_filter(hits) if post_filter and hits else hits
+        if kept or index == len(attempts) - 1:
+            return kept, reason
     return hits, reason
 
 
@@ -661,34 +667,44 @@ def retrieve_dual(
                                   "post_filter_hits": 0, "dropped": 0, "top_score": 0.0, "error_detail": "",
                                   "route_weight": weight}
         try:
-            hits, reason = _call_kb_search(
-                kb, company_id, q, limit=k_limit, kinds={kind_key},
-                metadata_condition=cond, max_chunks_per_doc=chunk_cap,
-            )
+            # 应用侧产品族过滤前置到「回退判定」之前（ISSUE-083 封板 #2）：
+            # 启用 _family_allowed 时把候选上限放大到 max(top_k*4, 12)（仍在 RAGFlow 页大小
+            # 限制内），先过滤再截断至最终 top_k；元数据回退阶梯必须以过滤后结果是否为空为准，
+            # 严禁看到过滤前原始结果非空就提前终止回退。
+            fam_filter = bid_families if kind_key in ("manuals", "fault_cases", "products") else None
+            search_limit = max(k_limit * 4, 12) if fam_filter else k_limit
+            post_filter = (lambda hits: [h for h in hits if _family_allowed(h, fam_filter)]) if fam_filter else None
+
+            def fetch(query_text: str, metadata_cond: dict[str, Any] | None) -> tuple[list[Any], str]:
+                kept, why = _call_kb_search(
+                    kb, company_id, query_text, limit=search_limit, kinds={kind_key},
+                    metadata_condition=metadata_cond, max_chunks_per_doc=chunk_cap,
+                    post_filter=post_filter,
+                )
+                if len(kept) > k_limit:
+                    kept = kept[:k_limit]
+                return kept, why
+
+            hits, reason = fetch(q, cond)
+            detail["raw_hits"] = len(hits)
             # 意图拆解的子 Query 过窄零命中时，回落本节节标题基础 Query 再召回一次
             if not hits and q != query:
-                hits, reason = _call_kb_search(
-                    kb, company_id, query, limit=k_limit, kinds={kind_key},
-                    metadata_condition=cond, max_chunks_per_doc=chunk_cap,
-                )
+                hits, reason = fetch(query, cond)
                 detail["fallback_query"] = True
                 detail["query"] = query
-            detail["raw_hits"] = len(hits)
             detail["top_score"] = round(max((float(getattr(h, "score", 0) or 0) for h in hits), default=0.0), 4)
             dropped = 0
             if kind_key == "history" and hits:
                 hits, dropped = _filter_history_hits(hits)
                 if len(hits) > 6:
                     hits = hits[:6]
-            if kind_key == "materials" and hits:
+            if kind_key == "materials" and hits and subkinds:
                 # 兼容分路只认综合 materials 库自身切片；子库切片由各自独立路由召回，
                 # kb.search 按旧展开逻辑会连子库一起查，这里应用侧去重防重复注入。
+                # 仅在子库模式下过滤：legacy 无子库配置时不存在展开重复，products 等
+                # 兼容标签切片必须原样保留（否则产品简介抑制等下游统计失真）。
                 hits = [h for h in hits if str(getattr(h, "dataset_kind", "") or "materials") == "materials"]
-            if hits and kind_key in ("manuals", "fault_cases", "products") and bid_families:
-                before = len(hits)
-                hits = [h for h in hits if _family_allowed(h, bid_families)]
-                if before != len(hits):
-                    detail["family_filtered"] = before - len(hits)
+            # 产品族过滤已在 fetch() 内前置完成（回退判定以过滤后结果为准），此处不再二次过滤。
             if hits:
                 hits = _normalize_route_hits(
                     hits, route_weight=weight, route=route, settings=settings, bid_industry=bid_industry,
@@ -1068,8 +1084,11 @@ def retrieve_for_section(
     theme_terms = list(themes or []) + [
         str(t) for t in ((blueprint or {}).get("owned_themes") or (blueprint or {}).get("themes") or [])
     ]
-    section_type = section_type_for(section_title or query, owned_themes=theme_terms)
-    allow_fault = wants_fault_cases(section_title or query, points, blueprint, section_type=section_type)
+    # 封板 #4：query 由「标题关键词 + 要点关键词」混合拼接，严禁回退当作标题分类输入——
+    # 否则「日常运维 + 容灾/故障要点」会被应急标题正则误判为 emergency。生产链路的
+    # 分节生成与写作助手均已显式传入 section_title；缺失时仅凭蓝图 owned_themes 分类。
+    section_type = section_type_for(section_title, owned_themes=theme_terms)
+    allow_fault = wants_fault_cases(section_title, points, blueprint, section_type=section_type)
 
     # §3.5：本标 tech_route → 产品族集合（manuals/fault_cases/products 元数据条件）；
     # 本标行业 → history 同行业加成。标签缺失的文档由回退阶梯与权重 1 兜底。

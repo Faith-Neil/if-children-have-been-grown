@@ -11,7 +11,7 @@ import { CloudUploadOutlined, DeploymentUnitOutlined, ReloadOutlined, SearchOutl
 import { rawUploadPath, request, uploadRaw, uploadTooLarge } from '../shared/api.ts';
 import {
   FOUR_KB_DEPLOY_KINDS, KB_KIND_HINT, KB_KIND_LABEL, MATERIAL_SUBKIND_LABEL, PHYSICAL_UPLOAD_ACCEPT,
-  canUploadHistory, datasetWarnings, embeddingChangeWarning, kbApi, kbPermissions,
+  canUploadHistory, datasetWarnings, documentTagPayload, embeddingChangeWarning, kbApi, kbPermissions,
   metadataValueLabel, settingsDiff, kbUploadPlaceholder, mergeKbUploads, PRODUCT_FAMILY_OPTIONS, QUALITY_TIER_OPTIONS,
   type KbKind, type KbPhysicalKind, type KbSearchKind, type KbSettings, type MaterialSubKind,
 } from './kb-admin-core.ts';
@@ -175,14 +175,7 @@ function DatasetsTab({ call, perms, token, report, setNotice, role, leadsProject
   async function saveTags() {
     if (!tagEditOf) return;
     const values = tagForm.getFieldsValue();
-    const merged: Record<string, string> = {};
-    for (const [k, v] of Object.entries((tagEditOf.meta_fields || {}) as Row)) {
-      if (!['company_id', 'source_type', 'source_id', 'knowledge_kind'].includes(k) && v !== undefined && v !== null && String(v).trim()) merged[k] = String(v);
-    }
-    for (const key of ['product_family', 'quality_tier']) {
-      if (values[key]) merged[key] = String(values[key]);
-      else delete merged[key];
-    }
+    const merged = documentTagPayload((tagEditOf.meta_fields || {}) as Row, values);
     const saved = await action(kbApi.document(kind, tagEditOf.document_id), 'PATCH', { metadata: merged }, '文档标签已保存。');
     if (saved) setTagEditOf(null);
   }

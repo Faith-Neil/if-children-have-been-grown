@@ -144,6 +144,25 @@ export function metadataValueLabel(key: string, value: string): string {
   return label ?? value;
 }
 
+/** 文档标签编辑提交负载（ISSUE-083 封板 #3）：沿用既有元数据并覆写表单值；
+ * 用户已清空的 product_family/quality_tier 必须显式提交空串——后端局部合并语义
+ * 以空串删除该键，省略键反而被当作「未传入」而完整保留旧值。 */
+export function documentTagPayload(
+  metaFields: Record<string, unknown>,
+  values: Record<string, unknown>,
+): Record<string, string> {
+  const merged: Record<string, string> = {};
+  for (const [k, v] of Object.entries(metaFields || {})) {
+    if (!['company_id', 'source_type', 'source_id', 'knowledge_kind'].includes(k)
+      && v !== undefined && v !== null && String(v).trim()) merged[k] = String(v);
+  }
+  for (const key of ['product_family', 'quality_tier']) {
+    if (values[key]) merged[key] = String(values[key]);
+    else merged[key] = '';
+  }
+  return merged;
+}
+
 const WRITE = new Set(['company_admin', 'platform_admin']);
 const CONNECTION = new Set(['company_admin', 'platform_admin']);
 

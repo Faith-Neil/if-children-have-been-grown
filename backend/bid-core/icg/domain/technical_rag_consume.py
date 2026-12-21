@@ -362,6 +362,13 @@ def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | Non
     # 单条放不下剩余额度即跳过（小切片仍可入选），绝不出现资料 0 注入。
     fault_share = float(_settings.get("fault_cases_max_share") or 0.2)
     fault_cap = (group_chars["materials"] + group_chars["history"]) * fault_share
+    # 封板 #5：追加故障案例不得把 history 占比挤到 50% 以下。
+    # 由 H/(H+M+F) ≥ share 推得 F ≤ H×(1-share)/share − M（M 为非案例资料字数），
+    # 该非历史字数余额与 20% 上限取较小值；余额为负时故障案例一条不进。
+    # 仅在实际有 history 入选时约束：零历史命中时 50% 配额无从谈起，不得因此清零故障案例。
+    if group_chars["history"] > 0:
+        headroom = group_chars["history"] * (1.0 - min_share) / max(1e-6, min_share) - group_chars["materials"]
+        fault_cap = min(fault_cap, max(0.0, headroom))
     fault_used = 0
     fault_count = 0
     for chunk, name, cid, content in sorted(fault_pending, key=lambda item: -float(item[0].get("score") or 0)):
