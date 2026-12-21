@@ -60,7 +60,11 @@ class KbUpload(RequestBody):
 
 class KbDocumentPatch(RequestBody):
     enabled: bool | None = None
-    metadata: dict[str, str] | None = None
+    metadata: dict[str, str] | None = Field(
+        default=None,
+        description="文档元数据（整体替换）；新增键 product_family（产品族：database/middleware/os/storage/network/cloud/security/application/monitor_tool/backup/other）"
+                    "与 quality_tier（标杆标记：benchmark/normal/deprecated，人工维护）。",
+    )
 
 
 class KbChunkPatch(RequestBody):

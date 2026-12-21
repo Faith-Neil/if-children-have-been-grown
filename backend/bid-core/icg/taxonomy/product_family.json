@@ -1,0 +1,88 @@
+{
+  "version": 1,
+  "comment": "跨行业通用「品牌/产品/专属工具 → 产品族」映射（纯数据）。检索路由按族过滤，消费层净化把不属于本标技术栈的异构产品/专属工具替换为族通称。代码不得出现品牌判定分支；新增品牌只改本文件。",
+  "families": {
+    "database": {
+      "label": "数据库",
+      "generic": "数据库产品",
+      "terms": ["Oracle", "MySQL", "SQL Server", "PostgreSQL", "DB2", "达梦", "人大金仓", "Kingbase", "OceanBase", "TiDB", "GaussDB", "openGauss", "GoldenDB", "MongoDB", "Redis", "SQLite", "MariaDB", "Informix", "Sybase", "GBase", "PolarDB", "TDSQL", "瀚高", "神通数据库"]
+    },
+    "middleware": {
+      "label": "中间件",
+      "generic": "中间件产品",
+      "terms": ["WebLogic", "WebSphere", "Tomcat", "JBoss", "Nginx", "Apache", "Kafka", "RabbitMQ", "RocketMQ", "ActiveMQ", "IBM MQ", "Tuxedo", "东方通", "TongWeb", "TongTech", "金蝶天燕", "Apusic", "ZooKeeper", "Zookeeper", "Elasticsearch", "APISIX", "Kong"]
+    },
+    "os": {
+      "label": "操作系统",
+      "generic": "操作系统",
+      "terms": ["AIX", "HP-UX", "Solaris", "Linux", "CentOS", "RedHat", "RHEL", "Ubuntu", "Debian", "SUSE", "Windows Server", "麒麟", "银河麒麟", "统信", "UOS", "欧拉", "openEuler", "中科方德", "FreeBSD"]
+    },
+    "storage": {
+      "label": "存储",
+      "generic": "存储设备",
+      "terms": ["EMC", "NetApp", "HDS", "日立存储", "华为存储", "OceanStor", "浪潮存储", "曙光存储", "宏杉", "MSA", "PowerVault", "VNX", "Unity", "HPE 3PAR", "3PAR", "SAN存储", "NAS"]
+    },
+    "network": {
+      "label": "网络",
+      "generic": "网络设备",
+      "terms": ["Cisco", "思科", "H3C", "新华三", "华为交换机", "Juniper", "锐捷", "中兴", "F5", "A10", "深信服AD", "Radware", " Aruba", "HPE Aruba", "Ruckus"]
+    },
+    "cloud": {
+      "label": "云平台",
+      "generic": "云平台",
+      "terms": ["VMware", "vSphere", "ESXi", "Hyper-V", "OpenStack", "Kubernetes", "K8s", "Docker", "华为云", "阿里云", "腾讯云", "天翼云", "移动云", "联通云", "FusionCompute", "FusionSphere", "青云", "EasyStack", "ZStack", "HCS", "HCSO", "政务云"]
+    },
+    "security": {
+      "label": "安全",
+      "generic": "安全产品",
+      "terms": ["深信服", "奇安信", "启明星辰", "绿盟", "天融信", "安恒", "山石网科", "迪普", "亚信安全", "Symantec", "McAfee", "趋势科技", "Fortinet", "Palo Alto", "CheckPoint", "防火墙", "WAF", "IDS", "IPS", "堡垒机", "漏扫", "态势感知"]
+    },
+    "application": {
+      "label": "应用",
+      "generic": "应用软件",
+      "terms": ["SAP", "用友", "金蝶", "Oracle EBS", "Siebel", "Exchange", "Domino", "OA系统", "ERP", "CRM", "HIS", "LIS", "PACS", "核心系统", "CRM系统"]
+    },
+    "monitor_tool": {
+      "label": "监控运维工具",
+      "generic": "监控运维工具",
+      "terms": ["Zabbix", "Nagios", "Prometheus", "Grafana", "SolarWinds", "北塔", "摩卡", "BSM", "APM", "Ansible", "SaltStack", "Puppet", "AWR", "OEM", "OGG", "GoldenGate", "DataGuard", "nmon", "Toad", "PL/SQL Developer"]
+    },
+    "backup": {
+      "label": "备份容灾",
+      "generic": "备份容灾产品",
+      "terms": ["NBU", "NetBackup", "CommVault", "爱数", "AnyBackup", "鼎甲", "英方", "Veritas", "TSM", "Spectrum Protect", "Veeam", "Acronis", "Data Domain", "CDP"]
+    }
+  },
+  "scrub": {
+    "comment": "入 Prompt 前 RAG 切片事实记号净化规则（数据）。error_code_patterns 与 dedicated_tool_terms 仅在「所属族不属于本标 tech_route 产品族」时净化；本标产品族的合法工程指令与报错码一律豁免。",
+    "certification_patterns": [
+      "ISO\\s*/?\\s*IEC\\s*\\d{4,5}",
+      "ISO\\s?\\d{4,5}(?:[:：]\\d{4})?",
+      "GB/?T\\s?\\d{4,5}",
+      "CMMI\\s?[0-5级]",
+      "ITSS\\s?[一二三四1234级]?",
+      "信息系统集成[一二三四]级",
+      "高新技术企业",
+      "软件能力成熟度",
+      "等保[一二三四五]级(?:备案|测评)?",
+      "[一二三四]级等保"
+    ],
+    "error_code_patterns": [
+      {"pattern": "ORA-\\d{3,5}", "family": "database"},
+      {"pattern": "SQL\\d{3,4}[A-Z]", "family": "database"},
+      {"pattern": "MSG-\\d{3,5}", "family": "middleware"},
+      {"pattern": "BEA-\\d{5,6}", "family": "middleware"},
+      {"pattern": "AMQ\\d{4}", "family": "middleware"},
+      {"pattern": "ERR\\d{3,5}", "family": "os"}
+    ],
+    "dedicated_tool_terms": {
+      "AWR": "monitor_tool", "ADDM": "monitor_tool", "OEM": "monitor_tool", "OGG": "monitor_tool",
+      "GoldenGate": "monitor_tool", "DataGuard": "monitor_tool", "nmon": "monitor_tool",
+      "topas": "monitor_tool", "emcr": "monitor_tool", "sqlplus": "database", "expdp": "database",
+      "impdp": "database", "rman": "database", "v$session": "database", "v$sysstat": "database",
+      "kubectl": "cloud", "docker": "cloud", "vsan": "cloud", "nsx": "cloud",
+      "ios": "network", "nx-os": "network", "vrp": "network", "comware": "network",
+      "zap": "security", "nessus": "security", "rsas": "security"
+    }
+  }
+}

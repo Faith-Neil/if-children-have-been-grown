@@ -11,8 +11,9 @@ import { CloudUploadOutlined, DeploymentUnitOutlined, ReloadOutlined, SearchOutl
 import { rawUploadPath, request, uploadRaw, uploadTooLarge } from '../shared/api.ts';
 import {
   FOUR_KB_DEPLOY_KINDS, KB_KIND_HINT, KB_KIND_LABEL, MATERIAL_SUBKIND_LABEL, PHYSICAL_UPLOAD_ACCEPT,
-  canUploadHistory, datasetWarnings, embeddingChangeWarning, kbApi, kbPermissions,
-  metadataValueLabel, settingsDiff, kbUploadPlaceholder, mergeKbUploads, type KbKind, type KbPhysicalKind, type KbSearchKind, type KbSettings, type MaterialSubKind,
+  canUploadHistory, datasetWarnings, documentTagPayload, embeddingChangeWarning, kbApi, kbPermissions,
+  metadataValueLabel, settingsDiff, kbUploadPlaceholder, mergeKbUploads, PRODUCT_FAMILY_OPTIONS, QUALITY_TIER_OPTIONS,
+  type KbKind, type KbPhysicalKind, type KbSearchKind, type KbSettings, type MaterialSubKind,
 } from './kb-admin-core.ts';
 import { kbStatusMeta } from './knowledge-base-core.ts';
 
@@ -162,7 +163,22 @@ function DatasetsTab({ call, perms, token, report, setNotice, role, leadsProject
   const [uploadingCount, setUploadingCount] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [docPage, setDocPage] = useState(1);
+  const [tagEditOf, setTagEditOf] = useState<Row | null>(null);
+  const [tagForm] = Form.useForm();
   const info = useMemo(() => datasets.find(d => d.kind === kind), [datasets, kind]);
+
+  function openTagEdit(doc: Row) {
+    setTagEditOf(doc);
+    const meta = (doc.meta_fields || {}) as Row;
+    tagForm.setFieldsValue({ product_family: meta.product_family || undefined, quality_tier: meta.quality_tier || undefined });
+  }
+  async function saveTags() {
+    if (!tagEditOf) return;
+    const values = tagForm.getFieldsValue();
+    const merged = documentTagPayload((tagEditOf.meta_fields || {}) as Row, values);
+    const saved = await action(kbApi.document(kind, tagEditOf.document_id), 'PATCH', { metadata: merged }, '文档标签已保存。');
+    if (saved) setTagEditOf(null);
+  }
 
   async function load() {
     setDatasets((await call<{ items: Row[] }>(kbApi.datasets))?.items ?? []);
@@ -313,6 +329,7 @@ function DatasetsTab({ call, perms, token, report, setNotice, role, leadsProject
         { title: '操作', width: 300, render: (_, r) => (
           <Space size={4} wrap>
             <Button size="small" disabled={r.uploading} onClick={() => void openChunks(r)}>分块</Button>
+            <Button size="small" disabled={!perms.write || r.uploading} onClick={() => openTagEdit(r)}>标签</Button>
             <Button size="small" disabled={!perms.write || r.uploading} onClick={() => void action(`${kbApi.document(kind, r.document_id)}/reparse`, 'POST', {}, '已开始重新解析。')}>重解析</Button>
             <Popconfirm title="从知识库删除该原件？" onConfirm={() => void action(kbApi.document(kind, r.document_id), 'DELETE', undefined, '已删除。')}>
               <Button size="small" danger disabled={!perms.write || r.uploading}>删除</Button>
@@ -335,6 +352,17 @@ function DatasetsTab({ call, perms, token, report, setNotice, role, leadsProject
             />
           </List.Item>
         )} />
+      </Drawer>
+      <Drawer width={360} open={!!tagEditOf} title={tagEditOf ? `标签：${tagEditOf.name}` : ''} onClose={() => setTagEditOf(null)}
+        extra={<Button type="primary" size="small" loading={busy} onClick={() => void saveTags()} disabled={!perms.write}>保存</Button>}>
+        <Form form={tagForm} layout="vertical">
+          <Form.Item name="product_family" label="产品族">
+            <Select allowClear options={PRODUCT_FAMILY_OPTIONS} placeholder="按产品/型号自动推断，可人工修正" />
+          </Form.Item>
+          <Form.Item name="quality_tier" label="标杆">
+            <Select allowClear options={QUALITY_TIER_OPTIONS} placeholder="标杆文档在同类节中优先入选" />
+          </Form.Item>
+        </Form>
       </Drawer>
     </Space>
   );

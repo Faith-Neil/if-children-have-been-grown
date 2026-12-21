@@ -387,6 +387,27 @@ DEFAULT_DOC_TYPE = {
     "products": "product_spec",
 }
 
+# ISSUE-083 §3.3 四维标签统一：RAGFlow 内部 doc_type 之外，补齐通用 document_type 维度的缺省映射。
+KIND_DOCUMENT_TYPE = {
+    "manuals": "product_manual",
+    "fault_cases": "fault_case",
+    "products": "product_manual",
+}
+
+
+def infer_product_family(meta: dict[str, str]) -> str:
+    """按 taxonomy/product_family.json 从产品/型号/品牌词推断产品族；未登记返回 ""。"""
+    from icg.domain.taxonomy_data import product_terms_index
+    index = product_terms_index()
+    blob = " ".join(str(meta.get(k) or "") for k in (
+        "product_family", "product_line", "product_name", "model", "product_model", "brand")).lower()
+    if not blob.strip():
+        return ""
+    for term, family in sorted(index.items(), key=lambda kv: len(kv[0]), reverse=True):
+        if term and term in blob:
+            return family
+    return ""
+
 
 def preprocess_material_upload(
     filename: str,
@@ -399,6 +420,8 @@ def preprocess_material_upload(
     meta_extra: dict[str, str] = {}
     if kind in DEFAULT_DOC_TYPE and not (user_meta or {}).get("doc_type"):
         meta_extra["doc_type"] = DEFAULT_DOC_TYPE[kind]
+    if kind in KIND_DOCUMENT_TYPE and not (user_meta or {}).get("document_type"):
+        meta_extra["document_type"] = KIND_DOCUMENT_TYPE[kind]
 
     stem = PurePosixPath(filename).stem or "material"
     suffix = PurePosixPath(filename).suffix.lower()
@@ -413,6 +436,19 @@ def preprocess_material_upload(
         md_text, extracted_meta = rows_to_header_bound_markdown(stem, rows, kind, user_meta)
         if md_text:
             meta_extra.update(extracted_meta)
+            _fill_product_family(meta_extra, user_meta)
             return f"{stem}.md", md_text.encode("utf-8"), "text/markdown", meta_extra
 
+    _fill_product_family(meta_extra, user_meta)
     return filename, data, content_type, meta_extra
+
+
+def _fill_product_family(meta_extra: dict[str, str], user_meta: dict[str, str] | None) -> None:
+    """人工已填 product_family 时尊重；否则按品牌/型号词推断产品族补齐。"""
+    merged = {**(meta_extra or {}), **(user_meta or {})}
+    if str(merged.get("product_family") or "").strip():
+        meta_extra["product_family"] = str(merged["product_family"]).strip()
+        return
+    family = infer_product_family(merged)
+    if family:
+        meta_extra["product_family"] = family

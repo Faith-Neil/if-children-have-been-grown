@@ -298,7 +298,7 @@ def build_section_blueprint(heading: dict, rows: list[dict], task: dict | None, 
     points = list((task or {}).get("response_points") or [])
     target = {"core": 2600, "normal": 1600, "brief": 900}.get(weight, 1600)
     from icg.domain.technical_rag import wants_fault_cases
-    case_ok = wants_fault_cases(title, points)
+    case_ok = wants_fault_cases(title)
     scores = [
         str(row.get("score_item") or "").strip()
         for row in rows
@@ -1282,6 +1282,7 @@ def _retrieve_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: 
         knowledge_base, company_id, query, retrieval_workflow,
         breadcrumb=ctx.get("path") or "", points=section_points, model=model,
         section_key=key, tech_stack=tech_stack, themes=theme_labels,
+        section_title=title,
     )
     rag_audit["section"] = title
     rag_audit["task_id"] = heading.get("task_id")

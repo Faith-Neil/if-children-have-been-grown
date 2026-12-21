@@ -663,11 +663,23 @@ class KbAdminService:
         if kind == "library" and user_meta is not None:
             raise DomainError(409, "MANAGED_DOCUMENT", "资料与片段文档的元数据由系统维护，请在资料库中修改资料。")
         meta = None
+        merged: dict[str, str] = {}
+        cleared_keys: list[str] = []
         if user_meta is not None:
             if entry is None:
                 raise DomainError(409, "MANAGED_DOCUMENT", "该文档不是本系统上传的原件，不能修改元数据。")
-            clean = {str(k)[:64]: str(v)[:500] for k, v in user_meta.items() if str(v).strip()}
-            meta = {**clean, "company_id": principal.user.company_id, "source_type": SOURCE_FILE,
+            # 局部元数据更新（ISSUE-083 封板）：以已持久化 user_meta 为基线，
+            # 仅覆写/清空本次显式传入的键；未传入字段完整保留并同步写回远端与本地索引，
+            # 严禁回填（如只提交 product_family）误清既有 model/version 等标签。
+            merged = dict(entry.get("user_meta") or {})
+            for raw_key, raw_val in user_meta.items():
+                key = str(raw_key)[:64]
+                if not str(raw_val or "").strip():
+                    merged.pop(key, None)
+                    cleared_keys.append(key)
+                else:
+                    merged[key] = str(raw_val)[:500]
+            meta = {**merged, "company_id": principal.user.company_id, "source_type": SOURCE_FILE,
                     "source_id": entry["source_id"], "knowledge_kind": kind}
         try:
             self._client(principal).update_document(dataset_id, document_id, meta_fields=meta,
@@ -684,6 +696,15 @@ class KbAdminService:
                 if meta is not None:
                     target["user_meta"] = {k: v for k, v in meta.items()
                                            if k not in ("company_id", "source_type", "source_id", "knowledge_kind")}
+                    # 同步检索用 meta_fields（ISSUE-083 封板 #1）：检索合并时 meta_fields 覆盖
+                    # user_meta，若只写 user_meta 会导致旧 meta_fields 把新标签顶回去；
+                    # 覆写新值、删除显式清空的键，其余提取器派生字段原样保留。
+                    fields = dict(target.get("meta_fields") or {})
+                    for key in cleared_keys:
+                        fields.pop(key, None)
+                    for key, value in merged.items():
+                        fields[key] = value
+                    target["meta_fields"] = fields
             self.kb._update_index(principal.user.company_id, apply)
         self._audit(principal, "document.update", document_id, {"kind": kind, "enabled": enabled,
                                                                 "metadata_keys": sorted((user_meta or {}).keys())})
@@ -790,10 +811,17 @@ class KbAdminService:
                                           user=principal.user, overrides=overrides, metadata_condition=meta_cond)
         except Exception as exc:
             raise self._wrap(exc, "检索试查") from None
+        items = [h.to_public() for h in hits]
+        # ISSUE-083 §7：只读路由调试输出（节类型、权重、归一化分、丢弃词），不影响既有契约字段。
+        try:
+            from icg.domain.technical_rag import route_debug
+            debug = route_debug(query, items)
+        except Exception:
+            debug = {}
         return {"query": query, "parameters": {**self._public_settings(read_settings(self.repository.read(),
                                                                                       principal.user.company_id)),
                                                **overrides},
-                "items": [h.to_public() for h in hits], "skipped_reason": reason}
+                "items": items, "skipped_reason": reason, "route_debug": debug}
 
     # ---------- 证书附件 → 资料草稿 ----------
 

@@ -182,3 +182,24 @@ def test_question_sessions_are_kept_per_section(client):
     with pytest.raises(DomainError) as same:
         qa.prepare(principal, project_id, chapter_id, {"question": "续问", "session_id": session_id, "section": first["task_id"]})
     assert same.value.code != "FORBIDDEN"  # 同一小节通过会话校验，后面才因未接知识库/模型停下
+
+
+def test_rewrite_passes_real_section_title_and_key(client, monkeypatch):
+    """封板#4：写作助手检索必须显式传入真实 section_title 与 section_key，
+    严禁把混入要点关键词的 query 文本作为标题默认值（防「日常运维+容灾要点」误查故障案例）。"""
+    headers, project_id, _events = _generate(client)
+    workspace, title = _first_section(client, headers, project_id)
+    client.app.state.workflow.demo.resolve_model_provider = lambda *_a, **_k: RewriteModel()
+    captured = {}
+
+    def fake_retrieve(kb, company_id, query, workflow, **kwargs):
+        captured.update(kwargs)
+        return [], {"status": "skipped", "query": query}
+
+    monkeypatch.setattr("icg.domain.technical_rag.retrieve_for_section", fake_retrieve)
+    path = f"/api/v1/projects/{project_id}/technical-sections/rewrite"
+    response = client.post(path, json={"section": title, "instruction": "补充季度健康检查"}, headers=headers)
+    assert response.status_code == 200, response.text
+    assert captured.get("section_title") == title
+    assert captured.get("section_key"), "section_key 必须传入以读取蓝图 owned_themes"
+    assert captured.get("section_title") != captured.get("breadcrumb") or captured["section_title"]

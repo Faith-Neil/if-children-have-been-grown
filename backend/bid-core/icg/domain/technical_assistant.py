@@ -194,9 +194,13 @@ class TechnicalSectionAssistant:
         fingerprint = project_input_fingerprint(state, project_id)
         base_revision = chapter.revision
         query = section_query(title, points=context["points"][:2])
+        # 传入真实 section_title 与 section_key（ISSUE-083 封板 #4）：
+        # 路由判定严禁把混入要点关键词的 query 文本当作标题默认值，
+        # 否则「日常运维 + 容灾要点」会被应急标题正则误判为 emergency 而误查故障案例。
         chunks, audit = retrieve_for_section(
             getattr(self.demo, "knowledge_base", None), project.company_id, query, workflow,
             breadcrumb=title, points=context["points"][:2],
+            section_title=title, section_key=_leaf_key(context["heading"]),
         )
         output_rule = {
             "replace_section": "只输出修改后的本节正文，不输出标题。",
