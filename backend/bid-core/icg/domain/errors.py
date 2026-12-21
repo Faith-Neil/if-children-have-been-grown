@@ -96,6 +96,8 @@ def _frozen_status() -> dict[str, int]:
         "SAME_SOURCE_FILES",
         # 项目状态流转与取消后只读 (APP-M2-T097 / PRD v1.8 §4.3、§5.1.3)
         "INVALID_STATUS_TRANSITION", "PROJECT_CANCELLED",
+        # ISSUE-083 PR-2：Evidence Gate 阻断与承诺分级拍板门禁
+        "EVIDENCE_GATE_BLOCKED", "COMMITMENT_DECISION_REQUIRED",
     ))
     _bind(table, 413, (
         "FILE_SIZE_LIMIT", "FILE_EXPANSION_LIMIT", "PDF_PAGE_LIMIT", "GENERATION_CONTEXT_TOO_LARGE",

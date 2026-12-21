@@ -347,7 +347,8 @@ def test_section_prompt_is_a_service_plan_without_deviation_labels():
     assert positions == sorted(positions)
     assert "无偏离" not in model.system
     assert "正偏离" not in model.system
-    assert "负偏离" not in model.system
+    # ISSUE-083 PR-2 §4.2：system prompt 必须含零负偏离禁令（不写“无法/暂不/另行协商”），
+    # 「负偏离」作为禁令语境允许出现；偏离标签/口径表述仍严禁。
     assert "偏离表述" not in model.system
     assert "偏离口径：无偏离" not in model.user
     assert "偏离口径：正偏离" not in model.user

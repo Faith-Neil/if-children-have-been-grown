@@ -133,6 +133,29 @@ def check_volume_blockers(
                     f"关键证明类条款「{text_snippet}」缺少已确认企业证据，存在 blocker 缺陷，无法定稿。",
                 )
 
+    # 3. ISSUE-083 PR-2 §5.2：定稿按正式递交口径执行 Evidence Gate 全量阻断——
+    # T3/SLA 负偏离之外的 gate 缺口（未补齐占位、T2 未拍板等）在此一并拦截。
+    if volume_id == "technical" and workflow.get("technical_outline"):
+        try:
+            from icg.domain.evidence_gate import gate_issues
+            chapters = [c for c in state.chapters.values()
+                        if getattr(c, "project_id", "") == project_id and getattr(c, "volume", "") == volume_id]
+            from icg.domain.check_orchestrator import release_key
+            releases = workflow.get("check_releases") or {}
+            gate = [i for i in gate_issues(workflow, chapters=chapters)
+                    if not i.get("released") and release_key(i) not in releases]
+            if gate:
+                first = gate[0]
+                raise VolumeGateError(
+                    409,
+                    "EVIDENCE_GATE_BLOCKED",
+                    f"Evidence Gate 未通过：{first.get('message', '正文存在未消解的证据缺口')}（共 {len(gate)} 项）。",
+                )
+        except VolumeGateError:
+            raise
+        except Exception:
+            pass
+
 
 class VolumeFinalizeMixin:
     """分册定稿状态机与门禁领域服务 Mixin。"""

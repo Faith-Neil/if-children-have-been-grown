@@ -161,6 +161,9 @@ def test_four_library_concurrent_retrieval_filters_metadata_and_enforces_quota()
             workflow,
             breadcrumb="4 售后服务 / 4.2 故障分级与应急响应",
             points=["故障分级响应", "突发宕机应急处置"],
+            # ISSUE-083 封板 #4：节类型仅依据小节标题与蓝图 owned_themes，query 不参与分类；
+            # 生产链路（分节生成/写作助手）均显式传入 section_title，本测试同步真实调用形态。
+            section_title="故障分级与应急响应",
         )
         assert audit["history_hits"] == 1
         assert audit["product_hits"] == 1

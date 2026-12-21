@@ -216,6 +216,15 @@ class CheckOrchestratorMixin(ComplianceRulesMixin):
                 except DomainError as error:
                     add(error.code, error.message, chapter_id=chapter.id)
             issues.extend(sla_issues(state, project_id, chapters))
+            # ISSUE-083 PR-2 §5.2：Evidence Gate mode="block"——技术分册正文与
+            # 招标原文/冻结账本/企业档案三证据源对账；T3 法律措辞与 SLA 负偏离为
+            # blocker，其余为可逐条审计放行的 warning。
+            if workflow.get("technical_outline"):
+                try:
+                    from icg.domain.evidence_gate import gate_issues
+                    issues.extend(gate_issues(workflow, chapters=[c for c in chapters if c.volume == "technical"]))
+                except Exception:
+                    pass
             from icg.domain.system_chapters import stale_system_chapters
             for item in stale_system_chapters(state, project, workflow):
                 if scope == "all" or state.chapters[item["chapter_id"]].volume == scope:

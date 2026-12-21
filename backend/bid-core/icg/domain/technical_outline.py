@@ -806,6 +806,8 @@ def workspace_fields(state: Any, project_id: str, workflow: dict) -> dict[str, A
         "outline_source": (stored or {}).get("outline_source") or workflow.get("outline_source") or "",
         "tree_model_failed": bool((stored or {}).get("tree_model_failed") or workflow.get("tree_model_failed") or stale_failed),
         "outline_reason": str((stale_failed or {}).get("outline_reason") or (stored or {}).get("outline_reason") or workflow.get("outline_reason") or ""),
+        # ISSUE-083 PR-2 §5.3：承诺账本（含 tier）进工作区载荷，供拍板抽屉展示。
+        "commitment_ledger": ((workflow.get("technical_facts") or {}).get("commitment_ledger") or {}),
     }
 
 

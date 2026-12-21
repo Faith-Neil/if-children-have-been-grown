@@ -27,6 +27,7 @@ from icg.domain.idempotency import lookup, remember
 from icg.domain.outline_orchestrator import OutlineOrchestratorMixin, OutlineOrchestrator
 from icg.domain.generation_orchestrator import GenerationOrchestratorMixin, GenerationOrchestrator
 from icg.domain.check_orchestrator import CheckOrchestratorMixin, CheckOrchestrator
+from icg.domain.commitment_ledger import CommitmentLedgerMixin
 from icg.domain.export_service import ExportServiceMixin
 from icg.domain.volume_finalize import VolumeFinalizeMixin
 from icg.domain.technical_outline import workspace_fields
@@ -50,7 +51,7 @@ def _blank_workflow() -> dict:
 class WorkflowService(
     MatrixMixin, OutlineOrchestratorMixin, GenerationOrchestratorMixin, ExportServiceMixin,
     CheckOrchestratorMixin, VolumeFinalizeMixin, TenderOrchestratorMixin, LibraryOrchestratorMixin,
-    HumanQueueMixin, VolumeReviewMixin, OmissionMixin,
+    HumanQueueMixin, VolumeReviewMixin, OmissionMixin, CommitmentLedgerMixin,
 ):
     """投标工作流统一领域门面服务。"""
 

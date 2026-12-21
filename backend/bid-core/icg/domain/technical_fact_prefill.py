@@ -447,9 +447,14 @@ def extract_service_profile(workflow: dict | None) -> dict[str, Any]:
     wf = workflow if isinstance(workflow, dict) else {}
     audit = wf.setdefault("fact_prefill_audit", {}) if isinstance(wf, dict) else {}
     skipped = audit.setdefault("skipped_conditional", [])
+    try:
+        from icg.domain.technical_fact_sheet import classify_period_role
+    except Exception:
+        classify_period_role = lambda _s: ""  # noqa: E731
     sla = ""
     sla_sentences: list[str] = []
     modes: list[str] = []
+    period_facts: list[dict[str, str]] = []
     for blob in _file_blobs(wf):
         for clause_no, segment in split_numbered_clauses(blob):
             if clause_no and _WHOLE_CLAUSE_EXEMPTION.search(segment):
@@ -476,6 +481,14 @@ def extract_service_profile(workflow: dict | None) -> dict[str, Any]:
                 if len(sentence) > _SENTENCE_MAX:
                     # 宁缺毋滥：超过上限的长句整体放弃，严禁截出半句注入事实表。
                     continue
+                # ISSUE-083 PR-2 §5.1/S12：时间句打 period_type 语义角色——
+                # 延保/预案期限/交付时限与服务期分角色，杜绝跨角色误报冲突。
+                if re.search(r"(?:\d+|[零一二两三四五六七八九十]+)\s*(?:个工作日|工作日|天|日|周|个月|月|年)", sentence):
+                    role = classify_period_role(sentence)
+                    if role and len(period_facts) < 24:
+                        item = {"text": sentence[:200], "period_type": role, "clause": clause_no}
+                        if item not in period_facts:
+                            period_facts.append(item)
                 if _SLA_SENTENCE_RE.search(sentence) and sentence not in sla_sentences and len(sla_sentences) < 16:
                     sla_sentences.append(sentence)
                 if not sla and _SLA_RE.search(sentence):
@@ -483,4 +496,5 @@ def extract_service_profile(workflow: dict | None) -> dict[str, Any]:
                 mode = ("7×24" in sentence and "远程" in sentence) or "临时现场" in sentence or "驻场" in sentence
                 if mode and sentence not in modes and len(modes) < 3:
                     modes.append(sentence)
-    return {"sla_response": sla, "sla_sentences": sla_sentences, "service_mode_snippets": "；".join(modes[:3])}
+    return {"sla_response": sla, "sla_sentences": sla_sentences, "service_mode_snippets": "；".join(modes[:3]),
+            "period_facts": period_facts}

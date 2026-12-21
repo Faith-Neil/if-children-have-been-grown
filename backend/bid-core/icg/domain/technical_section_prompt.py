@@ -30,7 +30,18 @@ SECTION_SYSTEM_V2 = (
     "严禁照抄参考资料中出现的任何外单位名称与历史故障具体年月日。约束句保留对应 [标:]。"
     "红线：不写报价、保证金、营业执照、偏离标签，不把废标条件写成已响应；不输出 --- 分隔线、### 标题，不复述本提示或任何写作要求。"
     "招标条款编号只允许引用本节输入中明确带出的条号；严禁凭记忆自编条款号，严禁把其他章节出现的条号转引到本节。总人数与驻场人数分别表述；不写未登记的软件版本号。"
+    "自称：投标人一律自称“{bidder_self_name}”，不用“我方/本方/乙方”。"
+    "句式：不以“应答：”“响应：”“完全响应”“满足”起句，直接写做法。"
+    "结构：每个服务承诺按“承诺 → 机制与步骤 → 工具/台账/审批与回退 → 交付物与验收口径”四层展开；能列表的步骤用一张管道表格。"
+    "负偏离：不写“无法/暂不/另行协商”类负偏离措辞；缺事实写 [待人工补充：…]。"
+    "法律措辞：不写“不可撤销、无条件、关联方、已纳入合同附件、已签署承诺函、承担连带责任”等法律或资金措辞；需要时写 [待商务确认：…]。"
+    "数字口径：可用性百分比、认证、案例数量、日期与 SLA 值一律不写，除非输入里明确给出或招标原文/冻结承诺账本已登记。"
 )
+
+def section_system_v2(bidder_self_name: str = "我公司") -> str:
+    """返回按公司配置自称（导出设置）定制的 System Prompt；默认“我公司”。"""
+    name = str(bidder_self_name or "").strip() or "我公司"
+    return SECTION_SYSTEM_V2.replace("{bidder_self_name}", name)
 
 PROMPT_BLOCK_CAPS: dict[str, int] = {
     "标题与定位": 300,
@@ -368,6 +379,11 @@ def _compact_fact_lines(fact_sheet: dict | None) -> str:
     for key, value in (fact_sheet or {}).items():
         if value in (None, "", [], {}):
             continue
+        # ISSUE-083 PR-2：结构化事实条目按 source_kind 过滤——评分表行来源
+        # （scoring_row）绝不进写作事实块；事实取值已在事实表构建时裁决，
+        # 此处兜底防御直接传原始 sheet 字典的旧调用方。
+        if isinstance(value, dict) and str(value.get("source_kind") or "") == "scoring_row":
+            continue
         if isinstance(value, list):
             text = "、".join(str(item) for item in value[:6] if str(item).strip())
         elif isinstance(value, dict):
@@ -386,6 +402,11 @@ def _service_points(points: list[str], scoring_lines: list[str] | None = None) -
     short_points: list[str] = []
     for raw in points or []:
         point = re.sub(r"\s+", " ", str(raw or "")).strip()
+        # ISSUE-083 PR-2 §4.3：必答要点剥离分值与评审说明——分值不是写法承诺，
+        # 留在要点里会诱导模型把「10 分」誊进正文事实；评分细则行保持原文单列。
+        point = re.sub(r"[（(]\s*\d+(?:\.\d+)?\s*分\s*[)）]", "", point)
+        point = re.sub(r"评审说明[:：].*$", "", point)
+        point = re.sub(r"[，,;；\s]+$", "", point).strip()
         compact = re.sub(r"[\s\W_]+", "", point)
         if not point:
             continue
@@ -585,6 +606,12 @@ def _commitment_lines(entry: dict) -> str:
         for item in items[:12]:
             if not isinstance(item, dict):
                 continue
+            # ISSUE-083 PR-2 §5.3：承诺分级 T0~T3——
+            # T3 越权法律措辞不进写作 Prompt；T2 增值承诺未拍板只写占位提示；
+            # T0/T1 正常输出（缺省 tier 读为 T1）。
+            tier = str(item.get("tier") or item.get("commitment_tier") or "T1").upper()
+            if tier == "T3":
+                continue
             fact_key = _commitment_label(item.get("commitment_key") or "")
             value = str(item.get("frozen_value") or (item.get("tender_baseline") or {}).get("value") or "").strip()
             suffix = []
@@ -592,7 +619,10 @@ def _commitment_lines(entry: dict) -> str:
                 suffix.append("stance=" + str(item.get("stance")))
             if item.get("evidence_status"):
                 suffix.append("evidence=" + str(item.get("evidence_status")))
-            parts.append(f"- {fact_key}: {value}" + ("（" + "；".join(suffix) + "）" if suffix else ""))
+            if tier == "T2":
+                parts.append(f"- {fact_key}: 待商务确认：增值承诺「{value[:60]}」未拍板，严禁写成既定事实" + ("（" + "；".join(suffix) + "）" if suffix else ""))
+            else:
+                parts.append(f"- {fact_key}: {value}" + ("（" + "；".join(suffix) + "）" if suffix else ""))
     if not parts:
         return ""
     parts.append("硬约束：严禁自编任何未在招标原文或上述冻结承诺账本中登记的 SLA 分级、响应/恢复/修复时长、人数、频次或质保期；引用承诺只可遵守，不得改写成其他数值。")
@@ -664,6 +694,20 @@ def build_section_prompt(
     task_points = [str(point).strip() for point in ((task or {}).get("response_points") or []) if str(point or "").strip()]
     fact_values = {re.sub(r"[\s\W_*xX×]+", "", str(value or "")).lower() for value in (fact_sheet or {}).values()}
     task_points = [point for point in task_points if re.sub(r"[\s\W_*xX×]+", "", point).lower() not in fact_values]
+    # 项目级 SLA 要点只留给运维/故障/巡检类章节（与 technical_volume._section_points 同一语义）——
+    # 事实表来源收紧后不能再依赖「SLA 恰好进了事实值」顺带过滤。
+    try:
+        from icg.domain.technical_volume import SLA_HINT, SLA_TITLES
+        promises = {
+            str(value).strip()
+            for value in (((workflow or {}).get("technical_promises") or {})).values()
+            if str(value).strip()
+        }
+        title_ok = any(word in (title or "") for word in SLA_TITLES)
+        if not title_ok:
+            task_points = [point for point in task_points if point not in promises and not SLA_HINT.search(point)]
+    except Exception:
+        pass
     points = list(entry.get("own_points") or task_points)
     if not points:
         from icg.domain.technical_clause_role import is_section_constraint_row

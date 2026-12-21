@@ -715,6 +715,8 @@ class GenerationOrchestratorMixin:
                     "document_blueprint": workflow.get("document_blueprint"),
                     "rag_usage_ledger": workflow.get("rag_usage_ledger"),
                     "chapter_memory": workflow.get("chapter_memory"),
+                    "cross_dedupe_audit": workflow.get("cross_dedupe_audit"),
+                    "fact_source_audit": workflow.get("fact_source_audit"),
                 }
                 def live_revision() -> str:
                     return str(self.repository.read().projects[project_id].revision)
@@ -792,6 +794,8 @@ class GenerationOrchestratorMixin:
             "document_blueprint": workflow.get("document_blueprint"),
             "rag_usage_ledger": workflow.get("rag_usage_ledger"),
             "chapter_memory": workflow.get("chapter_memory"),
+            "cross_dedupe_audit": workflow.get("cross_dedupe_audit"),
+            "fact_source_audit": workflow.get("fact_source_audit"),
         }
 
     def _apply_technical_volume(self, state, actual, principal: Principal, drafted: dict) -> dict:
@@ -825,6 +829,8 @@ VOLUME_DRAFT_KEYS = (
     "response_tasks", "technical_rag_audit", "technical_quality", "writer_model",
     "needs_regeneration", "constraint_check", "chapter_summaries", "volume_writing_ledger",
     "technical_verify", "writing_blueprints", "document_blueprint", "rag_usage_ledger", "chapter_memory",
+    # ISSUE-083 PR-2：跨章去重与事实来源拒收的工作区级审计随草稿持久化，不回退丢失。
+    "cross_dedupe_audit", "fact_source_audit",
 )
 
 

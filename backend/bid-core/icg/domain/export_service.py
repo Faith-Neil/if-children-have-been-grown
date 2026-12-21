@@ -98,6 +98,20 @@ class ExportServiceMixin(CheckOrchestratorMixin):
             check_issues = check.get("issues", [])
             has_blockers = any(i.get("severity") == "blocker" for i in check_issues)
 
+            # ISSUE-083 PR-2 §5.2 导出分层：内部评审稿同样硬阻断 T3 越权法律措辞
+            # 与 SLA 负偏离两类；其余 gate 缺口允许带提示导出（warning 不挡内部稿）。
+            if payload.get("kind") != "submission":
+                from icg.domain.evidence_gate import internal_hard_blockers
+                hard = internal_hard_blockers(check_issues)
+                if hard:
+                    raise DomainError(
+                        409, "EVIDENCE_GATE_BLOCKED",
+                        "正文存在 Evidence Gate 硬阻断项（T3 越权法律措辞或 SLA 负偏离），修正后才可导出。",
+                        {"items": [{"category": (i.get("details") or {}).get("gate_category"),
+                                    "quote": (i.get("details") or {}).get("quote"),
+                                    "message": i.get("message")} for i in hard[:20]]},
+                    )
+
             if payload.get("kind") == "submission" and has_blockers:
                 raise CheckBlockerError("分册最新检查结果存在未解决的废标或星号条款阻断项，无法导出正式递交版。")
 
@@ -287,6 +301,17 @@ class ExportServiceMixin(CheckOrchestratorMixin):
         chapter = state.chapters.get(outline.get("chapter_id") or "")
         if chapter is None or not (chapter.content or "").strip():
             raise DomainError(409, "REQUIREMENT_NOT_READY", "还没有可导出的技术分册正文。")
+        # ISSUE-083 PR-2 §5.2：技术分册内部稿同样执行 T3/SLA 负偏离硬阻断。
+        from icg.domain.evidence_gate import gate_issues_for_body, internal_hard_blockers
+        hard = internal_hard_blockers(gate_issues_for_body(chapter.content, workflow=workflow))
+        if hard:
+            raise DomainError(
+                409, "EVIDENCE_GATE_BLOCKED",
+                "正文存在 Evidence Gate 硬阻断项（T3 越权法律措辞或 SLA 负偏离），修正后才可导出内部稿。",
+                {"items": [{"category": (i.get("details") or {}).get("gate_category"),
+                            "quote": (i.get("details") or {}).get("quote"),
+                            "message": i.get("message")} for i in hard[:20]]},
+            )
         provider = None
         if hasattr(self.demo, "resolve_model_provider"):
             try:

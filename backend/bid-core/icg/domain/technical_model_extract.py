@@ -943,8 +943,19 @@ def absorb_model_facts(workflow: dict, payload: dict[str, Any]) -> None:
         _replace_placeholder(facts, "质保期", payload["warranty"])
     if payload.get("sla"):
         value = str(payload["sla"]).strip()
-        _replace_placeholder(promises, "响应时限", value)
-        _replace_placeholder(facts, "响应时限", value)
+        # ISSUE-083 PR-2 S6：模型自由文本只作 SLA 候选，评分表行（如「服务方案 10 分」）
+        # 绝不写入事实口径；取值顺序由 fact_sheet 按 sla_slots→账本→人工→候选裁决。
+        try:
+            from icg.domain.technical_fact_sheet import is_scoring_row_text
+            scoring_row = is_scoring_row_text(value)
+        except Exception:
+            scoring_row = False
+        if not scoring_row:
+            _replace_placeholder(promises, "响应时限", value)
+            _replace_placeholder(facts, "响应时限", value)
+        else:
+            audit = workflow.setdefault("fact_source_audit", [])
+            audit.append({"kind": "scoring_row", "field": "响应时限", "text": value[:80]})
     if payload.get("on_site"):
         _replace_placeholder(facts, "驻场要求", payload["on_site"])
     if payload.get("team"):

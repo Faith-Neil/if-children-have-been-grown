@@ -37,7 +37,8 @@ from icg.domain.workflow_schemas import (BatchConfirmRequest, ParseReview, Check
                                TenderIndexingSwitchRequest, InjectTenderClausesRequest,
                                AcceptAiSuggestionRequest, ComplianceCrossCheckRequest,
                                ComplianceCrossCheckResponse, SnippetMatchRequest,
-                               SnippetMatchResponse, BatchGenerateChaptersRequest)
+                               SnippetMatchResponse, BatchGenerateChaptersRequest,
+                               CommitmentDecisionRequest)
 
 
 STREAM_SECTION_DESCRIPTION = (
@@ -382,6 +383,26 @@ def include_workflow_routes(application, service, current_user, parser):
     ):
         return workflow.save_global_fact_sheet(
             user, project_id, body.model_dump(exclude_unset=True), if_match, idempotency_key,
+        )
+
+    @router.post(
+        "/projects/{project_id}/commitments/{entry_id}/decision",
+        response_model=MutationResult,
+        response_model_exclude_none=True,
+        operation_id="decideCommitment",
+        summary="商务承诺拍板（T2 增值承诺批准/拒绝）",
+        description="仅项目负责人或商务角色可调；approve 后 T2 转 T1 并使账本版本 +1。",
+    )
+    def decide_commitment(
+        project_id: str,
+        entry_id: str,
+        body: CommitmentDecisionRequest,
+        user: Principal = Depends(current_user),
+        if_match: str | None = Header(default=None),
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key", description=IDEMPOTENCY_HEADER_DESCRIPTION),
+    ):
+        return workflow.decide_commitment(
+            user, project_id, entry_id, body.model_dump(), if_match, idempotency_key,
         )
 
     @router.post("/projects/{project_id}/generate", response_model=MutationResult, operation_id="generateProject")

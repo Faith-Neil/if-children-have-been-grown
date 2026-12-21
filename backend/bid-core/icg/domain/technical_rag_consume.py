@@ -416,9 +416,26 @@ def usage_without(usage: dict | None, keys: list[str] | set[str] | tuple[str, ..
     return ledger
 
 
+def _registered_product_names(chunks: list[dict]) -> list[str]:
+    """从 materials/products 切片元数据收集企业已登记产品名（brand/product_name/model）。"""
+    names: list[str] = []
+    for chunk in chunks or []:
+        meta = chunk.get("meta_fields") or chunk.get("meta") or {}
+        if not isinstance(meta, dict):
+            continue
+        for key in ("product_name", "product_family", "model", "brand"):
+            value = str(meta.get(key) or "").strip()
+            if value and value not in names:
+                names.append(value)
+        if len(names) >= 12:
+            break
+    return names
+
+
 def render_knowledge_blocks_with_handles(selected: dict[str, list[dict]], workflow: dict | None = None) -> tuple[dict[str, str], dict[str, dict[str, str]]]:
     """渲染匿名知识块并返回 handle_map。文件名、内部 chunk/document id 不进 Prompt。"""
     from icg.domain.knowledge_anonymize import anonymize_selected
+    raw_materials = [chunk for chunk in (selected or {}).get("materials") or [] if isinstance(chunk, dict)]
     grouped, handle_map = anonymize_selected(selected or {})
     blocks: dict[str, str] = {}
     headings = {"tender": TENDER_CONSUME_HEADING, "materials": MATERIALS_CONSUME_HEADING, "history": HISTORY_CONSUME_HEADING}
@@ -426,6 +443,15 @@ def render_knowledge_blocks_with_handles(selected: dict[str, list[dict]], workfl
         if not items:
             continue
         lines = [HISTORY_HEADING + "\n" + headings[kind]] if kind == "history" else [headings[kind]]
+        if kind == "materials":
+            # ISSUE-083 PR-2 §4.3：企业资料块注入「本公司可写的产品清单」——
+            # 来自已登记 products/materials 文档元数据；空则显式提示待人工补充，
+            # 模型不得凭记忆写产品名。
+            names = _registered_product_names(raw_materials)
+            if names:
+                lines.append("本公司可写的产品清单：" + "、".join(names) + "。清单外产品名不得写。")
+            else:
+                lines.append("产品清单待人工补充：企业库未登记产品名，本节不得写任何具体产品/型号名。")
         for chunk in items:
             content = str(chunk.get("content") or "").strip()
             if not content:

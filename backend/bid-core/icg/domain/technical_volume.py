@@ -928,7 +928,10 @@ def produce_section(title: str, row: dict, model: Any, *, knowledge: str = "",
         )
         weight = _section_weight(rows, task)
         profile = _section_profile(weight)
-        text = _complete_section(model, user, on_delta=on_delta, cancel=cancel, profile=profile)
+        from icg.domain.section_selfheal import bidder_self_name
+        from icg.domain.technical_section_prompt import section_system_v2
+        system_prompt = section_system_v2(bidder_self_name(workflow))
+        text = _complete_section(model, user, on_delta=on_delta, cancel=cancel, profile=profile, system=system_prompt)
         emitted = on_delta is not None
         reason = _finish_reason(model)
         if reason == "length":
@@ -976,6 +979,22 @@ def produce_section(title: str, row: dict, model: Any, *, knowledge: str = "",
     from icg.domain.export_sanitizer import normalize_written_markdown, strip_duplicate_title
     text = strip_duplicate_title(text, title)
     text = normalize_written_markdown(text, chapter_number=chapter_number)
+    # ISSUE-083 PR-2 §4.4：L3 写后静默自愈（自称统一/机械前缀/表格占位/伪标题），
+    # 紧接着 Evidence Gate mode="heal" 的可自愈处置；结果写 task.evidence_gate。
+    try:
+        from icg.domain.section_selfheal import heal_section_body
+        text, selfheal_report = heal_section_body(text, workflow=workflow)
+        if isinstance(task, dict) and selfheal_report.get("changed"):
+            task.setdefault("section_selfheal", selfheal_report)
+    except Exception:
+        pass
+    try:
+        from icg.domain.evidence_gate import run_heal
+        text, gate_report = run_heal(text, workflow=workflow, task=task)
+        if isinstance(task, dict):
+            task["evidence_gate"] = gate_report
+    except Exception:
+        pass
     if len(str(text or "").strip()) < 40:
         raise RuntimeError("本节不完整")
     return text
@@ -1768,6 +1787,16 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
             reviews.add(_leaf_key(item))
     intro = preamble(current, outline)
     chapter.content = (f"{intro}\n\n" if intro else "") + _assemble(outline, bodies, reviews)
+    # ISSUE-083 PR-2 §5.4：跨节 SimHash 去重（≥0.78 且 ≥120 字；表格/独立产品名/
+    # 专属评分点段不替换；替换写审计日志；数值冲突段交 metric_slots.compare）。
+    try:
+        from icg.domain.cross_dedupe import dedupe_cross_sections
+        chapter.content, dedupe_audit = dedupe_cross_sections(
+            chapter.content, outline, workflow=workflow, now_iso=_now_iso())
+        if dedupe_audit:
+            workflow.setdefault("cross_dedupe_audit", []).extend(dedupe_audit)
+    except Exception:
+        pass
     from icg.domain.technical_quality import apply_quality_markers, evaluate_quality
     quality = evaluate_quality(workflow, chapter.content)
     chapter.content = apply_quality_markers(chapter.content, quality.get("review_titles") or [], outline)

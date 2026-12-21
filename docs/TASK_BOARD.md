@@ -789,7 +789,7 @@
 | [BE-ISS082-T01](tasks/ISS082-WRITING-FOCUS-TOC-CLEAN-LEDGER-PRECISION.md#be-iss082-t01) | 承诺账本提纯、整句标题根治与核验蒸馏精准化（三笔提交） | in-review | origin/main @ fddaa03 | [ISSUE-082](../issues/ISSUE-082.md) | [交付](delivery/BE-ISS082-T01.md) |
 | [BE-ISS083-T00](tasks/ISS083-SYSTEM-CONVERGENCE.md#be-iss083-t00) | PR-0 方案落盘与切节修复（S5） | in-review | origin/main @ 760512e（PR #75 合入后） | [ISSUE-083](../issues/ISSUE-083.md) | [交付](delivery/BE-ISS083-T00.md) |
 | [BE-ISS083-T01](tasks/ISS083-SYSTEM-CONVERGENCE.md#be-iss083-t01) | PR-1 RAG 精准选库、四维标签、章节路由与净化 | in-review | origin/main @ e300397（PR #77 合入后） | [ISSUE-083](../issues/ISSUE-083.md) | [交付](delivery/BE-ISS083-T01.md) |
-| [BE-ISS083-T02](tasks/ISS083-SYSTEM-CONVERGENCE.md#be-iss083-t02) | PR-2 事实表纠偏、四层写作约束、Evidence Gate、承诺分级与跨章去重 | planned | [BE-ISS083-T00](tasks/ISS083-SYSTEM-CONVERGENCE.md#be-iss083-t00) | [ISSUE-083](../issues/ISSUE-083.md) | `docs/delivery/BE-ISS083-T02.md` |
+| [BE-ISS083-T02](tasks/ISS083-SYSTEM-CONVERGENCE.md#be-iss083-t02) | PR-2 事实表纠偏、四层写作约束、Evidence Gate、承诺分级与跨章去重 | in-review | origin/main @ ed55119（PR #78 合入后） | [ISSUE-083](../issues/ISSUE-083.md) | [交付](delivery/BE-ISS083-T02.md) |
 | [BE-ISS083-T03](tasks/ISS083-SYSTEM-CONVERGENCE.md#be-iss083-t03) | PR-3 状态机、SSOT 回流、上游三分流、红线台与下线质量 8 条用户面 | planned | [BE-ISS083-T02](tasks/ISS083-SYSTEM-CONVERGENCE.md#be-iss083-t02) | [ISSUE-083](../issues/ISSUE-083.md) | `docs/delivery/BE-ISS083-T03.md` |
 <!-- task-board:end -->
 

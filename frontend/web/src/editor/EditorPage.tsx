@@ -17,7 +17,8 @@ import {
 } from '@ant-design/icons';
 import { ApiError, newIdempotencyKey, request } from '../shared/api.ts';
 import { useProject, volumeName } from '../app/context.tsx';
-import type { Candidate, Chapter, SectionApplyMode, TechnicalSectionApplyResult, Volume, Workspace, WritingInputPreview } from '../shared/types.ts';
+import type { Candidate, Chapter, CommitmentEntry, EvidenceGateHit, ResponseTask, SectionApplyMode, TechnicalSectionApplyResult, Volume, Workspace, WritingInputPreview } from '../shared/types.ts';
+import { factScalar } from '../shared/types.ts';
 import { candidateProblem } from './writing-input.ts';
 import { acquiredEditingFingerprint, editingContentWrite, loadedEditingFingerprint } from './editing-source.ts';
 import { isInputFingerprintError, recoverFingerprintedWrite, type FingerprintRecoveryState } from './fingerprint-recovery.ts';
@@ -66,6 +67,7 @@ import { SystemChapterPanel } from '../project/SystemChapterPanel.tsx';
 import { systemChapterKind } from '../project/system-chapter-core.ts';
 import { useSelectionBubble } from './useSelectionBubble.ts';
 import { EditorAuxiliaryDrawers } from './EditorAuxiliaryDrawers.tsx';
+import { CommitmentDrawer } from './CommitmentDrawer.tsx';
 import { useEditorOperations } from './useEditorOperations.ts';
 import { IDLE_SAVE_MS, editorTimings, lockHolderLabel, savedLabel, shouldAutosave, type EditorTimings } from './autosave-core.ts';
 import { qualityHitsForSection } from '../project/coverage-quality-core.ts';
@@ -90,6 +92,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
   const [directoryCollapsed, setDirectoryCollapsed] = useState(false);
   const [unassignedModalOpen, setUnassignedModalOpen] = useState(false);
   const [factSheetOpen, setFactSheetOpen] = useState(false);
+  const [commitmentOpen, setCommitmentOpen] = useState(false);
   const [removedRequirementIds, setRemovedRequirementIds] = useState<string[]>([]);
   const [factSheetForm] = Form.useForm();
   const [assistantCollapsed, setAssistantCollapsed] = useState(false);
@@ -748,12 +751,18 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
     const qualityWarnings = qualityHitsForSection(workspace.technical_quality, techSection)
       .map(item => `${item.rule.name}：${item.hit.reason}`);
     const rowWarnings = rows.flatMap(row => row.verify_warnings ?? []);
+    // ISSUE-083 PR-2：节级 Evidence Gate 缺口（未自愈项）与质量告警同列展示。
+    const tasks = workspace.response_tasks ?? [];
+    const task = (Array.isArray(tasks) ? tasks : Object.values(tasks as Record<string, ResponseTask>)).find(
+      (item: ResponseTask) => item.task_id === techSection || item.outline_number === techSection,
+    );
+    const gateWarnings = (task?.evidence_gate?.gaps ?? []).map((hit: EvidenceGateHit) => `证据门禁：${hit.message ?? hit.excerpt ?? hit.category}`);
     return {
       tenderPoints: rows.map(row => row.text).filter(Boolean).slice(0, 6),
-      qualityWarnings: [...new Set([...rowWarnings, ...qualityWarnings])],
+      qualityWarnings: [...new Set([...rowWarnings, ...qualityWarnings, ...gateWarnings])],
       source: assistantPrefill?.source,
     };
-  }, [workspace.coverage_rows, workspace.technical_quality, techSection, assistantPrefill?.source]);
+  }, [workspace.coverage_rows, workspace.technical_quality, workspace.response_tasks, techSection, assistantPrefill?.source]);
 
   useEffect(() => {
     if (!technicalOutline) return;
@@ -1372,19 +1381,25 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
               onClick={() => {
                 const sheet = workspace.global_fact_sheet;
                 factSheetForm.setFieldsValue({
-                  project_name: sheet?.project_name ?? workspace.project.name ?? '',
-                  client_name: sheet?.client_name ?? '',
-                  service_period: sheet?.service_period ?? '',
-                  warranty_period: sheet?.warranty_period ?? '',
-                  sla_response: sheet?.sla_response ?? '',
-                  on_site_staff: sheet?.on_site_staff ?? '',
-                  project_manager: sheet?.project_manager ?? '',
+                  project_name: factScalar(sheet?.project_name) || workspace.project.name || '',
+                  client_name: factScalar(sheet?.client_name),
+                  service_period: factScalar(sheet?.service_period),
+                  warranty_period: factScalar(sheet?.warranty_period),
+                  sla_response: factScalar(sheet?.sla_response),
+                  on_site_staff: factScalar(sheet?.on_site_staff),
+                  project_manager: factScalar(sheet?.project_manager),
                   target_models_text: (sheet?.target_models ?? []).join(', '),
-                  tech_route: sheet?.tech_route ?? '',
+                  tech_route: factScalar(sheet?.tech_route),
                 });
                 setFactSheetOpen(true);
               }}
             >全局事实表</Button>
+            {(workspace.commitment_ledger?.entries?.length ?? 0) > 0 && (
+              <Button
+                data-testid="main-path-commitments"
+                onClick={() => setCommitmentOpen(true)}
+              >承诺拍板{(workspace.commitment_ledger?.entries ?? []).filter(item => item.tier === 'T2' && item.decision !== 'approve').length ? `（${(workspace.commitment_ledger?.entries ?? []).filter(item => item.tier === 'T2' && item.decision !== 'approve').length}）` : ''}</Button>
+            )}
             <Button
               type="primary"
               danger={streaming}
@@ -1641,6 +1656,23 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
       onConfirmSources={ops.confirmCurrentSources} content={content} busy={busy} combinedBusy={combinedBusy} held={held} canEdit={canEdit}
     />
 
+    {/* 6.5 承诺拍板抽屉（ISSUE-083 PR-2）：T2 增值承诺批准/拒绝 */}
+    <CommitmentDrawer
+      open={commitmentOpen}
+      onClose={() => setCommitmentOpen(false)}
+      entries={workspace.commitment_ledger?.entries ?? []}
+      ledgerVersion={workspace.commitment_ledger?.version}
+      canDecide={canEdit}
+      busy={combinedBusy}
+      onDecide={async (entry, decision, note) => {
+        await mutate(
+          `/api/v1/projects/${workspace.project.id}/commitments/${encodeURIComponent(entry.commitment_key)}/decision`,
+          'POST',
+          { decision, note },
+        );
+      }}
+    />
+
     {/* 7. 窄屏写作助手抽屉 */}
     {breakpoint.isSubCompact && (
       <Drawer title="写作助手" className="assistant-drawer" open={assistantDrawerOpen} onClose={() => setAssistantDrawerOpen(false)} width="min(430px, 94vw)" placement="right" data-testid="editor-assistant-drawer">
@@ -1817,9 +1849,9 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
           )}
         />
       )}
-      {workspace.global_fact_sheet?.agency_name && (
+      {factScalar(workspace.global_fact_sheet?.agency_name) && (
         <Form.Item label="招标代理机构（只读）">
-          <Input value={workspace.global_fact_sheet.agency_name} disabled />
+          <Input value={factScalar(workspace.global_fact_sheet?.agency_name)} disabled />
         </Form.Item>
       )}
       <Form form={factSheetForm} layout="vertical" disabled={!canEdit || combinedBusy}>
