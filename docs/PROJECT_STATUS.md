@@ -8,6 +8,10 @@
 
 
 
+## ISSUE-084 评分镜像结构、评委纸质翻阅目视可达性与招标形式要求三段管线（2026-12-21，in-review）
+
+[ISSUE-084](../issues/ISSUE-084.md) 已登记，PR-0 任务卡 [CONTRACT-ISS084-T00](tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#contract-iss084-t00) 已推进至 in-review：分支 `feat/iss-084-pr0-contracts-and-stubs` 基于 `origin/main`（`af121f8`，PR #80 合入后）。本阶段完成契约一次性冻结（`FormRequirement`/`FormColumnSpec`/评分五件套可选字段/大纲体裁与评分镜像字段，全部读时向后兼容零数据库迁移）、`section_refs.py` 跨章动态锚点底座（20 例单测全绿，含外部文献紧邻豁免）、`tech_vocab.json` 通用缩写词表扩充，以及 spec/Issue/任务卡/T00～T05 共 18 份交付/代码/验证文档的治理预注册（D-1296～D-1316）——Wave 1 四个并行智能体（BE-ISS084-T01～T04）生产文件两两交集为空且无需修改任何公共索引文件，可按任意顺序合入。门禁实录：`test_iss084_section_refs.py` 20 passed / 0 failed，`export_openapi.py --check`、前端 lint、治理检查、治理测试、`git diff --check` 全部 exit 0；详见 [PR-0 验证记录](testing/iss084-t00-verification.md)。最高保持 in-review，不建议 PM 标 done；全部 PR 合入 main 后统一发版 `.17` 执行三行业真机终验。
+
 ## ISSUE-083 RAG 精准选库、四层写作约束、Evidence Gate 与覆盖视图收口（2026-12-21，in-review）
 
 [ISSUE-083](../issues/ISSUE-083.md) 当前保持 in-review。PR-0/PR-1/PR-2 已分别经 PR #77/#78/#79 合入 `origin/main`（`e300397`/`ed55119`/`6098b1c`）：PR-0 完成定稿方案落盘与切节修复；PR-1 完成 taxonomy 数据驱动 RAG 精准选库、四维元数据标签、query 净化、章节路由与库内排序/预算配比；PR-2 完成事实表纠偏、四层写作约束、Evidence Gate、承诺分级拍板与跨章去重。各阶段实现细节与历史门禁分别以 [T00](delivery/BE-ISS083-T00.md)、[T01](delivery/BE-ISS083-T01.md)、[T02](delivery/BE-ISS083-T02.md) 交付说明为准。

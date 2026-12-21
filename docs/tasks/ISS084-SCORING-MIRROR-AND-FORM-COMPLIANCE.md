@@ -1,0 +1,128 @@
+为什么有这个文件：把 ISSUE-084 已拍板定稿的架构设计拆成 PR-0～PR-5 六张可验收任务卡，明确各卡范围、依赖、文件互斥边界与禁止事项。
+
+它解决什么问题：避免实施时偏离定稿设计、Wave 1 四个并行智能体在共享契约与治理索引上产生合并冲突、或提前写后续 PR 的业务代码。
+
+# ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE：评分镜像结构、评委纸质翻阅目视可达性与招标形式要求三段管线任务卡
+
+| 项目 | 内容 |
+|---|---|
+| 关联 Issue | [ISSUE-084](../../issues/ISSUE-084.md) |
+| 登记日期 | 2026-12-21 |
+| 版本 | contracts-and-stubs-r1 |
+| 基线 | origin/main @ af121f8（PR #80 合入后，mergeCommit 4501d26，树与 af121f8 完全一致） |
+| 分支 | `feat/iss-084-pr0-contracts-and-stubs`（PR-0） |
+| 设计真源 | [2026-12-21 ISSUE-084 架构设计与多智能体并行实施计划（定稿）](../superpowers/specs/2026-12-21-iss084-architecture-design.md) |
+
+通用约束：100% 跨行业通用，严禁真实客户/项目专名、行业分支硬编码进代码；形式模板识别严禁按固定标题名硬匹配；不改 `ragflow_client.py` 连接/鉴权/请求方式与 `${company_id}::` 租户前缀；接口只增不删一个版本，`export_openapi.py --check` 零漂移；`workflow_orchestrator.py` 全波次零行修改（守 350 行门禁）；不改 `frozen_error_codes.py`；逐文件暂存；各卡状态最高 `in-review`，`done` 须 QA 签署 + PD 验收 + PM 确认；不提交 `.audit/`、`nul`、`probe_state.json`、`frontend/web/test-results/`；严禁触碰或部署 `192.168.35.17` / `192.168.35.19`；全部 PR 合入 main 后统一发版 `.17`；系统永不自动产出 `deviate`；不做数据库批量迁移，新字段读时补默认。
+
+<a id="contract-iss084-t00"></a>
+## CONTRACT-ISS084-T00：PR-0 契约冻结、共享锚点底座与治理预注册
+
+| 项目 | 内容 |
+|---|---|
+| Task ID | CONTRACT-ISS084-T00 |
+| 状态 | in-review |
+| 输入 | origin/main @ af121f8（PR #80 合入后）；定稿设计 §1.3、§2、§6、§7.1 |
+| 目标 | 冻结 `workflow_schemas.py` / `demo-v1.json` / `types.ts` 全部新增可选契约字段；落盘 `section_refs.py` 共享锚点底座；扩充 `tech_vocab.json` 缩写词表；spec/Issue/任务卡/治理索引与 T00～T05 文档桩一次性预注册，消除 Wave 1 合并冲突 |
+| 涉及路径 | `docs/superpowers/specs/2026-12-21-iss084-architecture-design.md`、`issues/ISSUE-084.md`、`docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md`、`backend/bid-core/icg/domain/workflow_schemas.py`、`spec/openapi/demo-v1.json`、`frontend/web/src/shared/types.ts`、`backend/bid-core/icg/domain/section_refs.py`（新）、`backend/bid-core/icg/taxonomy/tech_vocab.json`、`tests/backend/test_iss084_section_refs.py`（新）、`docs/delivery/CONTRACT-ISS084-T00.md`、`docs/code/CONTRACT-ISS084-T00.md`、`docs/testing/iss084-t00-verification.md`、T01～T05 delivery/code/testing 文档桩、`docs/DOCUMENT_INDEX.md`、`docs/TASK_BOARD.md`、`docs/PROJECT_STATUS.md`、`issues/index.md` |
+| 验收 | AC-01～AC-08（见 Issue）；20 例锚点单测全绿；OpenAPI/治理/前端 lint 门禁实跑 |
+| 依赖 | ISSUE-083 PR-3（PR #80，已合入 main@4501d26） |
+| 对应提交 | 契约冻结与锚点底座 + 治理预注册 |
+
+边界与禁令（本卡专属）：
+- 严禁修改 `domain/workflow_orchestrator.py`、`frozen_error_codes.py`、`infra/ragflow_client.py` 与本标 tender 临时库。
+- 严禁抢跑 Wave 1 业务代码：不改 `scoring_table.py`、`technical_outline.py`、`redline_board.py`、`export_service.py` 等 Wave 1 独占文件。
+- 严禁修改 ISSUE-073～083 状态；本卡最高 `in-review`。
+- `workflow_schemas.py` 全部新字段必须带安全默认值，读时向后兼容旧快照，零数据库迁移。
+
+<a id="be-iss084-t01"></a>
+## BE-ISS084-T01：PR-1 评分五件套层级树 + 形式模板语义分流 + 评分 2 尾项
+
+| 项目 | 内容 |
+|---|---|
+| Task ID | BE-ISS084-T01 |
+| 状态 | planned |
+| 输入 | 定稿设计 §2.1、§2.2、§3 全部；CONTRACT-ISS084-T00 合入 main |
+| 目标 | `parse_criteria_hierarchy` 单格内嵌层级子项解析（四族序号 + 防误拆守卫）；五件套抽取（required_phrases/remarks_constraints/cross_references/evidence_format/grading_rubric）；`form_template_extract.py` 格式区语义分流（列角色语义识别，零表名硬编码）；评分备注硬约束自动桥接 `form_requirements`；收口评分 2 尾项（双分部去重保留 volume、细分类别商务行不丢分部） |
+| 涉及路径 | `domain/scoring_table.py`、`domain/form_template_extract.py`（新）、`domain/technical_clause_extract.py`、`domain/technical_model_extract.py`、`domain/technical_digest.py`、`domain/tender_orchestrator.py`、`tests/backend/test_iss084_scoring_five_pack.py`（新）、`tests/backend/test_iss084_form_template_extract.py`（新） |
+| 验收 | 设计 §7.3 定向套件 + §7.4 指标 1/2；受影响回归 0 failed |
+| 依赖 | CONTRACT-ISS084-T00 |
+
+边界与禁令（本卡专属）：
+- 严禁修改 `workflow_schemas.py`、`spec/openapi/demo-v1.json`、`frontend/web/src/shared/types.ts`、`docs/DOCUMENT_INDEX.md`、`docs/TASK_BOARD.md`（PR-0 已冻结/预注册）。
+- 与 T02/T03/T04 生产文件零交集；文档只覆写本卡专属 `docs/delivery/BE-ISS084-T01.md`、`docs/code/BE-ISS084-T01.md`、`docs/testing/iss084-t01-verification.md`。
+- 格式区提取必须复用 `technical_clause_extract.format_zone_offsets`，不维护第二套格式区起止正则。
+
+<a id="be-iss084-t02"></a>
+## BE-ISS084-T02：PR-2 评分镜像大纲 + 蓝图体裁/篇幅预算 + L2 分体裁目视锚定 Prompt
+
+| 项目 | 内容 |
+|---|---|
+| Task ID | BE-ISS084-T02 |
+| 状态 | planned |
+| 输入 | 定稿设计 §2.3、§4.1、§4.2、§4.3；CONTRACT-ISS084-T00 合入 main |
+| 目标 | `scoring_mirror_outline.py` 评分镜像大纲（默认 scoring_mirror，无细分表优雅回退 topic 并写透明原因）；蓝图体裁调度（rendering_genre/form_template_id）与 15% 结构余量篇幅预算（65% 分值权重 + 35% 条款密度平方根阻尼）；L2 分体裁 Prompt（narrative 目视锚点 P1 块、commitment_letter 信函四段结构）；`replace_outline` 按 task_id 继承体裁元数据防保存冲空 |
+| 涉及路径 | `domain/scoring_mirror_outline.py`（新）、`domain/technical_outline.py`、`domain/technical_digest_outline.py`、`domain/outline_orchestrator.py`、`domain/technical_blueprint.py`、`domain/technical_section_prompt.py`、`domain/technical_volume.py`、`domain/generation_orchestrator.py`、`tests/backend/test_iss084_scoring_mirror_outline.py`（新）、`tests/backend/test_iss084_genre_prompt_and_budget.py`（新） |
+| 验收 | 设计 §7.3 定向套件 + §7.4 指标 3/4；受影响回归 0 failed |
+| 依赖 | CONTRACT-ISS084-T00 |
+
+边界与禁令（本卡专属）：
+- 同 T01 共享热点禁令；`technical_volume.py` 中偏离表渲染调用采用鸭子类型软解耦（deviation_renderer 不存在时回退既有 markdown_table），不与 T03 产生合入顺序依赖。
+- 严格保持 `enforce_leaf_mounts`「父章不直接挂任务」不变量；存量已确认项目读时推断 `outline_mode="topic"`，绝不强行重排覆盖用户已确认旧目录。
+
+<a id="be-iss084-t03"></a>
+## BE-ISS084-T03：PR-3 确定性偏离表 + Word《评标索引表》PAGEREF + 导出结构 QA 与原子落盘
+
+| 项目 | 内容 |
+|---|---|
+| Task ID | BE-ISS084-T03 |
+| 状态 | planned |
+| 输入 | 定稿设计 §4.4、§4.5、§5.2；CONTRACT-ISS084-T00 合入 main |
+| 目标 | `deviation_renderer.py` 偏离表确定性装配（列语义角色精确路由 + SSOT 单向提炼 + 零自动负偏离 + `[[ref:task_id]]` 锚点）；`scoring_index_docx.py` 卷首《评标索引表》（`_Sec_*` 稳定书签 + PAGEREF 动态页码 + 混合项双链 + 商务/价格分册指引）；`cross_dedupe` 静态节号升级动态锚点；`export_qa.py` 结构 QA（标题连续性/防跳号/表格占位符/孤立拉丁词四层白名单豁免）；`blob_store` `.tmp`→QA→`os.replace` 原子落盘；`export_sanitizer` 成对闭合粗体保留修复；`inject_scoring_scorecard` 局部补丁退役收口 |
+| 涉及路径 | `domain/deviation_renderer.py`（新）、`domain/scoring_index_docx.py`（新）、`domain/export_qa.py`（新）、`domain/cross_dedupe.py`、`domain/export_service.py`、`domain/export_batch.py`、`domain/export_sanitizer.py`、`infra/docx_style.py`、`infra/docx_markdown.py`、`infra/blob_store.py`、`tests/backend/test_iss084_deviation_and_index_docx.py`（新）、`tests/backend/test_iss084_export_qa_atomic.py`（新） |
+| 验收 | 设计 §7.3 定向套件 + §7.4 指标 5/6/7；受影响回归 0 failed |
+| 依赖 | CONTRACT-ISS084-T00 |
+
+边界与禁令（本卡专属）：
+- 同 T01 共享热点禁令；孤立拉丁词检查定级为 QA 审计提示而非导出硬阻断；四层白名单（全大写工程标识符/product_family/tech_vocab 缩写表/本标原文动态词表）单测强制覆盖 `MON_GET_DATABASE`/`SQL0964C`/`APT_CONFIG_FILE`/`SLA`/`CMDB`/`RTO`/`RPO` 零误报。
+- 偏离表核心实质性条款禁止模型擅自判定负偏离（继承 AGENTS.md SSOT 红线）。
+
+<a id="be-iss084-t04"></a>
+## BE-ISS084-T04：PR-4 红线台目视/形式/断链扩展 + PR #80 其余 5 尾项收口
+
+| 项目 | 内容 |
+|---|---|
+| Task ID | BE-ISS084-T04 |
+| 状态 | planned |
+| 输入 | 定稿设计 §5.1、§5.3；CONTRACT-ISS084-T00 合入 main |
+| 目标 | 红线台新增 `scoring_phrase_missing`/`scoring_visual_buried`/`form_compliance_invalid`/`form_seal_packaging` 四类根因聚合（按小节/全书聚合绝不刷屏）；收口 5 尾项：`recheck_chapter` 保留整卷约束缺口、evidence_gate 绑定租户工商全称与自有证书、partner_entity_id 按实体分组佐证、保存事实表失效核验缓存、跨节响应时间复用 metric_slots 兼容判定 |
+| 涉及路径 | `domain/redline_board.py`、`domain/evidence_gate.py`、`domain/human_queue.py`、`domain/technical_fact_sheet.py`、`domain/technical_verifier.py`、`tests/backend/test_iss084_redline_visual_and_form.py`（新）、`tests/backend/test_iss084_pr80_leftovers.py`（新） |
+| 验收 | 设计 §7.3 定向套件 + §7.4 指标 8；受影响回归 0 failed |
+| 依赖 | CONTRACT-ISS084-T00 |
+
+边界与禁令（本卡专属）：
+- 同 T01 共享热点禁令；红线台三栏结构不变，只新增根因码；前端标签映射由 T05 统一收口。
+- metric_slots 兼容判定必须与 `redline_board._collect_numeric_conflicts` 100% 同口径。
+
+<a id="fe-int-iss084-t05"></a>
+## FE-INT-ISS084-T05：PR-5 前端镜像/主题切换、体裁徽标、红线台新标签与全链路合龙
+
+| 项目 | 内容 |
+|---|---|
+| Task ID | FE-INT-ISS084-T05 |
+| 状态 | planned |
+| 输入 | 定稿设计 §7.1；BE-ISS084-T01～T04 全部合入 main |
+| 目标 | 编辑台目录编排增加「评分镜像 \| 主题编排」切换与体裁/分值轻量徽标（Layout First 克制表达）；`saveDirectory` 透传 `rendering_genre`/`form_template_id`/`scoring_item_id`；解析页只读分类树增加「形式与格式要求」折叠组；红线台四个新根因中文标签映射；全链路端到端集成测试（解析 → 镜像大纲 → 分体裁生成 → 红线台 → 导出《评标索引表》结构 QA）；统一刷新看板/状态/Issue 至 in-review |
+| 涉及路径 | `frontend/web/src/editor/EditorPage.tsx`、`frontend/web/src/project/ParseTab.tsx`、`frontend/web/src/project/coverage-quality-core.ts`、集成测试、`docs/TASK_BOARD.md`、`docs/PROJECT_STATUS.md`、`issues/ISSUE-084.md` |
+| 验收 | 设计 §7.3 定向套件 + §7.4 全部 8 项指标；`pnpm --dir frontend/web lint` 与 `pnpm --dir frontend/web test` 通过 |
+| 依赖 | BE-ISS084-T01、BE-ISS084-T02、BE-ISS084-T03、BE-ISS084-T04 |
+
+边界与禁令（本卡专属）：
+- 严格践行 Layout First：不堆砌次级标签与说明文字；仅在确认 T01～T04 全部合入 main 后开工，避免半链路接通。
+
+## 交付与门禁（各卡通用）
+
+1. 新增 `tests/backend/test_iss084_*.py`（跨行业合成用例），并实跑 ISS076～083 受影响回归。
+2. 实跑 OpenAPI check、治理检查、治理测试、`git diff --check`；前端受影响时实跑 `pnpm --dir frontend/web test` 与 lint；本地定向单轮严格 5 分钟内，全量回归交 GitHub CI。
+3. 补齐 delivery/code/testing（覆写 PR-0 预建桩），最高 `in-review`。
+4. 普通推送并创建 PR，不自动合并；严禁触碰或部署 `192.168.35.17` / `192.168.35.19`。

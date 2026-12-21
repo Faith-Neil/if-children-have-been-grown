@@ -392,10 +392,17 @@ export type TechnicalHeading = {
   task_id?: string | null;
   requirement_ids?: string[];
   auto_mounted_ids?: string[];
+  rendering_genre?: RenderingGenre;
+  form_template_id?: string | null;
+  scoring_item_id?: string | null;
+  score_weight?: number | null;
+  word_budget?: { min_words?: number; target_words?: number; max_words?: number } | null;
 };
 export type TechnicalOutline = {
   title: string;
   chapter_id: string;
+  outline_mode?: OutlineMode;
+  outline_mode_reason?: string;
   headings: TechnicalHeading[];
   missing?: string[];
   unassigned_requirements?: UnassignedRequirementItem[];
@@ -453,8 +460,35 @@ export type CoverageRag = {
   top?: { name?: string | null; dataset_kind?: string | null; score?: number | null }[];
   searched_at?: string;
 };
+export type RenderingGenre = 'narrative' | 'commitment_letter' | 'deviation_table' | 'structured_table';
+export type OutlineMode = 'scoring_mirror' | 'topic';
+export type FormGenre = 'deviation_table' | 'commitment_letter' | 'structured_form' | 'formal_deliverable' | 'signature_seal' | 'electronic_file';
+export type ColumnSemanticRole = 'seq' | 'clause_no' | 'tender_req' | 'bid_response' | 'deviation_status' | 'section_page_ref' | 'remark' | 'custom';
+export type FormColumnSpec = {
+  raw_header: string;
+  semantic_role?: ColumnSemanticRole;
+  required?: boolean;
+};
+export type FormRequirement = {
+  template_id: string;
+  genre: FormGenre;
+  title?: string;
+  origin?: 'format_zone' | 'scoring_remark' | 'body_instruction';
+  target_volume?: 'technical' | 'business' | 'both' | 'packaging';
+  placement?: 'inline_section' | 'standalone_attachment' | 'business_volume' | 'packaging_check';
+  columns?: FormColumnSpec[];
+  fill_rules?: Record<string, unknown>;
+  salutation?: string;
+  body_mandates?: string[];
+  closing_phrase?: string;
+  signature_block?: string[];
+  seal_rule?: Record<string, unknown>;
+  electronic_spec?: Record<string, unknown>;
+  linked_scoring_ids?: string[];
+  source_ref?: { file_id: string; page: number; quote: string };
+};
 export type DigestRejection = { id: string; text: string; quote?: string; page?: number | null; category?: string; triage?: 'tech_redline' | 'business' | 'qualification' | 'format' | 'unclassified' | string };
-export type DigestScoringItem = { id: string; item: string; score?: number | null; volume?: 'technical' | 'business' | 'price' | string; response_mode?: 'narrative' | 'evidentiary' | 'hybrid' | string };
+export type DigestScoringItem = { id: string; item: string; score?: number | null; volume?: 'technical' | 'business' | 'price' | string; response_mode?: 'narrative' | 'evidentiary' | 'hybrid' | string; part_name?: string; parent_summary?: string; sub_items?: Array<{ sub_id?: string; marker?: string; title?: string; score?: number | null; criteria?: string; required_phrases?: string[]; grading_rubric?: Record<string, unknown> }>; required_phrases?: string[]; remarks_constraints?: Array<Record<string, unknown>>; cross_references?: Array<Record<string, string>>; evidence_format?: string[]; grading_rubric?: Record<string, unknown> };
 export type TenderDigest = { source?: string; tech?: { id: string; text: string }[]; scoring?: DigestScoringItem[]; rejection?: DigestRejection[] };
 export type ResponseTask = {
   task_id: string;
@@ -556,7 +590,7 @@ export type TechnicalQuality = {
   warning_count?: number;
 };
 export type TechnicalSectionApplyResult = { chapter_id: string; chapter_revision: number; project_revision: number; input_fingerprint: string; section: string; section_key: string; mode: SectionApplyMode; before_body: string; after_body: string; content: string; technical_quality?: TechnicalQuality | null };
-export type Workspace = { commitment_ledger?: { entries?: CommitmentEntry[]; version?: number; frozen_at?: string } | null; revision: number; input_fingerprint: string; source_fingerprint?: string; parsed_source_fingerprint?: string; technical_extract_empty?: boolean; extract_degraded?: boolean; scoring_extract_missing?: boolean; scoring_fallback_truncated?: boolean; extract_timeout_count?: number; extract_pages_read?: number; outline_source?: string; tree_model_failed?: boolean; outline_reason?: string; technical_outline?: TechnicalOutline | null; global_fact_sheet?: GlobalFactSheet | null; technical_deviation_note?: string; technical_needs_review?: string[]; technical_kb?: TechnicalKbStatus | null; technical_quality?: TechnicalQuality | null; technical_verify?: unknown; response_tasks?: ResponseTask[]; coverage_rows?: CoverageRow[]; redline_board?: RedlineBoard | null; filtered_clause_rows?: FilteredClauseRow[]; tender_digest?: TenderDigest | null; plan_validation?: PlanValidation | null; technical_rag_audit?: TechnicalRagAuditRow[]; tender_index?: TenderIndexStatus | null; writer_model?: WriterModelStatus | null; project: Project; stage: string; files: TenderFile[]; requirements: Requirement[]; facts: Fact[]; conflicts: Conflict[]; chapters: Chapter[]; checks: Check[]; exports: Export[]; jobs: Job[]; parse_confirmed: boolean; plan_confirmed: boolean; plan_confirmed_effective?: boolean; sla?: ProjectSla | null; writing_plan?: WritingPlan; team?: ProjectTeam; permissions?: ProjectPermissions; volumes?: VolumeStatus[]; human_queue_pending?: number; omissions_pending?: number; project_status?: { status: string; label: string; read_only: boolean; registered: boolean; result?: string | null; result_label?: string | null; history: Array<Record<string, unknown>> } };
+export type Workspace = { commitment_ledger?: { entries?: CommitmentEntry[]; version?: number; frozen_at?: string } | null; revision: number; input_fingerprint: string; source_fingerprint?: string; parsed_source_fingerprint?: string; technical_extract_empty?: boolean; extract_degraded?: boolean; scoring_extract_missing?: boolean; scoring_fallback_truncated?: boolean; extract_timeout_count?: number; extract_pages_read?: number; outline_source?: string; tree_model_failed?: boolean; outline_reason?: string; technical_outline?: TechnicalOutline | null; global_fact_sheet?: GlobalFactSheet | null; technical_deviation_note?: string; technical_needs_review?: string[]; technical_kb?: TechnicalKbStatus | null; technical_quality?: TechnicalQuality | null; technical_verify?: unknown; response_tasks?: ResponseTask[]; coverage_rows?: CoverageRow[]; redline_board?: RedlineBoard | null; form_requirements?: FormRequirement[]; form_compliance_checklist?: Array<Record<string, unknown>>; filtered_clause_rows?: FilteredClauseRow[]; tender_digest?: TenderDigest | null; plan_validation?: PlanValidation | null; technical_rag_audit?: TechnicalRagAuditRow[]; tender_index?: TenderIndexStatus | null; writer_model?: WriterModelStatus | null; project: Project; stage: string; files: TenderFile[]; requirements: Requirement[]; facts: Fact[]; conflicts: Conflict[]; chapters: Chapter[]; checks: Check[]; exports: Export[]; jobs: Job[]; parse_confirmed: boolean; plan_confirmed: boolean; plan_confirmed_effective?: boolean; sla?: ProjectSla | null; writing_plan?: WritingPlan; team?: ProjectTeam; permissions?: ProjectPermissions; volumes?: VolumeStatus[]; human_queue_pending?: number; omissions_pending?: number; project_status?: { status: string; label: string; read_only: boolean; registered: boolean; result?: string | null; result_label?: string | null; history: Array<Record<string, unknown>> } };
 
 export type SnippetSyncStatus = 'synced' | 'unsynced' | 'failed' | 'sync_failed' | string;
 export type SnippetPublication = {
