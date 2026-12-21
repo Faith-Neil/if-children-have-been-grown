@@ -1,0 +1,78 @@
+为什么有这个文件：登记评分细则扁平化丢失层级要素、评委纸质翻评目视不可达、招标形式要求（偏离表/承诺函/签署盖章/电子版）与技术正文混轨等系统性缺陷，以及经拍板的三段管线升级设计。
+
+它解决什么问题：避免单格内嵌层级子项在解析时被压平丢失、评委在几百页纸质标书中 3 秒扫读找不到得分要素、承诺函缺信函四要素被扣 0 分、偏离表漏检或错填，以及多智能体并行开发在共享契约与治理索引上的合并冲突。
+
+# ISSUE-084：评分镜像结构、评委纸质翻阅目视可达性与招标形式要求三段管线
+
+| 项目 | 内容 |
+|---|---|
+| Issue ID | ISSUE-084 |
+| 类型 | change |
+| 优先级 | P0 |
+| 状态 | in-review |
+| 登记日期 | 2026-12-21 |
+| 最后更新日期 | 2026-12-21 |
+| revision | contracts-and-stubs-r1 |
+| 关联 Task | [CONTRACT-ISS084-T00](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#contract-iss084-t00)、[BE-ISS084-T01](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-t01)、[BE-ISS084-T02](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-t02)、[BE-ISS084-T03](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-t03)、[BE-ISS084-T04](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-t04)、[FE-INT-ISS084-T05](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#fe-int-iss084-t05) |
+| 关联 PR | 待创建（PR-0 分支 feat/iss-084-pr0-contracts-and-stubs） |
+| 本地验收 | PR-0 门禁实跑通过（详见验证记录） |
+| 合入 | 未合入 |
+| 发布 | 未发布 |
+| 设计真源 | [2026-12-21 ISSUE-084 架构设计与多智能体并行实施计划（定稿）](../docs/superpowers/specs/2026-12-21-iss084-architecture-design.md) |
+| 交付说明 | [CONTRACT-ISS084-T00](../docs/delivery/CONTRACT-ISS084-T00.md) |
+| 代码 / 流程解释 | [CONTRACT-ISS084-T00](../docs/code/CONTRACT-ISS084-T00.md) |
+| 验证记录 | [PR-0 验证记录](../docs/testing/iss084-t00-verification.md) |
+
+## 现象与证据（只读源码核查，基线 `origin/main` = `af121f8` / PR #80 mergeCommit `4501d26`）
+
+经 ISSUE-083 四阶段（PR #77～#80）收敛后，系统在评委纸质翻评与招标形式合规场景仍暴露四类断点（逐项源码锚点见设计文档 §1.1）：
+
+1. **上游评分解析扁平化（P0）**：`ScoringRow` 仅存扁平 `criteria[:400]`，单格内嵌 `(1)/(2)/(3)`、`（一）/（二）` 层级子项未结构化；评分备注中"须提供承诺函否则不得分"等硬形式约束未与形式管线打通；缺四档/扣分阶梯与举证形式。
+2. **格式区只遮罩未分流（P0）**：格式附录遮罩防止了样表污染，但《需求点对点应答表》《技术规格响应一览表》（不含"偏离"二字）、专项承诺函范本、逐页盖章/骑缝章规则、电子版要求全部被丢弃或漏检。
+3. **目录与评委扫读脱节（P0）**：主题模式自创章名与评分表顺序脱节；得分关键词埋在长段中部；`cross_dedupe` 写死静态节号，目录重排后变死链；卷首无带 `PAGEREF` 动态页码的《评标索引表》。
+4. **PR #80 遗留 7 处边界尾项（P1）**：双分部同名同分去重互吞、细分类别商务评分行丢分部、`recheck_chapter` 洗白整卷红线、工商全称持证误报缺口、单合作方多证书泛指误拦、事实表保存不失效核验缓存、跨节等价单位误报冲突。
+
+## 拍板决策（2026-12-21，仓库所有者）
+
+1. 拆分与顺序固定：`PR-0（契约冻结 + 锚点底座 + 治理预注册）` → Wave 1 四智能体并行 `PR-1（评分解析+形式分流）/ PR-2（镜像大纲+蓝图体裁+分体裁 Prompt）/ PR-3（偏离表+评标索引+导出 QA）/ PR-4（红线台扩展+5 尾项收口）` → `PR-5（前端与全链路合龙）`；全部合入 main 后统一发版 `.17`。
+2. 共享热点（`workflow_schemas.py` / `demo-v1.json` / `types.ts` / `DOCUMENT_INDEX.md` / `TASK_BOARD.md`）全部在 PR-0 一次性冻结与预注册，Wave 1 四分支严禁修改。
+3. `workflow_orchestrator.py` 全波次零行修改（守 350 行门禁）；不改 `frozen_error_codes.py`；不新增数据库迁移。
+
+## 最高设计红线
+
+1. 100% 跨行业通用、零样本/名称硬编码；形式模板识别严禁按固定标题名硬匹配，必须按列结构语义 + 信函拓扑 + LLM 语义通用识别。
+2. 严守单轨 SSOT：复用 `scoring_table`、`commitment_ledger`、`evidence_gate`、`redline_board`、`section_body_for`，严禁第三轨；不做数据库批量迁移，新字段读时补默认。
+3. 不触碰 `infra/ragflow_client.py`、本标 tender 临时库与 `${company_id}::` 租户隔离；导出 QA 孤立拉丁词检查必须放行全大写技术标识符、产品工具词表与常见缩写。
+4. 严禁触碰或部署 `192.168.35.17` / `192.168.35.19`；逐文件暂存；各卡最高 `in-review`；不动 ISSUE-073～083 状态；不提交 `.audit/`、`nul`、`probe_state.json`、`frontend/web/test-results/`。
+
+## 实施任务与互链
+
+| Task ID | 输入与目标 | 涉及路径 | 验收 | 当前状态 |
+|---|---|---|---|---|
+| [CONTRACT-ISS084-T00](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#contract-iss084-t00) | PR-0 契约冻结、共享锚点底座与治理预注册 | `workflow_schemas.py`、`demo-v1.json`、`types.ts`、`section_refs.py`（新）、`tech_vocab.json`、spec/Issue/任务卡/索引 | AC-01～AC-08 | in-review |
+| [BE-ISS084-T01](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-t01) | PR-1 评分五件套层级树 + 形式模板语义分流 + 评分 2 尾项 | `scoring_table.py`、`form_template_extract.py`（新）、`technical_clause_extract.py`、`technical_model_extract.py`、`technical_digest.py`、`tender_orchestrator.py` | 设计 §7.3 | planned |
+| [BE-ISS084-T02](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-t02) | PR-2 评分镜像大纲 + 蓝图体裁/15% 余量预算 + L2 分体裁目视锚定 Prompt | `scoring_mirror_outline.py`（新）、`technical_outline.py`、`technical_digest_outline.py`、`outline_orchestrator.py`、`technical_blueprint.py`、`technical_section_prompt.py`、`technical_volume.py`、`generation_orchestrator.py` | 设计 §7.3 | planned |
+| [BE-ISS084-T03](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-t03) | PR-3 确定性偏离表 + Word《评标索引表》PAGEREF + 导出结构 QA 与原子落盘 | `deviation_renderer.py`/`scoring_index_docx.py`/`export_qa.py`（新）、`cross_dedupe.py`、`export_service.py`、`export_batch.py`、`export_sanitizer.py`、`docx_style.py`、`docx_markdown.py`、`blob_store.py` | 设计 §7.3 | planned |
+| [BE-ISS084-T04](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-t04) | PR-4 红线台目视/形式/断链扩展 + PR #80 其余 5 尾项收口 | `redline_board.py`、`evidence_gate.py`、`human_queue.py`、`technical_fact_sheet.py`、`technical_verifier.py` | 设计 §7.3 | planned |
+| [FE-INT-ISS084-T05](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#fe-int-iss084-t05) | PR-5 前端镜像/主题切换、体裁徽标、红线台新标签与全链路合龙 | `EditorPage.tsx`、`ParseTab.tsx`、`coverage-quality-core.ts` + 集成测试 + 看板收口 | 设计 §7.3 | planned |
+
+## 验收条目（CONTRACT-ISS084-T00 / PR-0）
+
+| 编号 | 可检查的完成条件 | 结果与证据 |
+|---|---|---|
+| AC-01 | 定稿设计文档落盘 `docs/superpowers/specs/`，含 7 节架构、SSOT 收口说明、DAG 与文件互斥矩阵 | 通过；`docs/superpowers/specs/2026-12-21-iss084-architecture-design.md` |
+| AC-02 | Issue、任务卡、看板、项目进度、文档索引、T00～T05 交付/代码/验证文档桩同步；治理检查 exit 0、零死链 | 通过；见验证记录 |
+| AC-03 | `workflow_schemas.py` 冻结全部新增可选字段；`export_openapi.py --check` exit 0；`types.ts` 同步 | 通过；见验证记录 |
+| AC-04 | `section_refs.py` 实现 `format_section_ref` / `resolve_section_refs` / `scan_internal_section_refs` | 通过；20 例单测全绿 |
+| AC-05 | `tech_vocab.json` 新增 `allowed_latin_abbreviations` 数据数组 | 通过；version=2 |
+| AC-06 | `tests/backend/test_iss084_section_refs.py` 落盘并全绿（正常解析、重排动态更新、删节回退、断链审计、外部文献豁免） | 通过；20 passed |
+| AC-07 | 未改 `workflow_orchestrator.py`、`frozen_error_codes.py`、`infra/ragflow_client.py`；未抢跑 Wave 1 业务代码 | 通过；diff 审查仅含契约/底座/文档/测试 |
+| AC-08 | 全套极速门禁实跑 exit 0（pytest、OpenAPI check、frontend lint、治理检查、治理测试、git diff --check） | 通过；见验证记录 |
+
+## 后续
+
+PR-0 已创建，最高 in-review；待 PR CI、QA 签署、PD 产品验收与 PM 确认。PR-0 合入 main 后 Wave 1 四个智能体并行开工（T01～T04 互无生产文件交集，可按任意顺序合入），T05 在 T01～T04 全部合入后收口。全部合入 main 后统一发版 `.17` 执行三行业真机终验（量化指标见设计文档 §7.4）。
+
+## 治理同步缺口登记（如实记录，不在本卡修复）
+
+`issues/ISSUE-083.md`、`issues/index.md` 与 `docs/PROJECT_STATUS.md` 中 ISSUE-083 的合入状态仍记为"PR #80 open/in-review"，而权威查询确认 PR #80 已于 2026-12-21 合入 main（mergeCommit `4501d26`）。按本 Issue 红线"不动 ISSUE-073～083 状态"，该差异不在本卡修改，留待仓库所有者或 ISSUE-083 后续收口时同步。
