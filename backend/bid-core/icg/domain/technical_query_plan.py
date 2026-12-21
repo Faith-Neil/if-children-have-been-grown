@@ -61,14 +61,35 @@ def _scan_domain_anchors(*texts: str) -> list[str]:
     return [w for w in tech_vocab_anchors() if w in blob][:3]
 
 
-def infer_section_type(title: str, points: list[str] | None = None) -> str:
-    title = collapse_cjk_spaces(title)
-    points = [collapse_cjk_spaces(point) for point in (points or [])]
-    blob = f"{title or ''} {' '.join(points or [])}"
+# 小节标题带明确故障/应急意图时优先归 emergency_plan，不被「安全/网络」等泛关键词截胡
+#（如「网络故障应急预案」）。要点文本不参与：故障案例路由严禁被要点内容改写节类型。
+_EMERGENCY_TITLE_RE = re.compile(r"应急|故障|抢修|宕机|演练|容灾|灾难|救援|RTO|RPO")
+# 蓝图 owned_themes 主题键 → 参与节类型判定的文本（incident 主题即故障应急意图）。
+_THEME_TYPE_WORDS = {"incident": "故障 应急"}
+
+
+def _type_hints(blob: str) -> str:
     for keywords, sec_type in SECTION_TYPE_HINTS:
         if any(kw in blob for kw in keywords):
             return sec_type
     return "operation_maintenance"
+
+
+def section_type_for(title: str, *, owned_themes: list[str] | None = None) -> str:
+    """故障案例路由与蓝图案例配额共用的节类型判定：
+    仅依据当前小节标题与蓝图 owned_themes，要点文本与祖先章标题一律不参与。"""
+    title = collapse_cjk_spaces(title)
+    if _EMERGENCY_TITLE_RE.search(title):
+        return "emergency_plan"
+    theme_words = " ".join(_THEME_TYPE_WORDS.get(str(t), str(t)) for t in (owned_themes or []))
+    return _type_hints(f"{title or ''} {theme_words}")
+
+
+def infer_section_type(title: str, points: list[str] | None = None) -> str:
+    title = collapse_cjk_spaces(title)
+    points = [collapse_cjk_spaces(point) for point in (points or [])]
+    blob = f"{title or ''} {' '.join(points or [])}"
+    return _type_hints(blob)
 
 
 _SCORE_VALUE_RE = re.compile(r"\d+(?:\.\d+)?\s*分")

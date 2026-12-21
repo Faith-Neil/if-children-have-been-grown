@@ -195,6 +195,7 @@ def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | Non
         _bid_families = set()
     group_chars = {"tender": 0, "materials": 0, "history": 0}
     history_pending: list[tuple[dict, str, str, str]] = []
+    fault_pending: list[tuple[dict, str, str, str]] = []
     for original in chunks or []:
         if not isinstance(original, dict):
             original = {
@@ -278,6 +279,11 @@ def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | Non
                 chunk["_foreign_terms"] = list(cross_domain.get("removed_terms") or [])[:8]
             history_pending.append((chunk, name, cid, content))
             continue
+        if decision == "used" and kind == "materials" and raw_kind == "fault_cases":
+            # §3.6 封板：故障案例不占用手册/产品资料名额；先确定非案例资料与 history
+            # 基数，再按 ≤20% 比例挑选高分故障案例，被限额拒收的名额由可用资料递补。
+            fault_pending.append((chunk, name, cid, content))
+            continue
         if decision == "used":
             count_cap, block_cap, group_cap = GROUP_CAPS[kind]
             content = _trim(content, block_cap)
@@ -295,29 +301,11 @@ def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | Non
             audit_row["fact_scrubbed"] = list(chunk.get("_fact_scrubbed") or [])
         injected.append(audit_row)
 
-    # §3.6 预算配比：fault_cases ≤ 知识预算 20%（仅限路由允许的节）；可用 history ≥ 50%。
+    # §3.6 预算配比：fault_cases ≤ 非故障知识字数 20%（仅限路由允许的节）；可用 history ≥ 50%。
+    # 注入顺序（封板）：非案例资料 → history → 故障案例，故障名额不挤占资料。
     from icg.domain.taxonomy_data import route_settings as _route_settings
     _settings = _route_settings()
-    knowledge_chars = group_chars["materials"] + group_chars["history"]
-    fault_cap = knowledge_chars * float(_settings.get("fault_cases_max_share") or 0.2)
-
-    def _is_fault(chunk: dict) -> bool:
-        return str(chunk.get("dataset_kind") or chunk.get("kind") or "") == "fault_cases"
-
-    fault_chars = sum(len(str(c.get("content") or "")) for c in selected["materials"] if _is_fault(c))
-    if fault_chars > fault_cap:
-        kept_materials: list[dict] = []
-        for chunk in sorted(selected["materials"], key=lambda c: float(c.get("score") or 0), reverse=True):
-            chars = len(str(chunk.get("content") or ""))
-            if _is_fault(chunk) and fault_chars > fault_cap:
-                fault_chars -= chars
-                injected.append({"kind": "materials", "name": str(chunk.get("name") or "")[:80],
-                                 "chunk_id": _chunk_id(chunk)[:8], "chars": chars, "decision": "budget_fault_cap"})
-                continue
-            kept_materials.append(chunk)
-        dropped_chars = group_chars["materials"] - sum(len(str(c.get("content") or "")) for c in kept_materials)
-        selected["materials"] = kept_materials
-        group_chars["materials"] -= dropped_chars
+    min_share = float(_settings.get("history_min_share") or 0.5)
 
     role = str((entry or {}).get("role") or "")
     service_like = role in {"core_solution", "governance", "delivery_acceptance"} or bool((entry or {}).get("owned_themes"))
@@ -326,17 +314,42 @@ def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | Non
         history_cap = min(GROUP_CAPS["history"][2], HISTORY_BASE_CAP + max(0, GROUP_CAPS["materials"][2] - group_chars["materials"]))
     # §3.6：有可用 history 候选时，history 至少占知识预算 50%
     if history_pending:
-        min_share = float(_settings.get("history_min_share") or 0.5)
         combined = GROUP_CAPS["materials"][2] + GROUP_CAPS["history"][2]
         history_cap = max(history_cap, int(min(GROUP_CAPS["history"][2], min_share * combined)))
     history_cap = max(HISTORY_FLOOR_CAP, history_cap)
+    # 动态最低历史字数目标：history ≥ min_share × (materials + history) ⇒ history ≥ 资料字数（share=0.5）
+    history_min_target = 0
+    if history_pending and min_share > 0:
+        history_min_target = int(group_chars["materials"] * min_share / max(1e-6, 1.0 - min_share))
+
+    def _safe_cut(text: str, limit: int) -> str:
+        """剩余预算内按句末/换行安全截断；找不到安全边界时硬截，绝不整条丢弃。"""
+        if limit <= 0:
+            return ""
+        if len(text) <= limit:
+            return text
+        window = text[:limit]
+        cut = max(window.rfind("。"), window.rfind("；"), window.rfind("！"), window.rfind("？"), window.rfind("\n"))
+        return window[:cut + 1].rstrip() if cut >= 20 else window.rstrip()
+
     for chunk, name, cid, content in history_pending:
         decision = "used"
         content = _trim(content, GROUP_CAPS["history"][1])
-        chunk["content"] = content
-        if len(selected["history"]) >= GROUP_CAPS["history"][0] or group_chars["history"] + len(content) > history_cap:
-            decision = "budget"
-        else:
+        remaining = history_cap - group_chars["history"]
+        if len(selected["history"]) >= GROUP_CAPS["history"][0] or len(content) > remaining:
+            needed = history_min_target - group_chars["history"]
+            take = min(remaining, len(content))
+            if needed > 0 and take > 0:
+                cut = _safe_cut(content, take)
+                if cut:
+                    content = cut
+                    chunk["content"] = content
+                else:
+                    decision = "budget"
+            else:
+                decision = "budget"
+        if decision == "used":
+            chunk["content"] = content
             selected["history"].append(chunk)
             group_chars["history"] += len(content)
         audit_row = {"kind": "history", "name": name, "chunk_id": cid[:8], "chars": len(content), "decision": decision}
@@ -344,6 +357,26 @@ def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | Non
             audit_row["cross_domain_stripped"] = chunk.get("_cross_domain_stripped")
             audit_row["foreign_terms"] = list(chunk.get("_foreign_terms") or [])
         injected.append(audit_row)
+
+    # 故障案例限额：基数 = 已入选非案例资料 + history；按分从高到低挑选，
+    # 单条放不下剩余额度即跳过（小切片仍可入选），绝不出现资料 0 注入。
+    fault_share = float(_settings.get("fault_cases_max_share") or 0.2)
+    fault_cap = (group_chars["materials"] + group_chars["history"]) * fault_share
+    fault_used = 0
+    fault_count = 0
+    for chunk, name, cid, content in sorted(fault_pending, key=lambda item: -float(item[0].get("score") or 0)):
+        content = _trim(content, GROUP_CAPS["materials"][1])
+        if fault_count >= GROUP_CAPS["materials"][0] or fault_used + len(content) > fault_cap:
+            injected.append({"kind": "materials", "name": name, "chunk_id": cid[:8],
+                             "chars": len(content), "decision": "budget_fault_cap"})
+            continue
+        chunk["content"] = content
+        selected["materials"].append(chunk)
+        group_chars["materials"] += len(content)
+        fault_used += len(content)
+        fault_count += 1
+        injected.append({"kind": "materials", "name": name, "chunk_id": cid[:8],
+                         "chars": len(content), "decision": "used"})
     return selected, injected
 
 

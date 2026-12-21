@@ -666,8 +666,17 @@ class KbAdminService:
         if user_meta is not None:
             if entry is None:
                 raise DomainError(409, "MANAGED_DOCUMENT", "该文档不是本系统上传的原件，不能修改元数据。")
-            clean = {str(k)[:64]: str(v)[:500] for k, v in user_meta.items() if str(v).strip()}
-            meta = {**clean, "company_id": principal.user.company_id, "source_type": SOURCE_FILE,
+            # 局部元数据更新（ISSUE-083 封板）：以已持久化 user_meta 为基线，
+            # 仅覆写/清空本次显式传入的键；未传入字段完整保留并同步写回远端与本地索引，
+            # 严禁回填（如只提交 product_family）误清既有 model/version 等标签。
+            merged = dict(entry.get("user_meta") or {})
+            for raw_key, raw_val in user_meta.items():
+                key = str(raw_key)[:64]
+                if not str(raw_val or "").strip():
+                    merged.pop(key, None)
+                else:
+                    merged[key] = str(raw_val)[:500]
+            meta = {**merged, "company_id": principal.user.company_id, "source_type": SOURCE_FILE,
                     "source_id": entry["source_id"], "knowledge_kind": kind}
         try:
             self._client(principal).update_document(dataset_id, document_id, meta_fields=meta,

@@ -133,3 +133,61 @@ def test_backfill_apply_requires_confirm(monkeypatch, tmp_path):
     csv_file.write_text("kind,document_id,document_type\nmanuals,d1,product_manual\n", encoding="utf-8")
     rc = backfill.main(["--apply", "--csv", str(csv_file)])
     assert rc == 2
+
+
+def test_dry_run_csv_escapes_formula_injection():
+    """封板#1（CWE-1236）：公式起始符开头的单元格前置单引号。"""
+    docs = {"products": [
+        {"document_id": "d2", "name": "=CMD|' /C calc'!A0", "meta_fields": {"model": "Oracle 19c"}},
+        {"document_id": "d3", "name": "+1+1", "meta_fields": {"model": "Oracle 19c"}},
+    ]}
+    buf = io.StringIO()
+    backfill.write_dry_run_csv(docs, buf)
+    buf.seek(0)
+    rows = list(csv.reader(buf))
+    names = [row[2] for row in rows[1:]]
+    assert all(name.startswith("'") for name in names), names
+    # --apply 只消费 document_id 与 5 个受控标签字段，不反向写回 name
+    apply_rows = backfill.read_apply_csv(buf.getvalue())
+    assert apply_rows and "name" not in apply_rows[0]["metadata"]
+
+
+def test_patch_document_merges_partial_metadata():
+    """封板#2：只提交 product_family 的 PATCH 不得清空既有 model/version 标签。"""
+    import base64
+
+    from fastapi.testclient import TestClient
+
+    from fake_ragflow_v1 import FakeRagflowV1
+    from icg.app.main import create_app
+    from test_reference_flow import login
+
+    fake = FakeRagflowV1()
+    app = create_app()
+    kb = app.state.service.knowledge_base
+    kb._client_factory = lambda state, company_id: fake.client()
+    kb.background = False
+
+    with TestClient(app) as client:
+        admin = login(client, "alpha-company-admin")
+        client.post("/api/v1/kb-admin/pipelines/deploy", headers=admin, json={"kinds": ["manuals"]})
+        client.post(
+            "/api/v1/kb-admin/datasets/manuals/documents",
+            headers=admin,
+            json={"filename": "X800运维手册.md",
+                  "content_base64": base64.b64encode("# 手册\n\n巡检流程正文。".encode()).decode(),
+                  "metadata": {"model": "Model-X800", "version": "V3"}},
+        )
+        docs = client.get("/api/v1/kb-admin/datasets/manuals/documents", headers=admin).json()
+        doc_id = docs["items"][0]["document_id"]
+        resp = client.patch(
+            f"/api/v1/kb-admin/datasets/manuals/documents/{doc_id}",
+            headers=admin,
+            json={"metadata": {"product_family": "database"}},
+        )
+        assert resp.status_code == 200
+        docs2 = client.get("/api/v1/kb-admin/datasets/manuals/documents", headers=admin).json()
+        meta = docs2["items"][0]["meta_fields"] or {}
+        assert meta["product_family"] == "database"
+        assert meta["model"] == "Model-X800"
+        assert meta["version"] == "V3"

@@ -455,11 +455,13 @@ def _hit_to_chunk(hit: Any, default_kind: str) -> dict[str, Any]:
 # 其余章节物理上不查，从根上消灭同一案例全书复读（真机「心跳链路 MTU 不一致」重复 40 次）。
 def wants_fault_cases(title: str, points: list[str] | None = None, blueprint: dict | None = None,
                       section_type: str | None = None) -> bool:
+    del points  # 要点文本不得覆盖小节自身的节类型判定（ISSUE-083 封板：路由误判修复）
     if blueprint and blueprint.get("assigned_cases"):
         return True
     if not section_type:
-        from icg.domain.technical_query_plan import infer_section_type
-        section_type = infer_section_type(title, points)
+        from icg.domain.technical_query_plan import section_type_for
+        section_type = section_type_for(title, owned_themes=list(
+            (blueprint or {}).get("owned_themes") or (blueprint or {}).get("themes") or []))
     from icg.domain.taxonomy_data import route_allows_fault_cases
     return route_allows_fault_cases(section_type)
 
@@ -487,28 +489,15 @@ def is_generic_product_intro_chunk(chunk: dict) -> bool:
     blob = str(chunk.get("name") or "") + "\n" + str(chunk.get("content") or "")
     return bool(_PRODUCT_INTRO_PATTERN.search(blob))
 
-def _product_family_condition(families: set[str] | None) -> dict[str, Any] | None:
-    """本标 tech_route 产品族集合 → 元数据过滤条件（§3.5；缺标签文档由回退阶梯兜底）。"""
-    fams = [f for f in (families or set()) if f][:6]
-    if not fams:
-        return None
-    return {
-        "logic": "or",
-        "conditions": [{"name": "product_family", "comparison_operator": "is", "value": f} for f in fams],
-    }
-
-
-def _merge_meta_conditions(base: dict[str, Any] | None, extra: dict[str, Any] | None) -> dict[str, Any] | None:
-    """把产品族条件并入检索条件：同名字段冲突时以产品族为准，回退阶梯仍逐级放宽。"""
-    clean_base = _sanitize_metadata_condition(base)
-    clean_extra = _sanitize_metadata_condition(extra)
-    if clean_extra is None:
-        return clean_base
-    if clean_base is None:
-        return clean_extra
-    conditions = [c for c in clean_base["conditions"] if c["name"] != "product_family"]
-    conditions.extend(clean_extra["conditions"])
-    return {"logic": "and", "conditions": conditions[:6]}
+def _family_allowed(hit: Any, families: set[str] | None) -> bool:
+    """产品族过滤在应用侧执行（§3.5 封板）：多型号 + 多产品族不得合成同一 AND 下发
+    （RAGFlow v1.0 无嵌套条件协议，AND 下型号与产品族互相卡死首轮零命中）。
+    未标注 product_family 的存量文档按未知权重保留；已标注且不在本标族内的才剔除。"""
+    if not families:
+        return True
+    meta = dict(getattr(hit, "meta_fields", None) or {})
+    fam = str(meta.get("product_family") or "").strip()
+    return not fam or fam in families
 
 
 def _normalize_route_hits(
@@ -616,7 +605,6 @@ def retrieve_dual(
     from icg.domain.taxonomy_data import route_for, route_settings
     route = route_for(section_type or "default")
     settings = route_settings()
-    family_cond = _product_family_condition(bid_families)
 
     def route_weight(kind: str) -> float:
         try:
@@ -633,22 +621,31 @@ def retrieve_dual(
 
     if subkinds:
         for sk in subkinds:
+            if sk == "materials":
+                # 兼容分路（§3.5 封板）：综合 materials 库与子库并存时仍须检索；
+                # 权重取 materials 显式配置，缺省沿用 manuals/products 的非零权重。
+                weight = route_weight("materials") or route_weight("manuals") or route_weight("products")
+                if weight > 0:
+                    routes.append(("materials", "materials", query, None, 3, 2, weight))
+                continue
             weight = route_weight(sk)
             if weight <= 0:
                 continue
+            # 产品族不再并入请求条件（多型号+多族同 AND 首轮零命中）：
+            # 只下发既有元数据条件，product_family 在召回后应用侧核对（_family_allowed）。
             if sk == "products":
                 q = query_plan.product_queries[0] if query_plan and query_plan.product_queries else query
-                cond = _merge_meta_conditions(query_plan.product_metadata_condition if query_plan else None, family_cond)
+                cond = query_plan.product_metadata_condition if query_plan else None
                 routes.append(("products", "products", q, cond, 3, 3, weight))
             elif sk == "manuals":
                 q = query_plan.manual_queries[0] if query_plan and query_plan.manual_queries else query
-                cond = _merge_meta_conditions(query_plan.manual_metadata_condition if query_plan else None, family_cond)
+                cond = query_plan.manual_metadata_condition if query_plan else None
                 routes.append(("manuals", "manuals", q, cond, 3, 3, weight))
             elif sk == "fault_cases":
                 if not allow_fault_cases:
                     continue
                 q = query_plan.fault_case_queries[0] if query_plan and query_plan.fault_case_queries else query
-                cond = _merge_meta_conditions(query_plan.fault_metadata_condition if query_plan else None, family_cond)
+                cond = query_plan.fault_metadata_condition if query_plan else None
                 routes.append(("fault_cases", "fault_cases", q, cond, 3, 3, weight))
             else:
                 weight = route_weight("manuals") or route_weight("products") or 1.0
@@ -683,6 +680,15 @@ def retrieve_dual(
                 hits, dropped = _filter_history_hits(hits)
                 if len(hits) > 6:
                     hits = hits[:6]
+            if kind_key == "materials" and hits:
+                # 兼容分路只认综合 materials 库自身切片；子库切片由各自独立路由召回，
+                # kb.search 按旧展开逻辑会连子库一起查，这里应用侧去重防重复注入。
+                hits = [h for h in hits if str(getattr(h, "dataset_kind", "") or "materials") == "materials"]
+            if hits and kind_key in ("manuals", "fault_cases", "products") and bid_families:
+                before = len(hits)
+                hits = [h for h in hits if _family_allowed(h, bid_families)]
+                if before != len(hits):
+                    detail["family_filtered"] = before - len(hits)
             if hits:
                 hits = _normalize_route_hits(
                     hits, route_weight=weight, route=route, settings=settings, bid_industry=bid_industry,
@@ -1029,6 +1035,7 @@ def retrieve_for_section(
     tech_stack: list[str] | None = None,
     themes: list[str] | None = None,
     use_llm: bool | None = None,
+    section_title: str = "",
 ) -> tuple[list[dict], dict]:
     """意图拆解 → 并发检索本标补充切片与企业四库 → 按配额合并（资料库优先于历史标书，本标不占满窗口）。"""
     from icg.domain.technical_fact_sheet import prompt_fact_sheet_json
@@ -1055,11 +1062,14 @@ def retrieve_for_section(
         )
     blueprints = (workflow or {}).get("writing_blueprints") or {}
     blueprint = blueprints.get(str(section_key or "")) if section_key else None
-    section_type = str(getattr(q_plan, "section_type", "") or "")
-    if not section_type:
-        from icg.domain.technical_query_plan import infer_section_type
-        section_type = infer_section_type(f"{breadcrumb} {query}", points)
-    allow_fault = wants_fault_cases(query, points, blueprint, section_type=section_type)
+    # §3.5 封板：节类型仅依据小节标题与蓝图 owned_themes；要点文本、祖先章路径
+    # 与 query 计划模型输出一律不覆盖本小节自身分类（蓝图配额判定共用同一函数）。
+    from icg.domain.technical_query_plan import section_type_for
+    theme_terms = list(themes or []) + [
+        str(t) for t in ((blueprint or {}).get("owned_themes") or (blueprint or {}).get("themes") or [])
+    ]
+    section_type = section_type_for(section_title or query, owned_themes=theme_terms)
+    allow_fault = wants_fault_cases(section_title or query, points, blueprint, section_type=section_type)
 
     # §3.5：本标 tech_route → 产品族集合（manuals/fault_cases/products 元数据条件）；
     # 本标行业 → history 同行业加成。标签缺失的文档由回退阶梯与权重 1 兜底。

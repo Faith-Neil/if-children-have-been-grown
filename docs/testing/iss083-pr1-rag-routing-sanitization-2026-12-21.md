@@ -74,6 +74,33 @@
 | 治理测试 | `node --test tests/governance/*.test.cjs` | 12 pass，exit 0 |
 | 空白检查 | `git diff --check` | exit 0 |
 
+## Devin Review 封板轮（2026-12-21，PR #78 复审 7 项）
+
+单笔精准封板提交清零 7 个问题，新增 8 例回归测试（`test_iss083_rag_route.py` +5、`test_iss083_tenant_isolation.py` +2 净增用例见下表）。
+
+| # | 问题 | 修复 | 回归用例 |
+|---|---|---|---|
+| 1 | `kb_tag_backfill_dryrun.py` CSV 公式注入（CWE-1236） | 全部单元格经 `_csv_safe`：去前导空白后以 `=`/`+`/`-`/`@`/Tab/CR 开头前置 `'`；`--apply` 仍只消费 `document_id`+5 个受控标签字段 | `test_dry_run_csv_escapes_formula_injection` |
+| 2 | 文档 PATCH 元数据整覆盖清空既有字段 | `kb_admin.update_document` 改局部合并：显式传入键覆写、空值清空、未传入键保留，同步写回远端与本地索引 | `test_patch_document_merges_partial_metadata`（真实处理器：model/version 保留 + product_family 更新） |
+| 3 | 多型号+多产品族合成同一 AND 首轮零命中 | 不再把 `product_family` 并入请求条件（RAGFlow v1.0 无嵌套协议）；只下发扁平元数据条件，召回后 `_family_allowed` 应用侧核对，未标注文档保留 | `test_multi_model_multi_family_first_round_hit`（2 型号×2 族首轮命中两份规格，协议扁平） |
+| 4 | 故障案例路由被要点文本/祖先章/泛安全关键词误判 | 新增 `section_type_for`：仅小节标题 + 蓝图 owned_themes，应急/故障标题正则优先；`wants_fault_cases` 忽略 points；`retrieve_for_section` 新增 `section_title`（`_retrieve_one` 传入），蓝图配额与检索路由共用同一函数 | `test_fault_routing_uses_section_title_not_points`（「日常运维」+故障要点 0 查询；「网络故障应急预案」归 emergency 并查 fault_cases） |
+| 5 | 故障案例限额先占资料名额再删，资料可归零 | `select_for_prompt` 改非案例资料 → history → 故障案例顺序；故障按分降序挑选、剩余额度放不下即跳过，绝不优先删高分 | `test_fault_pick_after_materials_small_case_fits`（手册注入、小案例递补、占比 ≤20%） |
+| 6 | 历史切片整块丢弃达不到 50% 配额 | 按实际入选资料字数动态算历史最低目标；整块超上限时在剩余预算内按句末/换行安全截断补足 | `test_history_truncated_to_fill_half_share`（资料 700 字 + 两条 600 字历史 → 截断保留，占比 ≥50%） |
+| 7 | 启用子库后综合 `materials` 库被零权重跳过 | `rag_routes.json` 各节补 `materials` 兼容权重，代码在权重检查前确定兼容权重；兼容分路只认 `dataset_kind=="materials"` 切片，不与子库重复 | `test_comprehensive_materials_route_with_subkinds`（综合库+manuals 双召回，manuals 只查 1 次） |
+
+### 封板轮门禁实跑
+
+| 门禁 | 结果 |
+|---|---|
+| `test_iss083_rag_route.py` + `test_iss083_tenant_isolation.py` | 22 passed，exit 0 |
+| 其余新增套件 + RAG/KB/ISS064/068/076/082/TV-M0-T25/T28/切节/租户隔离回归 | 145 passed，0 failed，exit 0 |
+| `export_openapi.py --check` | exit 0（契约零漂移） |
+| `smoke_t06.py` | exit 0 |
+| `pnpm --dir frontend/web test` | 810 passed，0 failed |
+| `pnpm --dir frontend/web lint` | exit 0 |
+| 治理检查 + 治理测试 | 通过 / 12 pass |
+| `git diff --check` | exit 0 |
+
 ## 红线核查
 
 - `git diff` 确认 `backend/bid-core/icg/infra/ragflow_client.py`、tender 临时库建/查/销毁逻辑、`technical_section_prompt.py` 零改动；无 `evidence_gate.py`。

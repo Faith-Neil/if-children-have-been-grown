@@ -127,3 +127,137 @@ def test_route_weights_recorded_in_audit():
     assert routes["history"]["route_weight"] == 1.0
     assert routes["products"]["route_weight"] == 0.8
     assert "manuals" in routes or routes.get("products")
+
+
+# ---------------------------------------------------------------- Review 封板回归
+
+class _CondKb(_Kb):
+    """记录每次 search 的 metadata_condition 的假库。"""
+
+    def search(self, company_id, query, *, limit=4, kinds=None, metadata_condition=None,
+               max_chunks_per_doc=2):
+        kind = next(iter(kinds or {"history"}))
+        self.calls.append(kind)
+        self.conditions.append(metadata_condition)
+        return list(self.results.get(kind, [])), ""
+
+
+def _cond_kb_with_subkinds(results):
+    kb = _CondKb(results)
+    kb.conditions = []
+
+    class Repo:
+        def read(self):
+            return SimpleNamespace(service_stores={
+                "kb_index": {"alpha": {"datasets": {
+                    "history": {"dataset_id": "h"}, "manuals": {"dataset_id": "m"},
+                    "fault_cases": {"dataset_id": "f"}, "products": {"dataset_id": "p"}}}}})
+    kb.repository = Repo()
+    return kb
+
+
+def test_multi_model_multi_family_first_round_hit():
+    """封板#3：多型号 OR + 多产品族不得合成同一 AND 下发；产品族应用侧核对，首轮命中两份规格。"""
+    plan = SimpleNamespace(
+        history_queries=[], product_queries=["目标型号规格"], manual_queries=[], fault_case_queries=[],
+        history_metadata_condition=None, manual_metadata_condition=None, fault_metadata_condition=None,
+        product_metadata_condition={"logic": "or", "conditions": [
+            {"name": "model", "comparison_operator": "is", "value": "Model-A100"},
+            {"name": "model", "comparison_operator": "is", "value": "Model-B200"}]},
+    )
+    hits = [
+        _Hit("products", "specA", 0.9, meta={"model": "Model-A100", "product_family": "database"}, content="甲型号规格正文。" * 40),
+        _Hit("products", "specB", 0.9, meta={"model": "Model-B200", "product_family": "middleware"}, content="乙型号规格正文。" * 40),
+        _Hit("products", "specX", 0.9, meta={"model": "Model-A100", "product_family": "operating_system"}, content="异族型号规格。" * 40),
+    ]
+    kb = _cond_kb_with_subkinds({"products": hits})
+    chunks, _ = retrieve_dual(kb, "alpha", "型号规格", section_type="operation_maintenance",
+                              query_plan=plan, bid_families={"database", "middleware"})
+    names = {c["name"] for c in chunks}
+    assert {"specA", "specB"} <= names
+    assert "specX" not in names
+    sent = [c for c in kb.conditions if c]
+    assert sent, "首轮应带元数据条件检索"
+    for cond in sent:
+        assert cond.get("logic") in ("and", "or")
+        names_in_cond = {c["name"] for c in cond["conditions"]}
+        assert "product_family" not in names_in_cond, "产品族不得并入请求条件"
+
+
+def test_fault_routing_uses_section_title_not_points():
+    """封板#4：节类型仅依据小节标题；要点提「故障」不查 fault_cases，故障标题节正常查。"""
+    from icg.domain.technical_rag import retrieve_for_section
+
+    def full_kb():
+        return _kb_with_subkinds({k: [_Hit(k, f"{k}-doc", 0.8, content=f"{k} 专用正文内容。" * 40)]
+                                  for k in ("history", "manuals", "fault_cases", "products")})
+
+    chunks, audit = retrieve_for_section(
+        full_kb(), "alpha", "日常运维", {"files": {}},
+        points=["故障处理流程"], section_title="日常运维")
+    assert audit["section_type"] == "operation_maintenance"
+    assert not any(r["route"] == "fault_cases" for r in audit["routes"])
+
+    chunks2, audit2 = retrieve_for_section(
+        full_kb(), "alpha", "网络故障应急预案", {"files": {}},
+        section_title="网络故障应急预案")
+    assert audit2["section_type"] == "emergency_plan"
+    assert any(r["route"] == "fault_cases" for r in audit2["routes"])
+    assert any(c["dataset_kind"] == "fault_cases" for c in chunks2)
+
+
+def test_fault_pick_after_materials_small_case_fits():
+    """封板#5：手册先占位，高分大案例超限额被跳过、小案例递补；最终故障占比 ≤20%，资料不空。"""
+    chunks = [
+        {"chunk_id": "f1", "dataset_kind": "fault_cases", "name": "big", "content": "故障长案例处置过程记录。" * 25, "score": 0.95},
+        {"chunk_id": "f2", "dataset_kind": "fault_cases", "name": "small", "content": "故障短案例处置记录。" * 5, "score": 0.9},
+        {"chunk_id": "m1", "dataset_kind": "manuals", "name": "manual", "content": "手册标准操作流程内容。" * 30, "score": 0.8},
+        {"chunk_id": "h1", "dataset_kind": "history", "name": "hist", "content": "历史服务方案写法参考内容。" * 40, "score": 0.7, "reference_only": True},
+    ]
+    selected, injected = select_for_prompt(chunks, section_key="s1", entry={}, usage=None, workflow=None)
+    assert any(c["dataset_kind"] == "manuals" for c in selected["materials"]), "手册必须注入，不得 0 资料"
+    fault = [c for c in selected["materials"] if c["dataset_kind"] == "fault_cases"]
+    assert [c["name"] for c in fault] == ["small"]
+    knowledge = (sum(len(c["content"]) for c in selected["materials"])
+                 + sum(len(c["content"]) for c in selected["history"]))
+    fault_chars = sum(len(c["content"]) for c in fault)
+    assert fault_chars <= knowledge * 0.2 + 1
+    assert any(r.get("decision") == "budget_fault_cap" for r in injected)
+
+
+def test_history_truncated_to_fill_half_share():
+    """封板#6：历史不足 50% 时下一条整块超上限 → 安全截断补足，不整条丢弃。"""
+    chunks = [
+        {"chunk_id": "m1", "dataset_kind": "manuals", "name": "manual", "content": "手册正文。" * 140, "score": 0.9},
+        {"chunk_id": "h1", "dataset_kind": "history", "name": "h1", "content": "历史写法句子甲。" * 60, "score": 0.9, "reference_only": True},
+        {"chunk_id": "h2", "dataset_kind": "history", "name": "h2", "content": "历史写法句子乙。" * 60, "score": 0.8, "reference_only": True},
+    ]
+    selected, _ = select_for_prompt(chunks, section_key="s1", entry={}, usage=None, workflow=None)
+    history_chars = sum(len(c["content"]) for c in selected["history"])
+    material_chars = sum(len(c["content"]) for c in selected["materials"])
+    assert len(selected["history"]) == 2, "第二条历史应被截断保留而非整条丢弃"
+    assert history_chars >= (history_chars + material_chars) * 0.5
+
+
+def test_comprehensive_materials_route_with_subkinds():
+    """封板#7：综合 materials 库与 manuals 子库并存时两路都召回；manuals 只查一次不重复。"""
+    class Repo:
+        def read(self):
+            return SimpleNamespace(service_stores={
+                "kb_index": {"alpha": {"datasets": {
+                    "history": {"dataset_id": "h"}, "materials": {"dataset_id": "mat"},
+                    "manuals": {"dataset_id": "m"}, "products": {"dataset_id": "p"}}}}})
+
+    kb = _Kb({
+        "history": [_Hit("history", "hist", 0.8, content="历史方案写法内容。" * 40)],
+        "materials": [_Hit("materials", "std", 0.8, content="综合库技术标准内容。" * 40)],
+        "manuals": [_Hit("manuals", "man", 0.8, content="手册操作规范内容。" * 40)],
+        "products": [],
+    })
+    kb.repository = Repo()
+    chunks, audit = retrieve_dual(kb, "alpha", "巡检", section_type="operation_maintenance")
+    routes = {r["route"] for r in audit["routes"]}
+    assert "materials" in routes and "manuals" in routes
+    assert kb.calls.count("manuals") == 1
+    names = {c["name"] for c in chunks}
+    assert "std" in names and "man" in names

@@ -97,8 +97,19 @@ def list_documents(api_base: str, token: str, kind: str, *, pages: int = 10) -> 
     return docs
 
 
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _csv_safe(value: Any) -> str:
+    """CSV 公式注入防护（CWE-1236）：去前导空白后以公式起始符开头的单元格前置单引号转义。"""
+    text = str(value or "")
+    if text.lstrip()[:1] in _FORMULA_PREFIXES:
+        return "'" + text
+    return text
+
+
 def write_dry_run_csv(kind_docs: dict[str, list[dict[str, Any]]], out: Any) -> int:
-    """输出建议标签 CSV；返回行数。"""
+    """输出建议标签 CSV；返回行数。所有字符串单元格过公式注入防护。"""
     writer = csv.writer(out)
     writer.writerow(["kind", "document_id", "name", *_TAG_KEYS])
     rows = 0
@@ -107,9 +118,9 @@ def write_dry_run_csv(kind_docs: dict[str, list[dict[str, Any]]], out: Any) -> i
             tags = suggest_tags(kind, doc)
             if not tags:
                 continue
-            writer.writerow([kind, doc.get("document_id") or doc.get("id") or "",
-                             str(doc.get("name") or "")[:120],
-                             *[tags.get(k, "") for k in _TAG_KEYS]])
+            writer.writerow([_csv_safe(kind), _csv_safe(doc.get("document_id") or doc.get("id") or ""),
+                             _csv_safe(str(doc.get("name") or "")[:120]),
+                             *[_csv_safe(tags.get(k, "")) for k in _TAG_KEYS]])
             rows += 1
     return rows
 
