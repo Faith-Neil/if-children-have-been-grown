@@ -375,3 +375,105 @@ def test_t2_pending_identical_excerpts_distinct_identity():
     again = gate_issues(wf, chapters=[])
     same = [i for i in again if (i["details"] or {}).get("gate_category") == "commitment_t2_pending"]
     assert [i["id"] for i in same] == [i["id"] for i in pendings]
+
+
+def test_service_time_limit_table_not_scoring_baseline():
+    # PR-2 尾项：服务时限规范表的「1 | … | …」首列只是序号，不得被评分行过滤误丢；
+    # 否则正文弱于正式服务时限时 SLA 负偏离会漏拦。
+    from icg.domain.evidence_gate import sla_baseline_corpus, sla_deviation_hits
+    wf = {"files": {"t": {"file_role": "tender", "pages": [{"text":
+        "1 | 故障响应时间不超过30分钟 | 一级故障恢复时间不超过4小时"}]}}}
+    corpus = sla_baseline_corpus(wf)
+    assert "故障响应时间不超过30分钟" in corpus
+    hits = sla_deviation_hits("我公司承诺故障响应时间60分钟，一级故障8小时内恢复。", workflow=wf)
+    assert hits and any(hit["category"] == "sla_deviation" for hit in hits)
+
+
+def test_release_key_without_hit_key_keeps_legacy_format():
+    # PR-2 尾项：无 hit_key 的普通排版/规则警告沿用 PR-2 前键格式；
+    # 这样历史人工放行记录在重查后不会失效。
+    import hashlib
+    from icg.domain.check_orchestrator import release_key
+    issue = {
+        "rule_id": "R30", "code": "EXTRA_NUMERIC_COMMITMENT", "chapter_id": "c1",
+        "requirement_id": "", "message": "额外数值承诺",
+        "details": {"paragraph_index": 2, "quote": "免费延长质保 24 个月"},
+    }
+    legacy_basis = "|".join(str(x) for x in (
+        "R30", "EXTRA_NUMERIC_COMMITMENT", "c1", "", 2, "免费延长质保 24 个月",
+    ))
+    assert release_key(issue) == hashlib.sha1(legacy_basis.encode("utf-8")).hexdigest()[:16]
+    with_hit = {**issue, "details": {**issue["details"], "hit_key": "placeholder_gap:c1:abc"}}
+    assert release_key(with_hit) != release_key(issue)
+
+
+def test_reference_only_partner_certificate_not_own_company_evidence():
+    # PR-2 尾项：仅供参考/缺协议合作方证书不进入企业资料视图；即使内容含 ITSS 一级，
+    # 也不得佐证「我公司持有 ITSS 一级」。
+    from types import SimpleNamespace
+    from icg.domain.evidence_gate import certification_hits, enterprise_materials_view
+    state = SimpleNamespace(
+        projects={"p1": SimpleNamespace(id="p1", company_id="alpha", deadline="2027-01-01")},
+        project_partners={},
+        library={
+            "ref1": {"company_id": "alpha", "type": "certificate", "status": "confirmed",
+                     "name": "合作方 ITSS 一级证书", "content": "合作方持有 ITSS 一级资质证书。",
+                     "valid_until": "2028-01-01", "source_tier": "reference", "partner_entity_id": "beta"},
+            "partner1": {"company_id": "alpha", "type": "certificate", "status": "confirmed",
+                         "name": "合作方 ISO 证书", "content": "合作方持有 ISO27001 认证证书。",
+                         "valid_until": "2028-01-01", "source_tier": "partner", "partner_entity_id": "beta"},
+        },
+    )
+    wf = {"requirements": {"r1": {"evidence_ids": ["ref1", "partner1"]}}, "files": {}}
+    materials = enterprise_materials_view(state, "p1", wf)
+    assert "ITSS" not in materials and "ISO27001" not in materials
+    assert certification_hits("我公司持有ITSS一级资质。", workflow=wf, materials=materials)
+
+
+def test_graded_certificate_level_mismatch_not_evidence():
+    # PR-2 尾项：分级资质保留等级——ITSS 三级不得佐证 ITSS 一级，无等级证书也不得佐证具体等级。
+    from types import SimpleNamespace
+    from icg.domain.evidence_gate import certification_hits, enterprise_materials_view
+
+    def state_with(content):
+        return SimpleNamespace(
+            projects={"p1": SimpleNamespace(id="p1", company_id="alpha", deadline="2027-01-01")},
+            project_partners={},
+            library={"ev1": {"company_id": "alpha", "type": "certificate", "status": "confirmed",
+                             "name": "ITSS 证书", "content": content, "valid_until": "2028-01-01",
+                             "source_tier": "own"}},
+        )
+
+    wf = {"requirements": {"r1": {"evidence_ids": ["ev1"]}}, "files": {}}
+    level3 = enterprise_materials_view(state_with("本公司持有 ITSS 三级资质证书。"), "p1", wf)
+    assert certification_hits("我公司持有ITSS一级资质。", workflow=wf, materials=level3)
+    assert not certification_hits("我公司持有ITSS三级资质。", workflow=wf, materials=level3)
+    ungraded = enterprise_materials_view(state_with("本公司持有 ITSS 资质证书。"), "p1", wf)
+    assert certification_hits("我公司持有ITSS一级资质。", workflow=wf, materials=ungraded)
+    assert not certification_hits("我公司持有ITSS资质。", workflow=wf, materials=ungraded)
+
+
+def test_partner_certificate_does_not_support_own_company_claim():
+    # 持有人区分：合作方材料即使有本项目协议，也只能佐证合作方持证语境，不能佐证本公司持证。
+    from types import SimpleNamespace
+    from icg.domain.evidence_gate import certification_hits, enterprise_materials_view
+    state = SimpleNamespace(
+        projects={"p1": SimpleNamespace(id="p1", company_id="alpha", deadline="2027-01-01")},
+        project_partners={"p1": [{"partner_entity_id": "beta", "agreement_attachment_id": "att1"}]},
+        library={"partner1": {"company_id": "alpha", "type": "certificate", "status": "confirmed",
+                              "name": "合作方 ISO 证书", "content": "贝塔公司持有 ISO27001 认证证书。",
+                              "valid_until": "2028-01-01", "source_tier": "partner",
+                              "partner_entity_id": "beta", "certificate_holder": "贝塔公司"}},
+    )
+    wf = {"requirements": {"r1": {"evidence_ids": ["partner1"]}}, "files": {}}
+    materials = enterprise_materials_view(state, "p1", wf)
+    assert "ISO27001" in materials
+    assert certification_hits("我公司持有ISO27001认证。", workflow=wf, materials=materials)
+    assert not certification_hits("合作方持有ISO27001认证。", workflow=wf, materials=materials)
+
+
+def test_cert_scan_does_not_swallow_parallel_certificates():
+    # R26-R28 复核：并列证书不得被当成一个命中区间整体吞噬；每张证书独立判定证据。
+    from icg.domain.evidence_gate import _CERT_STRONG
+    matches = [m.group(0) for m in _CERT_STRONG.finditer("我公司持有ISO27001和ISO9001认证。")]
+    assert matches == ["持有ISO27001", "ISO9001认证"]

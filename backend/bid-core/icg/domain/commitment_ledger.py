@@ -231,21 +231,43 @@ def entries_from_workflow(workflow: dict) -> list[dict[str, Any]]:
     previous_entries = (
         ((workflow.get("technical_facts") or {}).get("commitment_ledger") or {}).get("entries") or []
     )
-    decided = {
-        str(item.get("commitment_key") or ""): item
-        for item in previous_entries
+    decided = [
+        item for item in previous_entries
         if isinstance(item, dict) and str(item.get("decision") or "") in ("approve", "reject")
-    }
-    for entry in entries:
-        prior = decided.get(str(entry.get("commitment_key") or ""))
-        if prior is None:
-            continue
+    ]
+
+    def _source_ids(item: dict) -> set[str]:
+        return {str(value) for value in (item.get("source_requirement_ids") or []) if str(value)}
+
+    def _same_identity(prior: dict, entry: dict) -> bool:
+        prior_ids = _source_ids(prior)
+        entry_ids = _source_ids(entry)
+        if prior_ids and entry_ids:
+            # 条款位置/重排序号会漂移，稳定来源条款 ID 不会；同值同类的另一条承诺
+            # 绝不因 key 前缀相同而继承第一条的批准/拒绝。
+            return bool(prior_ids & entry_ids)
+        # 旧数据缺 source_requirement_ids 时才退回 commitment_key 兼容匹配。
+        if not prior_ids or not entry_ids:
+            return str(prior.get("commitment_key") or "") == str(entry.get("commitment_key") or "")
+        return False
+
+    def _same_decision_basis(prior: dict, entry: dict) -> bool:
         prior_baseline = str((prior.get("tender_baseline") or {}).get("value") or "")
         entry_baseline = str((entry.get("tender_baseline") or {}).get("value") or "")
-        same_value = _norm_value(prior.get("frozen_value")) == _norm_value(entry.get("frozen_value"))
-        same_basis = _norm_value(prior_baseline) == _norm_value(entry_baseline)
-        if not (same_value and same_basis):
+        return (
+            _norm_value(prior.get("frozen_value")) == _norm_value(entry.get("frozen_value"))
+            and _norm_value(prior_baseline) == _norm_value(entry_baseline)
+            and _same_identity(prior, entry)
+        )
+
+    for entry in entries:
+        candidates = [item for item in decided if _same_decision_basis(item, entry)]
+        if not candidates:
             continue
+        prior = next(
+            (item for item in candidates if str(item.get("commitment_key") or "") == str(entry.get("commitment_key") or "")),
+            candidates[0],
+        )
         for field in ("decision", "decision_note", "approved_by", "approved_at"):
             if prior.get(field):
                 entry[field] = prior[field]

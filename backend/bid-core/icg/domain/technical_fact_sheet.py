@@ -72,9 +72,14 @@ _SCORING_TABLE_ROW = re.compile(r"^\s*\d+\s*\|.+\|.+\|")
 _SCORING_WORDS = re.compile(r"评分|评审因素|评审项|评审标准|分值|满分|得分|评标|打分|加分项")
 
 
-def is_scoring_row_text(text: Any) -> bool:
-    """评分表行文本判定：管道表行含分值单元格，或评分语境叠加 N分 量值。
+_PLAIN_NUMBER_CELL = re.compile(r"^\d+(?:\.\d+)?$")
+_EXPLICIT_SCORE_SEMANTICS = re.compile(r"\d+(?:\.\d+)?\s*分(?!钟)|满分|得分|分值|权重|占比|加分")
 
+
+def is_scoring_row_text(text: Any) -> bool:
+    """评分表行文本判定：显式分值/权重语义，或「序号列之外还有独立裸数字分值列」的管道行。
+
+    服务时限/技术规范表常见首列也是序号裸数字；仅凭 ≥3 列和首列序号不得判为评分行。
     命中评分表行的文本标记 source_kind=scoring_row，禁止进入事实表取值（§5.1/E4：
     「服务方案 10 分」类评分行绝不能成为 SLA/服务期口径）。
     """
@@ -82,13 +87,19 @@ def is_scoring_row_text(text: Any) -> bool:
     if not blob:
         return False
     if "|" in blob:
-        try:
-            from icg.domain.scoring_table import parse_score
-        except Exception:
-            parse_score = None  # type: ignore[assignment]
         cells = [cell.strip() for cell in blob.strip("|").split("|") if cell.strip()]
-        if len(cells) >= 3 and parse_score is not None and any(parse_score(cell) is not None for cell in cells):
-            return True
+        if len(cells) >= 3:
+            if any(_EXPLICIT_SCORE_SEMANTICS.search(cell) for cell in cells):
+                return True
+            numeric_indexes = [index for index, cell in enumerate(cells) if _PLAIN_NUMBER_CELL.fullmatch(cell)]
+            descriptive = any(
+                not _PLAIN_NUMBER_CELL.fullmatch(cell) and len(re.sub(r"[^一-鿿A-Za-z]", "", cell)) >= 2
+                for cell in cells
+            )
+            # 评分表常见形态：首列序号 + 中/后列独立裸数字分值 + 文本评审要求。
+            # 若裸数字只在首列，它只是序号（如服务时限表），绝不构成评分语义。
+            if descriptive and any(index > 0 for index in numeric_indexes):
+                return True
         if _SCORING_TABLE_ROW.match(blob) and "分" in blob:
             return True
     if _SCORING_WORDS.search(blob) and re.search(r"\d+(?:\.\d+)?\s*分", blob):

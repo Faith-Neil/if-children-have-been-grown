@@ -35,7 +35,10 @@ def test_is_scoring_row_text():
     assert is_scoring_row_text("服务方案 | 10分 | 投标人须提供详细的服务方案")
     assert is_scoring_row_text("履约质量 | 服务方案 | 服务方案 | 10分 | 投标人须提供详细的服务方案")
     assert is_scoring_row_text("评分标准：方案完整性 10分")
+    assert is_scoring_row_text("1 | 应急响应方案 | 5 | 提供应急预案")
     assert not is_scoring_row_text("一级故障 4 小时内恢复")
+    # 服务时限表首列序号也是裸数字，但没有分值列/分值语义，不得误判为评分行。
+    assert not is_scoring_row_text("1 | 故障响应时间不超过30分钟 | 一级故障恢复时间不超过4小时")
     assert not is_scoring_row_text("")
 
 

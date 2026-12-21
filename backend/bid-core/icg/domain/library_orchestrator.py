@@ -19,6 +19,32 @@ from icg.domain.project_access import (
 )
 
 
+def partner_agreement_present(state: Any, project_id: str, evidence: dict) -> bool:
+    """合作方材料是否具备本项目联合体/分包协议（挂接资格唯一口径）。"""
+    partner_id = evidence.get("partner_entity_id")
+    if not partner_id:
+        return False
+    for row in (getattr(state, "project_partners", None) or {}).get(project_id, []):
+        if row.get("partner_entity_id") == partner_id and str(row.get("agreement_attachment_id") or "").strip():
+            return True
+    return False
+
+
+def unusable_mount_error(state: Any, project: Any, evidence: dict) -> tuple[str, str] | None:
+    """资料能否作为投标证据挂接/佐证的统一资格口径；返回 (code,message) 或 None。"""
+    if evidence.get("type") == "history":
+        return "EVIDENCE_NOT_USABLE", "历史标书仅供参考，不能作为投标证据。"
+    if evidence.get("status") != "confirmed":
+        return "EVIDENCE_NOT_USABLE", "资料必须先确认后才能作为投标证据。"
+    if evidence.get("source_tier") == "reference":
+        return "EVIDENCE_NOT_USABLE", "仅供参考资料不能作为投标证据挂接。"
+    if evidence.get("source_tier") == "partner" and not partner_agreement_present(state, getattr(project, "id", ""), evidence):
+        return "EVIDENCE_NOT_USABLE", "合作方资料缺协议，不能作为投标证据挂接。"
+    if evidence_expired(evidence, getattr(project, "deadline", "")):
+        return "EVIDENCE_EXPIRED", "证据不能覆盖投标截止时间。"
+    return None
+
+
 def _job_for_response(job: dict) -> dict:
     """任务列表按接口约定返回字符串时间，并保留步骤说明。"""
     item = dict(job)
@@ -243,13 +269,7 @@ class LibraryOrchestratorMixin:
 
     @staticmethod
     def _agreement_present(state: Any, project_id: str, evidence: dict) -> bool:
-        partner_id = evidence.get("partner_entity_id")
-        if not partner_id:
-            return False
-        for row in state.project_partners.get(project_id, []):
-            if row.get("partner_entity_id") == partner_id and str(row.get("agreement_attachment_id") or "").strip():
-                return True
-        return False
+        return partner_agreement_present(state, project_id, evidence)
 
     @staticmethod
     def _restricted_allowed(state: Any, principal: Principal, evidence: dict) -> bool:
@@ -268,12 +288,10 @@ class LibraryOrchestratorMixin:
     def _reject_unusable_mount(self, state: Any, principal: Principal, project: Any, evidence: dict) -> None:
         if evidence.get("is_restricted") and not self._restricted_allowed(state, principal, evidence):
             raise DomainError(403, "FORBIDDEN", "受限资料需公司管理员、资料管理员或资源授权后才能挂接。")
-        if evidence.get("source_tier") == "reference":
-            raise DomainError(409, "EVIDENCE_NOT_USABLE", "仅供参考资料不能作为投标证据挂接。")
-        if evidence.get("source_tier") == "partner" and not self._agreement_present(state, project.id, evidence):
-            raise DomainError(409, "EVIDENCE_NOT_USABLE", "合作方资料缺协议，不能作为投标证据挂接。")
-        if evidence_expired(evidence, project.deadline):
-            raise DomainError(409, "EVIDENCE_EXPIRED", "证据不能覆盖投标截止时间。")
+        unusable = unusable_mount_error(state, project, evidence)
+        if unusable is not None:
+            code, message = unusable
+            raise DomainError(409, code, message)
 
     def library(self, principal: Principal) -> dict:
         from icg.domain.project_access import is_platform_super

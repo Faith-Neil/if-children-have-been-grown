@@ -672,6 +672,7 @@ class KbAdminService:
             # 仅覆写/清空本次显式传入的键；未传入字段完整保留并同步写回远端与本地索引，
             # 严禁回填（如只提交 product_family）误清既有 model/version 等标签。
             merged = dict(entry.get("user_meta") or {})
+            explicit_updates: dict[str, str] = {}
             for raw_key, raw_val in user_meta.items():
                 key = str(raw_key)[:64]
                 if not str(raw_val or "").strip():
@@ -679,6 +680,7 @@ class KbAdminService:
                     cleared_keys.append(key)
                 else:
                     merged[key] = str(raw_val)[:500]
+                    explicit_updates[key] = merged[key]
             meta = {**merged, "company_id": principal.user.company_id, "source_type": SOURCE_FILE,
                     "source_id": entry["source_id"], "knowledge_kind": kind}
         try:
@@ -702,7 +704,7 @@ class KbAdminService:
                     fields = dict(target.get("meta_fields") or {})
                     for key in cleared_keys:
                         fields.pop(key, None)
-                    for key, value in merged.items():
+                    for key, value in explicit_updates.items():
                         fields[key] = value
                     target["meta_fields"] = fields
             self.kb._update_index(principal.user.company_id, apply)

@@ -36,12 +36,15 @@ RELEASABLE = ("warning", "info", "hint")
 
 def release_key(issue: dict) -> str:
     details = issue.get("details") or {}
-    basis = "|".join(str(x) for x in (issue.get("rule_id") or "", issue.get("code"), issue.get("chapter_id") or "",
-                                      issue.get("requirement_id") or "", details.get("paragraph_index", ""),
-                                      # 终修 #5：Evidence Gate 命中身份（类别+位置/entry_id+指纹）进放行键，
-                                      # 同章相同摘录的不同命中绝不连带放行；重查与定稿共用本函数，口径一致。
-                                      details.get("hit_key") or "",
-                                      details.get("quote") or issue.get("message", "")))
+    parts = [issue.get("rule_id") or "", issue.get("code"), issue.get("chapter_id") or "",
+             issue.get("requirement_id") or "", details.get("paragraph_index", "")]
+    hit_key = details.get("hit_key") or ""
+    if hit_key:
+        # 终修 #5：Evidence Gate 命中身份（类别+位置/entry_id+指纹）进放行键，
+        # 同章相同摘录的不同命中绝不连带放行；普通无 hit_key 警告保持原键格式。
+        parts.append(hit_key)
+    parts.append(details.get("quote") or issue.get("message", ""))
+    basis = "|".join(str(x) for x in parts)
     return hashlib.sha1(basis.encode("utf-8")).hexdigest()[:16]
 
 

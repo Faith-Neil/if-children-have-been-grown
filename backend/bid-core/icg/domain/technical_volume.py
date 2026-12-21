@@ -1019,14 +1019,37 @@ def outline_heading_markers(outline: dict) -> frozenset:
     )
 
 
+def _replace_paired(pattern: str, text: str, flags: int = 0) -> str:
+    """只剥离成对格式符，未闭合的单字面值原样保留。"""
+    compiled = re.compile(pattern, flags)
+    previous = None
+    current = text
+    while previous != current:
+        previous = current
+        current = compiled.sub(lambda match: match.group(1), current)
+    return current
+
+
+def strip_paired_inline_marks(text: str) -> str:
+    """剥离成对行内 Markdown 与编辑台下划线标签，保留脚注等单星字面值。"""
+    cleaned = str(text or "")
+    # 编辑台 paper-markdown 输出 <u>…</u>，并可能与 <strong>/<b> 嵌套；只剥离成对标签。
+    for tag in ("u", "strong", "b", "em", "i"):
+        cleaned = _replace_paired(r"<" + tag + r"\s*>(.*?)</" + tag + r"\s*>", cleaned, re.IGNORECASE | re.DOTALL)
+    cleaned = _replace_paired(r"\*\*([^*]+)\*\*", cleaned)
+    cleaned = _replace_paired(r"__([^_]+)__", cleaned)
+    cleaned = _replace_paired(r"~~([^~]+)~~", cleaned)
+    cleaned = _replace_paired(r"`([^`]+)`", cleaned)
+    # 单星只承认真正的左右成对：右侧不能再紧跟另一个星号；单独的脚注星号保留。
+    cleaned = _replace_paired(r"(?<!\*)\*([^*\n]+)\*(?!\*)", cleaned)
+    return cleaned
+
+
 def normalize_heading_line(line: str) -> str:
-    """切节比对专用的行内归一化（ISSUE-083 封板）：剥离编辑器支持的行内 Markdown
-    强调记号（`**`、`__`、`*`、`` ` ``）并规整空白，只用于比对、绝不改写正文。
-    「编号 + 标题」完整匹配语义保留：`1.2 **应急**`、`**1.2 应急**` 与 `1.2 应急`
-    视同同一标题行；正文内的编号子标题（如 `1.1.1 巡检内容`）不在 markers 内，不受影响。"""
+    """去掉成对 Markdown/HTML 装饰符后的标题比对键；目录标题与正文行都先过这里。"""
     text = str(line or "").strip()
-    for token in ("**", "__", "*", "`"):
-        text = text.replace(token, "")
+    text = re.sub(r"^#+\s*", "", text)
+    text = strip_paired_inline_marks(text)
     return " ".join(text.split())
 
 

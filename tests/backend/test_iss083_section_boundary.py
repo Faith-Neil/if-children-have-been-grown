@@ -10,7 +10,7 @@ from icg.domain.technical_response_distill import (
     refresh_distilled_types,
     section_body_hash,
 )
-from icg.domain.technical_volume import outline_heading_markers, section_body, section_body_for
+from icg.domain.technical_volume import normalize_heading_line, outline_heading_markers, section_body, section_body_for
 from icg.domain.response_trace import build_trace_rows
 
 # ISSUE-083：节正文以编号小标题开头时，不带目录标题标记切节会把整节截成空串，
@@ -297,3 +297,15 @@ def test_replace_outline_twice_no_collision_overwrite_across_chapters():
     assert "任务B正文" not in body_a
     assert "任务B正文：应急按接报、研判、处置、复盘四步执行。" in body_b
     assert "任务A正文" not in body_b
+
+
+def test_normalize_heading_preserves_literal_footnote_star():
+    # PR-0 尾项：只剥离成对行内格式符；正文里单星脚注不得被误当作目录标题。
+    assert normalize_heading_line("2 **应急响应**") == "2 应急响应"
+    assert normalize_heading_line("2 *应急响应*") == "2 应急响应"
+    assert normalize_heading_line("2 `应急响应`") == "2 应急响应"
+    assert normalize_heading_line("2 <u>应急响应</u>") == "2 应急响应"
+    assert normalize_heading_line("2 **<u>应急响应</u>**") == "2 应急响应"
+    assert normalize_heading_line("2 <u>**应急响应**</u>") == "2 应急响应"
+    assert normalize_heading_line("2 应急响应*") == "2 应急响应*"
+    assert normalize_heading_line("2 应急响应*") != normalize_heading_line("2 应急响应")
