@@ -1078,13 +1078,15 @@ class CoverageRow(ResponseBody):
     response_status: str = "not_started"
     generation_status: str = "pending"
     response_type: Literal["comply", "exceed", "deviate", "not_applicable", "pending_review"] | None = None
+    effective_response_type: Literal["comply", "exceed", "deviate", "not_applicable", "pending_review"] | None = Field(default=None, description="覆盖视图与矩阵同调的生效响应类型；人工优先，其次正文派生")
+    response_type_source: Literal["manual", "derived", "none"] = Field(default="none", description="effective_response_type 来源")
     digest_id: str = Field(default="", description="清单编号：T-01 技术需求、S-01-1 评分要点")
     kind: Literal["tech", "scoring"] = "tech"
     score_item: str = ""
     score: float | None = None
     rag: dict[str, Any] | None = Field(default=None, description="本节检索摘要：status(hit/empty/skipped/failed)、query、history_hits、material_hits、tender_hits、top、error、searched_at")
     confirm_reasons: list[str] = Field(default_factory=list, description="需要人工确认的原因")
-    verify_warnings: list[Any] = Field(default_factory=list, description="本节事实/SLA/跨章冲突核验警示（已排除人工忽略项），覆盖视图与质量 8 条联动数据源")
+    verify_warnings: list[Any] = Field(default_factory=list, description="行级核验警示；任务级核验警示只在红线台聚合展示")
     dismissed_warnings_count: int = Field(default=0, description="已被人工忽略的核验警示条数")
     failure_reason: str = ""
     confirmed_at: str | None = None
@@ -1106,7 +1108,7 @@ class ResponseTask(ResponseBody):
     chapter_id: str | None = None
     rag: dict[str, Any] | None = None
     failure_reason: str = ""
-    verify_warnings: list[Any] = Field(default_factory=list, description="本节核验警示（事实/SLA/跨章冲突），质量 8 条动态质检数据源")
+    verify_warnings: list[Any] = Field(default_factory=list, description="本节核验警示（事实/SLA/跨章冲突），红线台聚合数据源")
     confirmed_by: str | None = None
     confirmed_at: str | None = None
 
@@ -1177,6 +1179,7 @@ class TechnicalQualityRule(ResponseBody):
 
 
 class TechnicalQuality(ResponseBody):
+    # deprecated：质量 8 条用户面自 ISSUE-083 PR-3 退役； schema 暂保留一个版本供旧客户端兼容。
     rules: list[TechnicalQualityRule] = Field(default_factory=list)
     passed: bool = False
     failed_count: int = 0
@@ -1186,6 +1189,57 @@ class TechnicalQuality(ResponseBody):
     covered_count: int = 0
     passed_count: int = 0
     warning_count: int = 0
+
+
+class RedlineBoardSection(ResponseBody):
+    key: str = ""
+    number: str = ""
+    title: str = ""
+
+
+class RedlineBoardAction(ResponseBody):
+    kind: str = ""
+    label: str = ""
+    target: str = ""
+
+
+class RedlineBoardItem(ResponseBody):
+    section: str = ""
+    quote: str = ""
+    detail: str = ""
+    value: str = ""
+    entry_id: str = ""
+    task_id: str = ""
+    warning: str = ""
+
+
+class RedlineBoardGroup(ResponseBody):
+    id: str
+    category: str
+    root_cause_code: str
+    fact_key: str
+    section: str = ""
+    sections: list[RedlineBoardSection] = Field(default_factory=list)
+    count: int = 0
+    quote: str = ""
+    action: RedlineBoardAction = Field(default_factory=RedlineBoardAction)
+    items: list[RedlineBoardItem] = Field(default_factory=list)
+
+
+class RedlineBoardCategory(ResponseBody):
+    key: str
+    title: str
+    count: int = 0
+    group_count: int = 0
+    groups: list[RedlineBoardGroup] = Field(default_factory=list)
+
+
+class RedlineBoard(ResponseBody):
+    version: int = 1
+    category_order: list[str] = Field(default_factory=list)
+    categories: dict[str, RedlineBoardCategory] = Field(default_factory=dict)
+    total_groups: int = 0
+    total_items: int = 0
 
 
 class FilteredClauseRow(ResponseBody):
@@ -1213,6 +1267,7 @@ class Workspace(ResponseBody):
     jobs: list[Job]
     parse_confirmed: bool
     plan_confirmed: bool
+    plan_confirmed_effective: bool = Field(default=False, description="读时派生：parse_confirmed 与 plan_confirmed 同时成立才有效；存量数据不批量迁移")
     source_fingerprint: str = ""
     parsed_source_fingerprint: str = ""
     technical_extract_empty: bool = Field(default=False, description="技术分册这次没有抽出技术条款")
@@ -1230,9 +1285,10 @@ class Workspace(ResponseBody):
     technical_deviation_note: str = Field(default="", description="没有偏离表样表时的说明；有样表则为空")
     technical_needs_review: list[str] = Field(default_factory=list, description="正文偏离表述和矩阵不一致、或同一指标出现两个数字的小节")
     technical_kb: TechnicalKbStatus | None = Field(default=None, description="企业双库是否齐备")
-    technical_quality: TechnicalQuality | None = Field(default=None, description="质量八条抽检结果")
+    technical_quality: TechnicalQuality | None = Field(default=None, deprecated=True, description="deprecated：质量 8 条用户面已退役，恒为 null")
     response_tasks: list[ResponseTask] = Field(default_factory=list, description="响应任务（要求→章节映射）")
     coverage_rows: list[CoverageRow] = Field(default_factory=list, description="覆盖视图五行数据源")
+    redline_board: RedlineBoard | None = Field(default=None, description="覆盖视图三栏红线台；任务级告警只在此聚合展示")
     filtered_clause_rows: list[FilteredClauseRow] = Field(default_factory=list, description="已过滤的非技术/残句条款只读查阅区")
     tender_digest: dict[str, Any] | None = Field(default=None, description="三张清单：tech、scoring、rejection，带编号与原文页码")
     plan_validation: dict[str, Any] | None = Field(default=None, description="生成计划确定性校验结果")

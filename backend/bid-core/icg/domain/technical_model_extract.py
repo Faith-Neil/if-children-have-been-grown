@@ -33,7 +33,7 @@ EXTRACT_SYSTEM = (
 )
 
 
-EXTRA_KEYS = ("score_item", "score", "criteria", "star", "category", "score_point")
+EXTRA_KEYS = ("score_item", "score", "criteria", "star", "category", "score_point", "volume", "response_mode")
 
 
 def _valid_score(value: Any) -> bool:
@@ -82,7 +82,8 @@ def _payload_items(payload: dict) -> list[dict]:
         meta = {
             "score_item": name, "score": _score(rule.get("score")),
             "criteria": criteria[:400],
-            "page": rule.get("page"),
+            "page": rule.get("page"), "category": rule.get("category"),
+            "volume": rule.get("volume"), "response_mode": rule.get("response_mode"),
         }
         # 一个评分项只保留一条承载总分的结构化记录；有效业务要点另作不带分值的
         # 可挂载评分要点，不把“完全符合/扣分/扣完为止”等评分说明拆成重复计分行。
@@ -92,13 +93,14 @@ def _payload_items(payload: dict) -> list[dict]:
                 "text": representative, "quote": rule.get("quote") or rule.get("criteria"),
                 "kind": "scoring", "role": "response_mount", **meta,
             })
+        point_meta = {key: value for key, value in meta.items() if key != "score"}
         for point in points:
             if point == representative or len(point) < 2 or _SCORING_INSTRUCTION_POINT.search(point):
                 continue
             found.append({
                 "text": point, "quote": rule.get("quote") or rule.get("criteria"),
                 "kind": "scoring", "role": "response_mount",
-                "score_item": name, "criteria": criteria[:400], "page": rule.get("page"), "score_point": True,
+                **point_meta, "score_point": True,
             })
     for item in payload.get("rejections") or []:
         if isinstance(item, dict):
@@ -577,14 +579,25 @@ def _verify_main_scoring_payload(payload: dict, pages: list[str]) -> tuple[dict,
             rejected.append({"item": name[:60], "quote": str(item.get("quote") or "")[:120],
                 "reason": "missing_score" if score is None else "empty_item"})
             continue
+        from icg.domain.scoring_table import infer_response_mode, scoring_volume
+        volume = scoring_volume(
+            name, str(item.get("criteria") or ""), str(item.get("category") or ""), str(item.get("quote") or ""),
+        )
+        response_mode = infer_response_mode(name, str(item.get("criteria") or ""), volume)
+        if volume == "price":
+            rejected.append({"item": name[:60], "quote": str(item.get("quote") or "")[:120],
+                "reason": "objective_or_price_item", "volume": "price", "response_mode": "evidentiary"})
+            continue
         reject_reason = _rejectable_scoring_name(name, item)
         if reject_reason:
             rejected.append({"item": name[:60], "quote": str(item.get("quote") or "")[:120],
-                "reason": reject_reason})
+                "reason": reject_reason, "volume": volume, "response_mode": response_mode})
             continue
         accepted, item_rejected = verify_llm_scoring_items([item], pages)
         if accepted:
             verified = dict(item)
+            verified["volume"] = volume
+            verified["response_mode"] = response_mode
             verified["score"] = accepted[0].score
             verified["page"] = accepted[0].page
             raw_points = verified.get("points") if isinstance(verified.get("points"), list) else []

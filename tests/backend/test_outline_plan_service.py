@@ -17,6 +17,8 @@ from icg_demo.outline_service import OutlinePlanError, OutlinePlanService
 @pytest.fixture
 def service():
     state = seed_state()
+    # 大纲方案确认发生在解析确认之后；单元夹具显式给出该正式前置状态。
+    state.workflows.setdefault("alpha-project", {})["parse_confirmed"] = True
     repo = MemoryRepository()
     repo.transaction(lambda s: s.__dict__.update(state.__dict__))
     demo = DemoService(repo, DemoModelProvider())

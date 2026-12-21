@@ -78,7 +78,7 @@
 | 项目 | 内容 |
 |---|---|
 | Task ID | BE-ISS083-T03 |
-| 状态 | planned |
+| 状态 | in-review |
 | 输入 | 定稿设计 §6 全部、§4.5、§2 S1～S4/S14～S16；BE-ISS083-T02 合入 main（Evidence Gate 必须先上线，检测能力不留空窗） |
 | 目标 | `require_parse_confirmed` 统一守卫、章节循环状态、路由确认口径、`effective_response_type` SSOT 回流、评分点/废标项/团队章三分流、覆盖视图聚合红线台、质量 8 条用户面下线（检测函数下沉保留） |
 | 涉及路径 | `domain/technical_response_plan.py`、`domain/technical_outline.py`、`domain/outline_plan.py`、`domain/outline_orchestrator.py`、`domain/technical_volume.py`、`domain/human_queue.py`、`domain/field_metadata.py`、`domain/matrix.py`、`domain/scoring_table.py`、`domain/technical_digest.py`、`domain/technical_quality.py`、`api/selection_rewrite.py`、新增 `domain/workflow_guards.py`、`domain/redline_board.py`；前端覆盖视图、写作方案评审、e2e |

@@ -158,6 +158,7 @@ def test_batch_sections_regeneration_preserves_other_sections_and_inner_headings
             return "本项目按招标要求重写的是否合规正文，包含步骤、频次、责任人与交付记录。" * 2
 
     workflow = {
+        "parse_confirmed": True,
         "plan_confirmed": True,
         "technical_outline": {"chapter_id": "c1", "headings": [
             {"level": 1, "number": "1", "title": "巡检", "task_id": "t1", "requirement_id": "r1", "requirement_ids": ["r1"]},
@@ -182,7 +183,7 @@ def test_batch_sections_regeneration_preserves_other_sections_and_inner_headings
     assert "2.1.1 内部升级步骤" in chapter.content and "这行不能被截断" in chapter.content
 
 
-def test_technical_section_apply_modes_undo_conflicts_and_quality_refresh(client):
+def test_technical_section_apply_modes_undo_conflicts_and_deprecated_quality_null(client):
     headers, project_id, _events = _generate(client)
     workspace = client.get(f"/api/v1/projects/{project_id}/workspace", headers=headers).json()
     row = workspace["coverage_rows"][0]
@@ -203,7 +204,7 @@ def test_technical_section_apply_modes_undo_conflicts_and_quality_refresh(client
     applied = response.json()
     assert applied["chapter_revision"] == base_revision + 1
     assert applied["after_body"] == replacement
-    assert applied["technical_quality"]["total_count"] == 8
+    assert applied["technical_quality"] is None
 
     selected = "责任人、频次"
     selection = client.post(path, json={
@@ -295,6 +296,7 @@ def test_circuit_breaker_opens_on_wrapped_transport_errors(monkeypatch):
     ]
     clause = "每月巡检数据库并出具报告"
     workflow = {
+        "parse_confirmed": True,
         "plan_confirmed": True,
         "technical_outline": {"chapter_id": "c1", "headings": headings},
         "requirements": {

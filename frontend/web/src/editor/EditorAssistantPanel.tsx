@@ -47,7 +47,7 @@ export interface EditorAssistantPanelProps {
   setSection?: (value: string) => void;
   onSuggestSection?: () => void;
   /** 当前节的挂载要求与质量警示；只展示少量，避免面板变成说明书。 */
-  sectionDetails?: { tenderPoints: string[]; qualityWarnings: string[]; source?: 'coverage' | 'quality' } | null;
+  sectionDetails?: { tenderPoints: string[]; qualityWarnings: string[]; source?: 'coverage' | 'redline' } | null;
   selectionAvailable?: boolean;
   /** 预览写入：写入模式严格取自生成时绑定，不再由按钮任选 */
   onPreviewApply?: (candidate: Candidate) => void;

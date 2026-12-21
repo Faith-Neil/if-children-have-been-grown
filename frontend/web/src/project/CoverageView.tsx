@@ -5,22 +5,21 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Card, Collapse, Empty, Input, Popover, Segmented, Space, Tag, Tooltip } from 'antd';
 import { useProject } from '../app/context.tsx';
 import { newIdempotencyKey, streamEvents } from '../shared/api.ts';
-import type { CoverageRag, CoverageRow, TechnicalQualityHit, TechnicalQualityRule } from '../shared/types.ts';
+import type { CoverageRag, CoverageRow, RedlineBoardGroup } from '../shared/types.ts';
 import { technicalVolumeSessionPath, technicalVolumeStreamPath } from '../editor/section-stream.ts';
 import { coverageInstruction, storePrefill } from '../editor/technical-assistant.ts';
 import { activeVolumeSession } from '../status/generation-session.ts';
 import {
-  coverageLabel, coverageState, coverageStats, failureReasonLabel, mergeTaskPatch, parseTaskPatched, patchRows, ragLabel,
-  type CoveragePatches, ragSourceLabel } from './coverage-live.ts';
+  coverageLabel, coverageState, coverageStats, effectiveResponseType, failureReasonLabel, mergeTaskPatch, parseTaskPatched, patchRows, ragLabel,
+  responseTypeSourceLabel, type CoveragePatches, ragSourceLabel } from './coverage-live.ts';
 import { parseHonesty } from './parse-honesty.ts';
 import { filteredClauseLabel, filteredClauseRows } from './filtered-clauses.ts';
 import { CoverageQualityPanel } from './CoverageQualityPanel.tsx';
+import { CommitmentDrawer } from '../editor/CommitmentDrawer.tsx';
 import {
   buildRegenerationFeedback,
   emptyBatchProgress,
-  qualityInstruction,
   reduceBatchProgress,
-  rowsWithDerivedWarnings,
   sectionStreamRequestBody,
   type BatchStreamProgress,
   type RegenerationFeedback,
@@ -32,7 +31,6 @@ import {
   groupCoverageRows,
   rowAttentionReasons,
   rowsForFocus,
-  rowVerifyWarnings,
   type CoverageChapterGroup,
   type CoverageFocus,
 } from './coverage-qc.ts';
@@ -51,10 +49,11 @@ export function stateColor(row: CoverageRow): string {
   if (state === 'failed') return 'error';
   if (state === 'generating') return 'processing';
   if (state === 'pending') return 'default';
-  if (row.response_type === 'deviate') return 'orange';
-  if (row.response_type === 'exceed') return 'blue';
-  if (row.response_type === 'pending_review') return 'gold';
-  if (!row.response_type) return 'default';
+  const type = effectiveResponseType(row);
+  if (type === 'deviate') return 'orange';
+  if (type === 'exceed') return 'blue';
+  if (type === 'pending_review') return 'gold';
+  if (!type) return 'default';
   return 'success';
 }
 
@@ -121,6 +120,11 @@ function RequirementLine({ row, onOpenEditor }: { row: CoverageRow; onOpenEditor
         </Tooltip>
         <div className="coverage-requirement-meta">
           <Tag color={stateColor(row)} data-testid={`coverage-state-${row.requirement_id}`}>{coverageLabel(row)}</Tag>
+          {responseTypeSourceLabel(row.response_type_source) && (
+            <Tag color={row.response_type_source === 'manual' ? 'purple' : 'cyan'} data-testid={`coverage-response-source-${row.requirement_id}`}>
+              {responseTypeSourceLabel(row.response_type_source)}
+            </Tag>
+          )}
           {row.response_status === 'confirmed' && <Tag color="green">已人工确认</Tag>}
           {row.kind === 'scoring' && row.score_item && <Tag color="blue">{row.score_item}{row.score != null ? ` ${row.score}分` : ''}</Tag>}
           {row.is_rejection_criterion && <Tag color="red">废标相关</Tag>}
@@ -144,6 +148,7 @@ export function CoverageView() {
   const [runningKeys, setRunningKeys] = useState<string[]>([]);
   const [batchProgress, setBatchProgress] = useState<BatchStreamProgress | null>(null);
   const [regenFeedback, setRegenFeedback] = useState<RegenerationFeedback[]>([]);
+  const [commitmentOpen, setCommitmentOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [focus, setFocus] = useState<CoverageFocus>(() => consumeCoverageFocus(workspace.project.id) ?? 'issues');
   const chapterId = workspace.technical_outline?.chapter_id;
@@ -158,7 +163,6 @@ export function CoverageView() {
   async function regenerateSections(sectionKeys: string[]) {
     const keys = [...new Set(sectionKeys.map(key => key.trim()).filter(Boolean))];
     if (!keys.length) return;
-    const beforeQuality = workspace.technical_quality;
     const failures: Record<string, string> = {};
     const serverTargets = new Set<string>();
     const doneSections = new Set<string>();
@@ -186,20 +190,18 @@ export function CoverageView() {
           for (const key of keys) failures[key] = failures[key] || message;
         }
       }, undefined, { 'If-Match': String(workspace.revision), 'Idempotency-Key': newIdempotencyKey() });
-      const fresh = await reload();
+      await reload();
       const outcomes = Object.fromEntries(keys.map(key => [key, (
         failures[key] ? 'failed'
           : volumeDone && serverTargets.has(key) && doneSections.has(key) ? 'done'
             : 'skipped'
       ) as RegenerationOutcome]));
-      setRegenFeedback(buildRegenerationFeedback(keys, beforeQuality, fresh?.technical_quality ?? workspace.technical_quality, failures, outcomes));
+      setRegenFeedback(buildRegenerationFeedback(keys, failures, outcomes));
     } catch (error) {
       report(error);
       const message = error instanceof Error && error.message ? error.message : '生成请求失败';
       setRegenFeedback(buildRegenerationFeedback(
         keys,
-        beforeQuality,
-        workspace.technical_quality,
         Object.fromEntries(keys.map(key => [key, message])),
         Object.fromEntries(keys.map(key => [key, 'failed' as RegenerationOutcome])),
       ));
@@ -214,25 +216,11 @@ export function CoverageView() {
     await regenerateSections([row.task_id || row.outline_title]);
   }
 
-  function adjustQualityHit(rule: TechnicalQualityRule, hit: TechnicalQualityHit) {
-    const section = hit.section_key || hit.task_id;
-    if (!section) return;
-    storePrefill(workspace.project.id, {
-      section,
-      instruction: qualityInstruction(rule, hit),
-      source: 'quality',
-      ruleId: rule.id,
-      outlineNumber: hit.outline_number,
-      outlineTitle: hit.outline_title,
-    });
-    navigate('editor');
-  }
-
   function viewRegeneratedSection(feedback: RegenerationFeedback) {
     storePrefill(workspace.project.id, {
       section: feedback.key,
       instruction: '查看本次重新生成并完成复检的本节正文。',
-      source: 'quality',
+      source: 'coverage',
     });
     navigate('editor');
   }
@@ -256,17 +244,21 @@ export function CoverageView() {
     }
   }
 
+  async function dismissRedlineWarning(taskId: string, warning: string) {
+    try {
+      await mutate(
+        `/api/v1/projects/${workspace.project.id}/technical-tasks/${encodeURIComponent(taskId)}/verify-warnings/dismiss`,
+        'POST', { warnings: [warning] },
+      );
+    } catch (error) {
+      report(error);
+    }
+  }
+
   const patches = useSessionPatches();
   const allRows = useMemo(
-    () => patchRows(
-      rowsWithDerivedWarnings(
-        (workspace.coverage_rows ?? []) as CoverageRow[],
-        workspace.response_tasks,
-        (workspace as unknown as { technical_verify?: unknown }).technical_verify,
-      ),
-      patches,
-    ),
-    [workspace.coverage_rows, workspace.response_tasks, workspace, patches],
+    () => patchRows((workspace.coverage_rows ?? []) as CoverageRow[], patches),
+    [workspace.coverage_rows, patches],
   );
   const filteredRows = useMemo(() => filteredClauseRows(workspace.filtered_clause_rows), [workspace.filtered_clause_rows]);
   const counts = useMemo(() => coverageQcCounts(allRows), [allRows]);
@@ -285,6 +277,30 @@ export function CoverageView() {
     if (focus === 'scoring') result.sort((a, b) => (b.maxScore ?? -1) - (a.maxScore ?? -1));
     return result;
   }, [rows, focus]);
+
+  function jumpRedlineSection(sectionKey: string, group: RedlineBoardGroup) {
+    const section = (group.sections ?? []).find(item => item.key === sectionKey) ?? (group.sections ?? [])[0];
+    storePrefill(workspace.project.id, {
+      section: sectionKey,
+      instruction: `处理红线台「${group.fact_key}」：${group.quote || group.items?.[0]?.detail || '核对本节风险'}。不得新增未经招标要求或事实支持的承诺。`,
+      source: 'redline',
+      outlineNumber: section?.number,
+      outlineTitle: section?.title,
+    });
+    navigate('editor');
+  }
+
+  function openRedlineCommitment(_entryId: string, _group: RedlineBoardGroup) {
+    setCommitmentOpen(true);
+  }
+
+  function openRedlineLibrary(_kind: string, _group: RedlineBoardGroup) {
+    navigate('/library');
+  }
+
+  function openRedlineGate(_target: string, _group: RedlineBoardGroup) {
+    navigate('export');
+  }
 
   const validation = workspace.plan_validation;
   const honesty = parseHonesty(workspace);
@@ -369,11 +385,13 @@ export function CoverageView() {
       </div>
 
       <CoverageQualityPanel
-        quality={workspace.technical_quality}
-        disabled={busy || !canWrite}
-        runningKeys={runningKeys}
-        onAdjust={adjustQualityHit}
-        onRegenerate={keys => void regenerateSections(keys)}
+        board={workspace.redline_board}
+        disabled={busy}
+        onJumpSection={jumpRedlineSection}
+        onDecideCommitment={openRedlineCommitment}
+        onOpenLibrary={openRedlineLibrary}
+        onOpenGate={openRedlineGate}
+        onDismissWarning={canWrite ? dismissRedlineWarning : undefined}
       />
       {batchProgress && (
         <Alert
@@ -386,7 +404,7 @@ export function CoverageView() {
       )}
       {regenFeedback.length > 0 && (
         <Alert
-          type={regenFeedback.some(item => !item.generated) ? 'error' : regenFeedback.some(item => item.afterWarnings > 0) ? 'warning' : 'success'}
+          type={regenFeedback.some(item => !item.generated) ? 'error' : 'success'}
           showIcon
           className="coverage-inline-alert"
           data-testid="coverage-regen-feedback"
@@ -395,7 +413,7 @@ export function CoverageView() {
             <Space direction="vertical" size={6}>
               {regenFeedback.map(item => (
                 <Space key={item.key} wrap size={8} data-testid={`coverage-regen-result-${item.key}`}>
-                  <Tag color={!item.generated ? 'red' : item.afterWarnings ? 'gold' : 'green'}>{item.key}</Tag>
+                  <Tag color={!item.generated ? 'red' : 'green'}>{item.key}</Tag>
                   <span>{item.message}</span>
                   {item.generated && (
                     <Button size="small" type="link" data-testid={`coverage-view-new-${item.key}`} onClick={() => viewRegeneratedSection(item)}>
@@ -544,6 +562,22 @@ export function CoverageView() {
           }]}
         />
       )}
+
+      <CommitmentDrawer
+        open={commitmentOpen}
+        onClose={() => setCommitmentOpen(false)}
+        entries={workspace.commitment_ledger?.entries ?? []}
+        ledgerVersion={workspace.commitment_ledger?.version}
+        canDecide={canWrite}
+        busy={busy}
+        onDecide={async (entry, decision, note) => {
+          await mutate(
+            `/api/v1/projects/${workspace.project.id}/commitments/${encodeURIComponent(entry.commitment_key)}/decision`,
+            'POST',
+            { decision, note },
+          );
+        }}
+      />
     </div>
   );
 }

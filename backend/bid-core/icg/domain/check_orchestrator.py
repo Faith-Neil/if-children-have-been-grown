@@ -36,13 +36,44 @@ RELEASABLE = ("warning", "info", "hint")
 
 def release_key(issue: dict) -> str:
     details = issue.get("details") or {}
-    basis = "|".join(str(x) for x in (issue.get("rule_id") or "", issue.get("code"), issue.get("chapter_id") or "",
-                                      issue.get("requirement_id") or "", details.get("paragraph_index", ""),
-                                      # 终修 #5：Evidence Gate 命中身份（类别+位置/entry_id+指纹）进放行键，
-                                      # 同章相同摘录的不同命中绝不连带放行；重查与定稿共用本函数，口径一致。
-                                      details.get("hit_key") or "",
-                                      details.get("quote") or issue.get("message", "")))
+    parts = [issue.get("rule_id") or "", issue.get("code"), issue.get("chapter_id") or "",
+             issue.get("requirement_id") or "", details.get("paragraph_index", "")]
+    hit_key = details.get("hit_key") or ""
+    if hit_key:
+        # 终修 #5：Evidence Gate 命中身份（类别+位置/entry_id+指纹）进放行键，
+        # 同章相同摘录的不同命中绝不连带放行；普通无 hit_key 警告保持原键格式。
+        parts.append(hit_key)
+    parts.append(details.get("quote") or issue.get("message", ""))
+    basis = "|".join(str(x) for x in parts)
     return hashlib.sha1(basis.encode("utf-8")).hexdigest()[:16]
+
+
+def release_key_candidates(issue: dict) -> list[str]:
+    """既有人工放行记录的兼容读取键。
+
+    无 hit_key 的普通警告在 hit_key 引入过渡期曾按「空 hit_key 槽位 + quote」落键；
+    现 Canonical 键不再保留空槽。重查时两种历史形态都认，避免正文未改却丢失人工放行。
+    有 hit_key 的门禁命中仍只按完整命中身份严格匹配。
+    """
+    canonical = release_key(issue)
+    details = issue.get("details") or {}
+    if details.get("hit_key"):
+        return [canonical]
+    parts = [issue.get("rule_id") or "", issue.get("code"), issue.get("chapter_id") or "",
+             issue.get("requirement_id") or "", details.get("paragraph_index", ""),
+             "", details.get("quote") or issue.get("message", "")]
+    transitional_basis = "|".join(str(x) for x in parts)
+    transitional = hashlib.sha1(transitional_basis.encode("utf-8")).hexdigest()[:16]
+    return list(dict.fromkeys([canonical, transitional]))
+
+
+def release_record_for(issue: dict, releases: dict | None) -> dict | None:
+    """按兼容键读取人工放行记录；返回记录而不改写 Canonical release_key。"""
+    releases = releases or {}
+    for key in release_key_candidates(issue):
+        if key in releases:
+            return releases[key]
+    return None
 
 
 def check_passed(issues: list[dict]) -> bool:
@@ -256,8 +287,9 @@ class CheckOrchestratorMixin(ComplianceRulesMixin):
             for issue in issues:
                 if issue.get("severity") in RELEASABLE:
                     issue["release_key"] = release_key(issue)
-                    if issue["release_key"] in releases:
-                        issue["released"] = releases[issue["release_key"]]
+                    released_record = release_record_for(issue, releases)
+                    if released_record:
+                        issue["released"] = released_record
             # 段落级问题记下段落键与所查正文版本（APP-M2-T166）：正文改动后编辑台仍能按段落键定位
             from icg.domain.chapter_issues import annotate_check_issues
             annotate_check_issues(state, issues)

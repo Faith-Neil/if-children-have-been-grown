@@ -217,6 +217,8 @@ class ParseReviewMixin:
                 if row["status"] == "pending":
                     row.update(status="confirmed", confirmed_by=principal.user.id, confirmed_by_name=principal.user.name,
                                confirmed_at=now)
+                    if row.get("volume") and not row.get("volume_confirmed_at"):
+                        row.update(volume_confirmed_by=principal.user.id, volume_confirmed_at=now)
                     confirmed.append(row["id"])
             if confirmed and not technical:
                 workflow["parse_confirmed"] = False

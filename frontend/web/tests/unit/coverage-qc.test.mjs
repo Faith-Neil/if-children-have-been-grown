@@ -26,6 +26,17 @@ test('负偏离、生成失败、废标待核和未消警都会进入待处理�
   assert.equal(coverageIssueRows([row(), row({ generation_status: 'failed' })]).length, 1);
 });
 
+
+test('生效响应类型优先于原始响应类型参与问题聚焦与章节排序', () => {
+  const effective = row({ generation_status: 'generated', response_type: 'comply', effective_response_type: 'deviate' });
+  assert.deepEqual(rowAttentionReasons(effective), ['负偏离']);
+  const groups = groupCoverageRows([
+    row({ requirement_id: 'pending-clean', task_id: 'chapter-1', outline_number: '1', outline_title: '无问题待生成', generation_status: 'pending' }),
+    row({ requirement_id: 'negative-effective', task_id: 'chapter-2', outline_number: '2', outline_title: '生效负偏离', generation_status: 'generated', response_type: 'comply', effective_response_type: 'deviate' }),
+  ]);
+  assert.deepEqual(groups.map(group => group.taskId), ['chapter-2', 'chapter-1']);
+});
+
 test('高分评分点视图按分值降序且全部视图保留原顺序', () => {
   const rows = [
     row({ requirement_id: 'low', kind: 'scoring', score: 2, text: '低分点' }),

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import threading
 from dataclasses import dataclass
 
 SLA_DIMENSIONS = {
@@ -257,6 +258,30 @@ def sla_slots(text: str) -> list[Slot]:
                 quote = part[max(0, left - 8): min(len(part), right + 8)]
                 out.append(Slot("sla", dimension, severity, interval, quote.strip(), direction="upper"))
     return out
+
+
+# 节级记忆化（ISSUE-083 PR-3 §6.4）：同一节正文哈希重复读取时复用不可变 Slot 结果。
+# 键只放摘要，缓存对象仍是进程内临时态；正文任一字节变化都会换键，判定结果绝不复用旧值。
+_MEMOIZED_SLA_SLOTS: dict[str, tuple[Slot, ...]] = {}
+_MEMOIZED_SLA_LOCK = threading.RLock()
+_MEMOIZED_SLA_LIMIT = 256
+
+
+def memoized_sla_slots(text: str) -> list[Slot]:
+    """按 section_body_hash 记忆化 sla_slots；返回新 list，调用方不得改写 Slot 本体。"""
+    import hashlib
+    normalized = str(text or "").strip()
+    key = hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:16]
+    with _MEMOIZED_SLA_LOCK:
+        if key in _MEMOIZED_SLA_SLOTS:
+            _MEMOIZED_SLA_SLOTS[key] = _MEMOIZED_SLA_SLOTS.pop(key)
+            return list(_MEMOIZED_SLA_SLOTS[key])
+    slots = tuple(sla_slots(normalized))
+    with _MEMOIZED_SLA_LOCK:
+        _MEMOIZED_SLA_SLOTS[key] = slots
+        while len(_MEMOIZED_SLA_SLOTS) > _MEMOIZED_SLA_LIMIT:
+            _MEMOIZED_SLA_SLOTS.pop(next(iter(_MEMOIZED_SLA_SLOTS)))
+    return list(slots)
 
 
 def headcount_slots(text: str) -> list[Slot]:

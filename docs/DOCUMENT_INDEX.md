@@ -1645,3 +1645,6 @@
 | D-1290 | 2026-12-21 | [BE-ISS083-T02 交付说明](delivery/BE-ISS083-T02.md) | 交付 | pr2-fact-sheet-evidence-gate-r1 | in-review | ISSUE-083 / BE-ISS083-T02 | PR-2 事实表纠偏、四层写作约束、Evidence Gate、承诺分级与跨章去重交付记录 |
 | D-1291 | 2026-12-21 | [BE-ISS083-T02 代码说明](code/BE-ISS083-T02.md) | 代码 | pr2-fact-sheet-evidence-gate-r1 | in-review | ISSUE-083 / BE-ISS083-T02 | evidence_gate/section_selfheal/cross_dedupe 与承诺分级实现说明 |
 | D-1292 | 2026-12-21 | [ISSUE-083 PR-2 验证记录](testing/iss083-pr2-fact-sheet-evidence-gate-2026-12-21.md) | 测试 | pr2-fact-sheet-evidence-gate-r1 | in-review | ISSUE-083 | 新增 36 例合成测试与全套门禁实跑记录 |
+| D-1293 | 2026-12-21 | [BE-ISS083-T03 交付说明](delivery/BE-ISS083-T03.md) | 交付 | pr3-state-machine-ssot-redline-board-r1 | in-review | ISSUE-083 / BE-ISS083-T03 | PR-3 状态机、SSOT 回流、上游三分流、红线台、质量 8 条用户面退役与 PR #80 封板修补交付记录 |
+| D-1294 | 2026-12-21 | [BE-ISS083-T03 代码说明](code/BE-ISS083-T03.md) | 代码 | pr3-state-machine-ssot-redline-board-r1 | in-review | ISSUE-083 / BE-ISS083-T03 | workflow_guards/redline_board/SSOT/前端红线台与 PR #80 封板实现说明 |
+| D-1295 | 2026-12-21 | [ISSUE-083 PR-3 验证记录](testing/iss083-pr3-state-machine-ssot-redline-board-2026-12-21.md) | 测试 | pr3-state-machine-ssot-redline-board-r1 | in-review | ISSUE-083 | 新增 22 例合成/静态测试、13 例 PR #80 封板回归、154 例定向套件、全量后端回归与全套门禁实跑记录 |

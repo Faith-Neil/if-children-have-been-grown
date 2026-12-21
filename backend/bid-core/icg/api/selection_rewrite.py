@@ -103,7 +103,7 @@ class TechnicalSectionApplyResult(ResponseBody):
     before_body: str
     after_body: str
     content: str
-    technical_quality: dict[str, Any] = Field(default_factory=dict)
+    technical_quality: dict[str, Any] | None = Field(default=None, deprecated=True, description="deprecated：质量 8 条用户面已退役，恒为 null")
 
 
 class RewriteSource(ResponseBody):

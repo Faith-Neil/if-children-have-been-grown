@@ -1,120 +1,92 @@
-// 为什么有这个文件：覆盖视图内嵌质量 8 条核对控制台的纯推导逻辑。
-// 它解决什么问题：统一 pending/passing/warning 口径、章节命中归并、核验警示兜底提取与批量重生成请求构造。
+// 为什么有这个文件：覆盖视图三栏红线台的纯推导逻辑，以及章节重生成流式进度/反馈的共享构造。
+// 它解决什么问题：任务级告警只在红线台按根因聚合展示；覆盖行不再从 response_tasks 或 technical_verify 复制任务告警。
 
-import type { CoverageRow, TechnicalQuality, TechnicalQualityHit, TechnicalQualityRule } from '../shared/types.ts';
+import type { RedlineBoard, RedlineBoardCategory, RedlineBoardGroup, RedlineBoardSection } from '../shared/types.ts';
 
-export const QUALITY_RULE_TOTAL = 8;
+export const REDLINE_CATEGORY_ORDER = ['technical_redline', 'numeric_conflict', 'manual_completion'] as const;
+export const REDLINE_CATEGORY_TITLES: Record<string, string> = {
+  technical_redline: '技术废标红线 / 负偏离阻断',
+  numeric_conflict: '跨章核心数值冲突',
+  manual_completion: '人工补录与商务拍板',
+};
+export const REDLINE_CATEGORY_COLORS: Record<string, string> = {
+  technical_redline: 'red',
+  numeric_conflict: 'orange',
+  manual_completion: 'gold',
+};
 
-export type QualityCounts = { total: number; covered: number; passed: number; warning: number; pending: number };
+export type RedlineCounts = { items: number; groups: number; byCategory: Record<string, number> };
 
-export function qualityRuleStatus(rule: TechnicalQualityRule): 'passed' | 'warning' | 'pending' {
-  if (rule.status === 'passed' || rule.status === 'warning' || rule.status === 'pending') return rule.status;
-  if (rule.passed) return 'passed';
-  if (rule.checked === false) return 'pending';
-  return 'warning';
-}
-
-export function qualityCounts(quality: TechnicalQuality | null | undefined): QualityCounts {
-  const rules = quality?.rules ?? [];
-  const derivedTotal = rules.length || QUALITY_RULE_TOTAL;
-  const covered = quality?.covered_count ?? rules.filter(rule => qualityRuleStatus(rule) !== 'pending').length;
-  const passed = quality?.passed_count ?? rules.filter(rule => qualityRuleStatus(rule) === 'passed').length;
-  const warning = quality?.warning_count ?? rules.filter(rule => qualityRuleStatus(rule) === 'warning').length;
-  return { total: quality?.total_count ?? derivedTotal, covered, passed, warning, pending: Math.max(0, (quality?.total_count ?? derivedTotal) - covered) };
-}
-
-export function qualityOverview(quality: TechnicalQuality | null | undefined): { tone: 'success' | 'warning' | 'neutral'; text: string } {
-  if (!quality) return { tone: 'neutral', text: '质量核对尚未生成，先完成正文生成。' };
-  const counts = qualityCounts(quality);
-  if (counts.warning === 0 && counts.covered >= counts.total) return { tone: 'success', text: `质量核对已通过 ${counts.passed}/${counts.total} 条` };
-  if (counts.warning > 0) return { tone: 'warning', text: `已覆盖 ${counts.covered}/${counts.total} 条 · ${counts.warning} 条警示` };
-  return { tone: 'neutral', text: `质量核对已覆盖 ${counts.covered}/${counts.total} 条` };
-}
-
-export function hitSectionKey(hit: Pick<TechnicalQualityHit, 'task_id' | 'section_key'>): string {
-  return (hit.section_key || hit.task_id || '').trim();
-}
-
-export function canRegenerateQualityHit(hit: Pick<TechnicalQualityHit, 'task_id' | 'section_key'>): boolean {
-  return !!hitSectionKey(hit);
-}
-
-export function qualityHitKey(rule: TechnicalQualityRule, hit: TechnicalQualityHit): string {
-  return `${rule.id}:${hit.task_id}:${hit.outline_number}:${hit.outline_title}`;
-}
-
-export function qualityHitsForSection(quality: TechnicalQuality | null | undefined, sectionKey: string): Array<{ rule: TechnicalQualityRule; hit: TechnicalQualityHit }> {
-  const wanted = sectionKey.trim();
-  if (!wanted) return [];
-  const result: Array<{ rule: TechnicalQualityRule; hit: TechnicalQualityHit }> = [];
-  for (const rule of quality?.rules ?? []) {
-    for (const hit of rule.affected_sections ?? []) {
-      if (hitSectionKey(hit) === wanted) result.push({ rule, hit });
-    }
+function categoryRows(board: RedlineBoard | null | undefined): RedlineBoardCategory[] {
+  const categories = board?.categories ?? {};
+  const ordered = (board?.category_order?.length ? board.category_order : REDLINE_CATEGORY_ORDER)
+    .map(key => categories[key])
+    .filter((item): item is RedlineBoardCategory => !!item);
+  const known = new Set(ordered.map(item => item.key));
+  // 后端新增未知类别时前端不丢数据：追加在固定三栏之后，标题退回机器键。
+  for (const [key, item] of Object.entries(categories)) {
+    if (!known.has(key) && item) ordered.push({ ...item, title: item.title || key });
   }
-  return result;
+  return ordered;
 }
 
-function readWarnings(value: unknown): string[] {
-  if (!value || typeof value !== 'object') return [];
-  const warnings = (value as Record<string, unknown>).verify_warnings;
-  return Array.isArray(warnings) ? warnings.filter((item): item is string => typeof item === 'string' && !!item.trim()) : [];
+export function redlineCategories(board: RedlineBoard | null | undefined): RedlineBoardCategory[] {
+  const rows = categoryRows(board);
+  if (rows.length) return rows;
+  return REDLINE_CATEGORY_ORDER.map(key => ({ key, title: REDLINE_CATEGORY_TITLES[key], count: 0, group_count: 0, groups: [] }));
 }
 
-function responseTaskMap(responseTasks: unknown): Map<string, Record<string, unknown>> {
-  const result = new Map<string, Record<string, unknown>>();
-  if (Array.isArray(responseTasks)) {
-    for (const item of responseTasks) {
-      if (item && typeof item === 'object') {
-        const key = String((item as Record<string, unknown>).task_id ?? '').trim();
-        if (key) result.set(key, item as Record<string, unknown>);
-      }
-    }
-  } else if (responseTasks && typeof responseTasks === 'object') {
-    for (const [key, item] of Object.entries(responseTasks as Record<string, unknown>)) {
-      if (item && typeof item === 'object') result.set(key, item as Record<string, unknown>);
-    }
-  }
-  return result;
+export function redlineCounts(board: RedlineBoard | null | undefined): RedlineCounts {
+  const rows = redlineCategories(board);
+  const byCategory = Object.fromEntries(rows.map(item => [item.key, item.count ?? 0]));
+  const groups = board?.total_groups ?? rows.reduce((sum, item) => sum + (item.group_count ?? item.groups?.length ?? 0), 0);
+  const items = board?.total_items ?? rows.reduce((sum, item) => sum + (item.count ?? 0), 0);
+  return { items, groups, byCategory };
 }
 
-function verifySectionMap(technicalVerify: unknown): Map<string, string[]> {
-  const result = new Map<string, string[]>();
-  if (!technicalVerify || typeof technicalVerify !== 'object') return result;
-  const sections = (technicalVerify as Record<string, unknown>).sections;
-  const entries: Array<[string, unknown]> = Array.isArray(sections)
-    ? sections.flatMap(item => item && typeof item === 'object' ? [[String((item as Record<string, unknown>).task_id ?? ''), item]] as Array<[string, unknown]> : [])
-    : sections && typeof sections === 'object' ? Object.entries(sections as Record<string, unknown>) : [];
-  for (const [key, item] of entries) {
-    if (!key) continue;
-    const warnings = readWarnings(item);
-    if (warnings.length) result.set(key, warnings);
-  }
-  return result;
+export function redlineOverview(board: RedlineBoard | null | undefined): { tone: 'success' | 'warning' | 'neutral'; text: string } {
+  if (!board) return { tone: 'neutral', text: '红线台尚未生成，先完成正文生成。' };
+  const counts = redlineCounts(board);
+  if (!counts.items) return { tone: 'success', text: '三栏红线台当前无未闭环事项' };
+  return { tone: 'warning', text: `${counts.items} 项红线或缺口 · 聚合为 ${counts.groups} 组` };
 }
 
-/** 覆盖行优先读自身 verify_warnings；旧契约漏字段时再从 response_tasks / technical_verify 按 task_id 兜底回填。 */
-export function rowsWithDerivedWarnings(rows: CoverageRow[], responseTasks: unknown, technicalVerify: unknown): CoverageRow[] {
-  const tasks = responseTaskMap(responseTasks);
-  const sections = verifySectionMap(technicalVerify);
-  return rows.map(row => {
-    if (Array.isArray(row.verify_warnings) && row.verify_warnings.length) return row;
-    const key = (row.task_id || '').trim();
-    const warnings = readWarnings(tasks.get(key)).concat(sections.get(key) ?? []);
-    return warnings.length ? { ...row, verify_warnings: [...new Set(warnings)] } : row;
-  });
+export function redlineSectionLabel(section: RedlineBoardSection | undefined): string {
+  if (!section) return '全卷';
+  return [section.number, section.title].filter(Boolean).join(' ') || section.key || '全卷';
 }
 
-export function qualityInstruction(rule: TechnicalQualityRule, hit: TechnicalQualityHit): string {
-  const hint = (hit.rewrite_hint || rule.suggestion || '').trim();
-  const reason = (hit.reason || rule.detail || rule.name).trim();
-  return `针对质量核对「${rule.name}」调整本节正文：${reason}${hint ? `。修改方向：${hint}` : ''}。不得新增未经招标要求或事实支持的承诺。`;
+export function redlineGroupSections(group: RedlineBoardGroup, limit = 3): { shown: RedlineBoardSection[]; rest: number } {
+  const sections = group.sections ?? [];
+  return { shown: sections.slice(0, limit), rest: Math.max(0, sections.length - limit) };
 }
 
-export function sectionStreamRequestBody(sectionKeys: string[]): Record<string, unknown> {
-  const keys = [...new Set(sectionKeys.map(key => key.trim()).filter(Boolean))];
-  if (keys.length === 1) return { section: keys[0] };
-  return keys.length > 1 ? { sections: keys } : {};
+export function redlineRootCauseLabel(code: string | undefined): string {
+  const labels: Record<string, string> = {
+    redline_unaddressed: '红线未响应',
+    negative_deviation: '负偏离阻断',
+    redline_conflict: '红线口径冲突',
+    cross_section_numeric_conflict: '跨章数值冲突',
+    placeholder_gap: '人工补录',
+    commitment_t2_pending: '商务拍板',
+    dataset_empty: '空库提示',
+    fact_sheet_conflict: '事实表冲突',
+    internal_response_target: '内部响应目标',
+    staffing_numeric_conflict: '人数口径冲突',
+    scoring_response_gap: '评分点未落实',
+    vague_commitment: '空泛承诺',
+    unregistered_stack: '未登记技术栈',
+    clause_reference_mismatch: '条款引用错配',
+    internal_reference_leak: '内部资料泄露',
+    foreign_entity_residue: '外项目实体残留',
+    unverified_claim: '佐证待复核',
+    content_missing: '正文缺失',
+    verify_warning: '核验警示',
+    verify_warning_unavailable: '核验链路待复核',
+  };
+  if (!code) return '待处理';
+  if (code.startsWith('evidence_gate.')) return '证据门禁';
+  return labels[code] ?? code;
 }
 
 export type BatchStreamProgress = { total: number; completed: number; failed: number };
@@ -126,27 +98,27 @@ export function reduceBatchProgress(progress: BatchStreamProgress, event: Record
   return progress;
 }
 
+export function sectionStreamRequestBody(sectionKeys: string[]): Record<string, unknown> {
+  const keys = [...new Set(sectionKeys.map(key => key.trim()).filter(Boolean))];
+  if (keys.length === 1) return { section: keys[0] };
+  return keys.length > 1 ? { sections: keys } : {};
+}
+
 export type RegenerationOutcome = 'done' | 'failed' | 'skipped';
 export type RegenerationFeedback = {
   key: string;
-  beforeWarnings: number;
-  afterWarnings: number;
   failed: boolean;
   generated: boolean;
   message: string;
 };
 
-/** 对比重生成前后的质量命中数，生成覆盖视图需要展示的复检结论。 */
+/** 重新生成反馈只陈述生成事实；风险是否消除以刷新后的红线台为准，避免复活质量 8 条口径。 */
 export function buildRegenerationFeedback(
   sectionKeys: string[],
-  beforeQuality: TechnicalQuality | null | undefined,
-  afterQuality: TechnicalQuality | null | undefined,
   failures: Record<string, string> | string = {},
   outcomes: Record<string, RegenerationOutcome> = {},
 ): RegenerationFeedback[] {
   return [...new Set(sectionKeys.map(key => key.trim()).filter(Boolean))].map(key => {
-    const beforeWarnings = qualityHitsForSection(beforeQuality, key).length;
-    const afterWarnings = qualityHitsForSection(afterQuality, key).length;
     const failureMessage = typeof failures === 'string' ? failures : (failures[key] || '');
     const outcome = outcomes[key] ?? 'skipped';
     const failed = !!failureMessage || outcome === 'failed';
@@ -155,9 +127,7 @@ export function buildRegenerationFeedback(
       ? `本节重新生成失败：${failureMessage || '服务端返回失败终态'}`
       : !generated
         ? '本节未被服务端确认为重新生成目标，或未收到完成事件，未生成新正文'
-        : afterWarnings === 0
-          ? '本节已重新生成并完成复检：警示已消除'
-          : `本节已重新生成并完成复检：仍余 ${afterWarnings} 项警示`;
-    return { key, beforeWarnings, afterWarnings, failed, generated, message };
+        : '本节已重新生成；请按刷新后的红线台继续核对剩余风险';
+    return { key, failed, generated, message };
   });
 }

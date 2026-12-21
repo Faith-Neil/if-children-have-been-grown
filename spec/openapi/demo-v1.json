@@ -48343,6 +48343,14 @@
           },
           "status": {
             "type": "string",
+            "enum": [
+              "not_started",
+              "generated_unchecked",
+              "completed",
+              "pending_human",
+              "human_handled",
+              "interrupted"
+            ],
             "title": "Status"
           },
           "status_label": {
@@ -50463,6 +50471,36 @@
             ],
             "title": "Response Type"
           },
+          "effective_response_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "comply",
+                  "exceed",
+                  "deviate",
+                  "not_applicable",
+                  "pending_review"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Response Type",
+            "description": "覆盖视图与矩阵同调的生效响应类型；人工优先，其次正文派生"
+          },
+          "response_type_source": {
+            "type": "string",
+            "enum": [
+              "manual",
+              "derived",
+              "none"
+            ],
+            "title": "Response Type Source",
+            "description": "effective_response_type 来源",
+            "default": "none"
+          },
           "digest_id": {
             "type": "string",
             "title": "Digest Id",
@@ -50519,7 +50557,7 @@
             "items": {},
             "type": "array",
             "title": "Verify Warnings",
-            "description": "本节事实/SLA/跨章冲突核验警示（已排除人工忽略项），覆盖视图与质量 8 条联动数据源"
+            "description": "行级核验警示；任务级核验警示只在红线台聚合展示"
           },
           "dismissed_warnings_count": {
             "type": "integer",
@@ -59502,6 +59540,225 @@
         "type": "object",
         "title": "RagflowConfigUpdateRequest"
       },
+      "RedlineBoard": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "title": "Version",
+            "default": 1
+          },
+          "category_order": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Category Order"
+          },
+          "categories": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RedlineBoardCategory"
+            },
+            "type": "object",
+            "title": "Categories"
+          },
+          "total_groups": {
+            "type": "integer",
+            "title": "Total Groups",
+            "default": 0
+          },
+          "total_items": {
+            "type": "integer",
+            "title": "Total Items",
+            "default": 0
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "RedlineBoard"
+      },
+      "RedlineBoardAction": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "title": "Kind",
+            "default": ""
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "default": ""
+          },
+          "target": {
+            "type": "string",
+            "title": "Target",
+            "default": ""
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "RedlineBoardAction"
+      },
+      "RedlineBoardCategory": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count",
+            "default": 0
+          },
+          "group_count": {
+            "type": "integer",
+            "title": "Group Count",
+            "default": 0
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/RedlineBoardGroup"
+            },
+            "type": "array",
+            "title": "Groups"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "key",
+          "title"
+        ],
+        "title": "RedlineBoardCategory"
+      },
+      "RedlineBoardGroup": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "category": {
+            "type": "string",
+            "title": "Category"
+          },
+          "root_cause_code": {
+            "type": "string",
+            "title": "Root Cause Code"
+          },
+          "fact_key": {
+            "type": "string",
+            "title": "Fact Key"
+          },
+          "section": {
+            "type": "string",
+            "title": "Section",
+            "default": ""
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/RedlineBoardSection"
+            },
+            "type": "array",
+            "title": "Sections"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count",
+            "default": 0
+          },
+          "quote": {
+            "type": "string",
+            "title": "Quote",
+            "default": ""
+          },
+          "action": {
+            "$ref": "#/components/schemas/RedlineBoardAction"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RedlineBoardItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "category",
+          "root_cause_code",
+          "fact_key"
+        ],
+        "title": "RedlineBoardGroup"
+      },
+      "RedlineBoardItem": {
+        "properties": {
+          "section": {
+            "type": "string",
+            "title": "Section",
+            "default": ""
+          },
+          "quote": {
+            "type": "string",
+            "title": "Quote",
+            "default": ""
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail",
+            "default": ""
+          },
+          "value": {
+            "type": "string",
+            "title": "Value",
+            "default": ""
+          },
+          "entry_id": {
+            "type": "string",
+            "title": "Entry Id",
+            "default": ""
+          },
+          "task_id": {
+            "type": "string",
+            "title": "Task Id",
+            "default": ""
+          },
+          "warning": {
+            "type": "string",
+            "title": "Warning",
+            "default": ""
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "RedlineBoardItem"
+      },
+      "RedlineBoardSection": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "default": ""
+          },
+          "number": {
+            "type": "string",
+            "title": "Number",
+            "default": ""
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "default": ""
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "RedlineBoardSection"
+      },
       "RelatedBidAck": {
         "properties": {
           "reason": {
@@ -60204,7 +60461,7 @@
             "items": {},
             "type": "array",
             "title": "Verify Warnings",
-            "description": "本节核验警示（事实/SLA/跨章冲突），质量 8 条动态质检数据源"
+            "description": "本节核验警示（事实/SLA/跨章冲突），红线台聚合数据源"
           },
           "confirmed_by": {
             "anyOf": [
@@ -64826,9 +65083,18 @@
             "title": "Content"
           },
           "technical_quality": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Technical Quality"
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Technical Quality",
+            "description": "deprecated：质量 8 条用户面已退役，恒为 null",
+            "deprecated": true
           }
         },
         "additionalProperties": true,
@@ -67508,6 +67774,12 @@
             "type": "boolean",
             "title": "Plan Confirmed"
           },
+          "plan_confirmed_effective": {
+            "type": "boolean",
+            "title": "Plan Confirmed Effective",
+            "description": "读时派生：parse_confirmed 与 plan_confirmed 同时成立才有效；存量数据不批量迁移",
+            "default": false
+          },
           "source_fingerprint": {
             "type": "string",
             "title": "Source Fingerprint",
@@ -67634,7 +67906,8 @@
                 "type": "null"
               }
             ],
-            "description": "质量八条抽检结果"
+            "description": "deprecated：质量 8 条用户面已退役，恒为 null",
+            "deprecated": true
           },
           "response_tasks": {
             "items": {
@@ -67651,6 +67924,17 @@
             "type": "array",
             "title": "Coverage Rows",
             "description": "覆盖视图五行数据源"
+          },
+          "redline_board": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RedlineBoard"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "覆盖视图三栏红线台；任务级告警只在此聚合展示"
           },
           "filtered_clause_rows": {
             "items": {

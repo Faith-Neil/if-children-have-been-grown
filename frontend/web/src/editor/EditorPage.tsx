@@ -70,7 +70,6 @@ import { EditorAuxiliaryDrawers } from './EditorAuxiliaryDrawers.tsx';
 import { CommitmentDrawer } from './CommitmentDrawer.tsx';
 import { useEditorOperations } from './useEditorOperations.ts';
 import { IDLE_SAVE_MS, editorTimings, lockHolderLabel, savedLabel, shouldAutosave, type EditorTimings } from './autosave-core.ts';
-import { qualityHitsForSection } from '../project/coverage-quality-core.ts';
 import { isScoringExtractMissing, sortUnassignedPool, userRemovedRequirementIds, withAcknowledgeScoringMissing } from '../project/iss076-plan-confirm.ts';
 import {
   applyErrorNotice,
@@ -748,10 +747,8 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
   const assistantSectionDetails = useMemo(() => {
     if (!techSection) return null;
     const rows = (workspace.coverage_rows ?? []).filter(row => row.task_id === techSection);
-    const qualityWarnings = qualityHitsForSection(workspace.technical_quality, techSection)
-      .map(item => `${item.rule.name}：${item.hit.reason}`);
     const rowWarnings = rows.flatMap(row => row.verify_warnings ?? []);
-    // ISSUE-083 PR-2：节级 Evidence Gate 缺口（未自愈项）与质量告警同列展示。
+    // ISSUE-083 PR-2/PR-3：助手上下文只保留行级核验提示与节级 Evidence Gate 缺口；质量 8 条用户面已下线。
     const tasks = workspace.response_tasks ?? [];
     const task = (Array.isArray(tasks) ? tasks : Object.values(tasks as Record<string, ResponseTask>)).find(
       (item: ResponseTask) => item.task_id === techSection || item.outline_number === techSection,
@@ -759,10 +756,10 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
     const gateWarnings = (task?.evidence_gate?.gaps ?? []).map((hit: EvidenceGateHit) => `证据门禁：${hit.message ?? hit.excerpt ?? hit.category}`);
     return {
       tenderPoints: rows.map(row => row.text).filter(Boolean).slice(0, 6),
-      qualityWarnings: [...new Set([...rowWarnings, ...qualityWarnings, ...gateWarnings])],
+      qualityWarnings: [...new Set([...rowWarnings, ...gateWarnings])],
       source: assistantPrefill?.source,
     };
-  }, [workspace.coverage_rows, workspace.technical_quality, workspace.response_tasks, techSection, assistantPrefill?.source]);
+  }, [workspace.coverage_rows, workspace.response_tasks, techSection, assistantPrefill?.source]);
 
   useEffect(() => {
     if (!technicalOutline) return;
@@ -1066,7 +1063,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
     headings: technicalOutline.headings,
     missing: technicalOutline.missing,
     unassigned: technicalOutline.unassigned_requirements ?? [],
-    reviewTitles: workspace.technical_needs_review ?? workspace.technical_quality?.review_titles ?? [],
+    reviewTitles: workspace.technical_needs_review ?? [],
     chapterContent: outlineChapter.id === chapterId ? content : outlineChapter.content,
     confirmed: workspace.plan_confirmed,
     canPrepare: projectCan(workspace, 'prepare_sources'),

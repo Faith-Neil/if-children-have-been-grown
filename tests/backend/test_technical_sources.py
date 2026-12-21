@@ -442,8 +442,25 @@ def test_matching_history_stays_no_deviation_and_lower_history_is_negative():
     assert not blocked["requirements"]["r"].get("history_filename")
 
 
-def _confirm_plan(client, headers, project_id):
+def _confirm_parse(client, headers, project_id):
+    """按正式顺序确认全部矩阵条款，再确认解析结果。"""
     workspace = client.get(f"/api/v1/projects/{project_id}/workspace", headers=headers).json()
+    revision = workspace["revision"]
+    for row in workspace["requirements"]:
+        if row.get("status") == "pending":
+            revision = _patch_requirement(client, headers, project_id, revision, row["id"], {"status": "confirmed"})
+    workspace = client.get(f"/api/v1/projects/{project_id}/workspace", headers=headers).json()
+    confirmed = client.post(
+        f"/api/v1/projects/{project_id}/parse/confirm",
+        headers={**headers, "If-Match": str(workspace["revision"]), "Idempotency-Key": str(uuid4())},
+        json={},
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    return client.get(f"/api/v1/projects/{project_id}/workspace", headers=headers).json()
+
+
+def _confirm_plan(client, headers, project_id):
+    workspace = _confirm_parse(client, headers, project_id)
     chapter = next(item for item in workspace["chapters"] if item["volume"] == "technical" and item["id"] == workspace["technical_outline"]["chapter_id"])
     confirmed = client.post(
         f"/api/v1/projects/{project_id}/plan",
@@ -492,7 +509,7 @@ def test_draft_failure_does_not_write_a_satisfied_response():
 def test_section_text_follows_write_order_and_one_section_can_fail():
     from icg.domain.domain import DomainError
     from icg.domain.technical_volume import assert_ready, produce_section
-    blocked = {"plan_confirmed": False, "technical_outline": {"headings": []}, "technical_retrieval": "done", "requirements": {}}
+    blocked = {"parse_confirmed": True, "plan_confirmed": False, "technical_outline": {"headings": []}, "technical_retrieval": "done", "requirements": {}}
     with pytest.raises(DomainError) as caught:
         assert_ready(SimpleNamespace(chapters={}), "p", blocked)
     assert caught.value.code == "REQUIREMENT_NOT_READY"

@@ -123,6 +123,7 @@ def test_write_volume_retry_never_rewrites_unselected_section():
         {"level": 1, "number": "2", "title": "保障措施", "task_id": "t2", "requirement_id": "r2", "requirement_ids": ["r2"]},
     ]
     workflow = {
+        "parse_confirmed": True,
         "plan_confirmed": True,
         "technical_outline": {"chapter_id": "c1", "headings": headings},
         "requirements": {
@@ -180,6 +181,7 @@ def test_write_volume_failed_retry_section_byte_preserved():
         {"level": 1, "number": "2", "title": "保障措施", "task_id": "t2", "requirement_id": "r2", "requirement_ids": ["r2"]},
     ]
     workflow = {
+        "parse_confirmed": True,
         "plan_confirmed": True,
         "technical_outline": {"chapter_id": "c1", "headings": headings},
         "requirements": {

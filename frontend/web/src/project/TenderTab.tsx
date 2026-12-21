@@ -168,6 +168,14 @@ export function TenderPage() {
     } catch (error) { report(error); }
   }
 
+  async function confirmParse() {
+    try {
+      await mutate(`/api/v1/projects/${workspace.project.id}/parse/confirm`, 'POST', {});
+    } catch {
+      /* 后台列出的未满足前提已由统一错误提示显示 */
+    }
+  }
+
   function sample() {
     const text =
       '合成招标文件：星河数据库维保服务项目\n招标编号：DEMO-2026-001\n投标截止时间：2026-12-31T17:00:00+08:00\n服务期限：12个月\n采购人：星河科技（虚构）\n★技术要求：提供数据库日常巡检，每月提交巡检报告。\n技术要求：重大故障响应不超过30分钟，处理方案由双方核对。\n商务要求：投标人应提供有效企业资质证明。\n商务要求：提供同类项目业绩证明，所有资料仅使用合成测试数据。\n';
@@ -226,8 +234,13 @@ export function TenderPage() {
         <Alert type="success" showIcon className="page-notice" data-testid="technical-outline-ready"
           message="已拟技术目录草稿。"
           action={<Space size={8}>
-            {!workspace.plan_confirmed && <Button size="small" type="link" onClick={() => navigate('editor')}>去确认目录</Button>}
-            <Button size="small" type="primary" onClick={() => navigate('editor')} data-testid="tender-next-editor">下一步：进入编辑台撰写</Button>
+            {!workspace.parse_confirmed && (
+              <Button size="small" type="primary" disabled={!projectCan(workspace, 'prepare_sources')} onClick={() => void confirmParse()} data-testid="parse-confirm-button">
+                我已核对，确认解析结果
+              </Button>
+            )}
+            {workspace.parse_confirmed && !workspace.plan_confirmed && <Button size="small" type="link" onClick={() => navigate('editor')}>去确认目录</Button>}
+            <Button size="small" type="primary" disabled={!workspace.parse_confirmed} onClick={() => navigate('editor')} data-testid="tender-next-editor">下一步：进入编辑台撰写</Button>
           </Space>} />
       )}
       {technicalOnly && honesty.degraded && !parseJobActive && (

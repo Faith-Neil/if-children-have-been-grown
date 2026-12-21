@@ -236,6 +236,7 @@ def _confirm_env(workflow):
 def _confirm_workflow():
     """目录确认合成场景：r1 已挂载，r2 未挂载（普通），r3 未挂载（user_removed）。"""
     return {
+        "parse_confirmed": True,
         "requirements": {
             "r1": {"id": "r1", "technical_clause": True, "status": "confirmed", "text": "提供系统巡检服务", "section_kind": "spec", "fragments": [], "source": {"page": 2}},
             "r2": {"id": "r2", "technical_clause": True, "status": "confirmed", "text": "提供数据库备份恢复服务", "section_kind": "spec", "fragments": [], "source": {"page": 2}},

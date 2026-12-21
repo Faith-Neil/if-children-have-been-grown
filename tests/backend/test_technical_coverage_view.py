@@ -28,12 +28,14 @@ def test_rag_summary_status_follows_hits_and_errors():
 
 
 def test_confirm_reasons():
-    assert confirm_reasons({"generation_status": "failed"}, False) == ["生成失败"]
-    assert confirm_reasons({"generation_status": "pending"}, True) == []
+    assert confirm_reasons({"generation_status": "failed"}) == ["生成失败"]
+    assert confirm_reasons({"generation_status": "pending"}) == []
     generated = {"generation_status": "generated", "response_status": "needs_confirm", "rag": {"status": "empty"},
                  "constraint_check": {"missing": ["R-01"]}}
-    assert confirm_reasons(generated, True) == ["知识库无依据", "废标约束待核", "质量八条未达标"]
-    assert confirm_reasons({**generated, "response_status": "confirmed"}, True) == []
+    assert confirm_reasons(generated) == ["知识库无依据", "废标约束待核"]
+    assert "质量八条未达标" not in confirm_reasons(generated)
+    assert confirm_reasons({**generated, "verify_warnings": ["需复核"]})[-1] == "后置核验待复核"
+    assert confirm_reasons({**generated, "response_status": "confirmed"}) == []
 
 
 def _generate(client):

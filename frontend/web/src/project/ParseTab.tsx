@@ -191,21 +191,17 @@ export function ParsePage() {
           <Button size="small" onClick={() => setReferencesOpen(true)} data-testid="references-button">
             引用未解析 {review ? gateCount(review, 'REFERENCES_UNRESOLVED') : references.length}
           </Button>
-          {isTechnicalOnly ? (
-            <Button size="small" onClick={() => navigate('editor')} data-testid="parse-to-editor-button">
-              回编辑台确认目录
-            </Button>
-          ) : (
-            <Button
-              type="primary"
-              size="small"
-              disabled={busy || !lead || !workspace.requirements.length || !canConfirm}
-              onClick={confirm}
-              data-testid="parse-confirm-button"
-            >
-              {workspace.parse_confirmed ? '已确认解析结果' : '确认解析结果并进入矩阵'}
-            </Button>
-          )}
+          <Button
+            type="primary"
+            size="small"
+            disabled={busy || !lead || !workspace.requirements.length || !canConfirm}
+            onClick={confirm}
+            data-testid="parse-confirm-button"
+          >
+            {workspace.parse_confirmed
+              ? '已确认解析结果'
+              : isTechnicalOnly ? '确认解析结果并回编辑台' : '确认解析结果并进入矩阵'}
+          </Button>
           {!isTechnicalOnly && review && (
             <Tooltip title={unmetGates(review).map(g => `${g.label}：${g.count}`).join('；') || undefined}>
               <span className={unmetGates(review).length ? 'orange' : 'muted'} data-testid="parse-gate-summary">{gateSummary(review)}</span>

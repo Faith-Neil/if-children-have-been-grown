@@ -21,6 +21,18 @@ test('status tag distinguishes not generated, unchecked, stale, completed and pe
   assert.equal(loopStatus({ loop: loop(), has_content: true }).label, '待人工处理');
 });
 
+
+test('generated unchecked is explicit and unknown enums fall back safely', () => {
+  const generated = loop({ status: 'generated_unchecked', kind: 'unrecorded', loop_no: 0 });
+  assert.deepEqual(loopStatus({ loop: generated, has_content: true }), { color: 'gold', label: '已生成未检查' });
+  assert.equal(loopStatus({ loop: loop({ status: 'future_state' }), has_content: true }).label, '状态：future_state');
+  const items = timelineLoops({ loop: loop({ loop_no: 4, kind: 'technical_volume' }), history: [
+    { loop_no: 1, kind: 'unrecorded', stop_reason: 'ALL_RESOLVED', rounds: [], rolled_back: false, started_at: 'a' },
+  ] });
+  assert.equal(items[0].kind_label, '整卷生成');
+  assert.equal(items[1].kind_label, '未记录循环');
+});
+
 test('round summary names who fixed which paragraph', () => {
   const round = { round: 1, found: 3, new: 0, resolved: 0, modified_paragraphs: [0, 2], conclusion: '继续修正',
     fixes: [{ paragraph_index: 0, by: 'model', codes: ['A'] }, { paragraph_index: 2, by: 'rule', codes: ['B'] }] };

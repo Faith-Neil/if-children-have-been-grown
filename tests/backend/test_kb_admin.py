@@ -577,3 +577,42 @@ def test_rebuild_failure_never_infers_orphan_delete_by_alias_or_listing(client, 
     assert alias_id in fake.datasets
     after_delete_calls = [call for call in fake.calls if call[0] == "DELETE" and call[1] == "/api/v1/datasets"]
     assert len(after_delete_calls) == len(before_delete_calls), "未创建新库时不得调用 delete_dataset 清理任何推断对象"
+
+
+def test_patch_metadata_overwrites_only_explicit_non_empty_keys(client):
+    # PR-1 尾项：上传人工值与解析器派生值不同，且本次仅 PATCH quality_tier 时，
+    # 检索用 meta_fields 中未提交的解析标签必须保留，不能被旧 user_meta 回填覆盖。
+    admin = login(client, ADMIN)
+    doc = _upload(client, admin, "materials", "合成产品手册.docx",
+                  "# 合成产品手册\n\n数据库备份工具产品手册。",
+                  product_family="upload-family", quality_tier="normal")
+
+    def seed_parsed_meta(state):
+        index = (state.service_stores.get("kb_index") or {}).get("alpha") or {}
+        target = next(item for item in (index.get("files") or {}).values()
+                      if item.get("document_id") == doc["document_id"])
+        target["meta_fields"] = {
+            **dict(target.get("meta_fields") or {}),
+            "product_family": "parsed-family",
+            "model": "parsed-model",
+            "quality_tier": "normal",
+        }
+
+    client.app.state.service.repository.transaction(seed_parsed_meta)
+    patched = client.patch(f"/api/v1/kb-admin/datasets/materials/documents/{doc['document_id']}",
+                           headers=admin, json={"metadata": {"quality_tier": "benchmark"}})
+    assert patched.status_code == 200, patched.text
+
+    captured = {}
+
+    def read_back(state):
+        index = (state.service_stores.get("kb_index") or {}).get("alpha") or {}
+        captured["target"] = next(item for item in (index.get("files") or {}).values()
+                                  if item.get("document_id") == doc["document_id"])
+
+    client.app.state.service.repository.transaction(read_back)
+    target = captured["target"]
+    assert target["user_meta"]["product_family"] == "upload-family"
+    assert target["meta_fields"]["quality_tier"] == "benchmark"
+    assert target["meta_fields"]["product_family"] == "parsed-family"
+    assert target["meta_fields"]["model"] == "parsed-model"

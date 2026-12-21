@@ -140,11 +140,11 @@ def check_volume_blockers(
             from icg.domain.evidence_gate import enterprise_materials_view, gate_issues
             chapters = [c for c in state.chapters.values()
                         if getattr(c, "project_id", "") == project_id and getattr(c, "volume", "") == volume_id]
-            from icg.domain.check_orchestrator import release_key
+            from icg.domain.check_orchestrator import release_record_for
             releases = workflow.get("check_releases") or {}
             gate = [i for i in gate_issues(workflow, chapters=chapters,
                                            materials=enterprise_materials_view(state, project_id, workflow))
-                    if not i.get("released") and release_key(i) not in releases]
+                    if not i.get("released") and not release_record_for(i, releases)]
             if gate:
                 first = gate[0]
                 raise VolumeGateError(

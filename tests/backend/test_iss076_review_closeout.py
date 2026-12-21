@@ -74,7 +74,7 @@ def test_scoring_missing_aggregates_across_files_and_confirm_still_blocks():
     from icg.domain.technical_clause_extract import apply_technical_extract
     from icg.domain.technical_outline import confirm_directory
 
-    workflow = {"requirements": {}, "files": {"main": {}, "spec": {}}}
+    workflow = {"parse_confirmed": True, "requirements": {}, "files": {"main": {}, "spec": {}}}
     apply_technical_extract(workflow, "main", C_PAGES, set(), model=None)
     assert workflow["scoring_extract_missing"] is True
     apply_technical_extract(workflow, "spec", ["第四章 技术规范\n4.1 提供系统巡检服务。"], set(), model=None)

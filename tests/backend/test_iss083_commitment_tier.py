@@ -132,3 +132,26 @@ def test_value_or_basis_change_requires_redecision():
     assert not after.get("approved_by")
     assert str(after.get("tier")) == "T2"
     assert t2_pending_hits(wf), "值变后重新进入待拍板"
+
+
+def test_same_value_decision_not_inherited_after_first_revoked():
+    # PR-2 尾项：两条同类同值承诺，第一条废止后重冻导致第二条 key 前移；
+    # 决定复用必须绑定稳定 source_requirement_id，第二条绝不继承第一条的 reject/approve。
+    from icg.domain.commitment_ledger import freeze_commitment_ledger
+    row1 = {
+        "id": "r1", "technical_clause": True,
+        "text": "一级故障 4 小时内恢复", "extracted_summary": "一级故障 4 小时内恢复",
+        "requirement_scope": "technical", "history_quote": "历史项目一级故障 1 小时内恢复",
+    }
+    row2 = dict(row1, id="r2")
+    wf = {"requirements": {"r1": row1, "r2": row2}, "technical_facts": {}}
+    freeze_commitment_ledger(wf)
+    entries = _live_entries(wf)
+    first = next(item for item in entries if item.get("source_requirement_ids") == ["r1"])
+    apply_decision(wf, first["commitment_key"], "reject", "不承诺缩短恢复时限", _User(), now=0)
+    wf["requirements"]["r1"]["superseded_by"] = "r3"
+    freeze_commitment_ledger(wf)
+    remaining = [item for item in _live_entries(wf) if item.get("source_requirement_ids") == ["r2"]]
+    assert len(remaining) == 1
+    assert not remaining[0].get("decision")
+    assert not remaining[0].get("approved_by")

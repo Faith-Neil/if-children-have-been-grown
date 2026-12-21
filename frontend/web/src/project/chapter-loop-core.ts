@@ -19,15 +19,19 @@ export function fetchChapterLoop(projectId: string, token: string | null, chapte
 
 export const KIND_LABELS: Record<string, string> = {
   generation_candidate: '生成后循环', generation: '生成后循环', recheck: '重新检查',
+  technical_volume: '整卷生成', unrecorded: '未记录循环',
 };
 
 export function loopStatus(row: Pick<ChapterLoopRow, 'loop' | 'has_content'>): { color: string; label: string } {
   if (!row.loop) return row.has_content ? { color: 'default', label: '未检查' } : { color: 'default', label: '未生成' };
   if (row.loop.status === 'interrupted') return { color: 'red', label: '异常中断' };
   if (row.loop.stale) return { color: 'gold', label: '正文已改动，待复查' };
+  if (row.loop.status === 'generated_unchecked') return { color: 'gold', label: '已生成未检查' };
   if (row.loop.status === 'completed') return { color: 'green', label: '已完成' };
   if (row.loop.status === 'pending_human') return { color: 'orange', label: '待人工处理' };
-  return { color: 'blue', label: '人工已处理' };
+  if (row.loop.status === 'human_handled') return { color: 'blue', label: '人工已处理' };
+  // 后端新增状态时页面保持可读，不把未知状态误判成人工已处理。
+  return { color: 'default', label: row.loop.status ? `状态：${row.loop.status}` : '状态未记录' };
 }
 
 // 中断的章节按钮写“重试”，其余仍是“重新检查”；两者调用同一个重新检查接口。
@@ -111,7 +115,7 @@ export type TimelineLoop = {
 // 最近一次在前；历史条目按 loop_no 倒序。
 export function timelineLoops(detail: Pick<ChapterLoopDetail, 'loop' | 'history'>): TimelineLoop[] {
   const toItem = (entry: ChapterLoopState | ChapterLoopHistoryEntry, current: boolean): TimelineLoop => ({
-    loop_no: entry.loop_no, kind: entry.kind, kind_label: KIND_LABELS[entry.kind] ?? entry.kind,
+    loop_no: entry.loop_no, kind: entry.kind, kind_label: KIND_LABELS[entry.kind] ?? (entry.kind ? `类型：${entry.kind}` : '未记录类型'),
     started_at: entry.started_at, stop_reason: entry.stop_reason,
     stop_reason_label: entry.stop_reason_label || entry.stop_reason, rolled_back: entry.rolled_back,
     rounds: entry.rounds ?? [], meta: entry.meta, checked_revision: entry.checked_revision, result_revision: entry.result_revision, current,

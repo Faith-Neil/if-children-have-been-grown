@@ -17,7 +17,7 @@ def _volume_fixture(titles):
         headings.append({"level": 1, "number": str(index), "title": title, "task_id": tid, "requirement_id": rid, "requirement_ids": [rid]})
         requirements[rid] = {"id": rid, "technical_clause": True, "text": f"{title}的招标要求", "extracted_summary": f"{title}的招标要求", "status": "confirmed", "response": "按招标执行", "response_type": "comply"}
         tasks[tid] = {"task_id": tid, "requirement_ids": [rid], "response_points": [f"{title}的招标要求"]}
-    workflow = {"plan_confirmed": True, "technical_outline": {"chapter_id": "c1", "headings": headings}, "requirements": requirements, "response_tasks": tasks, "files": {}}
+    workflow = {"parse_confirmed": True, "plan_confirmed": True, "technical_outline": {"chapter_id": "c1", "headings": headings}, "requirements": requirements, "response_tasks": tasks, "files": {}}
     chapter = SimpleNamespace(id="c1", content="", revision=1)
     state = SimpleNamespace(chapters={"c1": chapter}, projects={"p": SimpleNamespace(id="p", company_id="alpha")})
     return state, workflow, chapter

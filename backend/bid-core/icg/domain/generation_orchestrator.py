@@ -558,6 +558,8 @@ class GenerationOrchestratorMixin:
         if previous:
             return {"previous": previous}
         workflow = self._workflow(snapshot, project_id)
+        from icg.domain.workflow_guards import require_parse_confirmed
+        require_parse_confirmed(workflow)
         if not technical_only(snapshot, project_id) or not workflow.get("technical_outline"):
             raise DomainError(409, "REQUIREMENT_NOT_READY", "目录还没确认。")
         assert_ready(snapshot, project_id, workflow)
@@ -682,6 +684,7 @@ class GenerationOrchestratorMixin:
                     on_event=on_event, cancel=cancel,
                     retry_failed=bool(payload.get("retry_failed")),
                     sections=list(payload.get("sections") or []) or None,
+                    actor_id=principal.user.id,
                 )
                 if cancel is not None and cancel.is_set():
                     inbox.put({"event": "volume.cancelled", "chapter_id": result.get("chapter_id") or ""})
@@ -705,7 +708,7 @@ class GenerationOrchestratorMixin:
                     "revision": drafted_chapter.revision,
                     "response_tasks": workflow.get("response_tasks"),
                     "technical_rag_audit": workflow.get("technical_rag_audit"),
-                    "technical_quality": workflow.get("technical_quality"),
+                    "technical_quality": None,
                     "writer_model": workflow.get("writer_model"),
                     "needs_regeneration": workflow.get("needs_regeneration"),
                     "constraint_check": workflow.get("constraint_check"),
@@ -778,6 +781,7 @@ class GenerationOrchestratorMixin:
             knowledge_base=knowledge_base,
             retry_failed=bool(payload.get("retry_failed")),
             sections=list(payload.get("sections") or []) or None,
+            actor_id=principal.user.id,
         )
         drafted_chapter = state.chapters[result["chapter_id"]]
         return {
@@ -787,7 +791,7 @@ class GenerationOrchestratorMixin:
             "revision": drafted_chapter.revision,
             "response_tasks": workflow.get("response_tasks"),
             "technical_rag_audit": workflow.get("technical_rag_audit"),
-            "technical_quality": workflow.get("technical_quality"),
+            "technical_quality": None,
             "writer_model": workflow.get("writer_model"),
             "needs_regeneration": workflow.get("needs_regeneration"),
             "constraint_check": workflow.get("constraint_check"),
@@ -812,10 +816,18 @@ class GenerationOrchestratorMixin:
         # 逐节落库期间 live 版本已单调推进（如 r11→r12→r13），快照覆盖会让版本倒退（回退到 r11/r12），
         # 编辑台乐观锁与导出留痕全部失真。必须以数据库当前实时版本单调递增。
         chapter.revision = int(getattr(chapter, "revision", 0) or 0) + 1
+        # 质量 8 条用户面已退役：即使历史工作流仍有旧键，也不能被草稿合并原样保留。
+        actual.pop("technical_quality", None)
         live_tasks = dict(actual.get("response_tasks") or {})
         for key in VOLUME_DRAFT_KEYS:
             if drafted.get(key) is not None:
                 actual[key] = drafted[key]
+        if result.get("volume_loop_recorded"):
+            # write_volume 在生成快照里登记的循环事实不会随草稿整体回写（避免覆盖生成期间
+            # 人工队列处理结果）；在提交事务内对 live workflow 重新登记同一事实。
+            # 必须在草稿 constraint_check 合并后登记，缺口才能进入本次循环事实。
+            from icg.domain.technical_volume import _record_volume_loop
+            _record_volume_loop(state, chapter.project_id, actual, chapter, principal.user.id)
         # 承诺账本随正文持久化（ISSUE-083 PR-2 封板 #5）——防覆盖守卫：
         # 生成期间若发生了更新的人工拍板（账本版本变化）或事实表编辑（哈希变化），
         # 绝不以生成快照的旧账本覆盖更新的活态状态。
@@ -878,7 +890,7 @@ def _draft_ledger_payload(workflow: Any, anchors: dict) -> dict:
 
 
 VOLUME_DRAFT_KEYS = (
-    "response_tasks", "technical_rag_audit", "technical_quality", "writer_model",
+    "response_tasks", "technical_rag_audit", "writer_model",
     "needs_regeneration", "constraint_check", "chapter_summaries", "volume_writing_ledger",
     "technical_verify", "writing_blueprints", "document_blueprint", "rag_usage_ledger", "chapter_memory",
     # ISSUE-083 PR-2：跨章去重与事实来源拒收的工作区级审计随草稿持久化，不回退丢失。

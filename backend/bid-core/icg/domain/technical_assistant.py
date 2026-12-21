@@ -260,7 +260,6 @@ class TechnicalSectionAssistant:
         """把写作助手候选按目录边界写入一节；同一事务完成锁/版本校验、版本快照、质量刷新与审计。"""
         from icg.domain.input_snapshot import project_input_fingerprint
         from icg.domain.domain import iso_time, new_id
-        from icg.domain.technical_quality import evaluate_quality
         from icg.domain.technical_volume import _clauses, _leaf_key, outline_heading_markers, replace_section_body, section_body
 
         section = str(payload.get("section") or "").strip()
@@ -357,8 +356,10 @@ class TechnicalSectionAssistant:
             draft = chapter.drafts.get(principal.user.id)
             if draft is not None and draft.base_revision <= base_revision:
                 chapter.drafts.pop(principal.user.id, None)
-            workflow["technical_quality"] = evaluate_quality(workflow, new_content)
+            workflow.pop("technical_quality", None)
             key = _leaf_key(heading)
+            from icg.domain.technical_response_distill import refresh_distilled_types
+            refresh_distilled_types(workflow, new_content or "")
             try:
                 from icg.domain.technical_verifier import refresh_verification
                 refresh_verification(workflow, new_content or "", workflow.get("technical_outline") or {})
@@ -382,7 +383,7 @@ class TechnicalSectionAssistant:
                 "input_fingerprint": project_input_fingerprint(state, project_id),
                 "section": title, "section_key": key, "mode": mode,
                 "before_body": before_body, "after_body": after_body,
-                "content": new_content, "technical_quality": workflow["technical_quality"],
+                "content": new_content, "technical_quality": None,
             }
 
         return self.demo.repository.transaction(operation)

@@ -192,6 +192,7 @@ def test_llm_fallback_rejects_fabricated_items():
 
 def _workflow_for_confirm(*, scoring_missing: bool) -> dict:
     return {
+        "parse_confirmed": True,
         "requirements": {
             "r1": {"id": "r1", "technical_clause": True, "status": "pending", "text": "运维服务", "section_kind": "spec"},
         },

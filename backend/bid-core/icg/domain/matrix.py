@@ -42,6 +42,11 @@ def response_type(row: dict) -> str | None:
     return DEVIATION_TO_RESPONSE.get(str(row.get("deviation_type") or ""))
 
 
+def routing_state(row: dict) -> str:
+    """矩阵路由确认唯一派生口径：行已确认且分卷已确认才是 confirmed。"""
+    return "confirmed" if row.get("status") == "confirmed" and row.get("volume_confirmed_at") else "pending"
+
+
 def default_volume(row: dict, active: tuple[str, ...]) -> str:
     """PRD §5.3.1 规则 8 的默认分流：主观评分与技术服务归技术，客观评分与资格归商务。"""
     if len(active) == 1:
@@ -73,7 +78,7 @@ def risk_flags(state: Any, project: Any, row: dict) -> list[str]:
         flags.append("response_missing")
     if not row.get("chapter_id") and response_type(row) != "not_applicable":
         flags.append("unmapped")
-    if not row.get("volume_confirmed_at"):
+    if routing_state(row) != "confirmed":
         flags.append("routing_pending")
     return flags
 
@@ -143,8 +148,18 @@ class MatrixMixin(SystemChapterMixin, ParseReviewMixin, ProposedStaffMixin, Expo
                   ProjectSettingsMixin):
     """WorkflowService 的响应矩阵能力。"""
 
-    def _matrix_item(self, state, project, workflow, row, active, names) -> dict:
+    def _matrix_item(self, state, project, workflow, row, active, names, type_context: dict | None = None) -> dict:
         kind = response_type(row)
+        effective_kind = kind
+        type_source = "manual" if kind else "none"
+        if type_context:
+            task = (type_context.get("tasks") or {}).get(row.get("id")) or {}
+            if task:
+                from icg.domain.technical_response_distill import coverage_response_type
+                effective_kind = coverage_response_type(
+                    row, task, type_context.get("content") or "", type_context.get("outline") or {}, workflow,
+                )
+                type_source = "manual" if kind else ("derived" if effective_kind else "none")
         evidence = []
         for eid in row.get("evidence_ids") or []:
             item = state.library.get(eid) or {}
@@ -157,11 +172,14 @@ class MatrixMixin(SystemChapterMixin, ParseReviewMixin, ProposedStaffMixin, Expo
             "section_kind": row.get("section_kind"), "score": row.get("score"), "critical": critical(row),
             "volume": row.get("volume"), "suggested_volume": default_volume(row, active),
             "volume_confirmed_by": row.get("volume_confirmed_by"), "volume_confirmed_at": row.get("volume_confirmed_at"),
+            "routing_state": routing_state(row),
             "is_cross_volume": bool(row.get("is_cross_volume")),
             "response_origin": row.get("response_origin") or "",
             "history_filename": row.get("history_filename") or "",
             "material_sources": list(row.get("material_sources") or []),
             "response_type": kind, "response_label": RESPONSE_TYPES[kind][0] if kind else "未选择",
+            "effective_response_type": effective_kind,
+            "response_type_source": type_source,
             "deviation_label": RESPONSE_TYPES[kind][2] if kind else "", "response": row.get("response", ""),
             "deviation_reason": row.get("deviation_reason") or "", "chapter_id": row.get("chapter_id"),
             "assignee_id": row.get("assignee_id"), "assignee_name": names.get(row.get("assignee_id")),
@@ -183,7 +201,20 @@ class MatrixMixin(SystemChapterMixin, ParseReviewMixin, ProposedStaffMixin, Expo
         active = project_volumes(state, project_id)
         names = {aid: a.name for aid, a in state.accounts.items()}
         rows = [r for r in workflow.get("requirements", {}).values() if volume == "all" or r.get("volume") == volume]
-        items = [self._matrix_item(state, project, workflow, r, active, names) for r in rows]
+        outline = workflow.get("technical_outline") or {}
+        chapter = state.chapters.get(outline.get("chapter_id") or "")
+        task_by_requirement = {}
+        for task in (workflow.get("response_tasks") or {}).values():
+            if not isinstance(task, dict):
+                continue
+            for rid in task.get("requirement_ids") or []:
+                task_by_requirement.setdefault(rid, task)
+        type_context = {
+            "outline": outline,
+            "content": chapter.content if chapter is not None else "",
+            "tasks": task_by_requirement,
+        }
+        items = [self._matrix_item(state, project, workflow, r, active, names, type_context) for r in rows]
         live = [i for i in items if i["status"] != "rejected"]
         filtered = [i for i in live if i["requirement_scope"] in ("non_technical", "fragment_filtered")]
         stats = {
@@ -351,10 +382,12 @@ class MatrixMixin(SystemChapterMixin, ParseReviewMixin, ProposedStaffMixin, Expo
                  "响应要点", "偏离/不适用说明", "对应章节", "证据（版本）", "负责人", "状态", "风险"]]
         status_names = {"confirmed": "已确认", "pending": "待确认", "rejected": "已忽略", "needs_review": "需复核"}
         for n, item in enumerate(data["items"], start=1):
+            effective = item.get("effective_response_type")
+            effective_label = (RESPONSE_TYPES.get(effective) or ("待复核", "", ""))[0] if effective else "未选择"
             rows.append([n, item["text"], (item.get("source") or {}).get("page") or "", item.get("category") or "",
                          item.get("score") if item.get("score") is not None else "", "是" if item["critical"] else "",
                          {"technical": "技术", "business": "商务"}.get(item.get("volume"), item.get("volume") or ""),
-                         "已确认" if item.get("volume_confirmed_at") else "待确认", item["response_label"], item["deviation_label"],
+                         "已确认" if item.get("routing_state") == "confirmed" else "待确认", effective_label, item["deviation_label"],
                          item["response"], item["deviation_reason"], chapters.get(item.get("chapter_id"), ""),
                          "；".join(f"{e['name']}（v{e['revision']}）{'' if e['usable'] else '·' + e['reason']}" for e in item["evidence"]),
                          item.get("assignee_name") or "", status_names.get(item["status"], item["status"]),

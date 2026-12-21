@@ -20,15 +20,18 @@ _PLACEHOLDER = re.compile(r"\[(?:资质占位符[^\]]*|待人工补充[^\]]*|待
 # _CERT_STRONG：强证书名（ISO/CMMI/ITSS/等保/GB-IEC 标准号等）要求动词或后缀至少其一；
 # _CERT_GENERIC：「系统集成」等通用工程术语必须动词+后缀同时具备，避免误伤
 # 「采用系统集成方案完成数据交换」这类普通工程表述。替换区间仅限无证据的声称短语本身。
-_CERT_TOKEN = r"(?:ISO\s?\d{3,6}|CMMI\s?\d?|ITSS|等保\s?\d?级?|高新技术企业|软件能力成熟度|GB/?T\s?\d{3,6}|IEC\s?\d{3,6})"
+_CERT_TOKEN = r"(?:ISO\s?\d{3,6}|CMMI\s?(?:[一二三四五六七八九十123456789]{1,2}\s*级?)?|ITSS(?:\s*[一二三四五六七八九十123456789]{1,2}\s*级?)?|等保\s?(?:[一二三四五六七八九十123456789]{1,2}\s*级?)?|高新技术企业|软件能力成熟度|GB/?T\s?\d{3,6}|IEC\s?\d{3,6})"
 _CERT_CLAIM_VERB = r"(?:通过|获得|取得|具备|持有|获证|取证)"
 _CERT_SUFFIX = r"(?:认证证书|资质证书|认证|证书|资质|评估|测评|备案)"
 # 终修 #2：带后缀与不带后缀模式明确分离，替换区间严格限于「声称动词 + 证书/体系标识
 # + 认证/资质后缀」本体——后缀前的过渡字符非贪婪且不超过 12 字，严禁吞噬并列连接词
 # 之后的交付动作（如「并每月提交巡检报告」）。
+# 后缀前过渡字符不得跨过另一个证书标识；否则「ISO27001 和 ISO9001 认证」会被
+# 当成一个替换区间，吞掉其中实际有证据的证书（终修 R26-R28 复核）。
+_CERT_GAP = r"(?:(?!" + _CERT_TOKEN + r")[^。；;，,\n]){0,12}?"
 _CERT_STRONG = re.compile(
-    r"(?:" + _CERT_CLAIM_VERB + r"\s*" + _CERT_TOKEN + r"[^。；;，,\n]{0,12}?" + _CERT_SUFFIX +
-    r"|" + _CERT_TOKEN + r"[^。；;，,\n]{0,12}?" + _CERT_SUFFIX +
+    r"(?:" + _CERT_CLAIM_VERB + r"\s*" + _CERT_TOKEN + _CERT_GAP + _CERT_SUFFIX +
+    r"|" + _CERT_TOKEN + _CERT_GAP + _CERT_SUFFIX +
     r"|" + _CERT_CLAIM_VERB + r"\s*" + _CERT_TOKEN + r")"
 )
 _CERT_GENERIC = re.compile(
@@ -36,14 +39,56 @@ _CERT_GENERIC = re.compile(
 )
 
 
+def _level_number(text: str) -> str:
+    """资质等级归一（中文/阿拉伯数字一至十 → 1..10）；无法解析返回空串。"""
+    blob = re.sub(r"[\s级]", "", str(text or ""))
+    if blob.isdigit():
+        return str(int(blob))
+    table = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
+    if blob in table:
+        return str(table[blob])
+    if len(blob) == 2 and blob[0] == "十" and blob[1] in table:
+        return str(10 + table[blob[1]])
+    if len(blob) == 2 and blob[1] == "十" and blob[0] in table:
+        return str(table[blob[0]] * 10)
+    return ""
+
+
+def _add_cert_token(out: set[str], base: str, level: str = "") -> None:
+    normalized = re.sub(r"\s+", "", str(base or "")).upper()
+    if not normalized:
+        return
+    out.add(normalized)
+    number = _level_number(level)
+    if number:
+        # 分级证书同时保留基座与等级令牌：泛称「持有 ITSS」可被「ITSS 三级」佐证，
+        # 但「ITSS 一级」绝不能被「ITSS 三级」或无等级证书佐证。
+        out.add(normalized + "#L" + number)
+
+
 def _cert_token_set(text: str) -> set[str]:
-    """文本中出现的证书/体系标识规范化集合（去空白并大写）：
-    `ISO 27001` 与 `ISO27001` 归一为同一标识，用于按标识比对资料视图。"""
+    """文本中出现的证书/体系标识规范化集合（去空白并大写，分级资质保留等级）：
+    `ISO 27001` 与 `ISO27001` 归一为同一标识；`ITSS一级` 归一为 `ITSS#L1`。"""
     out: set[str] = set()
-    for match in re.finditer(_CERT_TOKEN, str(text or "")):
+    blob = str(text or "")
+    graded = re.compile(r"(CMMI|ITSS|等保)\s*([一二两三四五六七八九十123456789]{1,2})\s*级?", re.IGNORECASE)
+    graded_spans: list[tuple[int, int]] = []
+    for match in graded.finditer(blob):
+        _add_cert_token(out, match.group(1), match.group(2))
+        graded_spans.append(match.span())
+    for match in re.finditer(_CERT_TOKEN, blob):
+        if any(start <= match.start() and match.end() <= end for start, end in graded_spans):
+            continue
         normalized = re.sub(r"\s+", "", match.group(0)).upper()
-        if normalized:
+        embedded = re.fullmatch(r"(CMMI|ITSS|等保)([一二两三四五六七八九十123456789]{1,2})级?", normalized or "", re.IGNORECASE)
+        if embedded:
+            _add_cert_token(out, embedded.group(1), embedded.group(2))
+        elif normalized:
             out.add(normalized)
+    # 「系统集成」只有明确资质/证书/等级语境才作为证书令牌，普通工程方案表述不抽取。
+    system = re.compile(r"系统集成(?:\s*([一二两三四五六七八九十123456789]{1,2})\s*级?)?(?=\s*(?:资质|证书|认证|评估))")
+    for match in system.finditer(blob):
+        _add_cert_token(out, "系统集成", match.group(1) or "")
     return out
 
 
@@ -123,13 +168,24 @@ def evidence_corpus(workflow: dict | None, materials: str = "") -> str:
     return "\n".join(parts)
 
 
+class EvidenceMaterials(str):
+    """企业资料视图字符串，附带不参与正文拼接的结构化材料元数据。"""
+
+    def __new__(cls, value: str, material_items: list[dict] | None = None):
+        obj = str.__new__(cls, value)
+        obj.material_items = list(material_items or [])
+        return obj
+
+
 def enterprise_materials_view(state: Any, project_id: str, workflow: dict | None) -> str:
     """门禁企业资料视图（终修 #4）：在项目与公司权限范围内汇总
     ① 矩阵已绑定证据（requirements.evidence_ids 指向的本公司已确认资料）；
     ② 已登记拟派人员（proposed_staff 指向的资料库人员，含证书行）；
     ③ 适用的公司证书/产品材料（本公司已确认的非历史类资料条目：名称+内容+类型元数据）。
+    仅供参考与缺本项目协议的合作方材料复用 library_orchestrator 挂接资格口径一律排除；
     生成、检查、定稿三入口统一构造传入，绝不读写项目外/公司外资料。"""
     parts: list[str] = []
+    material_items: list[dict] = []
     library = getattr(state, "library", None) or {}
     project = (getattr(state, "projects", None) or {}).get(project_id)
     company_id = str(getattr(project, "company_id", "") or "")
@@ -140,15 +196,23 @@ def enterprise_materials_view(state: Any, project_id: str, workflow: dict | None
     except Exception:
         def evidence_expired(_item: dict, _deadline: object) -> bool:
             return False
+    try:
+        from icg.domain.library_orchestrator import unusable_mount_error
+    except Exception:
+        def unusable_mount_error(_state: object, _project: object, _item: dict) -> tuple[str, str] | None:
+            return None
 
     def usable(item: dict) -> bool:
-        """复用 check_orchestrator/staff_proof_rules 既有解析语义：
-        company_id 匹配 + status confirmed + type != history + 未过期。"""
+        """本公司已确认、非历史、未过期且满足正式挂接资格（reference/partner 协议）。"""
         if not isinstance(item, dict) or str(item.get("company_id") or "") != company_id:
             return False
         if str(item.get("status") or "") != "confirmed" or str(item.get("type") or "") == "history":
             return False
-        return not evidence_expired(item, deadline)
+        if evidence_expired(item, deadline):
+            return False
+        if project is not None and unusable_mount_error(state, project, item) is not None:
+            return False
+        return True
 
     emitted: set[str] = set()
 
@@ -157,9 +221,17 @@ def enterprise_materials_view(state: Any, project_id: str, workflow: dict | None
         if key in emitted:
             return
         emitted.add(key)
-        parts.append("\n".join(str(piece) for piece in (
-            item.get("name") or "", item.get("type") or "", item.get("content") or "",
-        ) if str(piece or "").strip()))
+        holder = str(item.get("holder_name") or item.get("certificate_holder") or item.get("holder") or "").strip()
+        material_items.append({
+            "id": key,
+            "source_tier": str(item.get("source_tier") or "own"),
+            "partner_entity_id": str(item.get("partner_entity_id") or ""),
+            "holder": holder,
+            "text": "\n".join(str(piece) for piece in (
+                item.get("name") or "", item.get("type") or "", holder, item.get("content") or "",
+            ) if str(piece or "").strip()),
+        })
+        parts.append(material_items[-1]["text"])
 
     for row in (wf.get("requirements") or {}).values():
         if not isinstance(row, dict):
@@ -178,7 +250,7 @@ def enterprise_materials_view(state: Any, project_id: str, workflow: dict | None
     for item_id, item in library.items():
         if usable(item):
             emit(str(item_id), item)
-    return "\n".join(parts)
+    return EvidenceMaterials("\n".join(parts), material_items)
 
 
 def _tender_corpus(workflow: dict | None) -> str:
@@ -289,7 +361,7 @@ def sla_baseline_corpus(workflow: dict | None) -> str:
 def sla_deviation_hits(body: str, *, workflow: dict | None = None) -> list[dict]:
     """正文 SLA 与强约束基准（生效招标义务 + 已生效/已批准账本承诺）同维度槽位冲突
     （负偏离）——内部稿也硬阻断。辅助上传文件与未决/拒决承诺不参与基准。"""
-    from icg.domain.metric_slots import compare, sla_slots
+    from icg.domain.metric_slots import compare, memoized_sla_slots, sla_slots
     corpus = sla_baseline_corpus(workflow)
     if not corpus.strip():
         return []
@@ -298,7 +370,7 @@ def sla_deviation_hits(body: str, *, workflow: dict | None = None) -> list[dict]
         return []
     hits: list[dict] = []
     seen: set[str] = set()
-    for slot in sla_slots(body):
+    for slot in memoized_sla_slots(body):
         for fact in fact_slots:
             verdict = compare(fact, slot)
             if verdict != "weaker":
@@ -315,17 +387,69 @@ def sla_deviation_hits(body: str, *, workflow: dict | None = None) -> list[dict]
     return hits
 
 
+def _statement_span(text: str, start: int, end: int) -> str:
+    """命中声明所在的句号/分号/换行边界内文本；绝不跨句借用主体。"""
+    for s, e, piece in _sentences(text):
+        if s <= start and end <= e:
+            return piece
+    return text[max(0, start - 80):min(len(text), end + 80)]
+
+
+def _norm_entity(text: str) -> str:
+    return re.sub(r"[\s，,。；;：:（）()《》「」『』\"'“”‘’、/|-]+", "", str(text or ""))
+
+
+_COMPANY_LIKE = re.compile(
+    r"[一-鿿A-Za-z0-9（）()]{1,40}?(?:有限责任公司|股份有限公司|有限公司|集团公司|集团|公司|研究院|设计院|事务所)"
+)
+
+
+def _company_like_names(statement: str) -> list[str]:
+    """句内指名组织主体；泛称「合作方/伙伴公司」与本公司代称不算。"""
+    names: list[str] = []
+    for match in _COMPANY_LIKE.finditer(str(statement or "")):
+        name = _norm_entity(match.group(0))
+        if not name or re.search(r"(我公司|本公司|我司|伙伴公司|合作公司)$", name):
+            continue
+        if name not in names:
+            names.append(name)
+    return names
+
+
+def _company_like_subject(statement: str) -> bool:
+    return bool(_company_like_names(statement))
+
+
+def _partner_materials_for(statement: str, items: list[dict], fallback: str) -> str:
+    """合作方声明只使用句内明确指向的合作实体材料；多合作方未指名时不得借用全量集合。"""
+    partners = [item for item in items if str(item.get("source_tier") or "own") == "partner"]
+    if not partners:
+        return ""
+    normalized_statement = _norm_entity(statement)
+    matched: list[dict] = []
+    for item in partners:
+        aliases = {
+            _norm_entity(item.get("partner_entity_id")),
+            _norm_entity(item.get("holder")),
+        }
+        if any(alias and len(alias) >= 2 and alias in normalized_statement for alias in aliases):
+            matched.append(item)
+    if not matched:
+        # 只有一名合作方且声明确实泛指「合作方」时，语义上唯一指向该实体；
+        # 一旦句内出现指名组织，未匹配到该实体就不得借用唯一合作方证书。
+        return fallback if len(partners) == 1 and not _company_like_subject(statement) else ""
+    return "\n".join(str(item.get("text") or "") for item in matched)
+
+
 def certification_hits(body: str, *, workflow: dict | None = None, materials: str = "") -> list[dict]:
     """证书/体系认证声明：企业已登记档案无此条目即缺口。
-    证据核验按规范化证书/体系标识（`ISO27001`/`ISO 27001` 归一）比对资料视图，
-    不要求资料中出现带动词的完整声称前缀。"""
+    证据核验按规范化证书/体系标识（`ISO27001`/`ISO 27001` 归一，分级资质保留等级）
+    比对资料视图；本公司持证声明只能由本公司材料佐证，合作方材料只佐证合作方持证语境。"""
     text = str(body or "")
-    corpus = evidence_corpus(workflow, materials)
-    corpus_compact = re.sub(r"\s+", "", corpus)
     # 证书标识比对只针对企业证据侧（资料视图 + 已登记档案字段）——
     # 招标原文出现的证书名是「要求」而非「持有证据」，不得据此放行。
-    enterprise_side = str(materials or "")
     wf = workflow or {}
+    registry_side = ""
     for key in ("enterprise_materials", "project_materials", "company_materials", "materials",
                 "materials_corpus", "library", "certificate_library", "registered_products",
                 "product_registry", "staff_registry", "case_registry"):
@@ -333,14 +457,31 @@ def certification_hits(body: str, *, workflow: dict | None = None, materials: st
         if not value:
             continue
         if isinstance(value, str):
-            enterprise_side += "\n" + value
+            registry_side += "\n" + value
         else:
             import json as _json
             try:
-                enterprise_side += "\n" + _json.dumps(value, ensure_ascii=False, default=str)
+                registry_side += "\n" + _json.dumps(value, ensure_ascii=False, default=str)
             except (TypeError, ValueError):
-                enterprise_side += "\n" + str(value)
-    corpus_tokens = _cert_token_set(enterprise_side)
+                registry_side += "\n" + str(value)
+    material_items = list(getattr(materials, "material_items", []) or [])
+    partner_items: list[dict] = []
+    if material_items:
+        own_materials = "\n".join(
+            str(item.get("text") or "") for item in material_items
+            if str(item.get("source_tier") or "own") != "partner"
+        )
+        partner_items = [
+            item for item in material_items
+            if str(item.get("source_tier") or "own") == "partner"
+        ]
+        partner_materials = "\n".join(str(item.get("text") or "") for item in partner_items)
+        own_side = registry_side + "\n" + own_materials
+        partner_side = partner_materials
+    else:
+        # 手工传入纯字符串资料视图时没有持有人元数据，按既有兼容口径全部视为本公司证据侧。
+        own_side = registry_side + "\n" + str(materials or "")
+        partner_side = own_side
     spans = _protected_spans(text)
     hits: list[dict] = []
     matches = list(_CERT_STRONG.finditer(text)) + list(_CERT_GENERIC.finditer(text))
@@ -350,10 +491,34 @@ def certification_hits(body: str, *, workflow: dict | None = None, materials: st
             continue
         phrase = match.group(0).strip()
         compact = re.sub(r"\s+", "", phrase)
+        statement = _statement_span(text, match.start(), match.end())
+        normalized_statement = _norm_entity(statement)
+        own_aliases = {
+            alias
+            for item in material_items if str(item.get("source_tier") or "own") != "partner"
+            for alias in {_norm_entity(item.get("holder"))}
+            if alias and len(alias) >= 2 and alias not in {"我公司", "本公司", "投标人", "我司"}
+        }
+        company_names = _company_like_names(statement)
+        named_own = any(alias in normalized_statement for alias in own_aliases)
+        own_subject = bool(re.search(r"我公司|本公司|投标人|我司", statement)) or named_own
+        partner_subject = bool(re.search(r"合作方|联合体|分包|伙伴单位|伙伴公司", statement))
+        named_partner = any(
+            alias and len(alias) >= 2 and alias in normalized_statement
+            for item in partner_items if material_items
+            for alias in {_norm_entity(item.get("partner_entity_id")), _norm_entity(item.get("holder"))}
+        )
+        partner_claim = (partner_subject or named_partner or _company_like_subject(statement)) and not own_subject
+        if material_items:
+            evidence_side = _partner_materials_for(statement, partner_items, partner_side) if partner_claim else own_side
+        else:
+            evidence_side = partner_side if partner_claim else own_side
+        evidence_tokens = _cert_token_set(evidence_side)
+        evidence_compact = re.sub(r"\s+", "", evidence_side)
         phrase_tokens = _cert_token_set(phrase)
-        if phrase_tokens and phrase_tokens <= corpus_tokens:
+        if phrase_tokens and phrase_tokens <= evidence_tokens:
             continue
-        if len(compact) >= 6 and compact[:12] in corpus_compact:
+        if len(compact) >= 6 and compact[:12] in evidence_compact:
             continue
         hits.append({"category": "certification", "excerpt": phrase[:60],
                      "span": list(match.span()),

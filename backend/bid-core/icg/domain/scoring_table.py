@@ -40,6 +40,8 @@ class ScoringRow:
     page: int
     quote: str
     source: str = "table"  # table / flat / heuristic / llm
+    volume: str = "technical"  # technical / business / price（ISSUE-083 PR-3）
+    response_mode: str = "narrative"  # narrative / evidentiary / hybrid（ISSUE-084 前向兼容）
 
 
 def parse_score(cell: str) -> float | None:
@@ -127,6 +129,74 @@ def detect_header(cells: list[str]) -> dict[str, int] | None:
 def _is_business(category: str, factor: str) -> bool:
     joined = f"{category} {factor}"
     return bool(_BUSINESS_HINT.search(joined)) and not _SUBJECTIVE_HINT.search(joined)
+
+
+_PRICE_FORMULA = re.compile(
+    r"评标基准价|基准价|偏差率|报价得分|价格得分|价格分|投标报价.{0,24}(?:公式|计算|得分)|"
+    r"(?:报价|价格).{0,12}(?:计算公式|评分公式|得分计算)|(?:评标价格|有效报价).{0,20}(?:平均|最低|基准)"
+)
+_PRICE_ITEM = re.compile(r"^(?:报价|价格|投标报价|投标总报价|报价得分|价格得分|报价部分|价格部分|价格分)$")
+_EVIDENCE_HINT = re.compile(
+    r"证书|资格证|职称|学历|社保|业绩|案例|合同|证明|检测报告|审计报告|人数|年以上|人以上|得分"
+)
+_NARRATIVE_HINT = re.compile(
+    r"方案|计划|措施|服务|保障|实施|运维|应急|巡检|培训|组织|管理|理解|分析|流程|制度|质量|安全|团队|人员配置|人员配备|岗位配置"
+)
+
+
+def price_formula_item(item: str, criteria: str = "", quote: str = "") -> bool:
+    """通用价格公式检测器：只看报价得分/基准价/偏差率等公式语义，不绑定行业或样本。"""
+    compact_item = re.sub(r"\s+", "", str(item or ""))
+    evidence = re.sub(r"\s+", "", " ".join(str(part or "") for part in (criteria, quote)))
+    return bool(
+        _PRICE_ITEM.fullmatch(compact_item)
+        or _PRICE_FORMULA.search(compact_item)
+        or (_PRICE_FORMULA.search(evidence) and re.search(r"报价|价格", compact_item + evidence[:80]))
+    )
+
+
+def scoring_volume(item: str, criteria: str = "", category: str = "", quote: str = "") -> str:
+    """评分行三分流：技术 / 商务 / 价格。缺省按分区上下文与公式语义读时推断。"""
+    compact_item = re.sub(r"\s+", "", str(item or ""))
+    compact_category = re.sub(r"\s+", "", str(category or ""))
+    evidence = " ".join(str(part or "") for part in (item, criteria, category, quote))
+    if price_formula_item(item, criteria, quote) or re.search(r"价格部分|报价部分", compact_category):
+        return "price"
+    if re.search(r"商务部分", compact_category):
+        return "business"
+    if _is_business(category, item) and not re.search(r"方案|服务|运维|实施|保障|措施|团队|人员配置", compact_item):
+        return "business"
+    # 纯客观业绩/资质类不属于技术方案写作；人员量化细则若属于技术评分章仍保持 technical。
+    if re.fullmatch(r"(?:业绩|类似业绩|项目业绩|企业业绩|投标人业绩|类似项目业绩|合同业绩)", compact_item):
+        return "business"
+    return "technical"
+
+
+def infer_response_mode(item: str, criteria: str = "", volume: str = "") -> str:
+    """ISSUE-084 前向轻量字段：叙述型 / 举证型 / 混合型，读时按规则推断。"""
+    if volume in {"business", "price"}:
+        return "evidentiary"
+    blob = re.sub(r"\s+", "", str(item or "") + str(criteria or ""))
+    narrative = bool(_NARRATIVE_HINT.search(blob))
+    evidentiary = bool(_EVIDENCE_HINT.search(blob) or objective_or_price_item(item, criteria))
+    if narrative and evidentiary:
+        return "hybrid"
+    if evidentiary:
+        return "evidentiary"
+    if narrative:
+        return "narrative"
+    return "hybrid"
+
+
+def annotate_scoring_row(row: ScoringRow) -> ScoringRow:
+    """补齐 ScoringRow 的三分流与响应模式派生字段（人工显式值优先）。"""
+    row.volume = row.volume if row.volume in {"technical", "business", "price"} else scoring_volume(row.item, row.criteria, row.category, row.quote)
+    if row.volume == "technical":
+        inferred = scoring_volume(row.item, row.criteria, row.category, row.quote)
+        row.volume = inferred
+    # dataclass 默认 narrative 只是缺省占位，不代表人工显式选择；缺省值仍按语义重推断。
+    row.response_mode = infer_response_mode(row.item, row.criteria, row.volume) if row.response_mode in {"", "narrative"} or row.response_mode not in {"narrative", "evidentiary", "hybrid"} else row.response_mode
+    return row
 
 
 def _row_from_cells(
@@ -221,7 +291,7 @@ def _row_from_cells(
         item=item, score=score, criteria=clean_criteria, category=category.strip(),
         page=page_no, quote=line.strip()[:400], source="table",
     )
-    return row, values
+    return annotate_scoring_row(row), values
 
 
 _SCORING_INSTRUCTION_ITEM = re.compile(
@@ -281,6 +351,7 @@ def normalize_scoring_rows(rows: list[ScoringRow]) -> list[ScoringRow]:
     normalized: list[ScoringRow] = []
     seen: set[tuple[str, float | None]] = set()
     for row in rows:
+        annotate_scoring_row(row)
         item = re.sub(r"\s+", "", str(row.item or ""))
         if _SCORING_INSTRUCTION_ITEM.search(item) or objective_or_price_item(row.item, row.criteria):
             continue
@@ -416,7 +487,8 @@ def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
             if row is None:
                 continue
             row.category = row.category or part_context
-            if part_context in ("商务部分", "价格部分") or _is_business(row.category, row.item):
+            subjective_row = bool(_SUBJECTIVE_HINT.search(f"{row.item} {row.criteria}"))
+            if _is_business(row.category, row.item) or (part_context in ("商务部分", "价格部分") and not subjective_row):
                 audit["skipped_business"] += 1
                 continue
             rows.append(row)
@@ -1004,12 +1076,18 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
         if reason:
             rejected.append({"item": name[:60], "quote": quote[:120], "reason": reason})
             continue
-        accepted.append(ScoringRow(
+        explicit_mode = str(item.get("response_mode") or "")
+        row = annotate_scoring_row(ScoringRow(
             item=name[:60], score=score_value,
             criteria=criteria[:400],
-            category="", page=hit_page or int(item.get("page") or 1),
+            category=str(item.get("category") or "")[:120], page=hit_page or int(item.get("page") or 1),
             quote=quote[:400], source="llm",
+            volume=str(item.get("volume") or "technical"),
+            response_mode=explicit_mode,
         ))
+        if explicit_mode in {"narrative", "evidentiary", "hybrid"}:
+            row.response_mode = explicit_mode
+        accepted.append(row)
     return accepted, rejected
 
 
@@ -1044,7 +1122,26 @@ def extract_scoring_with_model(pages: list[str], signal_pages: list[int], model:
     items = payload.get("scoring") if isinstance(payload, dict) else None
     if not isinstance(items, list):
         items = []
-    accepted, rejected = verify_llm_scoring_items(items, pages)
+    prefiltered: list[dict] = []
+    price_rejected: list[dict] = []
+    for raw_item in items:
+        if not isinstance(raw_item, dict):
+            continue
+        volume = scoring_volume(
+            str(raw_item.get("item") or ""), str(raw_item.get("criteria") or ""),
+            str(raw_item.get("category") or ""), str(raw_item.get("quote") or ""),
+        )
+        if volume == "price":
+            price_rejected.append({"item": str(raw_item.get("item") or "")[:60], "quote": str(raw_item.get("quote") or "")[:120],
+                                   "reason": "objective_or_price_item", "volume": "price",
+                                   "response_mode": "evidentiary"})
+            continue
+        raw_item = dict(raw_item)
+        raw_item["volume"] = volume
+        raw_item["response_mode"] = infer_response_mode(str(raw_item.get("item") or ""), str(raw_item.get("criteria") or ""), volume)
+        prefiltered.append(raw_item)
+    accepted, rejected = verify_llm_scoring_items(prefiltered, pages)
+    rejected.extend(price_rejected)
     error = ""
     if not str(raw or "").strip():
         error = "empty_model_output"
@@ -1055,7 +1152,8 @@ def extract_scoring_with_model(pages: list[str], signal_pages: list[int], model:
     return {
         "attempted": True,
         "items": [
-            {"item": row.item, "score": row.score, "criteria": row.criteria, "quote": row.quote, "page": row.page}
+            {"item": row.item, "score": row.score, "criteria": row.criteria, "quote": row.quote, "page": row.page,
+             "volume": row.volume, "response_mode": row.response_mode}
             for row in accepted
         ],
         "rejected": rejected,
