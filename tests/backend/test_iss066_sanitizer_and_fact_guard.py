@@ -212,6 +212,7 @@ class _RewriteModel:
 
 def test_write_volume_regenerating_same_leaf_replaces_old_body_without_duplicate_closure():
     workflow = {
+        "parse_confirmed": True,
         "plan_confirmed": True,
         "technical_outline": {"chapter_id": "c1", "headings": [
             {"level": 1, "number": "1", "title": "巡检", "task_id": "t1", "requirement_id": "r1", "requirement_ids": ["r1"]},
@@ -232,8 +233,8 @@ def test_write_volume_regenerating_same_leaf_replaces_old_body_without_duplicate
     model = _RewriteModel()
     first_result = write_volume(state, "p", workflow, None, model, sections=["t1"])
     assert first_result["failed"] == []
-    assert first_result["quality"] is workflow["technical_quality"]
-    assert first_result["quality"]["rules"]
+    assert first_result["quality"] is None
+    assert "technical_quality" not in workflow
     assert first_result["constraint_check"] is workflow["constraint_check"]
     assert workflow["technical_verify"]["checked"] >= 1
     assert "第1版巡检报告" in chapter.content

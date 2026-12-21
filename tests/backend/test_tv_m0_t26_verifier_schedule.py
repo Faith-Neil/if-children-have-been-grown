@@ -35,6 +35,7 @@ def _state():
 
 def _workflow() -> dict:
     return {
+        "parse_confirmed": True,
         "plan_confirmed": True,
         "global_fact_sheet_snapshot": {
             "project_name": "政务云核心库维保项目", "client_name": "星河大数据局",
@@ -144,7 +145,7 @@ def test_verify_warnings_flow_into_task_and_confirm_reasons():
     task = workflow["response_tasks"]["t1"]
     warnings = task.get("verify_warnings") or []
     assert any("安康市人民医院" in w for w in warnings)
-    reasons = confirm_reasons(task, False)
+    reasons = confirm_reasons(task)
     assert "后置核验待复核" in reasons
 
 

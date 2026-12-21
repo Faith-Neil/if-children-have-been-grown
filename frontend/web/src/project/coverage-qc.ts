@@ -2,7 +2,7 @@
 // 它解决什么问题：页面、编辑台导出引导和单元测试使用同一套质检口径，不再逐行重复判断。
 
 import type { CoverageRow } from '../shared/types.ts';
-import { coverageState } from './coverage-live.ts';
+import { coverageState, effectiveResponseType } from './coverage-live.ts';
 
 export type CoverageFocus = 'issues' | 'scoring' | 'all';
 
@@ -37,7 +37,7 @@ export function rejectionPending(row: CoverageRow): boolean {
 
 export function rowAttentionReasons(row: CoverageRow): string[] {
   const reasons: string[] = [];
-  if (row.response_type === 'deviate') reasons.push('负偏离');
+  if (effectiveResponseType(row) === 'deviate') reasons.push('负偏离');
   if (coverageState(row) === 'failed') reasons.push('生成失败');
   if (rejectionPending(row)) reasons.push('废标待核');
   if (rowVerifyWarnings(row).length > 0) reasons.push('核验警示');
@@ -73,7 +73,7 @@ function stateRank(row: CoverageRow): number {
 
 function qualityRiskRank(row: CoverageRow): number {
   if (coverageState(row) === 'failed') return 4;
-  if (row.response_type === 'deviate') return 3;
+  if (effectiveResponseType(row) === 'deviate') return 3;
   if (rejectionPending(row)) return 2;
   if (rowVerifyWarnings(row).length > 0) return 1;
   return 0;
@@ -108,7 +108,7 @@ export function groupCoverageRows(rows: CoverageRow[]): CoverageChapterGroup[] {
     for (const warning of rowVerifyWarnings(row)) {
       if (!group.warnings.includes(warning)) group.warnings.push(warning);
     }
-    if (row.response_type === 'deviate') group.negativeCount += 1;
+    if (effectiveResponseType(row) === 'deviate') group.negativeCount += 1;
     if (coverageState(row) === 'failed') group.failedCount += 1;
     if (rejectionPending(row)) group.rejectionPendingCount += 1;
     if ((row.confirm_reasons ?? []).length > 0) group.confirmPendingCount += 1;

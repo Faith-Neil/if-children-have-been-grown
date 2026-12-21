@@ -304,6 +304,7 @@ def test_section_system_has_no_contradictory_every_section_table_instruction():
 
 def _ledger_volume_fixture():
     workflow = {
+        "parse_confirmed": True,
         "plan_confirmed": True,
         "technical_outline": {"chapter_id": "c1", "headings": [
             {"level": 1, "number": "1", "title": "培训", "task_id": "t1", "requirement_id": "r1", "requirement_ids": ["r1"]},

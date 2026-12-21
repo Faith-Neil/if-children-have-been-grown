@@ -13,6 +13,7 @@ test('pending_review is accepted and labelled as pending verification', () => {
 
 test('coverage color mapping keeps pending gold and null non-green', () => {
   const source = readFileSync(new URL('../../src/project/CoverageView.tsx', import.meta.url), 'utf8');
-  assert.match(source, /response_type === 'pending_review'\) return 'gold'/);
-  assert.match(source, /!row\.response_type\) return 'default'/);
+  assert.match(source, /effectiveResponseType\(row\)/);
+  assert.match(source, /type === 'pending_review'\) return 'gold'/);
+  assert.match(source, /!type\) return 'default'/);
 });

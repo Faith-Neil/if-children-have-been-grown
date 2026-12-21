@@ -4,9 +4,11 @@ import test from 'node:test';
 import {
   coverageLabel,
   coverageStats,
+  effectiveResponseType,
   mergeTaskPatch,
   parseTaskPatched,
   patchRows,
+  responseTypeSourceLabel,
 } from '../../src/project/coverage-live.ts';
 
 function row(extra = {}) {
@@ -61,6 +63,20 @@ test('patches touch only rows of their task and keep the rest by reference', () 
   assert.equal(patched[0], rows[0]);
   assert.equal(coverageLabel(patched[1]), '生成失败');
   assert.equal(patchRows(rows, {}), rows);
+});
+
+
+test('effective response type is the display truth and streaming patches refresh it', () => {
+  assert.equal(effectiveResponseType(row({ response_type: 'comply', effective_response_type: 'deviate' })), 'deviate');
+  assert.equal(coverageLabel(row({ generation_status: 'generated', response_type: 'comply', effective_response_type: 'deviate' })), '已响应(负偏离)');
+  const patch = parseTaskPatched({ event: 'task.patched', task_id: 't1', generation_status: 'generated', response_types: { r1: 'exceed' } });
+  const [patched] = patchRows([row({ response_type: 'comply', effective_response_type: 'comply' })], mergeTaskPatch({}, patch));
+  assert.equal(patched.effective_response_type, 'exceed');
+  assert.equal(coverageLabel(patched), '已响应(正偏离)');
+  assert.equal(responseTypeSourceLabel('manual'), '人工');
+  assert.equal(responseTypeSourceLabel('derived'), '派生');
+  assert.equal(responseTypeSourceLabel('none'), '');
+  assert.equal(responseTypeSourceLabel('future_source'), '派生');
 });
 
 test('stats count responded, generating and failed rows', () => {

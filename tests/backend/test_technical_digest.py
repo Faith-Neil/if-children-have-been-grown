@@ -179,5 +179,7 @@ def test_rejection_lines_keep_every_condition():
     workflow = _workflow()
     workflow["technical_sidecars"]["rejection_lines"] = [f"第{index}条废标条件" for index in range(1, 61)]
     build_digest(workflow)
-    lines = rejection_lines(workflow)
+    # 技术大纲只消费 tech_redline；完整审计读取仍可保留全部废标条件。
+    assert rejection_lines(workflow) == []
+    lines = rejection_lines(workflow, technical_only=False)
     assert len(lines) == 60 and lines[-1] == "R-60 第60条废标条件"

@@ -121,6 +121,7 @@ def test_write_volume_puts_tender_block_before_company():
     )
     clause = "每月巡检数据库并出具报告"
     workflow = {
+        "parse_confirmed": True,
         "plan_confirmed": True,
         "technical_outline": {
             "chapter_id": "c1",
@@ -407,6 +408,7 @@ def test_tender_only_retrieval_marks_section_needs_confirm():
 
     clause = "每月巡检数据库并出具报告"
     workflow = {
+        "parse_confirmed": True,
         "plan_confirmed": True,
         "technical_outline": {
             "chapter_id": "c1",
@@ -537,6 +539,7 @@ def test_history_reference_drops_foreign_names_and_keeps_hits():
 
     clause = "每月巡检数据库并出具报告"
     workflow = {
+        "parse_confirmed": True,
         "plan_confirmed": True,
         "facts": {
             "f-owner": {

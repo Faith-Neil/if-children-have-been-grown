@@ -174,15 +174,14 @@ def _finish_groups(groups: dict[tuple[str, str, str, str], dict]) -> list[dict]:
 def _collect_constraint_redlines(workflow: dict, sections: list[dict], groups: dict) -> None:
     from icg.domain.technical_constraint_check import evaluate_volume
     from icg.domain.technical_digest import triage_rejection_item
+    from icg.domain.technical_verifier import _rows_for_leaf
 
-    requirements = workflow.get("requirements") or {}
     check_sections: list[dict] = []
     for section in sections:
         heading = section.get("heading") or {}
-        row = requirements.get(heading.get("requirement_id")) or {}
         check_sections.append({
             "key": section.get("key"), "title": section.get("title"),
-            "rows": [row] if row else [], "body": section.get("body") or "",
+            "rows": _rows_for_leaf(workflow, heading), "body": section.get("body") or "",
         })
     check = evaluate_volume(workflow, check_sections)
     by_title = {str(section.get("title") or ""): section for section in sections}

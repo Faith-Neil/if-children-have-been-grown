@@ -59,6 +59,7 @@ def _volume(titles: list[str], content: str = ""):
         }
         tasks[tid] = {"task_id": tid, "requirement_ids": [rid], "response_points": [f"{title}的招标要求"]}
     workflow = {
+        "parse_confirmed": True,
         "plan_confirmed": True,
         "technical_outline": {"chapter_id": "c1", "headings": headings},
         "requirements": requirements,

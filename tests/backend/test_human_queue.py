@@ -299,8 +299,10 @@ def test_chapter_loops_lists_every_chapter_and_progress(client):
     before = client.get(f"{flow.path}/chapter-loops", headers=flow.headers)
     assert before.status_code == 200, before.text
     rows = before.json()["chapters"]
-    assert len(rows) == len(flow.state()["chapters"]) and all(r["loop"] is None for r in rows)
-    assert before.json()["totals"]["not_started"] == len(rows)
+    # 有正文但尚无正式 loop 记录的章节以 generated_unchecked 显式暴露，不再伪装成“未开始”。
+    assert len(rows) == len(flow.state()["chapters"])
+    assert all((r["loop"] or {}).get("status") == "generated_unchecked" for r in rows)
+    assert before.json()["totals"]["generated_unchecked"] == len(rows)
 
     client.post(f"{flow.path}/chapters/{cid}/loop/recheck", json={}, headers=_headers(flow))
     body = client.get(f"{flow.path}/chapter-loops?volume=technical", headers=flow.headers).json()

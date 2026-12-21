@@ -218,6 +218,7 @@ def test_write_volume_stores_failed_check_when_model_claims_responded():
     )
     task = {"task_id": "t1", "requirement_ids": ["r1"], "response_points": ["备份窗口"]}
     workflow = {
+        "parse_confirmed": True,
         "plan_confirmed": True,
         "technical_outline": {
             "chapter_id": "c1",

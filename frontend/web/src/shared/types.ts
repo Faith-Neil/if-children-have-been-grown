@@ -42,7 +42,7 @@ export interface HumanIssue {
   permissions: { resolve: boolean; reject: boolean; edit?: boolean };
 }
 export interface ChapterLoopState {
-  chapter_id: string; loop_no: number; kind: string; status: 'completed' | 'pending_human' | 'human_handled' | 'interrupted';
+  chapter_id: string; loop_no: number; kind: string; status: 'generated_unchecked' | 'completed' | 'pending_human' | 'human_handled' | 'interrupted';
   status_label: string; stop_reason: string; stop_reason_label: string; max_rounds: number; rolled_back: boolean;
   started_at: string; stale: boolean; loop_count: number;
   started_by?: string | null; checked_revision?: number | null; result_revision?: number | null;
@@ -76,7 +76,7 @@ export interface ChapterLoopRow {
 }
 export interface ChapterLoopList {
   revision: number; project_id: string; volume: Volume | 'all';
-  totals: Record<'chapters' | 'not_started' | 'completed' | 'pending_human' | 'human_handled' | 'interrupted' | 'stale', number>;
+  totals: Record<'chapters' | 'not_started' | 'generated_unchecked' | 'completed' | 'pending_human' | 'human_handled' | 'interrupted' | 'stale', number>;
   chapters: ChapterLoopRow[];
 }
 export interface ChapterLoopDetail {
@@ -200,7 +200,7 @@ export type ProjectPermissions = { manage_team: boolean; manage_project: boolean
 export type ChapterPermissions = { edit: boolean; confirm_plan: boolean; generate: boolean; manage_structure: boolean; assign: boolean; takeover: boolean };
 export type LockAcquireRequest = { takeover_reason?: string | null; same_account_only?: boolean };
 export type Source = { file_id: string; page: number; quote: string; filename?: string; sha256?: string; pagination?: string };
-export type Requirement = { id: string; text: string; category: string; volume: Volume; chapter_id: string | null; status: 'pending' | 'confirmed' | 'rejected'; response: string; reason: string; evidence_ids: string[]; source: Source; technical_clause?: boolean; response_origin?: '' | 'history' | 'model' | 'retrieval_failed' | 'draft_failed' | 'no_evidence'; response_type?: 'comply' | 'exceed' | 'deviate' | 'not_applicable' | 'pending_review' | null; history_filename?: string; history_quote?: string; material_sources?: { filename: string; quote: string }[]; permissions?: { edit: boolean; response: boolean; route: boolean }; proof_requirements?: string; section_path?: string[]; section_kind?: string; score?: number | null; volume_confirmed_at?: string | null; is_cross_volume?: boolean; shared_chapter_id?: string | null; references?: string[]; reference_status?: 'none' | 'unresolved' | 'resolved'; manually_edited?: boolean; out_of_scope?: boolean; confidence?: number | null; unreadable?: boolean; unreadable_reason?: string; merge_status?: 'independent' | 'primary' | 'merged' | null; merged_ids?: string[]; sources?: RequirementSource[]; importance?: string | null; effective_status?: 'effective' | 'superseded' | null; superseded_by?: string | null; amends?: string | null; source_stale?: string | null };
+export type Requirement = { id: string; text: string; category: string; volume: Volume; chapter_id: string | null; status: 'pending' | 'confirmed' | 'rejected'; response: string; reason: string; evidence_ids: string[]; source: Source; technical_clause?: boolean; response_origin?: '' | 'history' | 'model' | 'retrieval_failed' | 'draft_failed' | 'no_evidence'; response_type?: 'comply' | 'exceed' | 'deviate' | 'not_applicable' | 'pending_review' | null; effective_response_type?: 'comply' | 'exceed' | 'deviate' | 'not_applicable' | 'pending_review' | null; response_type_source?: 'manual' | 'derived' | 'none'; routing_state?: 'confirmed' | 'pending' | string; history_filename?: string; history_quote?: string; material_sources?: { filename: string; quote: string }[]; permissions?: { edit: boolean; response: boolean; route: boolean }; proof_requirements?: string; section_path?: string[]; section_kind?: string; score?: number | null; volume_confirmed_at?: string | null; is_cross_volume?: boolean; shared_chapter_id?: string | null; references?: string[]; reference_status?: 'none' | 'unresolved' | 'resolved'; manually_edited?: boolean; out_of_scope?: boolean; confidence?: number | null; unreadable?: boolean; unreadable_reason?: string; merge_status?: 'independent' | 'primary' | 'merged' | null; merged_ids?: string[]; sources?: RequirementSource[]; importance?: string | null; effective_status?: 'effective' | 'superseded' | null; superseded_by?: string | null; amends?: string | null; source_stale?: string | null };
 export type RequirementSource = { file_id?: string; page?: number; quote?: string; requirement_id?: string; filename?: string };
 export type Fact = { id: string; key: string; value: string; status: 'pending' | 'confirmed' | 'rejected' | 'needs_review'; reason: string; source: Source | null; source_type?: string; sla_var_key?: string; unit?: string; required?: boolean; confidence?: number | null; unreadable?: boolean; unreadable_reason?: string; manually_edited?: boolean };
 export type SlaScalar = string | number | null;
@@ -417,6 +417,8 @@ export type CoverageRow = {
   response_status: string;
   generation_status: string;
   response_type?: 'comply' | 'exceed' | 'deviate' | 'not_applicable' | 'pending_review' | null;
+  effective_response_type?: 'comply' | 'exceed' | 'deviate' | 'not_applicable' | 'pending_review' | null;
+  response_type_source?: 'manual' | 'derived' | 'none';
   digest_id?: string;
   kind?: 'tech' | 'scoring';
   score_item?: string;
@@ -451,8 +453,9 @@ export type CoverageRag = {
   top?: { name?: string | null; dataset_kind?: string | null; score?: number | null }[];
   searched_at?: string;
 };
-export type DigestRejection = { id: string; text: string; quote?: string; page?: number | null; category?: string };
-export type TenderDigest = { source?: string; tech?: { id: string; text: string }[]; scoring?: { id: string; item: string; score?: number | null }[]; rejection?: DigestRejection[] };
+export type DigestRejection = { id: string; text: string; quote?: string; page?: number | null; category?: string; triage?: 'tech_redline' | 'business' | 'qualification' | 'format' | 'unclassified' | string };
+export type DigestScoringItem = { id: string; item: string; score?: number | null; volume?: 'technical' | 'business' | 'price' | string; response_mode?: 'narrative' | 'evidentiary' | 'hybrid' | string };
+export type TenderDigest = { source?: string; tech?: { id: string; text: string }[]; scoring?: DigestScoringItem[]; rejection?: DigestRejection[] };
 export type ResponseTask = {
   task_id: string;
   title: string;
@@ -516,6 +519,29 @@ export type WriterModelStatus = {
   is_real?: boolean;
   is_local?: boolean;
 };
+export type RedlineBoardSection = { key: string; number?: string; title?: string };
+export type RedlineBoardAction = { kind: string; label: string; target?: string };
+export type RedlineBoardItem = { section?: string; quote?: string; detail?: string; value?: string; entry_id?: string };
+export type RedlineBoardGroup = {
+  id: string;
+  category: string;
+  root_cause_code: string;
+  fact_key: string;
+  section?: string;
+  sections?: RedlineBoardSection[];
+  count: number;
+  quote?: string;
+  action?: RedlineBoardAction;
+  items?: RedlineBoardItem[];
+};
+export type RedlineBoardCategory = { key: string; title: string; count: number; group_count: number; groups: RedlineBoardGroup[] };
+export type RedlineBoard = {
+  version?: number;
+  category_order?: string[];
+  categories: Record<string, RedlineBoardCategory>;
+  total_groups?: number;
+  total_items?: number;
+};
 export type TechnicalQualityHit = { task_id: string; section_key?: string | null; outline_number: string; outline_title: string; reason: string; rewrite_hint?: string | null };
 export type TechnicalQualityRule = { id: number; name: string; passed: boolean; status?: 'passed' | 'warning' | 'pending'; checked?: boolean; detail?: string; suggestion?: string; affected_sections?: TechnicalQualityHit[] };
 export type TechnicalQuality = {
@@ -530,7 +556,7 @@ export type TechnicalQuality = {
   warning_count?: number;
 };
 export type TechnicalSectionApplyResult = { chapter_id: string; chapter_revision: number; project_revision: number; input_fingerprint: string; section: string; section_key: string; mode: SectionApplyMode; before_body: string; after_body: string; content: string; technical_quality?: TechnicalQuality | null };
-export type Workspace = { commitment_ledger?: { entries?: CommitmentEntry[]; version?: number; frozen_at?: string } | null; revision: number; input_fingerprint: string; source_fingerprint?: string; parsed_source_fingerprint?: string; technical_extract_empty?: boolean; extract_degraded?: boolean; scoring_extract_missing?: boolean; scoring_fallback_truncated?: boolean; extract_timeout_count?: number; extract_pages_read?: number; outline_source?: string; tree_model_failed?: boolean; outline_reason?: string; technical_outline?: TechnicalOutline | null; global_fact_sheet?: GlobalFactSheet | null; technical_deviation_note?: string; technical_needs_review?: string[]; technical_kb?: TechnicalKbStatus | null; technical_quality?: TechnicalQuality | null; technical_verify?: unknown; response_tasks?: ResponseTask[]; coverage_rows?: CoverageRow[]; filtered_clause_rows?: FilteredClauseRow[]; tender_digest?: TenderDigest | null; plan_validation?: PlanValidation | null; technical_rag_audit?: TechnicalRagAuditRow[]; tender_index?: TenderIndexStatus | null; writer_model?: WriterModelStatus | null; project: Project; stage: string; files: TenderFile[]; requirements: Requirement[]; facts: Fact[]; conflicts: Conflict[]; chapters: Chapter[]; checks: Check[]; exports: Export[]; jobs: Job[]; parse_confirmed: boolean; plan_confirmed: boolean; sla?: ProjectSla | null; writing_plan?: WritingPlan; team?: ProjectTeam; permissions?: ProjectPermissions; volumes?: VolumeStatus[]; human_queue_pending?: number; omissions_pending?: number; project_status?: { status: string; label: string; read_only: boolean; registered: boolean; result?: string | null; result_label?: string | null; history: Array<Record<string, unknown>> } };
+export type Workspace = { commitment_ledger?: { entries?: CommitmentEntry[]; version?: number; frozen_at?: string } | null; revision: number; input_fingerprint: string; source_fingerprint?: string; parsed_source_fingerprint?: string; technical_extract_empty?: boolean; extract_degraded?: boolean; scoring_extract_missing?: boolean; scoring_fallback_truncated?: boolean; extract_timeout_count?: number; extract_pages_read?: number; outline_source?: string; tree_model_failed?: boolean; outline_reason?: string; technical_outline?: TechnicalOutline | null; global_fact_sheet?: GlobalFactSheet | null; technical_deviation_note?: string; technical_needs_review?: string[]; technical_kb?: TechnicalKbStatus | null; technical_quality?: TechnicalQuality | null; technical_verify?: unknown; response_tasks?: ResponseTask[]; coverage_rows?: CoverageRow[]; redline_board?: RedlineBoard | null; filtered_clause_rows?: FilteredClauseRow[]; tender_digest?: TenderDigest | null; plan_validation?: PlanValidation | null; technical_rag_audit?: TechnicalRagAuditRow[]; tender_index?: TenderIndexStatus | null; writer_model?: WriterModelStatus | null; project: Project; stage: string; files: TenderFile[]; requirements: Requirement[]; facts: Fact[]; conflicts: Conflict[]; chapters: Chapter[]; checks: Check[]; exports: Export[]; jobs: Job[]; parse_confirmed: boolean; plan_confirmed: boolean; plan_confirmed_effective?: boolean; sla?: ProjectSla | null; writing_plan?: WritingPlan; team?: ProjectTeam; permissions?: ProjectPermissions; volumes?: VolumeStatus[]; human_queue_pending?: number; omissions_pending?: number; project_status?: { status: string; label: string; read_only: boolean; registered: boolean; result?: string | null; result_label?: string | null; history: Array<Record<string, unknown>> } };
 
 export type SnippetSyncStatus = 'synced' | 'unsynced' | 'failed' | 'sync_failed' | string;
 export type SnippetPublication = {

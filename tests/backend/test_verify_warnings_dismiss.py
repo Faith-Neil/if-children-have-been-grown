@@ -13,7 +13,7 @@ def test_dismissed_warnings_clear_confirm_reason():
         "dismissed_warnings": ["跨节口径冲突：服务期限本节取12个月，他节出现1个月"],
         "rag": {"status": "hit"},
     }
-    assert "后置核验待复核" not in confirm_reasons(task, False)
+    assert "后置核验待复核" not in confirm_reasons(task)
 
 
 def test_active_warnings_still_show_confirm_reason():
@@ -24,11 +24,11 @@ def test_active_warnings_still_show_confirm_reason():
         "dismissed_warnings": ["警示A"],
         "rag": {"status": "hit"},
     }
-    assert "后置核验待复核" in confirm_reasons(task, False)
+    assert "后置核验待复核" in confirm_reasons(task)
 
 
-def test_coverage_row_exposes_active_warnings_only():
-    """覆盖行只暴露未消警的活跃警示，已消警计入数。"""
+def test_task_warning_lists_keep_active_and_dismissed_separate():
+    """任务级警示保留活跃/已消警分离；覆盖行不再复制任务级警示。"""
     task = {
         "task_id": "t1", "requirement_ids": ["r1"],
         "verify_warnings": ["警示A", "警示B"], "dismissed_warnings": ["警示A"],

@@ -17,6 +17,18 @@ export type TaskPatch = {
 export type TaskPatched = TaskPatch & { task_id: string; generation_status: GenerationStatus };
 export type CoveragePatches = Readonly<Record<string, TaskPatch>>;
 
+export function effectiveResponseType(row: Pick<CoverageRow, 'response_type' | 'effective_response_type'>): ResponseType | null {
+  return row.effective_response_type ?? row.response_type ?? null;
+}
+
+export function responseTypeSourceLabel(source: CoverageRow['response_type_source'] | string | null | undefined): string {
+  if (source === 'manual') return '人工';
+  if (source === 'derived') return '派生';
+  if (!source || source === 'none') return '';
+  // 未知枚举不阻断页面；按系统派生来源兜底展示。
+  return '派生';
+}
+
 const DEVIATION_LABEL: Record<ResponseType, string> = {
   comply: '无偏离',
   exceed: '正偏离',
@@ -57,9 +69,10 @@ export function coverageState(row: Pick<CoverageRow, 'generation_status' | 'resp
   return 'pending';
 }
 
-export function coverageLabel(row: Pick<CoverageRow, 'generation_status' | 'response_status' | 'response_type'>): string {
+export function coverageLabel(row: Pick<CoverageRow, 'generation_status' | 'response_status' | 'response_type' | 'effective_response_type'>): string {
   const state = coverageState(row);
-  const deviation = row.response_type ? DEVIATION_LABEL[row.response_type] : '';
+  const type = effectiveResponseType(row);
+  const deviation = type ? DEVIATION_LABEL[type] : '';
   return state === 'responded' && deviation ? `已响应(${deviation})` : STATE_LABEL[state];
 }
 
@@ -115,6 +128,7 @@ export function patchRows(rows: CoverageRow[], patches: CoveragePatches): Covera
       generation_status: patch.generation_status ?? row.generation_status,
       response_status: patch.response_status ?? row.response_status,
       response_type: patch.response_types?.[row.requirement_id] ?? row.response_type,
+      effective_response_type: patch.response_types?.[row.requirement_id] ?? row.effective_response_type ?? row.response_type,
       rag: patch.rag ?? row.rag,
       failure_reason: patch.failure_reason ?? row.failure_reason,
       retryable: patch.generation_status === 'failed' || patch.generation_status === 'generated' ? true : row.retryable,

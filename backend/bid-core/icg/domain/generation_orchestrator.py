@@ -558,6 +558,8 @@ class GenerationOrchestratorMixin:
         if previous:
             return {"previous": previous}
         workflow = self._workflow(snapshot, project_id)
+        from icg.domain.workflow_guards import require_parse_confirmed
+        require_parse_confirmed(workflow)
         if not technical_only(snapshot, project_id) or not workflow.get("technical_outline"):
             raise DomainError(409, "REQUIREMENT_NOT_READY", "目录还没确认。")
         assert_ready(snapshot, project_id, workflow)

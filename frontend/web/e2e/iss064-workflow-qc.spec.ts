@@ -1,9 +1,9 @@
 // 为什么有这个文件：在真实浏览器里端到端核验 ISSUE-064 技术分册工作流收口（QA-ISS064-T08）：
-// 页签顺序、招标文件页「下一步」、编辑台「下一步」、覆盖视图质量核对台（命中跳转 / 单节与批量重生成）、
+// 页签顺序、招标文件页「下一步」、编辑台「下一步」、覆盖视图三栏红线台（聚合展示与跳章节处理）、
 // 写作助手「替换当前节正文」预览写入与撤销、覆盖视图「前往检查与导出」按钮。
-// 它解决什么问题：主链路曾经静默跳页、编辑台直达导出、质量核对无闭环；这些行为只能在真实后端 + 真实浏览器里证明。
+// 它解决什么问题：主链路曾经静默跳页、编辑台直达导出、红线风险无闭环；这些行为只能在真实后端 + 真实浏览器里证明。
 // 实现策略：在本机起一个 OpenAI 兼容假模型服务（按提示词类型返回固定但合法的抽取 / 骨架 / 挂载 / 正文 / 改写结果），
-// 通过模型配置接口绑定到用例自建的技术分册项目，解析 → 目录确认 → 生成 → 质量核对全部走真实后端管线，
+// 通过模型配置接口绑定到用例自建的技术分册项目，解析确认 → 目录确认 → 生成 → 红线台聚合全部走真实后端管线，
 // 浏览器端不做任何接口 Mock（仅监听请求体以核对批量重生成载荷）。
 
 import { createServer, type Server } from 'node:http';
@@ -18,16 +18,22 @@ test.describe.configure({ mode: 'serial' });
 test.setTimeout(300_000);
 
 // ---------------------------------------------------------------- 假模型服务
-// 生成正文故意带「完全满足 / 全力配合」套话，让质量核对规则 6（空泛口号）稳定命中；
-// 表格、量化指标（30分钟 / 每月1次）覆盖量化与表格类规则。
-const GENERATION_BODY = [
-  '本项目为星河科技数据库维保服务，团队按招标要求提供巡检服务。',
-  '完全满足招标全部要求，全力配合业主各项工作安排。',
-  '| 巡检项 | 深度 | 频次 | 输出物 |',
-  '| --- | --- | --- | --- |',
-  '| 数据库状态检查 | 实例级 | 每月1次 | 巡检报告 |',
-  '服务团队按月度执行巡检并提交报告，重大故障响应不超过30分钟。',
-].join('\n');
+// 生成正文保留可辨识套话与占位符；故障响应节故意使用 60 分钟，
+// 让技术红线、跨章数值冲突与人工补录三类红线台聚合都能稳定出现。
+function generationBody(user: string): string {
+  // 生成提示会在“全卷写作章节规划”中列出兄弟章节标题；只能按首行当前章节标题分流，不能全文 includes。
+  const firstLine = (user.split(String.fromCharCode(10))[0] || '').trim();
+  const responseTime = firstLine.includes('故障响应') ? '60分钟' : '30分钟';
+  return [
+    '本项目为星河科技数据库维保服务，团队按招标要求提供巡检服务。',
+    '完全满足招标全部要求，全力配合业主各项工作安排。',
+    '| 巡检项 | 深度 | 频次 | 输出物 |',
+    '| --- | --- | --- | --- |',
+    '| 数据库状态检查 | 实例级 | 每月1次 | 巡检报告 |',
+    `服务团队按月度执行巡检并提交报告，重大故障响应不超过${responseTime}。`,
+    '本项目安排[待人工补充：项目经理姓名]负责。',
+  ].join(String.fromCharCode(10));
+}
 // 改写候选与生成正文必须不同，预览对比才有意义；保留可辨识标记便于断言写入与撤销。
 const REWRITE_MARKER = '改写后约定每季度至少完成一次深度巡检';
 const REWRITE_BODY = [
@@ -47,7 +53,9 @@ const EXTRACT_PAYLOAD = {
   scoring: [
     { item: '巡检服务方案', score: 10, criteria: '巡检方案完整性', points: ['巡检频次与深度安排合理'], quote: '', page: 1 },
   ],
-  rejections: [],
+  rejections: [
+    { text: '未提供7×24小时驻场服务或驻场人员少于2名的，作废标处理', quote: '未提供7×24小时驻场服务或驻场人员少于2名的，作废标处理', category: '技术', page: 1 },
+  ],
 };
 
 const SKELETON_PAYLOAD = {
@@ -105,7 +113,7 @@ test.beforeAll(async () => {
       if (kind === 'extract') content = JSON.stringify(EXTRACT_PAYLOAD);
       else if (kind === 'skeleton') content = JSON.stringify(SKELETON_PAYLOAD);
       else if (kind === 'mount') content = JSON.stringify(mountPayload(user));
-      else if (kind === 'section') content = GENERATION_BODY;
+      else if (kind === 'section') content = generationBody(user);
       else if (kind === 'rewrite') content = REWRITE_BODY;
       else if (kind === 'query') content = JSON.stringify({ section_type: 'operation_maintenance', tender_query: '数据库巡检', history_queries: [], product_queries: [], manual_queries: [], fault_case_queries: [] });
       else if (kind === 'deviation') content = JSON.stringify({ rows: [] });
@@ -162,6 +170,52 @@ async function workspaceOf(request: APIRequestContext, projectId: string, auth: 
   return (await request.get(`/api/v1/projects/${projectId}/workspace`, { headers: auth })).json();
 }
 
+/** 按正式顺序补齐矩阵人工确认，再显式调用 parse/confirm。
+ * 技术分册解析在低降质时会自动置 parse_confirmed；E2E 不能依赖这个捷径，
+ * 逐条确认条款/事实后重新确认解析，覆盖状态机守卫要求的真实顺序。
+ */
+async function confirmParseFormally(request: APIRequestContext, projectId: string, auth: Record<string, string>) {
+  let workspace = await workspaceOf(request, projectId, auth);
+  for (const row of workspace.requirements ?? []) {
+    if (row.status !== 'pending') continue;
+    const confirmed = await request.patch(`/api/v1/projects/${projectId}/requirements/${row.id}`, {
+      headers: { ...auth, 'If-Match': String(workspace.revision), 'Idempotency-Key': crypto.randomUUID() },
+      data: { status: 'confirmed' },
+    });
+    expect(confirmed.ok(), await confirmed.text()).toBeTruthy();
+    workspace = await workspaceOf(request, projectId, auth);
+  }
+  for (const fact of workspace.facts ?? []) {
+    if (!['pending', 'needs_review'].includes(fact.status)) continue;
+    const confirmed = await request.patch(`/api/v1/projects/${projectId}/facts/${fact.id}`, {
+      headers: { ...auth, 'If-Match': String(workspace.revision), 'Idempotency-Key': crypto.randomUUID() },
+      data: { status: 'confirmed' },
+    });
+    expect(confirmed.ok(), await confirmed.text()).toBeTruthy();
+    workspace = await workspaceOf(request, projectId, auth);
+  }
+  // 星号/废标兜底扫描是正式确认前的独立闸门。合成原文里的命中已由抽取条款覆盖，
+  // 但扫描行与抽取 quote 不完全同字时仍须逐条写明理由排除，不能绕开该人工审计步骤。
+  const omissionsResponse = await request.get(`/api/v1/projects/${projectId}/parse/omissions`, { headers: auth });
+  expect(omissionsResponse.ok(), await omissionsResponse.text()).toBeTruthy();
+  const omissions = await omissionsResponse.json();
+  for (const hit of omissions.hits ?? []) {
+    if (hit.state !== 'suspected') continue;
+    workspace = await workspaceOf(request, projectId, auth);
+    const excluded = await request.post(`/api/v1/projects/${projectId}/parse/omissions/${hit.id}/exclude`, {
+      headers: { ...auth, 'If-Match': String(workspace.revision), 'Idempotency-Key': crypto.randomUUID() },
+      data: { reason: '合成用例对应星号/废标条款已抽取并逐条确认，此行是同一要求的兜底扫描重复命中。' },
+    });
+    expect(excluded.ok(), await excluded.text()).toBeTruthy();
+  }
+  workspace = await workspaceOf(request, projectId, auth);
+  const parsed = await request.post(`/api/v1/projects/${projectId}/parse/confirm`, {
+    headers: { ...auth, 'If-Match': String(workspace.revision), 'Idempotency-Key': crypto.randomUUID() },
+    data: {},
+  });
+  expect(parsed.ok(), await parsed.text()).toBeTruthy();
+}
+
 // 共享项目：全部用例按真实生命周期顺序推进同一个项目（串行）。
 let sharedProjectId = '';
 let sharedAuth: Record<string, string> = {};
@@ -182,7 +236,7 @@ test('页签顺序固定为 概览→招标文件→编辑台→覆盖视图→�
 });
 
 // ---------------------------------------------------------------- 2. 招标文件页：解析后不静默跳页，「下一步」显式推进
-test('招标文件解析成功并拟出目录草稿后出现下一步按钮，解析过程不自动跳页', async ({ page }) => {
+test('招标文件解析成功并拟出目录草稿后出现下一步按钮，解析过程不自动跳页', async ({ page, request }) => {
   await page.goto(`/projects/${sharedProjectId}/tender`);
   await uiLogin(page);
   if (!(await page.getByTestId('technical-outline-ready').isVisible().catch(() => false))) {
@@ -191,8 +245,12 @@ test('招标文件解析成功并拟出目录草稿后出现下一步按钮，�
   }
   // 真实管线：抽取 → 骨架 → 挂载全部经过假模型，等待目录草稿就绪
   await expect(page.getByTestId('technical-outline-ready')).toBeVisible({ timeout: 120_000 });
-  // 解析完成后不静默跳页：仍停留在招标文件页
+  // 解析完成后不静默跳页：仍停留在招标文件页；状态机要求先显式确认解析结果
   expect(page.url()).toContain('/tender');
+  // 夹具按正式顺序先完成矩阵确认并调用 parse/confirm；页面按钮只是该事实的反映。
+  await confirmParseFormally(request, sharedProjectId, sharedAuth);
+  await page.reload();
+  await expect(page.getByTestId('tender-next-editor')).toBeEnabled({ timeout: 30_000 });
   await expect(page.getByTestId('tender-next-editor')).toHaveText('下一步：进入编辑台撰写');
   await page.getByTestId('tender-next-editor').click();
   await expect(page).toHaveURL(new RegExp(`/projects/${sharedProjectId}/editor`));
@@ -215,82 +273,47 @@ test('编辑台确认目录后显示下一步进入覆盖视图质检，编辑�
   await expect(page).toHaveURL(new RegExp(`/projects/${sharedProjectId}/analyze`));
 });
 
-// ---------------------------------------------------------------- 4. 生成 + 覆盖视图质量核对台
-test('生成完成后覆盖视图质量核对台可展开8条规则，命中可跳编辑台预填指令，单节与批量重生成载荷正确', async ({ page, request }) => {
+// ---------------------------------------------------------------- 4. 生成 + 覆盖视图三栏红线台
+test('生成完成后覆盖视图展示三栏红线台，跳章节动作预填写作助手且质量 8 条用户面不再出现', async ({ page, request }) => {
   await page.goto(`/projects/${sharedProjectId}/editor`);
   await uiLogin(page);
   await expect(page.getByTestId('technical-main-path')).toBeVisible({ timeout: 30_000 });
-  // 触发真实生成（假模型写正文，后端真实装配与质量评估）
+  // 触发真实生成（假模型写正文，后端真实装配、红线分流与红线台聚合）
   const generateButton = page.getByTestId('main-path-generate');
   await expect(generateButton).toBeEnabled({ timeout: 30_000 });
   await generateButton.click();
-  // 流式生成进行中按钮变为停止态，完成后恢复
   await expect(page.getByTestId('main-path-generate')).toBeVisible({ timeout: 180_000 });
   await expect(paper(page)).toContainText('完全满足招标全部要求', { timeout: 60_000 });
 
-  // 进入覆盖视图，核对质量台
+  // 进入覆盖视图：红线台取代质量 8 条控制台，固定三栏都在。
   await page.goto(`/projects/${sharedProjectId}/analyze`);
-  await expect(page.getByTestId('coverage-quality-console')).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByTestId('coverage-quality-overview')).toContainText(/已覆盖 \d+\/8 条|质量核对已通过 8\/8 条/);
-  await expect(page.getByTestId('coverage-quality-overview')).toContainText('条警示');
+  await expect(page.getByTestId('redline-board')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId('redline-board-overview')).toBeVisible();
+  await expect(page.getByTestId('redline-category-technical_redline')).toBeVisible();
+  await expect(page.getByTestId('redline-category-numeric_conflict')).toBeVisible();
+  await expect(page.getByTestId('redline-category-manual_completion')).toBeVisible();
+  await expect(page.getByTestId('coverage-quality-console')).toHaveCount(0);
+  await expect(page.getByTestId('quality-hit-row')).toHaveCount(0);
 
-  // 展开控制台与全部规则，8 条规则齐备
-  await page.locator('.coverage-quality-summary').click();
-  const ruleHeaders = page.locator('.coverage-quality-body .ant-collapse-header');
-  await expect(ruleHeaders).toHaveCount(8);
-  for (let index = 0; index < 8; index += 1) {
-    await ruleHeaders.nth(index).click();
-  }
-  // 套话正文让规则命中稳定存在
-  const hitRows = page.getByTestId('quality-hit-row');
-  await expect(hitRows.first()).toBeVisible({ timeout: 15_000 });
-  expect(await hitRows.count()).toBeGreaterThan(0);
+  // 技术废标红线、跨章数值冲突、人工补录分别形成聚合组；每组只暴露一个处理入口。
+  const technicalLane = page.getByTestId('redline-category-technical_redline');
+  await expect(technicalLane).toContainText('技术废标红线未在正文中形成实质响应', { timeout: 30_000 });
+  await expect(technicalLane).toContainText('7×24小时驻场服务');
+  const numericLane = page.getByTestId('redline-category-numeric_conflict');
+  await expect(numericLane).toContainText('跨章数值冲突', { timeout: 30_000 });
+  const manualLane = page.getByTestId('redline-category-manual_completion');
+  await expect(manualLane).toContainText('项目经理姓名', { timeout: 30_000 });
 
-  // 命中行「去编辑台调整」：跳编辑台并预填写作助手
-  const firstHitLabel = (await hitRows.first().locator('strong').innerText()).trim();
-  await hitRows.first().getByRole('button', { name: '去编辑台调整' }).click();
+  // 技术红线组「跳到对应章节处理」：回编辑台并预填写作助手，不回退到质量 8 条来源。
+  await technicalLane.getByTestId('redline-action-jump_section').first().click();
   await expect(page).toHaveURL(new RegExp(`/projects/${sharedProjectId}/editor`), { timeout: 30_000 });
   await expect(page.getByTestId('editor-assistant-panel')).toBeVisible({ timeout: 30_000 });
-  // 助手面板选中对应小节（antd Select 显示小节标题）
-  const sectionSelect = page.getByTestId('assistant-section');
-  await expect(sectionSelect).toBeVisible({ timeout: 15_000 });
-  const selectedTitle = (firstHitLabel.match(/\s(.+)$/)?.[1] ?? firstHitLabel).trim();
-  await expect(sectionSelect.locator('.ant-select-selection-item')).toContainText(selectedTitle, { timeout: 15_000 });
-  // 预填指令落在「标书修改」输入框（切换到该模式验证状态已预填）
+  await expect(page.getByTestId('assistant-section')).toBeVisible({ timeout: 15_000 });
   await page.getByTestId('assistant-modes').getByRole('button', { name: '标书修改' }).click();
   const instructionBox = page.getByLabel('标书修改要求');
-  await expect(instructionBox).not.toHaveValue('', { timeout: 10_000 });
+  await expect(instructionBox).toHaveValue(/处理红线台/, { timeout: 10_000 });
 
-  // 回到覆盖视图：单节重生成发送 {section}
-  await page.goto(`/projects/${sharedProjectId}/analyze`);
-  await expect(page.getByTestId('coverage-quality-console')).toBeVisible({ timeout: 30_000 });
-  await page.locator('.coverage-quality-summary').click();
-  const headersAgain = page.locator('.coverage-quality-body .ant-collapse-header');
-  for (let index = 0; index < 8; index += 1) {
-    await headersAgain.nth(index).click();
-  }
-  const singleRequest = page.waitForRequest(req => req.url().includes('technical-volume/stream') && req.method() === 'POST', { timeout: 30_000 });
-  await page.getByTestId('quality-hit-row').first().getByRole('button', { name: '重新生成本节' }).click();
-  const singleBody = (await singleRequest).postDataJSON() as Record<string, unknown>;
-  expect(typeof singleBody.section).toBe('string');
-  expect(singleBody.sections).toBeUndefined();
-  // 等单节流式重生成结束（按钮恢复）
-  await expect(page.getByTestId('quality-hit-row').first().getByRole('button', { name: '重新生成本节' })).toBeEnabled({ timeout: 60_000 });
-
-  // 勾选两条命中 → 批量重生成发送 {sections:[...]}
-  const checkboxes = page.getByTestId('quality-hit-row').locator('.ant-checkbox-input');
-  expect(await checkboxes.count()).toBeGreaterThanOrEqual(2);
-  await checkboxes.nth(0).check();
-  await checkboxes.nth(1).check();
-  await expect(page.getByTestId('coverage-quality-batch-regenerate')).toHaveText('批量重新生成所选章节（2）');
-  const batchRequest = page.waitForRequest(req => req.url().includes('technical-volume/stream') && req.method() === 'POST', { timeout: 30_000 });
-  await page.getByTestId('coverage-quality-batch-regenerate').click();
-  const batchBody = (await batchRequest).postDataJSON() as Record<string, unknown>;
-  expect(Array.isArray(batchBody.sections)).toBeTruthy();
-  expect((batchBody.sections as string[]).length).toBe(2);
-  // 等待批量流式重生成结束（busy 清除后命中行操作恢复可用；勾选清空后批量按钮回到禁用态属正常）
-  await expect(page.getByTestId('quality-hit-row').first().getByRole('button', { name: '重新生成本节' })).toBeEnabled({ timeout: 120_000 });
-  //  sanity：整个生命周期模型调用链完整
+  // sanity：整个生命周期模型调用链完整
   expect(modelCalls).toContain('extract');
   expect(modelCalls).toContain('skeleton');
   expect(modelCalls).toContain('mount');

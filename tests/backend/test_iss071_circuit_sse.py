@@ -25,6 +25,7 @@ def _dead_model_workflow():
     ]
     clause = "每月巡检数据库并出具报告"
     workflow = {
+        "parse_confirmed": True,
         "plan_confirmed": True,
         "technical_outline": {"chapter_id": "c1", "headings": headings},
         "requirements": {

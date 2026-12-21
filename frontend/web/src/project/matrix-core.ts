@@ -7,7 +7,9 @@ export type ResponseType = 'comply' | 'exceed' | 'deviate' | 'not_applicable';
 export type MatrixItem = {
   id: string; critical: boolean; response_type: ResponseType | null; response_label: string; deviation_label: string;
   deviation_reason: string; assignee_id?: string | null; assignee_name?: string | null; suggested_volume: string; volume: string;
-  volume_confirmed_at?: string | null; is_cross_volume: boolean; risk_flags: string[]; risk_labels: string[];
+  volume_confirmed_at?: string | null; routing_state?: 'confirmed' | 'pending' | string; is_cross_volume: boolean;
+  effective_response_type?: ResponseType | 'pending_review' | null; response_type_source?: 'manual' | 'derived' | 'none';
+  risk_flags: string[]; risk_labels: string[];
   evidence: { id: string; name: string; revision?: number; usable: boolean; reason: string }[];
 };
 export type MatrixData = { revision: number; volumes: string[]; items: MatrixItem[];

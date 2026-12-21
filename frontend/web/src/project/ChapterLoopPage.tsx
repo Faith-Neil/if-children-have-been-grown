@@ -61,6 +61,7 @@ export function ChapterLoopPage() {
             <span>已完成 <b className="green">{totals?.completed ?? 0}</b></span>
             <span>待人工 <b className={totals?.pending_human ? 'red' : ''}>{totals?.pending_human ?? 0}</b></span>
             <span>人工已处理 <b>{totals?.human_handled ?? 0}</b></span>
+            <span>已生成未检查 <b className={totals?.generated_unchecked ? 'orange' : ''} data-testid="loop-total-generated-unchecked">{totals?.generated_unchecked ?? 0}</b></span>
             <span>异常中断 <b className={totals?.interrupted ? 'red' : ''} data-testid="loop-total-interrupted">{totals?.interrupted ?? 0}</b></span>
             <span>未开始 <b>{totals?.not_started ?? 0}</b></span>
             {!!totals?.stale && <Tag color="gold">正文改动待复查 {totals.stale}</Tag>}
@@ -96,7 +97,9 @@ export function ChapterLoopPage() {
               { title: '最近一次循环', key: 'loop', render: (_, row) => row.loop?.status === 'interrupted'
                 ? <span className="red" data-testid={`chapter-loop-error-${row.chapter_id}`}>{interruptionText(row.loop)}</span>
                 : row.loop
-                ? <span>第 {row.loop.loop_count} 次 · {row.loop.rounds.length}/{row.loop.max_rounds} 轮 · {row.loop.stop_reason_label}{row.loop.rolled_back ? ' · 已回退' : ''}</span>
+                ? row.loop.status === 'generated_unchecked'
+                  ? <span className="muted">已生成正文，尚未进入检查循环</span>
+                  : <span>第 {row.loop.loop_count} 次 · {row.loop.rounds.length}/{row.loop.max_rounds} 轮 · {row.loop.stop_reason_label}{row.loop.rolled_back ? ' · 已回退' : ''}</span>
                 : <span className="muted">{row.has_content ? '有正文，尚未检查' : '尚未生成正文'}</span> },
               { title: '待处理', key: 'pending', width: 90, render: (_, row) => <b className={row.pending ? 'red' : ''}>{row.pending}</b> },
               { title: '操作', key: 'actions', width: 260, render: (_, row) => (

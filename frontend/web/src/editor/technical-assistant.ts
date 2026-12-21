@@ -31,7 +31,7 @@ export function sectionsOf(outline: TechnicalOutline | null | undefined): Sectio
   return out;
 }
 
-export type AssistantPrefill = { section: string; instruction: string; source?: 'coverage' | 'quality'; ruleId?: number; outlineNumber?: string; outlineTitle?: string };
+export type AssistantPrefill = { section: string; instruction: string; source?: 'coverage' | 'redline'; ruleId?: number; outlineNumber?: string; outlineTitle?: string };
 const prefillKey = (projectId: string) => `icg.assistant.prefill.${projectId}`;
 
 export function storePrefill(projectId: string, value: AssistantPrefill, store: Pick<Storage, 'setItem'> = sessionStorage) {
@@ -48,7 +48,7 @@ export function takePrefill(projectId: string, store: Pick<Storage, 'getItem' | 
     return {
       section: value.section,
       instruction: value.instruction,
-      source: value.source === 'quality' ? 'quality' : value.source === 'coverage' ? 'coverage' : undefined,
+      source: value.source === 'redline' ? 'redline' : value.source === 'coverage' ? 'coverage' : undefined,
       ruleId: typeof value.ruleId === 'number' ? value.ruleId : undefined,
       outlineNumber: typeof value.outlineNumber === 'string' ? value.outlineNumber : undefined,
       outlineTitle: typeof value.outlineTitle === 'string' ? value.outlineTitle : undefined,
