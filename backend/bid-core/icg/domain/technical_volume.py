@@ -1522,11 +1522,110 @@ def rebuild_volume_writing_ledger(workflow: dict, content: str, outline: dict, *
     return ledger
 
 
+def _loop_quote(text: str) -> str:
+    quote = str(text or "").strip()
+    return quote if len(quote) <= 80 else quote[:80] + "…"
+
+
+def _constraint_loop_findings(workflow: dict) -> list[dict]:
+    """把本次整卷约束检查的缺口变成人工队列事实；卷级问题不伪造段落位置。"""
+    import hashlib
+
+    check = workflow.get("constraint_check") or {}
+    if not isinstance(check, dict) or check.get("status") in (None, "", "passed"):
+        return []
+    findings: list[dict] = []
+
+    def add(code: str, text: str, message: str, suggestion: str, detail: str = "") -> None:
+        line = str(text or "").strip()
+        if not line:
+            return
+        digest = hashlib.sha1(f"{code}|{line}|{detail}".encode("utf-8")).hexdigest()[:12]
+        findings.append({
+            "fingerprint": f"R31|{code}|V{digest}",
+            "code": code, "rule": "R31", "source": "rule", "level": "blocker", "severity": "high",
+            "paragraph_index": None, "quote": _loop_quote(line), "message": message, "suggestion": suggestion,
+            "route": "direct_human", "human_reason": "STAR_OR_DISQUALIFY", "tokens": [],
+            "first_round": 1, "last_round": 1, "fix_count": 0,
+        })
+
+    for item in check.get("missing") or []:
+        line = str(item.get("text") or "")
+        unaddressed = str(item.get("reason") or "") == "unaddressed"
+        add(
+            "TECH_CONSTRAINT_UNADDRESSED" if unaddressed else "TECH_CONSTRAINT_VIOLATION",
+            line,
+            "技术废标红线未在整卷正文中形成实质响应" if unaddressed else "正文表述否定、放宽或未实质满足技术废标红线",
+            "补充实质响应并复核导出前约束检查。",
+            str(item.get("section") or ""),
+        )
+    for item in check.get("conflicts") or []:
+        line = str(item.get("text") or "")
+        values = "、".join(str(value) for value in item.get("values") or [])
+        add(
+            "TECH_CONSTRAINT_CONFLICT", line,
+            "同一技术废标红线在不同章节出现互相矛盾的承诺",
+            "统一各章节承诺口径后再确认。",
+            values,
+        )
+    return findings
+
+
+def _relocate_inherited_finding(chapter: Any, issue: dict, finding: dict, previous_loop: dict) -> dict:
+    """整卷重生成后只按段落键/唯一摘录重定位；旧行号绝不直接套到新正文。"""
+    from icg.domain.chapter_issues import _blocks, locate
+
+    old_index = finding.get("paragraph_index") if isinstance(finding.get("paragraph_index"), int) else None
+    prior_basis = issue.get("location_basis") or {}
+    basis = {
+        "original_paragraph_index": prior_basis.get("original_paragraph_index", old_index),
+        "original_paragraph_key": prior_basis.get("original_paragraph_key") or issue.get("paragraph_key") or "",
+        "original_quote": prior_basis.get("original_quote") or issue.get("quote") or "",
+        "original_loop_no": prior_basis.get("original_loop_no") or issue.get("loop_no") or previous_loop.get("loop_no") or 0,
+        "original_checked_revision": prior_basis.get("original_checked_revision") or previous_loop.get("checked_revision") or 0,
+        "original_result_revision": prior_basis.get("original_result_revision") or previous_loop.get("result_revision") or 0,
+    }
+    try:
+        blocks = _blocks(chapter)
+    except Exception:
+        blocks = []
+    quote = issue.get("quote") or basis.get("original_quote") or ""
+    current_key = issue.get("paragraph_key") or ""
+    original_key = basis.get("original_paragraph_key") or ""
+
+    def attempt(key: str) -> tuple[Any, str]:
+        try:
+            return locate(blocks, key=key or None, quote=quote, line=None, line_trusted=False)
+        except Exception:
+            return None, "none"
+
+    block, how = attempt(current_key or original_key)
+    if not block and current_key and original_key and current_key != original_key:
+        block, how = attempt(original_key)
+    if block:
+        finding["paragraph_index"] = block.get("line_start")
+        finding["location_status"] = "relocated"
+        basis["method"] = how
+        basis["relocated_paragraph_index"] = block.get("line_start")
+        basis["relocated_paragraph_key"] = block.get("key") or ""
+    else:
+        finding["paragraph_index"] = None
+        finding["location_status"] = "needs_review"
+        basis["method"] = "none"
+        note = "整卷重生成后未能定位原段落，待复查"
+        if note not in str(finding.get("message") or ""):
+            finding["message"] = f"{finding.get('message') or '整卷重新生成前已存在的人工处理问题'}（{note}）"
+        finding["suggestion"] = "请人工核对原问题是否仍存在于新正文，不要按旧行号处理。"
+    finding["location_basis"] = basis
+    return finding
+
+
 def _record_volume_loop(state: Any, project_id: str, workflow: dict, chapter: Any, actor_id: str = "") -> dict | None:
     """整卷生成完成后登记章节循环事实。
 
     这里不重跑自动修正循环，也不把生成前已存在的人工问题伪装成已解决；
     既有未闭环问题以原指纹重新带入本次记录，问题处理审计保持连续。
+    本次约束检查仍存在的技术红线缺口一并进入队列，禁止把带缺口生成记为全部解决。
     """
     if not str(getattr(chapter, "content", "") or "").strip():
         return None
@@ -1535,6 +1634,7 @@ def _record_volume_loop(state: Any, project_id: str, workflow: dict, chapter: An
     import time
 
     store = queue_store(workflow)
+    previous_loop = (store.get("loops") or {}).get(chapter.id) or {}
     open_issues = [
         issue for issue in (store.get("issues") or {}).values()
         if issue.get("chapter_id") == chapter.id and issue.get("status") in OPEN_STATUSES
@@ -1543,8 +1643,13 @@ def _record_volume_loop(state: Any, project_id: str, workflow: dict, chapter: An
         "code", "rule", "source", "level", "severity", "paragraph_index", "quote", "message",
         "suggestion", "route", "human_reason", "tokens", "first_round", "last_round", "fix_count",
     )
-    findings: list[dict] = []
+    by_fingerprint: dict[str, dict] = {}
     for issue in open_issues:
+        # R31 约束缺口是本次检查结果的事实投影，不能像普通人工问题一样无条件继承；
+        # 否则缺口修复后仍被旧队列身份再次带入，永远不可能 resolved。当前检查仍命中时
+        # 由 _constraint_loop_findings 以同指纹重新加入，审计连续性不变。
+        if str(issue.get("rule") or "") == "R31" or str(issue.get("code") or "").startswith("TECH_CONSTRAINT_"):
+            continue
         finding = {key: issue.get(key) for key in finding_keys}
         finding.update({
             "fingerprint": issue.get("fingerprint") or "",
@@ -1553,7 +1658,7 @@ def _record_volume_loop(state: Any, project_id: str, workflow: dict, chapter: An
             "source": finding.get("source") or "rule",
             "level": finding.get("level") or "warning",
             "severity": finding.get("severity") or ("high" if finding.get("level") == "blocker" else "medium"),
-            "paragraph_index": finding.get("paragraph_index") if isinstance(finding.get("paragraph_index"), int) else 0,
+            "paragraph_index": finding.get("paragraph_index") if isinstance(finding.get("paragraph_index"), int) else None,
             "quote": finding.get("quote") or "",
             "message": finding.get("message") or "整卷重新生成前已存在的人工处理问题",
             "suggestion": finding.get("suggestion") or "请按原问题记录继续处理。",
@@ -1565,7 +1670,10 @@ def _record_volume_loop(state: Any, project_id: str, workflow: dict, chapter: An
             "fix_count": int(finding.get("fix_count") or 0),
         })
         if finding["fingerprint"]:
-            findings.append(finding)
+            by_fingerprint[finding["fingerprint"]] = _relocate_inherited_finding(chapter, issue, finding, previous_loop)
+    for finding in _constraint_loop_findings(workflow):
+        by_fingerprint.setdefault(finding["fingerprint"], finding)
+    findings = list(by_fingerprint.values())
     stop_reason = "NEED_HUMAN" if findings else "ALL_RESOLVED"
     outcome = {
         "issues": findings,

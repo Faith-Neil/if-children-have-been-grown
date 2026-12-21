@@ -521,7 +521,7 @@ export type WriterModelStatus = {
 };
 export type RedlineBoardSection = { key: string; number?: string; title?: string };
 export type RedlineBoardAction = { kind: string; label: string; target?: string };
-export type RedlineBoardItem = { section?: string; quote?: string; detail?: string; value?: string; entry_id?: string };
+export type RedlineBoardItem = { section?: string; quote?: string; detail?: string; value?: string; entry_id?: string; task_id?: string; warning?: string };
 export type RedlineBoardGroup = {
   id: string;
   category: string;

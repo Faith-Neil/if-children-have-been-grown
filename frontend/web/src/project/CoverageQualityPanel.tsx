@@ -23,13 +23,14 @@ export type CoverageQualityPanelProps = {
   onDecideCommitment: (entryId: string, group: RedlineBoardGroup) => void;
   onOpenLibrary: (kind: string, group: RedlineBoardGroup) => void;
   onOpenGate: (target: string, group: RedlineBoardGroup) => void;
+  onDismissWarning?: (taskId: string, warning: string, group: RedlineBoardGroup) => void;
 };
 
 function firstDetail(group: RedlineBoardGroup): string {
   return group.items?.find(item => item.detail)?.detail ?? group.items?.[0]?.detail ?? '';
 }
 
-export function CoverageQualityPanel({ board, disabled, onJumpSection, onDecideCommitment, onOpenLibrary, onOpenGate }: CoverageQualityPanelProps) {
+export function CoverageQualityPanel({ board, disabled, onJumpSection, onDecideCommitment, onOpenLibrary, onOpenGate, onDismissWarning }: CoverageQualityPanelProps) {
   const [expanded, setExpanded] = useState(true);
   const overview = redlineOverview(board);
   const counts = redlineCounts(board);
@@ -67,6 +68,9 @@ export function CoverageQualityPanel({ board, disabled, onJumpSection, onDecideC
               ) : (category.groups ?? []).map(group => {
                 const sections = redlineGroupSections(group);
                 const detail = firstDetail(group);
+                const dismissible = [...new Map((group.items ?? [])
+                  .filter(item => item.task_id && item.warning)
+                  .map(item => [`${item.task_id}|${item.warning}`, item])).values()];
                 return (
                   <article className="redline-group" data-testid={`redline-group-${group.id}`} key={group.id}>
                     <div className="redline-group-head">
@@ -80,6 +84,20 @@ export function CoverageQualityPanel({ board, disabled, onJumpSection, onDecideC
                       <div className="redline-sections">
                         {sections.shown.map(section => <Tag key={`${group.id}-${section.key}-${section.number}`}>{redlineSectionLabel(section)}</Tag>)}
                         {sections.rest > 0 && <Tag>另 {sections.rest} 节</Tag>}
+                      </div>
+                    )}
+                    {onDismissWarning && dismissible.length > 0 && (
+                      <div className="redline-actions redline-warning-actions">
+                        {dismissible.map((item, index) => (
+                          <Tooltip key={`${item.task_id}-${index}`} title={item.warning}>
+                            <Button
+                              size="small"
+                              disabled={disabled}
+                              data-testid={`redline-dismiss-${group.id}-${index}`}
+                              onClick={() => onDismissWarning(String(item.task_id), String(item.warning), group)}
+                            >已核无误 · {item.section || '本节'}</Button>
+                          </Tooltip>
+                        ))}
                       </div>
                     )}
                     {group.action?.label && (

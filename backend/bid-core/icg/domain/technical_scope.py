@@ -9,6 +9,14 @@ NON_SERVICE_SECTION_KINDS = frozenset({"business", "qualification"})
 NON_MOUNT_REQUIREMENT_TYPES = frozenset({"qualification", "rejection_item"})
 
 
+def scoring_volume_allows_mount(row: dict) -> bool:
+    """评分行技术分流条件：business/price 评分行绝不进入技术挂载/技术任务。"""
+    if not (row.get("section_kind") == "scoring" or row.get("score_item")):
+        return True
+    from icg.domain.technical_digest import scoring_volume_for_row
+    return scoring_volume_for_row(row) not in {"business", "price"}
+
+
 def is_mount_candidate(row: dict) -> bool:
     """可挂载技术条款的唯一判定。
 
@@ -23,6 +31,8 @@ def is_mount_candidate(row: dict) -> bool:
     if row.get("merged_into"):
         return False
     if row.get("section_kind") in NON_SERVICE_SECTION_KINDS:
+        return False
+    if not scoring_volume_allows_mount(row):
         return False
     if row.get("requirement_type") in NON_MOUNT_REQUIREMENT_TYPES:
         return False

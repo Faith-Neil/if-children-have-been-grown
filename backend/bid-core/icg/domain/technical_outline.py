@@ -760,7 +760,13 @@ def workspace_fields(state: Any, project_id: str, workflow: dict) -> dict[str, A
     review = list(review_titles(workflow, content) if stored else [])
     from icg.domain.technical_response_plan import coverage_rows
     from icg.domain.redline_board import build_redline_board
-    redline_board = build_redline_board(workflow, outline, content) if stored else build_redline_board(workflow, {}, "")
+    from icg.domain.evidence_gate import enterprise_materials_view
+    materials = enterprise_materials_view(state, project_id, workflow)
+    releases = workflow.get("check_releases") or {}
+    redline_board = (
+        build_redline_board(workflow, outline, content, materials=materials, releases=releases)
+        if stored else build_redline_board(workflow, {}, "")
+    )
     filtered_clause_rows = []
     for row in (workflow.get("requirements") or {}).values():
         scope = str(row.get("requirement_scope") or "")

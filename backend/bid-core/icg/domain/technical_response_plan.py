@@ -140,8 +140,8 @@ def build_response_tasks(rows: list[dict]) -> list[dict]:
         if row.get("section_kind") in NON_SERVICE_SECTION_KINDS:
             continue
         if row.get("section_kind") == "scoring" or row.get("score_item"):
-            from icg.domain.technical_digest import scoring_volume_for_row
-            if scoring_volume_for_row(row) != "technical":
+            from icg.domain.technical_scope import scoring_volume_allows_mount
+            if not scoring_volume_allows_mount(row):
                 continue
         theme = _theme_for(row)
         buckets.setdefault(theme, []).append(row)

@@ -70,6 +70,19 @@ export function redlineRootCauseLabel(code: string | undefined): string {
     placeholder_gap: '人工补录',
     commitment_t2_pending: '商务拍板',
     dataset_empty: '空库提示',
+    fact_sheet_conflict: '事实表冲突',
+    internal_response_target: '内部响应目标',
+    staffing_numeric_conflict: '人数口径冲突',
+    scoring_response_gap: '评分点未落实',
+    vague_commitment: '空泛承诺',
+    unregistered_stack: '未登记技术栈',
+    clause_reference_mismatch: '条款引用错配',
+    internal_reference_leak: '内部资料泄露',
+    foreign_entity_residue: '外项目实体残留',
+    unverified_claim: '佐证待复核',
+    content_missing: '正文缺失',
+    verify_warning: '核验警示',
+    verify_warning_unavailable: '核验链路待复核',
   };
   if (!code) return '待处理';
   if (code.startsWith('evidence_gate.')) return '证据门禁';

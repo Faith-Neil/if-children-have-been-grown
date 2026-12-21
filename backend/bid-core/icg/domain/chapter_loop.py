@@ -441,7 +441,11 @@ def record_loop(workflow: dict, chapter: Any, chapter_number: int, outcome: dict
             store["issues"][issue["id"]] = issue
         issue.update({key: finding[key] for key in (
             "code", "rule", "source", "level", "severity", "paragraph_index", "quote", "message",
-            "suggestion", "route", "human_reason", "tokens", "first_round", "last_round", "fix_count")})
+            "suggestion", "route", "human_reason", "tokens", "first_round", "last_round", "fix_count",
+            "location_status", "location_basis") if key in finding})
+        for optional in ("location_status", "location_basis"):
+            if optional not in finding:
+                issue.pop(optional, None)
         issue.update({"status": "pending_human", "loop_no": loop_no, "updated_at": now_iso,
                       "human_reason_label": HUMAN_REASONS.get(finding.get("human_reason") or "", "")})
         # 段落键跟着段落走（APP-M2-T166）：之后正文改了，编辑台仍能定位到这一段

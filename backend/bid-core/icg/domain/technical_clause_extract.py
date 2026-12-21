@@ -576,7 +576,10 @@ def extract_scoring_rows(pages: list[str]) -> list[TechnicalClause]:
         found.append(TechnicalClause(
             text=scoring_row.item, page=scoring_row.page, quote=scoring_row.quote or scoring_row.item,
             kind="scoring", extract_source="scoring_table",
-            extra={"score_item": scoring_row.item, "score": scoring_row.score, "criteria": scoring_row.criteria},
+            extra={
+                "score_item": scoring_row.item, "score": scoring_row.score, "criteria": scoring_row.criteria,
+                "category": scoring_row.category, "volume": scoring_row.volume, "response_mode": scoring_row.response_mode,
+            },
         ))
     machine_rows = _extract_scoring_rows_state_machine(pages)
     for clause in machine_rows:
@@ -611,7 +614,7 @@ def extract_scoring_rows(pages: list[str]) -> list[TechnicalClause]:
         existing_item = str(hit.extra.get("score_item") or "")
         if machine_item and len(machine_item) > len(existing_item) and "-" in machine_item:
             hit.extra["score_item"] = machine_item
-        for meta_key in ("criteria", "star", "scoring_group"):
+        for meta_key in ("criteria", "star", "scoring_group", "category", "volume", "response_mode"):
             value = clause.extra.get(meta_key)
             if value not in (None, "") and hit.extra.get(meta_key) in (None, ""):
                 hit.extra[meta_key] = value
@@ -1027,7 +1030,7 @@ def _remember_scoring(row: dict, clause: TechnicalClause) -> None:
         if volume not in {"technical", "business", "price"}:
             volume = scoring_volume(
                 str(row.get("score_item") or row.get("text") or ""), str(row.get("criteria") or ""),
-                str(row.get("category") or ""), str((row.get("source") or {}).get("quote") or row.get("text") or ""),
+                str(clause.extra.get("category") or row.get("category") or ""), str((row.get("source") or {}).get("quote") or row.get("text") or ""),
             )
         if volume in {"business", "price"}:
             # requirements.volume 只表示投标分册路由（technical/business）；price 是评分来源分类，
@@ -1402,7 +1405,7 @@ def apply_technical_extract(
     def _merge_scoring_metadata(target: TechnicalClause, source: TechnicalClause) -> None:
         if source.kind == "scoring":
             target.kind = "scoring"
-        for meta_key in ("score_item", "criteria", "star", "score_point"):
+        for meta_key in ("score_item", "criteria", "star", "score_point", "category", "volume", "response_mode"):
             value = source.extra.get(meta_key)
             if value not in (None, "") and target.extra.get(meta_key) in (None, ""):
                 target.extra[meta_key] = value
@@ -1460,7 +1463,10 @@ def apply_technical_extract(
             clause = TechnicalClause(
                 text=name, page=int(item.get("page") or 1), quote=str(item.get("quote") or name)[:400],
                 kind="scoring", extract_source="scoring_llm_fallback",
-                extra={"score_item": name, "score": item.get("score"), "criteria": str(item.get("criteria") or "")[:400]},
+                extra={
+                    "score_item": name, "score": item.get("score"), "criteria": str(item.get("criteria") or "")[:400],
+                    "category": str(item.get("category") or ""), "volume": str(item.get("volume") or ""), "response_mode": str(item.get("response_mode") or ""),
+                },
             )
             key = _matter_key(name)
             duplicate = any(

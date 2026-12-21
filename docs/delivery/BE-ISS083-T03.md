@@ -9,7 +9,7 @@
 |---|---|
 | 任务ID | BE-ISS083-T03 |
 | 代码解释 | [BE-ISS083-T03](../code/BE-ISS083-T03.md) |
-| 验收 | 定稿 §4.5、§6、S1～S5、S14～S16 落地；新增 8 套 22 例合成/静态测试并纳入 `test_iss083_*.py` 141 例全绿；全量后端回归 2344 passed / 58 skipped / 0 failed；前端 813/813、Playwright 7/7、OpenAPI、smoke 与治理门禁实跑；详见[验证记录](../testing/iss083-pr3-state-machine-ssot-redline-board-2026-12-21.md) |
+| 验收 | 定稿 §4.5、§6、S1～S5、S14～S16 落地；新增 8 套 22 例合成/静态测试与 PR #80 封板 13 例回归，`test_iss083_*.py` 154 例全绿；受影响后端套件 302 例全绿；前端 813/813、Playwright 56/1 skipped（目标 spec 7/7）、OpenAPI、smoke 与治理门禁实跑；详见[验证记录](../testing/iss083-pr3-state-machine-ssot-redline-board-2026-12-21.md) |
 | 项目进度 | PR-3 本地实现与验证完成，最高 in-review；建议 PM 暂不定 done，待 QA/PD/CI 复核 |
 <!-- task-delivery:end -->
 
@@ -19,7 +19,7 @@
 | 状态 | in-review |
 | 关联 Issue | [ISSUE-083](../../issues/ISSUE-083.md) |
 | 实际修改 | PR-0/PR-1/PR-2 遗留 8 处尾项收口；`require_parse_confirmed` 状态机守卫；整卷 `technical_volume` 循环记录与 `generated_unchecked`；矩阵 `routing_state` 与 `effective_response_type` SSOT；`sla_slots` 节级记忆化；评分行 `volume/response_mode` 与废标项五类 `triage`；三栏红线台；覆盖行停止复制任务级告警；质量 8 条用户面退役；前端红线台切换；OpenAPI 与旧测试/E2E 适配 |
-| 验收证据 | `pytest -q tests/backend/test_iss083_*.py`：141 passed / 0 failed；`pytest -q tests/backend --tb=short`：2344 passed / 58 skipped / 0 failed；`pnpm --dir frontend/web test`：813 passed / 0 failed；`pnpm --dir frontend/web lint` exit 0；`iss064-workflow-qc.spec.ts` 7/7；`smoke_t06.py` passed=true；OpenAPI `--check` exit 0；治理检查/治理测试/`git diff --check` exit 0 |
+| 验收证据 | `pytest -q tests/backend/test_iss083_*.py`：154 passed / 0 failed；受影响后端套件：302 passed / 0 failed；`pnpm --dir frontend/web test`：813 passed / 0 failed；`pnpm --dir frontend/web lint` exit 0；Playwright 56 passed / 1 skipped（`iss064-workflow-qc.spec.ts` 7/7）；`smoke_t06.py` passed=true；OpenAPI `--check` exit 0；治理检查/治理测试/`git diff --check` exit 0 |
 | 项目进度 | 本地实现与验证完成，最高 in-review；待 PR CI 与人工复核 |
 | 代码解释 | [BE-ISS083-T03](../code/BE-ISS083-T03.md) |
 | 验证记录 | [ISSUE-083 PR-3 验证记录](../testing/iss083-pr3-state-machine-ssot-redline-board-2026-12-21.md) |
@@ -28,7 +28,7 @@
 
 - 日期：2026-12-21；里程碑：ISSUE-083 四阶段收敛 PR-3；任务卡：[ISS083-SYSTEM-CONVERGENCE](../tasks/ISS083-SYSTEM-CONVERGENCE.md#be-iss083-t03)
 - 分支 `feat/iss-083-pr3-state-machine-ssot-and-redline-board`，基线 `origin/main @ 6098b1c`（PR #79 合入后）
-- 已落提交：Commit 1 `5b0401e`（PR-0/PR-1/PR-2 遗留尾项）；Commit 2 `91fbb03`（状态机、SSOT 与红线台后端核心）；Commit 3 为本交付文档同步所在的前端/OpenAPI/测试收口提交
+- 已落提交：Commit 1 `5b0401e`（PR-0/PR-1/PR-2 遗留尾项）；Commit 2 `91fbb03`（状态机、SSOT 与红线台后端核心）；Commit 3 为前端/OpenAPI/测试收口提交；Commit 4 为本文件同步所在的 PR #80 最终封板提交
 - 本地验收状态：通过；合入/发布状态：未合入、未发布
 
 ## 编码前置影响面核查（任务卡验收条件 3）
@@ -62,9 +62,21 @@
 
 1. 前端 `CoverageQualityPanel.tsx`/`coverage-quality-core.ts` 从质量 8 条控制台切换为三栏红线台；删除 `task_id` 回填任务告警逻辑；`CoverageView.tsx`/`coverage-qc.ts` 展示 `effective_response_type` 与 `manual/derived` 来源角标，统计与排序同用 effective 值。
 2. `EditorPage.tsx`/`EditorAssistantPanel.tsx` 移除质量 8 条入口，`technical-assistant.ts` 接受空质量面板；`ParseTab.tsx`/`TenderTab.tsx` 补齐技术标解析确认入口；`ChapterLoopPage.tsx` 展示 `generated_unchecked`；`shared/types.ts` 同步全部新增字段并保留未知枚举兜底。
-3. `spec/openapi/demo-v1.json` 由 `export_openapi.py --write` 重新导出，`--check` exit 0；强类型 schema 已覆盖红线台、`plan_confirmed_effective`、`generated_unchecked` 以及覆盖行 `effective_response_type`/`response_type_source`。矩阵 `routing_state`、评分行 `volume/response_mode`、废标 `triage` 是运行时只增字段，但对应矩阵/评分/摘要端点仍使用宽松 `additionalProperties` 载荷，契约未为它们新增独立强类型 schema；该边界如实登记，未手改大 spec。
+3. `spec/openapi/demo-v1.json` 由 `python backend/bid-core/export_openapi.py`（无参写文件）重新导出，`--check` exit 0；强类型 schema 已覆盖红线台、`plan_confirmed_effective`、`generated_unchecked` 以及覆盖行 `effective_response_type`/`response_type_source`。矩阵 `routing_state`、评分行 `volume/response_mode`、废标 `triage` 是运行时只增字段，但对应矩阵/评分/摘要端点仍使用宽松 `additionalProperties` 载荷，契约未为它们新增独立强类型 schema；该边界如实登记，未手改大 spec。
 4. 新增 `test_iss083_coverage_no_copy.py`、`test_iss083_parse_guard.py`、`test_iss083_loop_state.py`、`test_iss083_routing_state.py`、`test_iss083_scoring_volume.py`、`test_iss083_digest_triage.py`、`test_iss083_redline_board.py`、`test_iss083_single_track.py` 8 套 22 例。
 5. 适配受影响历史后端单测与 Playwright 夹具：按正式顺序先逐条确认矩阵/事实并调用 `parse/confirm`，再确认目录/生成；未放宽任何状态机守卫。`iss064-workflow-qc.spec.ts` 改为真实断言三栏红线台、跳章节预填与质量 8 条用户面消失。
+
+### Commit 4：PR #80 Devin Review 8 项最终封板（本轮止损提交）
+
+1. 证书持有人判定改为声明所在分句边界内解析；本公司显式主语优先，合作方声明按句内合作实体匹配，新增 `ISO27001` 本公司/合作方交叉回归。
+2. 红线台改读过滤人工消警后的有效任务级警示；跨节服务期限等冲突聚合进第二栏，保留 `task_id` 与警示原文。前端红线台接通既有消警端点，后端保留操作人与时间；覆盖行仍不复制任务级警示，E2E 增加真实点击消警断言。
+3. 工作区红线台复用与定稿/正式检查一致的 `enterprise_materials_view` 和 `check_releases`；已登记本公司证书或已按完整 `hit_key` 放行的门禁命中不再重复出现。
+4. 整卷约束检查仍有 missing/conflict 时，循环记录转成卷级人工队列事实并停于 `NEED_HUMAN`，禁止误记 `ALL_RESOLVED`。
+5. 整卷重生成继承旧人工问题时仅按段落键/唯一摘录重定位，失败标 `needs_review`；保留原始定位依据与检查版本，严禁旧行号错绑新段落。
+6. 无 `hit_key` 普通警告读取放行记录时兼容无空槽与末尾空槽两种历史键；带 `hit_key` 命中仍严格匹配完整身份。
+7. 非技术评分行过滤收口进 `technical_scope.is_mount_candidate`；自动挂载、未挂载池与确认校验同口径，`build_response_tasks` 复用同一分流helper且不误删废标约束。
+8. 评分行从表格解析、Clause 转换、去重合并、LLM 兜底到 matrix 初始化全程保留 `scoring_volume` 与 `response_mode`；合并单元格继承的 `business` 不再重置为 `technical`。
+9. 新增 `tests/backend/test_iss083_pr80_seal.py` 13 例跨行业合成回归；除 8 项原始缺陷外，回归还锁住指名组织持证边界、占位符/T2 放行身份、约束缺口修复后关闭、重复摘录下原段落键定位与商务评分行树校验。OpenAPI 因 `RedlineBoardItem.task_id/warning` 字段更新重新导出并通过契约检查。
 
 ## 接口边界说明
 

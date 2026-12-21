@@ -37,6 +37,10 @@ test('覆盖视图已切换为三栏红线台，任务级告警回填与质量 8
   assert.ok(panel.includes("action.kind === 'decide_commitment'"), '红线台必须保留承诺拍板动作分发');
   assert.ok(view.includes('<CommitmentDrawer'), '承诺拍板动作必须接通承诺抽屉');
   assert.ok(view.includes("navigate('/library')"), '企业资料动作必须跳转全局资料库路由，而不是不存在的项目页签');
+  assert.ok(panel.includes('onDismissWarning'), '红线台必须暴露任务级警示人工消警入口');
+  assert.ok(panel.includes('redline-dismiss-'), '红线台消警按钮必须保留测试锚点');
+  assert.ok(view.includes('verify-warnings/dismiss'), '红线台必须调用既有任务级警示消警端点');
+  assert.ok(view.includes('warnings: [warning]'), '红线台消警必须按原警示原文与 task_id 精确提交');
   for (const source of [view, panel, core]) {
     assert.ok(!source.includes('rowsWithDerivedWarnings'), '不得再把任务级告警复制回覆盖行');
     assert.ok(!source.includes('qualityHitsForSection'), '不得再按质量 8 条命中构造修改入口');

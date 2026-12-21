@@ -157,6 +157,9 @@ def detect_format_lock(lines: list[str] | None) -> list[str]:
 def _is_mount(row: dict) -> bool:
     if row.get("section_kind") in NON_SERVICE_SECTION_KINDS:
         return False
+    from icg.domain.technical_scope import scoring_volume_allows_mount
+    if not scoring_volume_allows_mount(row):
+        return False
     return assign_clause_role(row) != "rejection_constraint"
 
 
@@ -1290,9 +1293,10 @@ def tree_issues(headings: list[dict], requirements: list[dict], tasks: list[dict
             if rid in seen:
                 issues.append(f"重复挂载 {rid}")
             seen.add(rid)
+    from icg.domain.technical_scope import is_mount_candidate
     scoring = [
         row["id"] for row in requirements
-        if row.get("section_kind") == "scoring" and row.get("status") != "rejected" and _is_mount(row)
+        if row.get("section_kind") == "scoring" and row.get("status") != "rejected" and is_mount_candidate(row)
     ]
     # 口径对齐（ISSUE-063）：评分点被作为要求挂进叶子（requirement_ids）即视为已被该节索引响应，
     # 与 score_refs 显式索引同等计数；digest 评分表抽取降级（scoring=0）时不再与挂载事实互相矛盾。

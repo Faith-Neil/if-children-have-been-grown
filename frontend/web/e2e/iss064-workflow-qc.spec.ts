@@ -301,6 +301,13 @@ test('生成完成后覆盖视图展示三栏红线台，跳章节动作预填�
   await expect(technicalLane).toContainText('7×24小时驻场服务');
   const numericLane = page.getByTestId('redline-category-numeric_conflict');
   await expect(numericLane).toContainText('跨章数值冲突', { timeout: 30_000 });
+  const conflictGroup = numericLane.locator('article').filter({ hasText: '跨节口径冲突' }).first();
+  const dismissButtons = conflictGroup.locator('[data-testid^="redline-dismiss-"]');
+  await expect(dismissButtons.first()).toBeVisible({ timeout: 30_000 });
+  const dismissCountBefore = await dismissButtons.count();
+  expect(dismissCountBefore).toBeGreaterThan(0);
+  await dismissButtons.first().click();
+  await expect(conflictGroup.locator('[data-testid^="redline-dismiss-"]')).toHaveCount(dismissCountBefore - 1, { timeout: 30_000 });
   const manualLane = page.getByTestId('redline-category-manual_completion');
   await expect(manualLane).toContainText('项目经理姓名', { timeout: 30_000 });
 

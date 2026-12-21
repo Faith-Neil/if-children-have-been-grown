@@ -22,6 +22,19 @@
 - Evidence Gate 企业资料视图复用 library 挂接资格规则；`reference_only` 与无协议合作方材料不能佐证本公司持证声明。
 - 分级资质 token 保留等级，避免 `ITSS三级` 被拿去佐证 `ITSS一级`。
 
+### 1A. PR #80 最终封板的 8 项 Review 修复
+
+本轮封板不改变业务范围，只把 Devin Review 指出的真实口径缺口收紧：
+
+1. `evidence_gate.certification_hits` 先把证书声明截回所在句号/分号/换行边界内；句内「我公司/本公司/投标人/我司」优先判定为本公司声明，合作方声明只在句内实体别名可核验时匹配对应合作方材料，禁止跨句借用主体。句内指名组织会阻断单合作方泛指回退；本公司完整工商名称只按登记持有人别名认定，材料正文偶然提到第三方不等于该第三方持证。
+2. `redline_board` 改读 `technical_verifier.effective_verify_warnings`：任务级警示按根因进入三类红线台，跨节数值警示按事实键聚到 `numeric_conflict`；每项保留 `task_id` 与原警示原文。前端红线台复用既有 `verify-warnings/dismiss` 端点按 `(task_id, warning)` 精确消警，后端保留操作人与时间，覆盖行仍不复制任务级警示。
+3. `technical_outline.workspace_fields` 构造红线台时传入与定稿/正式检查一致的 `enterprise_materials_view` 和 `check_releases`；Evidence Gate 命中按完整 `hit_key` 口径读取放行记录，已登记本公司材料或已放行命中不再重复列为红线。
+4. `technical_volume._record_volume_loop` 把本次整卷约束检查中的 missing/conflict 转成卷级人工队列事实（不伪造段落行号）；只要仍有缺口，`stop_reason` 是 `NEED_HUMAN`，不得记 `ALL_RESOLVED`。
+5. 整卷重生成继承旧人工问题时先按原段落键、再按唯一摘录在新正文重定位；`line_trusted=False`，旧行号绝不直接套到新正文。定位失败则 `paragraph_index=None`、`location_status=needs_review`，并保留原始行号、原段落键、原摘录、原 loop 与原检查/结果版本；重复重生成时原始定位依据不被覆盖，当前段落键失效且摘录不唯一时还会回退原始段落键。
+6. `check_orchestrator.release_record_for` 只读兼容无 `hit_key` 普通警告的两种历史键格式（无空槽 canonical 与末尾空槽过渡格式）；带 `hit_key` 的门禁命中仍只允许完整身份严格匹配。
+7. `technical_scope.is_mount_candidate` 统一排除 `scoring_volume ∈ {business, price}` 的评分行，自动挂载、未挂载池与确认校验共用同一判定；`build_response_tasks` 复用同一分流helper，只过滤非技术评分行，不把废标约束行误删；目录树内部挂载计数也不再给商务/价格评分行保留技术挂载名额。
+8. 评分表解析、规则评分行转 `TechnicalClause`、机器行去重合并、定向模型兜底到 matrix 初始化全链路透传 `volume/scoring_volume` 与 `response_mode`；合并单元格继承的 `business` 不再被重置为 `technical`，显式合法的兜底 `response_mode` 在校验后仍保留。
+
 ### 2. 状态机统一前置守卫
 
 新增 `backend/bid-core/icg/domain/workflow_guards.py`：

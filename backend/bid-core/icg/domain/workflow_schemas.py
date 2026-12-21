@@ -1209,6 +1209,8 @@ class RedlineBoardItem(ResponseBody):
     detail: str = ""
     value: str = ""
     entry_id: str = ""
+    task_id: str = ""
+    warning: str = ""
 
 
 class RedlineBoardGroup(ResponseBody):

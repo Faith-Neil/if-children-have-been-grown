@@ -487,7 +487,8 @@ def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
             if row is None:
                 continue
             row.category = row.category or part_context
-            if part_context in ("商务部分", "价格部分") or _is_business(row.category, row.item):
+            subjective_row = bool(_SUBJECTIVE_HINT.search(f"{row.item} {row.criteria}"))
+            if _is_business(row.category, row.item) or (part_context in ("商务部分", "价格部分") and not subjective_row):
                 audit["skipped_business"] += 1
                 continue
             rows.append(row)
@@ -1075,12 +1076,18 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
         if reason:
             rejected.append({"item": name[:60], "quote": quote[:120], "reason": reason})
             continue
-        accepted.append(annotate_scoring_row(ScoringRow(
+        explicit_mode = str(item.get("response_mode") or "")
+        row = annotate_scoring_row(ScoringRow(
             item=name[:60], score=score_value,
             criteria=criteria[:400],
-            category="", page=hit_page or int(item.get("page") or 1),
+            category=str(item.get("category") or "")[:120], page=hit_page or int(item.get("page") or 1),
             quote=quote[:400], source="llm",
-        )))
+            volume=str(item.get("volume") or "technical"),
+            response_mode=explicit_mode,
+        ))
+        if explicit_mode in {"narrative", "evidentiary", "hybrid"}:
+            row.response_mode = explicit_mode
+        accepted.append(row)
     return accepted, rejected
 
 

@@ -244,6 +244,17 @@ export function CoverageView() {
     }
   }
 
+  async function dismissRedlineWarning(taskId: string, warning: string) {
+    try {
+      await mutate(
+        `/api/v1/projects/${workspace.project.id}/technical-tasks/${encodeURIComponent(taskId)}/verify-warnings/dismiss`,
+        'POST', { warnings: [warning] },
+      );
+    } catch (error) {
+      report(error);
+    }
+  }
+
   const patches = useSessionPatches();
   const allRows = useMemo(
     () => patchRows((workspace.coverage_rows ?? []) as CoverageRow[], patches),
@@ -380,6 +391,7 @@ export function CoverageView() {
         onDecideCommitment={openRedlineCommitment}
         onOpenLibrary={openRedlineLibrary}
         onOpenGate={openRedlineGate}
+        onDismissWarning={canWrite ? dismissRedlineWarning : undefined}
       />
       {batchProgress && (
         <Alert

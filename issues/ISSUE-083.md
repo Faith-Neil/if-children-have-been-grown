@@ -14,7 +14,7 @@
 | 最后更新日期 | 2026-12-21 |
 | revision | spec-landing-section-boundary-r1 |
 | 关联 Task | [BE-ISS083-T00](../docs/tasks/ISS083-SYSTEM-CONVERGENCE.md#be-iss083-t00)、[BE-ISS083-T01](../docs/tasks/ISS083-SYSTEM-CONVERGENCE.md#be-iss083-t01)、[BE-ISS083-T02](../docs/tasks/ISS083-SYSTEM-CONVERGENCE.md#be-iss083-t02)、[BE-ISS083-T03](../docs/tasks/ISS083-SYSTEM-CONVERGENCE.md#be-iss083-t03) |
-| 关联 PR | PR #77（T00，已合入 main@e300397）；PR #78（T01，已合入 main@ed55119）；PR #79（T02，已合入 main@6098b1c）；PR-3 待创建（分支 feat/iss-083-pr3-state-machine-ssot-and-redline-board） |
+| 关联 PR | PR #77（T00，已合入 main@e300397）；PR #78（T01，已合入 main@ed55119）；PR #79（T02，已合入 main@6098b1c）；PR #80（T03，open/in-review，分支 feat/iss-083-pr3-state-machine-ssot-and-redline-board） |
 | 本地验收 | 通过（详见验证记录） |
 | 合入 | T00/T01/T02 已分别经 PR #77/#78/#79 合入；T03 未合入 |
 | 发布 | 未发布 |
@@ -86,4 +86,4 @@
 
 ## 后续
 
-PR-0/PR-1/PR-2 已分别经 PR #77/#78/#79 合入 main。PR-3 本地实现与验证完成，最高 in-review；待 PR CI、QA 签署、PD 产品验收与 PM 确认。全部合入 main 后统一发版 `.17`。
+PR-0/PR-1/PR-2 已分别经 PR #77/#78/#79 合入 main。PR-3 已创建为 PR #80 并追加最终封板提交，最高 in-review；待 PR CI、QA 签署、PD 产品验收与 PM 确认。全部合入 main 后统一发版 `.17`。

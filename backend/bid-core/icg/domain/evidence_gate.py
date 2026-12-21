@@ -387,6 +387,60 @@ def sla_deviation_hits(body: str, *, workflow: dict | None = None) -> list[dict]
     return hits
 
 
+def _statement_span(text: str, start: int, end: int) -> str:
+    """命中声明所在的句号/分号/换行边界内文本；绝不跨句借用主体。"""
+    for s, e, piece in _sentences(text):
+        if s <= start and end <= e:
+            return piece
+    return text[max(0, start - 80):min(len(text), end + 80)]
+
+
+def _norm_entity(text: str) -> str:
+    return re.sub(r"[\s，,。；;：:（）()《》「」『』\"'“”‘’、/|-]+", "", str(text or ""))
+
+
+_COMPANY_LIKE = re.compile(
+    r"[一-鿿A-Za-z0-9（）()]{1,40}?(?:有限责任公司|股份有限公司|有限公司|集团公司|集团|公司|研究院|设计院|事务所)"
+)
+
+
+def _company_like_names(statement: str) -> list[str]:
+    """句内指名组织主体；泛称「合作方/伙伴公司」与本公司代称不算。"""
+    names: list[str] = []
+    for match in _COMPANY_LIKE.finditer(str(statement or "")):
+        name = _norm_entity(match.group(0))
+        if not name or re.search(r"(我公司|本公司|我司|伙伴公司|合作公司)$", name):
+            continue
+        if name not in names:
+            names.append(name)
+    return names
+
+
+def _company_like_subject(statement: str) -> bool:
+    return bool(_company_like_names(statement))
+
+
+def _partner_materials_for(statement: str, items: list[dict], fallback: str) -> str:
+    """合作方声明只使用句内明确指向的合作实体材料；多合作方未指名时不得借用全量集合。"""
+    partners = [item for item in items if str(item.get("source_tier") or "own") == "partner"]
+    if not partners:
+        return ""
+    normalized_statement = _norm_entity(statement)
+    matched: list[dict] = []
+    for item in partners:
+        aliases = {
+            _norm_entity(item.get("partner_entity_id")),
+            _norm_entity(item.get("holder")),
+        }
+        if any(alias and len(alias) >= 2 and alias in normalized_statement for alias in aliases):
+            matched.append(item)
+    if not matched:
+        # 只有一名合作方且声明确实泛指「合作方」时，语义上唯一指向该实体；
+        # 一旦句内出现指名组织，未匹配到该实体就不得借用唯一合作方证书。
+        return fallback if len(partners) == 1 and not _company_like_subject(statement) else ""
+    return "\n".join(str(item.get("text") or "") for item in matched)
+
+
 def certification_hits(body: str, *, workflow: dict | None = None, materials: str = "") -> list[dict]:
     """证书/体系认证声明：企业已登记档案无此条目即缺口。
     证据核验按规范化证书/体系标识（`ISO27001`/`ISO 27001` 归一，分级资质保留等级）
@@ -411,15 +465,17 @@ def certification_hits(body: str, *, workflow: dict | None = None, materials: st
             except (TypeError, ValueError):
                 registry_side += "\n" + str(value)
     material_items = list(getattr(materials, "material_items", []) or [])
+    partner_items: list[dict] = []
     if material_items:
         own_materials = "\n".join(
             str(item.get("text") or "") for item in material_items
             if str(item.get("source_tier") or "own") != "partner"
         )
-        partner_materials = "\n".join(
-            str(item.get("text") or "") for item in material_items
+        partner_items = [
+            item for item in material_items
             if str(item.get("source_tier") or "own") == "partner"
-        )
+        ]
+        partner_materials = "\n".join(str(item.get("text") or "") for item in partner_items)
         own_side = registry_side + "\n" + own_materials
         partner_side = partner_materials
     else:
@@ -435,9 +491,28 @@ def certification_hits(body: str, *, workflow: dict | None = None, materials: st
             continue
         phrase = match.group(0).strip()
         compact = re.sub(r"\s+", "", phrase)
-        prefix = text[max(0, match.start() - 36):match.start()]
-        partner_claim = bool(re.search(r"合作方|联合体|分包|伙伴单位|伙伴公司", prefix))
-        evidence_side = partner_side if partner_claim else own_side
+        statement = _statement_span(text, match.start(), match.end())
+        normalized_statement = _norm_entity(statement)
+        own_aliases = {
+            alias
+            for item in material_items if str(item.get("source_tier") or "own") != "partner"
+            for alias in {_norm_entity(item.get("holder"))}
+            if alias and len(alias) >= 2 and alias not in {"我公司", "本公司", "投标人", "我司"}
+        }
+        company_names = _company_like_names(statement)
+        named_own = any(alias in normalized_statement for alias in own_aliases)
+        own_subject = bool(re.search(r"我公司|本公司|投标人|我司", statement)) or named_own
+        partner_subject = bool(re.search(r"合作方|联合体|分包|伙伴单位|伙伴公司", statement))
+        named_partner = any(
+            alias and len(alias) >= 2 and alias in normalized_statement
+            for item in partner_items if material_items
+            for alias in {_norm_entity(item.get("partner_entity_id")), _norm_entity(item.get("holder"))}
+        )
+        partner_claim = (partner_subject or named_partner or _company_like_subject(statement)) and not own_subject
+        if material_items:
+            evidence_side = _partner_materials_for(statement, partner_items, partner_side) if partner_claim else own_side
+        else:
+            evidence_side = partner_side if partner_claim else own_side
         evidence_tokens = _cert_token_set(evidence_side)
         evidence_compact = re.sub(r"\s+", "", evidence_side)
         phrase_tokens = _cert_token_set(phrase)

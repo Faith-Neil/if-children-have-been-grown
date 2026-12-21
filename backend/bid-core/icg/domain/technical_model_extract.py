@@ -82,7 +82,8 @@ def _payload_items(payload: dict) -> list[dict]:
         meta = {
             "score_item": name, "score": _score(rule.get("score")),
             "criteria": criteria[:400],
-            "page": rule.get("page"),
+            "page": rule.get("page"), "category": rule.get("category"),
+            "volume": rule.get("volume"), "response_mode": rule.get("response_mode"),
         }
         # 一个评分项只保留一条承载总分的结构化记录；有效业务要点另作不带分值的
         # 可挂载评分要点，不把“完全符合/扣分/扣完为止”等评分说明拆成重复计分行。
@@ -92,13 +93,14 @@ def _payload_items(payload: dict) -> list[dict]:
                 "text": representative, "quote": rule.get("quote") or rule.get("criteria"),
                 "kind": "scoring", "role": "response_mount", **meta,
             })
+        point_meta = {key: value for key, value in meta.items() if key != "score"}
         for point in points:
             if point == representative or len(point) < 2 or _SCORING_INSTRUCTION_POINT.search(point):
                 continue
             found.append({
                 "text": point, "quote": rule.get("quote") or rule.get("criteria"),
                 "kind": "scoring", "role": "response_mount",
-                "score_item": name, "criteria": criteria[:400], "page": rule.get("page"), "score_point": True,
+                **point_meta, "score_point": True,
             })
     for item in payload.get("rejections") or []:
         if isinstance(item, dict):

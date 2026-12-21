@@ -816,17 +816,18 @@ class GenerationOrchestratorMixin:
         # 逐节落库期间 live 版本已单调推进（如 r11→r12→r13），快照覆盖会让版本倒退（回退到 r11/r12），
         # 编辑台乐观锁与导出留痕全部失真。必须以数据库当前实时版本单调递增。
         chapter.revision = int(getattr(chapter, "revision", 0) or 0) + 1
-        if result.get("volume_loop_recorded"):
-            # write_volume 在生成快照里登记的循环事实不会随草稿整体回写（避免覆盖生成期间
-            # 人工队列处理结果）；在提交事务内对 live workflow 重新登记同一事实。
-            from icg.domain.technical_volume import _record_volume_loop
-            _record_volume_loop(state, chapter.project_id, actual, chapter, principal.user.id)
         # 质量 8 条用户面已退役：即使历史工作流仍有旧键，也不能被草稿合并原样保留。
         actual.pop("technical_quality", None)
         live_tasks = dict(actual.get("response_tasks") or {})
         for key in VOLUME_DRAFT_KEYS:
             if drafted.get(key) is not None:
                 actual[key] = drafted[key]
+        if result.get("volume_loop_recorded"):
+            # write_volume 在生成快照里登记的循环事实不会随草稿整体回写（避免覆盖生成期间
+            # 人工队列处理结果）；在提交事务内对 live workflow 重新登记同一事实。
+            # 必须在草稿 constraint_check 合并后登记，缺口才能进入本次循环事实。
+            from icg.domain.technical_volume import _record_volume_loop
+            _record_volume_loop(state, chapter.project_id, actual, chapter, principal.user.id)
         # 承诺账本随正文持久化（ISSUE-083 PR-2 封板 #5）——防覆盖守卫：
         # 生成期间若发生了更新的人工拍板（账本版本变化）或事实表编辑（哈希变化），
         # 绝不以生成快照的旧账本覆盖更新的活态状态。
