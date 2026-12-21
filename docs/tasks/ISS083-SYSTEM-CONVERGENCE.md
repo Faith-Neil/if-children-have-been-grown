@@ -40,7 +40,7 @@
 | 项目 | 内容 |
 |---|---|
 | Task ID | BE-ISS083-T01 |
-| 状态 | planned |
+| 状态 | in-review |
 | 输入 | 定稿设计 §3 全部、§2 S7～S11；BE-ISS083-T00 合入 main |
 | 目标 | 四维标签（文档类型/项目类型/行业/产品族）+ 标杆标记、章节路由表、query 净化、库内归一化与预算、消费层事实记号净化；不改 RAGFlow 连接、租户前缀与本标临时库 |
 | 涉及路径 | `domain/technical_rag.py`、`domain/technical_query_plan.py`、`domain/technical_rag_consume.py`、`domain/technical_volume.py:_retrieve_one`、`domain/writing_knowledge_prompt.py`、`domain/kb_preprocess.py`、`infra/ragflow_pipelines.py`（只加元数据字段）、`api/kb_admin.py`、新增 `taxonomy/rag_routes.json`、`taxonomy/product_family.json`、`taxonomy/tech_vocab.json`、`scripts/kb_tag_backfill_dryrun.py`；前端知识库管理页 |

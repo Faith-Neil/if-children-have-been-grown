@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import is_dataclass, replace
 import inspect
 import re
 from typing import Any
@@ -102,11 +103,18 @@ def _join_query_terms(title: str, points: list[str] | None = None, *, limit: int
     return query or str(title or "").strip()[:limit]
 
 
+def clean_query_points(points: list[str] | None) -> tuple[list[str], list[dict[str, str]]]:
+    """检索要点净化（ISSUE-083 §3.4/S8）：资格/商务/格式条款丢弃，评分行剥离分值只留评分项。"""
+    from icg.domain.technical_query_plan import clean_retrieval_points
+    return clean_retrieval_points(points)
+
+
 def section_query(title: str, row: dict | None = None, *, task: dict | None = None,
                   requirements: list[dict] | None = None, points: list[str] | None = None) -> str:
     """用标题与挂载要点生成去噪检索词；招标原文整句不进入 query。"""
     del row, task, requirements
-    return _join_query_terms(title, list(points or [])[:3])
+    kept, _dropped = clean_query_points(list(points or []))
+    return _join_query_terms(title, kept[:3])
 
 
 def _title_query(title: str) -> str:
@@ -170,14 +178,42 @@ def rerank_chunks_by_query(chunks: list[dict], query: str) -> list[dict]:
     return [item for _, item in ranked]
 
 def dataset_presence(state: Any, company_id: str, workflow: dict | None = None) -> dict[str, Any]:
-    """编辑台提示用：公司历史库与资料库（含三子库任一）是否已配置，以及本标索引是否已建。"""
+    """编辑台提示用：公司历史库与资料库（含三子库任一）是否已配置，以及本标索引是否已建。
+
+    ISSUE-083 §3.2/S11：除 configured 外显式输出 ok|empty|missing 与 doc_count，
+    空库不再静默降级（节级 degraded_reason 见 retrieve_for_section / rag_summary）。
+    """
     index = read_index(state, company_id) if state is not None else {}
     datasets = index.get("datasets") or {}
+    files = index.get("files") or {}
+
+    def doc_count(kind: str) -> int:
+        total = 0
+        for entry in files.values():
+            if not isinstance(entry, dict) or str(entry.get("dataset_kind") or "") != kind:
+                continue
+            if str(entry.get("status") or "") in ("failed",):
+                continue
+            total += 1
+        return total
+
+    def dataset_state(kind: str) -> dict[str, Any]:
+        configured = bool((datasets.get(kind) or {}).get("dataset_id"))
+        count = doc_count(kind)
+        status = "missing" if not configured else ("ok" if count > 0 else "empty")
+        return {"name": dataset_full_name(company_id, kind), "configured": configured,
+                "doc_count": count, "status": status}
+
     history_name = dataset_full_name(company_id, "history")
     material_name = dataset_full_name(company_id, "materials")
-    history_ok = bool((datasets.get("history") or {}).get("dataset_id"))
-    subkinds_configured = [k for k in MATERIAL_SUBKINDS if (datasets.get(k) or {}).get("dataset_id")]
-    material_ok = bool((datasets.get("materials") or {}).get("dataset_id") or subkinds_configured)
+    history_state = dataset_state("history")
+    history_ok = history_state["configured"]
+    subkind_states = {k: dataset_state(k) for k in MATERIAL_SUBKINDS}
+    subkinds_configured = [k for k in MATERIAL_SUBKINDS if subkind_states[k]["configured"]]
+    material_configured = bool((datasets.get("materials") or {}).get("dataset_id") or subkinds_configured)
+    material_count = doc_count("materials") + sum(subkind_states[k]["doc_count"] for k in subkinds_configured)
+    material_ok = material_configured
+    material_status = "missing" if not material_configured else ("ok" if material_count > 0 else "empty")
     missing = []
     if not history_ok:
         missing.append(history_name)
@@ -190,18 +226,25 @@ def dataset_presence(state: Any, company_id: str, workflow: dict | None = None) 
     if not isinstance(count, int) or isinstance(count, bool):
         count = len(chunks)
     tender_ok = bool(tender.get("dataset_id") or count or chunks)
+    datasets_status = {"history": history_state["status"], "materials": material_status}
+    datasets_status.update({k: subkind_states[k]["status"] for k in MATERIAL_SUBKINDS})
+    datasets_status["tender"] = "ok" if tender_ok else "missing"
     return {
-        "history": {"name": history_name, "configured": history_ok},
-        "material": {"name": material_name, "configured": material_ok},
+        "history": {**history_state, "configured": history_ok},
+        "material": {"name": material_name, "configured": material_ok,
+                     "doc_count": material_count, "status": material_status},
         "subkinds": {
-            k: {"name": dataset_full_name(company_id, k), "configured": k in subkinds_configured}
+            k: {**subkind_states[k], "configured": k in subkinds_configured}
             for k in MATERIAL_SUBKINDS
         },
         "tender": {
             "name": str(tender.get("dataset_name") or ""),
             "configured": tender_ok,
             "backend": str(tender.get("backend") or ""),
+            "status": datasets_status["tender"],
+            "doc_count": count,
         },
+        "datasets_status": datasets_status,
         "missing": missing,
         "ready": not missing,
     }
@@ -407,16 +450,18 @@ def _hit_to_chunk(hit: Any, default_kind: str) -> dict[str, Any]:
     }
 
 
-# 故障案例全局配额：仅应急处置/故障预案类章节检索 fault_cases，其余章节物理上不查，
-# 从根上消灭同一案例全书复读（真机「心跳链路 MTU 不一致」重复 40 次）。
-_FAULT_CASE_HINT = ("故障", "应急", "预案", "处置", "抢修", "容灾", "演练", "恢复", "切换", "重大故障")
-
-
-def wants_fault_cases(title: str, points: list[str] | None = None, blueprint: dict | None = None) -> bool:
+# 故障案例全局配额：仅路由权重 >0 的节类型检索 fault_cases（ISSUE-083 §3.5/S9：
+# 不再用要点文本 haystack 判定，改由 taxonomy/rag_routes.json 按 infer_section_type 决定），
+# 其余章节物理上不查，从根上消灭同一案例全书复读（真机「心跳链路 MTU 不一致」重复 40 次）。
+def wants_fault_cases(title: str, points: list[str] | None = None, blueprint: dict | None = None,
+                      section_type: str | None = None) -> bool:
     if blueprint and blueprint.get("assigned_cases"):
         return True
-    haystack = str(title or "") + " " + " ".join(str(p) for p in (points or []))
-    return any(hint in haystack for hint in _FAULT_CASE_HINT)
+    if not section_type:
+        from icg.domain.technical_query_plan import infer_section_type
+        section_type = infer_section_type(title, points)
+    from icg.domain.taxonomy_data import route_allows_fault_cases
+    return route_allows_fault_cases(section_type)
 
 
 
@@ -442,6 +487,99 @@ def is_generic_product_intro_chunk(chunk: dict) -> bool:
     blob = str(chunk.get("name") or "") + "\n" + str(chunk.get("content") or "")
     return bool(_PRODUCT_INTRO_PATTERN.search(blob))
 
+def _product_family_condition(families: set[str] | None) -> dict[str, Any] | None:
+    """本标 tech_route 产品族集合 → 元数据过滤条件（§3.5；缺标签文档由回退阶梯兜底）。"""
+    fams = [f for f in (families or set()) if f][:6]
+    if not fams:
+        return None
+    return {
+        "logic": "or",
+        "conditions": [{"name": "product_family", "comparison_operator": "is", "value": f} for f in fams],
+    }
+
+
+def _merge_meta_conditions(base: dict[str, Any] | None, extra: dict[str, Any] | None) -> dict[str, Any] | None:
+    """把产品族条件并入检索条件：同名字段冲突时以产品族为准，回退阶梯仍逐级放宽。"""
+    clean_base = _sanitize_metadata_condition(base)
+    clean_extra = _sanitize_metadata_condition(extra)
+    if clean_extra is None:
+        return clean_base
+    if clean_base is None:
+        return clean_extra
+    conditions = [c for c in clean_base["conditions"] if c["name"] != "product_family"]
+    conditions.extend(clean_extra["conditions"])
+    return {"logic": "and", "conditions": conditions[:6]}
+
+
+def _normalize_route_hits(
+    hits: list[Any],
+    *,
+    route_weight: float,
+    route: dict[str, Any],
+    settings: dict[str, float],
+    bid_industry: str,
+) -> list[Any]:
+    """库内分位归一化（§3.6）：命中按库内排名转 q∈(0,1]，再乘路由权重 ×
+    document_type boost × 同行业加成 × 短切片惩罚 × 标杆加成，结果写回 hit.score。"""
+    ranked = sorted(hits, key=lambda h: float(getattr(h, "score", 0) or 0), reverse=True)
+    total = len(ranked)
+    doc_boost = (route.get("boost") or {}).get("document_type") or {}
+    short_chars = float(settings.get("short_chunk_chars") or 200)
+    short_penalty = float(settings.get("short_chunk_penalty") or 0.6)
+    same_industry = float(settings.get("same_industry_boost") or 1.3)
+    benchmark_boost = float(settings.get("benchmark_boost") or 1.5)
+    out: list[Any] = []
+    for index, hit in enumerate(ranked):
+        try:
+            raw_score = float(getattr(hit, "score", 0) or 0)
+        except (TypeError, ValueError):
+            raw_score = 0.0
+        quantile = (total - index) / total if total else 0.0
+        meta = dict(getattr(hit, "meta_fields", None) or {})
+        boost = 1.0
+        doc_type = str(meta.get("document_type") or meta.get("doc_type") or "").strip()
+        try:
+            boost *= float(doc_boost.get(doc_type) or 1.0)
+        except (TypeError, ValueError):
+            pass
+        if bid_industry and str(meta.get("industry") or "").strip():
+            boost *= same_industry if str(meta.get("industry") or "").strip() == bid_industry else 1.0
+        if str(meta.get("quality_tier") or "").strip().lower() == "benchmark":
+            boost *= benchmark_boost
+        text = _chunk_text(hit)
+        if len(re.sub(r"\s+", "", text)) < short_chars:
+            boost *= short_penalty
+        final = quantile * max(0.0, route_weight) * boost * max(raw_score, 0.01)
+        # KnowledgeHit 是 frozen dataclass，用 replace 生成新实例并同步存原始分/分位，
+        # 普通 stub 对象（测试 _Hit 等）则直接改写属性。
+        if is_dataclass(hit):
+            out.append(replace(hit, score=round(final, 6)))
+        else:
+            hit.score = round(final, 6)
+            try:
+                hit.raw_score = raw_score
+                hit.quantile = round(quantile, 4)
+            except Exception:
+                pass
+            out.append(hit)
+    # §3.6：标杆文档（quality_tier=benchmark，人工维护）同节同主题优先入选——
+    # 抬到本路归一化最高分之上，仍受消费层 cooldown 与跨节去重约束。
+    top_score = max((float(getattr(h, "score", 0) or 0) for h in out), default=0.0)
+    if top_score > 0:
+        for index, hit in enumerate(out):
+            meta = dict(getattr(hit, "meta_fields", None) or {})
+            if str(meta.get("quality_tier") or "").strip().lower() != "benchmark":
+                continue
+            if float(getattr(hit, "score", 0) or 0) >= top_score:
+                continue
+            bumped = round(top_score * 1.01, 6)
+            if is_dataclass(hit):
+                out[index] = replace(hit, score=bumped)
+            else:
+                hit.score = bumped
+    return out
+
+
 def retrieve_dual(
     kb: Any,
     company_id: str,
@@ -452,6 +590,9 @@ def retrieve_dual(
     allow_fault_cases: bool = True,
     history_user_meta: dict[str, str] | None = None,
     workflow: dict | None = None,
+    section_type: str = "",
+    bid_families: set[str] | None = None,
+    bid_industry: str = "",
 ) -> tuple[list[dict], dict]:
     """支持四物理库（history + manuals/fault_cases/products）并发检索与两库兼容检索。"""
     audit: dict[str, Any] = {
@@ -471,39 +612,57 @@ def retrieve_dual(
         return [], audit
 
     subkinds = _configured_material_subkinds(kb, company_id)
-    routes: list[tuple[str, str, str, dict[str, Any] | None, int, int]] = []
+    routes: list[tuple[str, str, str, dict[str, Any] | None, int, int, float]] = []
+    from icg.domain.taxonomy_data import route_for, route_settings
+    route = route_for(section_type or "default")
+    settings = route_settings()
+    family_cond = _product_family_condition(bid_families)
+
+    def route_weight(kind: str) -> float:
+        try:
+            return float(route.get(kind) or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
     h_query = (query_plan.history_queries[0] if query_plan and query_plan.history_queries else query)
     h_cond = query_plan.history_metadata_condition if query_plan else None
     # history 超额召回：应用侧排他（not_reusable/buyer_requirement）在回收后执行，
     # top_k 放大到 18 防止过滤后归零；过滤后保留前 6 条，Prompt 侧另有预算截断。
-    routes.append(("history", "history", h_query, h_cond, 18, 2))
+    if route_weight("history") > 0:
+        routes.append(("history", "history", h_query, h_cond, 18, 2, route_weight("history")))
 
     if subkinds:
         for sk in subkinds:
+            weight = route_weight(sk)
+            if weight <= 0:
+                continue
             if sk == "products":
                 q = query_plan.product_queries[0] if query_plan and query_plan.product_queries else query
-                cond = query_plan.product_metadata_condition if query_plan else None
-                routes.append(("products", "products", q, cond, 3, 3))
+                cond = _merge_meta_conditions(query_plan.product_metadata_condition if query_plan else None, family_cond)
+                routes.append(("products", "products", q, cond, 3, 3, weight))
             elif sk == "manuals":
                 q = query_plan.manual_queries[0] if query_plan and query_plan.manual_queries else query
-                cond = query_plan.manual_metadata_condition if query_plan else None
-                routes.append(("manuals", "manuals", q, cond, 3, 3))
+                cond = _merge_meta_conditions(query_plan.manual_metadata_condition if query_plan else None, family_cond)
+                routes.append(("manuals", "manuals", q, cond, 3, 3, weight))
             elif sk == "fault_cases":
                 if not allow_fault_cases:
                     continue
                 q = query_plan.fault_case_queries[0] if query_plan and query_plan.fault_case_queries else query
-                cond = query_plan.fault_metadata_condition if query_plan else None
-                routes.append(("fault_cases", "fault_cases", q, cond, 3, 3))
+                cond = _merge_meta_conditions(query_plan.fault_metadata_condition if query_plan else None, family_cond)
+                routes.append(("fault_cases", "fault_cases", q, cond, 3, 3, weight))
             else:
-                routes.append(("materials", "materials", query, None, 3, 2))
+                weight = route_weight("manuals") or route_weight("products") or 1.0
+                routes.append(("materials", "materials", query, None, 3, 2, weight))
     else:
         m_query = (query_plan.manual_queries[0] if query_plan and query_plan.manual_queries else query)
-        routes.append(("materials", "material", m_query, None, max(limit // 2, 4), 3))
+        weight = route_weight("manuals") or 1.0
+        routes.append(("materials", "material", m_query, None, max(limit // 2, 4), 3, weight))
 
-    def run_route(spec: tuple[str, str, str, dict[str, Any] | None, int, int]):
-        kind_key, label, q, cond, k_limit, chunk_cap = spec
+    def run_route(spec: tuple[str, str, str, dict[str, Any] | None, int, int, float]):
+        kind_key, label, q, cond, k_limit, chunk_cap, weight = spec
         detail: dict[str, Any] = {"route": kind_key, "query": q, "status": "ok", "raw_hits": 0,
-                                  "post_filter_hits": 0, "dropped": 0, "top_score": 0.0, "error_detail": ""}
+                                  "post_filter_hits": 0, "dropped": 0, "top_score": 0.0, "error_detail": "",
+                                  "route_weight": weight}
         try:
             hits, reason = _call_kb_search(
                 kb, company_id, q, limit=k_limit, kinds={kind_key},
@@ -524,6 +683,10 @@ def retrieve_dual(
                 hits, dropped = _filter_history_hits(hits)
                 if len(hits) > 6:
                     hits = hits[:6]
+            if hits:
+                hits = _normalize_route_hits(
+                    hits, route_weight=weight, route=route, settings=settings, bid_industry=bid_industry,
+                )
             detail["dropped"] = dropped
             detail["post_filter_hits"] = len(hits)
             if not hits:
@@ -740,6 +903,48 @@ def _balanced_top_entries(entries: list, *, limit: int = 6) -> list:
     return picked
 
 
+def route_debug(query: str, items: list[dict] | None = None, *, title: str = "") -> dict[str, Any]:
+    """检索试查只读调试输出（§7）：节类型、各库权重与命中归一化分、query 净化丢弃词。"""
+    from icg.domain.taxonomy_data import route_for, route_settings
+    from icg.domain.technical_query_plan import clean_retrieval_points, infer_section_type
+    sec_type = infer_section_type(title or query)
+    route = route_for(sec_type)
+    weights = {k: route.get(k) for k in ("history", "manuals", "fault_cases", "products")}
+    _kept, dropped = clean_retrieval_points([query])
+    normalized: list[dict[str, Any]] = []
+    groups: dict[str, list[dict]] = {}
+    for item in items or []:
+        kind = str(item.get("dataset_kind") or "")
+        groups.setdefault(kind, []).append(item)
+    settings = route_settings()
+    doc_boost = (route.get("boost") or {}).get("document_type") or {}
+    for kind, group in groups.items():
+        ranked = sorted(group, key=lambda i: float(i.get("score") or 0), reverse=True)
+        total = len(ranked)
+        for index, item in enumerate(ranked):
+            quantile = (total - index) / total if total else 0.0
+            meta = item.get("meta_fields") if isinstance(item.get("meta_fields"), dict) else {}
+            boost = 1.0
+            try:
+                boost *= float(doc_boost.get(str(meta.get("document_type") or meta.get("doc_type") or "")) or 1.0)
+            except (TypeError, ValueError):
+                pass
+            if len(re.sub(r"\s+", "", str(item.get("content") or ""))) < float(settings.get("short_chunk_chars") or 200):
+                boost *= float(settings.get("short_chunk_penalty") or 0.6)
+            weight = float(weights.get(kind) or 1.0)
+            normalized.append({
+                "name": item.get("name"), "dataset_kind": kind,
+                "score": item.get("score"), "quantile": round(quantile, 4),
+                "final_score": round(quantile * weight * boost * max(float(item.get("score") or 0), 0.01), 6),
+            })
+    return {
+        "section_type": sec_type,
+        "weights": weights,
+        "dropped_terms": dropped,
+        "items": sorted(normalized, key=lambda i: -float(i.get("final_score") or 0))[:20],
+    }
+
+
 def retrieve_raw_for_section(*args, **kwargs) -> tuple[list[dict], dict]:
     """超额召回入口；消费层负责最终进 Prompt 的配额与冷却。"""
     kwargs.setdefault("limit", 12)
@@ -781,10 +986,23 @@ def rag_summary(audit: dict | None, *, searched_at: str = "") -> dict[str, Any]:
         status = "empty"
     else:
         status = "skipped" if not error else "failed"
+    degraded = str(audit.get("degraded_reason") or "")
+    datasets_status = dict(audit.get("datasets_status") or {})
+    for route_row in (audit.get("routes") or []):
+        if not isinstance(route_row, dict):
+            continue
+        kind = str(route_row.get("route") or "")
+        if not kind:
+            continue
+        route_status = str(route_row.get("status") or "")
+        datasets_status.setdefault(kind, {"empty": "empty", "filtered_empty": "ok", "error": "missing"}.get(route_status, route_status or "missing"))
     summary: dict[str, Any] = {
         "status": status, "query": str(audit.get("query") or ""), "history_hits": history,
         "material_hits": material, "tender_hits": int(audit.get("tender_hits") or 0), "error": error,
         "injected_counts": dict(audit.get("injected_counts") or {}),
+        "datasets_status": datasets_status,
+        "degraded_reason": degraded,
+        "dropped_terms": list(audit.get("dropped_terms") or []),
         "top": [
             {"name": item.get("name"), "dataset_kind": item.get("dataset_kind"), "score": item.get("score")}
             for item in _summary_top_entries(audit.get("top") or [], limit=3)
@@ -837,13 +1055,31 @@ def retrieve_for_section(
         )
     blueprints = (workflow or {}).get("writing_blueprints") or {}
     blueprint = blueprints.get(str(section_key or "")) if section_key else None
-    allow_fault = wants_fault_cases(query, points, blueprint)
+    section_type = str(getattr(q_plan, "section_type", "") or "")
+    if not section_type:
+        from icg.domain.technical_query_plan import infer_section_type
+        section_type = infer_section_type(f"{breadcrumb} {query}", points)
+    allow_fault = wants_fault_cases(query, points, blueprint, section_type=section_type)
+
+    # §3.5：本标 tech_route → 产品族集合（manuals/fault_cases/products 元数据条件）；
+    # 本标行业 → history 同行业加成。标签缺失的文档由回退阶梯与权重 1 兜底。
+    from icg.domain.taxonomy_data import families_for_terms
+    tech_terms = [part.strip() for part in re.split(r"[,，、;；/]+", str(sheet.get("tech_route") or "")) if part.strip()]
+    tech_terms.extend(str(m or "").strip() for m in target_models if str(m or "").strip())
+    bid_families = families_for_terms(tech_terms)
+    bid_industry = ""
+    try:
+        from icg.domain.industry_profile import project_profile
+        bid_industry = str((project_profile(workflow) or {}).get("industry") or "")
+    except Exception:
+        bid_industry = ""
+
     from icg.domain.writing_knowledge_prompt import allowed_identity_names
     allow_entities = "，".join(sorted(allowed_identity_names(workflow)))
     company_hits, company_audit = retrieve_dual(
         kb, company_id, query, limit=limit, query_plan=q_plan, allow_fault_cases=allow_fault,
         history_user_meta={"deid_allow": allow_entities} if allow_entities else None,
-        workflow=workflow,
+        workflow=workflow, section_type=section_type, bid_families=bid_families, bid_industry=bid_industry,
     )
     if suppress_generic_product_intro(query, breadcrumb, points):
         before = len(company_hits)
@@ -857,10 +1093,20 @@ def retrieve_for_section(
         company_hits, tender_hits, workflow, foreign=company_audit.get("foreign_names") or None,
     )
 
-    # 优先保住资料库（事实底座）与至多 3 条高分历史参考，本标补充检索最多占 3 槽
-    mat_hits = [c for c in company_hits if retrieved_chunk_dataset_kind(c) == "materials"]
-    hist_hits = [c for c in company_hits if retrieved_chunk_dataset_kind(c) == "history"][:3]
-    ordered_company = [*mat_hits, *hist_hits]
+    # §3.6/S10：跨库按归一化最终分排序，不再固定 materials 居前；history 不设 3 条硬顶（预算在消费层配比）
+    ordered_company = sorted(
+        company_hits,
+        key=lambda item: (-float(item.get("score") or 0), str(item.get("name") or "")),
+    )
+
+    # §3.2/S11：本节路由需要的库为空库时显式降级原因，禁止静默跳过
+    degraded = [
+        f"dataset_empty:{(route_row or {}).get('route')}"
+        for route_row in (company_audit.get("routes") or [])
+        if str((route_row or {}).get("route") or "") not in ("", "history")
+        and float((route_row or {}).get("route_weight") or 0) > 0
+        and str((route_row or {}).get("status") or "") == "empty"
+    ]
 
     if tender_hits and ordered_company:
         tender_slots = min(len(tender_hits), max(1, min(3, limit // 4 or 1)))
@@ -881,7 +1127,10 @@ def retrieve_for_section(
     audit = {
         "query": query,
         "query_plan_source": q_plan.source if q_plan else "direct",
-        "section_type": q_plan.section_type if q_plan else "",
+        "section_type": section_type,
+        "degraded_reason": degraded[0] if degraded else "",
+        "degraded_datasets": degraded,
+        "dropped_terms": list((getattr(q_plan, "debug", None) or {}).get("dropped_terms") or []),
         "tender_searched": bool(tender_audit.get("tender_searched")),
         "tender_hits": int(tender_audit.get("tender_hits") or 0),
         "tender_dataset": tender_audit.get("tender_dataset") or "",

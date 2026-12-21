@@ -9,7 +9,7 @@ from typing import Any
 from icg.domain.text_normalization import collapse_cjk_spaces
 from icg.domain.writing_knowledge_prompt import HISTORY_HEADING, MATERIALS_HEADING, TENDER_HEADING, foreign_entity_names, retrieved_chunk_dataset_kind
 
-HISTORY_CONSUME_HEADING = "公司过往同类服务响应参考：优先复用其中成熟的响应方案、服务流程与保障机制；〔指标〕〔日期〕〔本标对应平台〕不得照填，具体甲方名称、数量、工期与技术指标一律以本标全局项目事实为准；不得作为正式附着证据。"
+HISTORY_CONSUME_HEADING = "公司过往同类服务响应参考：优先复用其中成熟的响应方案、服务流程与保障机制；〔指标〕〔日期〕〔本标对应平台〕不得照填，具体甲方名称、数量、工期与技术指标一律以本标全局项目事实为准；不得作为正式附着证据。以下只借鉴写法和机制，不照抄名称、数字、认证和案例。"
 TENDER_CONSUME_HEADING = TENDER_HEADING
 MATERIALS_CONSUME_HEADING = MATERIALS_HEADING
 GROUP_CAPS = {"tender": (2, 450, 900), "materials": (2, 700, 700), "history": (2, 600, 1200)}
@@ -24,6 +24,110 @@ _THEME_TERMS = {
 
 def _chunk_id(chunk: dict) -> str:
     return str(chunk.get("chunk_id") or chunk.get("id") or "")
+
+
+# ---------------------------------------------------------------- §3.7 消费层事实记号净化
+# 作用域红线（2026-12-18 拍板边界修正第 1 条）：仅作用于入 Prompt 前的跨产品 RAG 切片；
+# 专属工具/报错码仅在「不属于本标 tech_route 产品族」时净化，本族合法工程标识符
+# （MON_GET_DATABASE / HADR_STATE / SQL0964C / APT_CONFIG_FILE 等全大写指令）一律豁免。
+
+_CERT_PHRASE = re.compile(
+    r"(?:通过|获得|取得|具备|持有)?\s*(?:ISO|CMMI|ITSS|等保|高新技术企业|软件能力成熟度|系统集成|GB/?T|IEC)"
+    r"[^。；;，,]{0,40}(?:认证|证书|资质|体系|评估|测评|备案|级)",
+)
+
+
+def bid_product_families(workflow: dict | None, extra_terms: list[str] | None = None) -> set[str]:
+    """本标 tech_route + 目标型号 → 产品族集合（未登记词不判族）。"""
+    from icg.domain.taxonomy_data import families_for_terms
+    terms: list[str] = [str(t or "").strip() for t in (extra_terms or []) if str(t or "").strip()]
+    if workflow is not None:
+        try:
+            from icg.domain.technical_fact_sheet import prompt_fact_sheet_json
+            sheet = prompt_fact_sheet_json(workflow) or {}
+            terms.extend(part.strip() for part in re.split(r"[,，、;；/]+", str(sheet.get("tech_route") or "")) if part.strip())
+            terms.extend(str(m or "").strip() for m in sheet.get("target_models") or [] if str(m or "").strip())
+        except Exception:
+            pass
+    return families_for_terms(terms)
+
+
+def scrub_fact_tokens(content: str, *, bid_families: set[str] | None = None,
+                      workflow: dict | None = None) -> tuple[str, list[str]]:
+    """跨产品 RAG 切片入 Prompt 前的事实记号净化（§3.7）。
+
+    - 认证/体系声明短语删除；
+    - 外单位名/客户名由调用侧既有脱敏层处理（此处不再重复）；
+    - 不属于本标产品族的异构产品/专属工具 → 替换为产品族通称；
+    - 不属于本标产品族的专属报错码 → 删除；
+    - 年月日/战绩数字沿用既有脱敏层，不在此处理。
+    返回 (净化后文本, 命中记录)。
+    """
+    from icg.domain.taxonomy_data import (
+        certification_patterns, dedicated_tool_terms, error_code_patterns,
+        family_generic_label, product_terms_index,
+    )
+    text = str(content or "")
+    hits: list[str] = []
+    if not text.strip():
+        return text, hits
+    families = set(bid_families or set())
+
+    for pattern in certification_patterns():
+        try:
+            compiled = re.compile(pattern)
+        except re.error:
+            continue
+        matches = [m.group(0) for m in compiled.finditer(text)]
+        if matches:
+            hits.extend(m[:40] for m in matches[:4])
+            text = compiled.sub("", text)
+    cert_hits = _CERT_PHRASE.findall(text)
+    if cert_hits:
+        hits.extend(str(m)[:40] for m in cert_hits[:4])
+        text = _CERT_PHRASE.sub("", text)
+
+    index = product_terms_index()
+    for term, family in sorted(index.items(), key=lambda kv: len(kv[0]), reverse=True):
+        if not term or family in families:
+            continue
+        matched = re.findall(rf"(?<![A-Za-z0-9_]){re.escape(term)}(?![A-Za-z0-9_])", text, flags=re.IGNORECASE)
+        if matched:
+            hits.extend(matched[:2])
+            text = re.sub(
+                rf"(?<![A-Za-z0-9_]){re.escape(term)}(?![A-Za-z0-9_])",
+                family_generic_label(family), text, flags=re.IGNORECASE,
+            )
+
+    tools = dedicated_tool_terms()
+    for token in re.findall(r"[A-Za-z][A-Za-z0-9_$./-]{1,30}", text):
+        family = tools.get(token) or tools.get(token.lower()) or index.get(token.lower())
+        if not family or family in families:
+            continue
+        hits.append(token)
+        text = re.sub(rf"(?<![A-Za-z0-9_$]){re.escape(token)}(?![A-Za-z0-9_$])", "", text, count=1)
+
+    for entry in error_code_patterns():
+        family = str(entry.get("family") or "")
+        if not family or family in families:
+            continue
+        pattern = str(entry.get("pattern") or "")
+        if not pattern:
+            continue
+        try:
+            compiled = re.compile(pattern)
+        except re.error:
+            continue
+        matched = compiled.findall(text)
+        if matched:
+            hits.extend(str(m)[:30] for m in matched[:4])
+            text = compiled.sub("", text)
+
+    # 语法修复：删除记号后清理悬空标点与连续空白。
+    text = re.sub(r"([，、；：])[ \t]*(?=[，。；：])", "", text)
+    text = re.sub(r"(?<=[，。；：])[ \t]+", "", text)
+    text = re.sub(r" {2,}", " ", text)
+    return text.strip(), hits
 
 
 def is_low_information_fragment(text: str) -> bool:
@@ -85,6 +189,10 @@ def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | Non
     from icg.domain.writing_knowledge_prompt import neutralize_history_excerpt
     selected: dict[str, list[dict]] = {"tender": [], "materials": [], "history": []}
     injected: list[dict] = []
+    try:
+        _bid_families = bid_product_families(workflow)
+    except Exception:
+        _bid_families = set()
     group_chars = {"tender": 0, "materials": 0, "history": 0}
     history_pending: list[tuple[dict, str, str, str]] = []
     for original in chunks or []:
@@ -142,6 +250,16 @@ def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | Non
                 content = scrub_names(content, foreign)
             content = neutralize_history_excerpt(content, workflow=workflow)
             chunk["content"] = content
+        if decision == "used" and kind in ("materials", "history"):
+            # §3.7 跨产品事实记号净化：认证/异构产品族工具/专属报错码；本标 tech_route
+            # 产品族内合法工程标识符豁免（拍板边界修正第 1 条）。
+            try:
+                scrubbed, scrub_hits = scrub_fact_tokens(content, bid_families=_bid_families, workflow=workflow)
+            except Exception:
+                scrubbed, scrub_hits = content, []
+            if scrub_hits:
+                chunk["_fact_scrubbed"] = list(scrub_hits)[:8]
+            chunk["content"] = content = scrubbed
         if decision == "used" and kind == "materials":
             # ISSUE-079 外单位防穿透：manuals/fault_cases/products 类企业资料切片同样可能携带
             # 外单位全称（故障报告客户名、案例甲方）与历史具体故障年月日。下游匿名喂料层统一
@@ -173,13 +291,44 @@ def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | Non
         if cross_domain and cross_domain.get("stripped"):
             audit_row["cross_domain_stripped"] = len(cross_domain.get("stripped") or [])
             audit_row["foreign_terms"] = list(cross_domain.get("removed_terms") or [])[:8]
+        if chunk.get("_fact_scrubbed"):
+            audit_row["fact_scrubbed"] = list(chunk.get("_fact_scrubbed") or [])
         injected.append(audit_row)
+
+    # §3.6 预算配比：fault_cases ≤ 知识预算 20%（仅限路由允许的节）；可用 history ≥ 50%。
+    from icg.domain.taxonomy_data import route_settings as _route_settings
+    _settings = _route_settings()
+    knowledge_chars = group_chars["materials"] + group_chars["history"]
+    fault_cap = knowledge_chars * float(_settings.get("fault_cases_max_share") or 0.2)
+
+    def _is_fault(chunk: dict) -> bool:
+        return str(chunk.get("dataset_kind") or chunk.get("kind") or "") == "fault_cases"
+
+    fault_chars = sum(len(str(c.get("content") or "")) for c in selected["materials"] if _is_fault(c))
+    if fault_chars > fault_cap:
+        kept_materials: list[dict] = []
+        for chunk in sorted(selected["materials"], key=lambda c: float(c.get("score") or 0), reverse=True):
+            chars = len(str(chunk.get("content") or ""))
+            if _is_fault(chunk) and fault_chars > fault_cap:
+                fault_chars -= chars
+                injected.append({"kind": "materials", "name": str(chunk.get("name") or "")[:80],
+                                 "chunk_id": _chunk_id(chunk)[:8], "chars": chars, "decision": "budget_fault_cap"})
+                continue
+            kept_materials.append(chunk)
+        dropped_chars = group_chars["materials"] - sum(len(str(c.get("content") or "")) for c in kept_materials)
+        selected["materials"] = kept_materials
+        group_chars["materials"] -= dropped_chars
 
     role = str((entry or {}).get("role") or "")
     service_like = role in {"core_solution", "governance", "delivery_acceptance"} or bool((entry or {}).get("owned_themes"))
     history_cap = HISTORY_BASE_CAP
     if service_like:
         history_cap = min(GROUP_CAPS["history"][2], HISTORY_BASE_CAP + max(0, GROUP_CAPS["materials"][2] - group_chars["materials"]))
+    # §3.6：有可用 history 候选时，history 至少占知识预算 50%
+    if history_pending:
+        min_share = float(_settings.get("history_min_share") or 0.5)
+        combined = GROUP_CAPS["materials"][2] + GROUP_CAPS["history"][2]
+        history_cap = max(history_cap, int(min(GROUP_CAPS["history"][2], min_share * combined)))
     history_cap = max(HISTORY_FLOOR_CAP, history_cap)
     for chunk, name, cid, content in history_pending:
         decision = "used"

@@ -219,6 +219,10 @@ PROFILES: dict[str, PipelineProfile] = {
                                          "low（低，高度依赖原项目背景）、"
                                          "not_reusable（不可复用，与当前企业技术方案生成无关或不宜复用）。"
                                          "只能返回 high、medium、low、not_reusable 之一，不能返回 other。"),
+            MetadataField("product_family", "内容主要涉及的产品族（族，不是品牌）。允许值：database（数据库）、"
+                                            "middleware（中间件）、os（操作系统）、storage（存储）、network（网络）、"
+                                            "cloud（云平台）、security（安全）、application（应用）、"
+                                            "monitor_tool（监控运维工具）、backup（备份容灾）、other（其他）；不涉及写 other。"),
         ),
     ),
     "materials": PipelineProfile(
@@ -262,6 +266,12 @@ PROFILES: dict[str, PipelineProfile] = {
                                          "medium（中，具有一定参考价值，需要结合新项目调整）、"
                                          "low（低，高度依赖原项目背景）、"
                                          "not_reusable（不可复用，与当前企业技术方案生成无关或不宜复用）。"),
+            MetadataField("project_type", "项目类型（如运维服务、实施集成、迁移改造、软件开发、咨询、other）"),
+            MetadataField("industry", "所属行业（如金融、医疗、政务、能源、运营商、教育、通用），无法判断写 other"),
+            MetadataField("product_family", "内容主要涉及的产品族（族，不是品牌）。允许值：database（数据库）、"
+                                            "middleware（中间件）、os（操作系统）、storage（存储）、network（网络）、"
+                                            "cloud（云平台）、security（安全）、application（应用）、"
+                                            "monitor_tool（监控运维工具）、backup（备份容灾）、other（其他）；不涉及写 other。"),
         ),
     ),
     "manuals": PipelineProfile(
@@ -285,6 +295,7 @@ PROFILES: dict[str, PipelineProfile] = {
             MetadataField("version", "手册或软件版本号，原文没有则空"),
             MetadataField("section_type", "所属方案模块：deployment / implementation / training / operation_maintenance / emergency_plan / data_security / other"),
             MetadataField("reusability", "复用价值：high / medium / low / not_reusable"),
+            MetadataField("product_family", "手册所属产品族（族，不是品牌）：database / middleware / os / storage / network / cloud / security / application / monitor_tool / backup / other"),
         ),
     ),
     "fault_cases": PipelineProfile(
@@ -307,6 +318,7 @@ PROFILES: dict[str, PipelineProfile] = {
             MetadataField("fault_category", "故障分类：network / hardware / database / middleware / os / software / security / other"),
             MetadataField("severity", "故障等级：critical / major / minor / unknown"),
             MetadataField("section_type", "所属方案模块：emergency_plan / operation_maintenance / data_security / other"),
+            MetadataField("product_family", "故障案例涉及的产品族（族，不是品牌）：database / middleware / os / storage / network / cloud / security / application / monitor_tool / backup / other"),
         ),
     ),
     "products": PipelineProfile(
@@ -329,6 +341,7 @@ PROFILES: dict[str, PipelineProfile] = {
             MetadataField("product_name", "产品名称，原文没有则空"),
             MetadataField("model", "精确型号，严禁合并无关型号；原文没有则空"),
             MetadataField("section_type", "所属方案模块：technical_architecture / system_function / deployment / operation_maintenance / other"),
+            MetadataField("product_family", "产品所属产品族（族，不是品牌）：database / middleware / os / storage / network / cloud / security / application / monitor_tool / backup / other"),
         ),
     ),
     "certificate": PipelineProfile(

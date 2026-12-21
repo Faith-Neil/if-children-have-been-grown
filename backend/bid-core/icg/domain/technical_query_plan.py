@@ -50,18 +50,15 @@ class SectionQueryPlan:
     manual_metadata_condition: dict[str, Any] | None = None
     fault_metadata_condition: dict[str, Any] | None = None
     source: str = "rule"
+    # 检索审计用调试信息：被净化丢弃的条款词等，不落正文不落库。
+    debug: dict[str, Any] = field(default_factory=dict)
 
 
-# 核心业务/技术锚点词表：从章节语境扫描命中后固定进检索 query，防止模型泛化丢失行业锚点。
-_DOMAIN_VOCAB = (
-    "数据库", "维保", "运维", "一体机", "DBA", "Oracle", "巡检", "备份", "容灾", "集群",
-    "中间件", "操作系统", "虚拟化", "云平台", "网络", "安全", "存储", "灾备", "监控",
-)
-
-
+# 通用运维/工程动作锚点词表已数据化到 taxonomy/tech_vocab.json（ISSUE-083 S7：消除品牌/领域硬编码）。
 def _scan_domain_anchors(*texts: str) -> list[str]:
+    from icg.domain.taxonomy_data import tech_vocab_anchors
     blob = " ".join(str(t or "") for t in texts)
-    return [w for w in _DOMAIN_VOCAB if w in blob][:3]
+    return [w for w in tech_vocab_anchors() if w in blob][:3]
 
 
 def infer_section_type(title: str, points: list[str] | None = None) -> str:
@@ -72,6 +69,69 @@ def infer_section_type(title: str, points: list[str] | None = None) -> str:
         if any(kw in blob for kw in keywords):
             return sec_type
     return "operation_maintenance"
+
+
+_SCORE_VALUE_RE = re.compile(r"\d+(?:\.\d+)?\s*分")
+_SCORE_HEADER_RE = re.compile(r"评分|评审|得分|分值|满分|评标|打分")
+
+
+def is_scoring_point_text(text: str) -> bool:
+    """要点文本是否像评分表行（分值 + 评分语境），与技术 digest.is_score_table_row 互补。"""
+    blob = str(text or "")
+    return bool(_SCORE_VALUE_RE.search(blob) and _SCORE_HEADER_RE.search(blob))
+
+
+def scoring_item_name(text: str) -> str:
+    """评分行只保留评分项名称：剥离分值与评审说明（§3.4 评分行剥离）。"""
+    raw = str(text or "").strip()
+    # 管道表形态「序号 | 评分项 | 说明 | 分值」：逐段剥离编号/分值/评审说明，取评分项段。
+    if "|" in raw or "｜" in raw:
+        parts = [p.strip() for p in re.split(r"[|｜⎮]", raw) if p.strip()]
+        if parts and re.fullmatch(r"\d+", parts[0]):
+            parts = parts[1:]
+        kept = [p for p in parts if not _SCORE_VALUE_RE.search(p) and not _SCORE_HEADER_RE.search(p)]
+        if kept:
+            return kept[0][:60]
+        return ""
+    blob = re.sub(r"[\s|｜⎮]+", " ", raw)
+    blob = _SCORE_VALUE_RE.sub(" ", blob)
+    # 评分说明词（评分标准/评审细则等）起即截断，只留评分项名称。
+    head_hit = _SCORE_HEADER_RE.search(blob)
+    if head_hit:
+        blob = blob[: head_hit.start()]
+    for sep in ("，", ",", "；", ";", "：", ":", "。"):
+        head, _, _rest = blob.partition(sep)
+        if head.strip():
+            blob = head.strip()
+            break
+    return re.sub(r"\s+", " ", blob).strip(" ，,；;：:。")
+
+
+def clean_retrieval_points(points: list[str] | None) -> tuple[list[str], list[dict[str, str]]]:
+    """§3.4 query 净化：丢弃资格审查/商务/格式条款要点；评分表行剥离分值细则只留评分项名称。
+
+    返回 (保留要点, dropped_terms 审计)。保留通用技术动作词，不过滤含独立技术义务的混合句
+    （non_tech_category 自身的豁免规则不变）。
+    """
+    from icg.domain.technical_clause_cleaning import non_tech_category
+    kept: list[str] = []
+    dropped: list[dict[str, str]] = []
+    for raw in points or []:
+        text = str(raw or "").strip()
+        if not text:
+            continue
+        category = non_tech_category(text)
+        if category:
+            dropped.append({"term": text[:80], "reason": category})
+            continue
+        if is_scoring_point_text(text):
+            name = scoring_item_name(text)
+            dropped.append({"term": text[:80], "reason": "scoring_row"})
+            if name and not is_scoring_point_text(name):
+                kept.append(name)
+            continue
+        kept.append(text)
+    return kept, dropped
 
 
 def _pin_anchor_terms(queries: list[str], anchors: list[str]) -> list[str]:
@@ -152,7 +212,8 @@ def _rule_plan(
 ) -> SectionQueryPlan:
     from icg.domain.technical_rag import extract_search_keywords, section_query
 
-    pts = [str(p).strip() for p in (points or []) if str(p or "").strip()][:3]
+    kept_points, dropped_terms = clean_retrieval_points(points)
+    pts = [str(p).strip() for p in kept_points][:3]
     models = [str(m).strip() for m in (target_models or []) if str(m).strip()][:3]
     sec_type = infer_section_type(f"{breadcrumb} {title}", pts)
     base_q = section_query(title, points=pts[:2])
@@ -188,6 +249,7 @@ def _rule_plan(
         manual_metadata_condition=m_cond,
         fault_metadata_condition=f_cond,
         source="rule",
+        debug={"dropped_terms": dropped_terms},
     )
 
 
@@ -239,7 +301,8 @@ def plan_section_queries(
 
     from icg.infra.openai_model import EXTRACT_CALL, call_with_profile
 
-    pts = [_clean_phrase(p, 30) for p in (points or []) if _clean_phrase(p, 30)][:4]
+    clean_points, _ = clean_retrieval_points(points)
+    pts = [_clean_phrase(p, 30) for p in clean_points if _clean_phrase(p, 30)][:4]
     models = [str(m).strip() for m in (target_models or []) if str(m).strip()][:5]
     user_prompt = "\n".join([
         f"章节路径：{breadcrumb or title}",
@@ -271,4 +334,5 @@ def plan_section_queries(
         manual_metadata_condition=m_cond,
         fault_metadata_condition=f_cond,
         source="model",
+        debug={"dropped_terms": list((fallback.debug or {}).get("dropped_terms") or [])},
     )

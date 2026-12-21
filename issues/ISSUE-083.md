@@ -11,17 +11,17 @@
 | 优先级 | P0 |
 | 状态 | in-review |
 | 登记日期 | 2026-12-18 |
-| 最后更新日期 | 2026-12-18 |
+| 最后更新日期 | 2026-12-21 |
 | revision | spec-landing-section-boundary-r1 |
 | 关联 Task | [BE-ISS083-T00](../docs/tasks/ISS083-SYSTEM-CONVERGENCE.md#be-iss083-t00)、[BE-ISS083-T01](../docs/tasks/ISS083-SYSTEM-CONVERGENCE.md#be-iss083-t01)、[BE-ISS083-T02](../docs/tasks/ISS083-SYSTEM-CONVERGENCE.md#be-iss083-t02)、[BE-ISS083-T03](../docs/tasks/ISS083-SYSTEM-CONVERGENCE.md#be-iss083-t03) |
-| 关联 PR | 待创建（本地验证完成后创建） |
+| 关联 PR | PR #77（T00，已合入 main@e300397）；T01 待创建（分支 feat/iss-083-pr1-rag-routing-and-sanitization） |
 | 本地验收 | 通过（详见验证记录） |
-| 合入 | 未合入 |
+| 合入 | T00 已合入（PR #77）；T01 未合入 |
 | 发布 | 未发布 |
 | 设计真源 | [2026-12-18 ISSUE-083 架构与实施设计方案（定稿）](../docs/superpowers/specs/2026-12-18-iss083-architecture-design.md) |
-| 交付说明 | [BE-ISS083-T00](../docs/delivery/BE-ISS083-T00.md) |
-| 代码 / 流程解释 | [BE-ISS083-T00](../docs/code/BE-ISS083-T00.md) |
-| 验证记录 | [ISSUE-083 验证记录](../docs/testing/iss083-spec-landing-section-boundary-2026-12-18.md) |
+| 交付说明 | [BE-ISS083-T00](../docs/delivery/BE-ISS083-T00.md)、[BE-ISS083-T01](../docs/delivery/BE-ISS083-T01.md) |
+| 代码 / 流程解释 | [BE-ISS083-T00](../docs/code/BE-ISS083-T00.md)、[BE-ISS083-T01](../docs/code/BE-ISS083-T01.md) |
+| 验证记录 | [PR-0 验证记录](../docs/testing/iss083-spec-landing-section-boundary-2026-12-18.md)、[PR-1 验证记录](../docs/testing/iss083-pr1-rag-routing-sanitization-2026-12-21.md) |
 
 ## 现象与证据（真实服务类招标端到端回放与只读审计）
 
@@ -48,6 +48,7 @@
 
 - 影响范围：后端 RAG 检索/消费、写作 Prompt 与自愈、事实表与承诺账本、Evidence Gate、工作流状态机、覆盖视图与矩阵、知识库管理；前端覆盖视图/写作评审/拍板抽屉（PR-1～PR-3）。
 - 本次处理范围（PR-0）：方案定稿落盘 + 切节修复（S5）+ 治理同步；不涉及 PR-1/2/3 业务代码。
+- 本次处理范围（PR-1，进行中）：Taxonomy 数据驱动、四维标签与空库显式状态、query 净化、章节路由 + 库内分位归一 + 预算配比、消费层事实记号净化、API/前端同步；不涉及 PR-2/PR-3 业务代码。
 - 依赖与阻塞解除条件：PR-1 与 PR-2 可并行，PR-3 依赖 PR-2 先合入。
 
 ## 最高设计红线
@@ -64,7 +65,7 @@
 | Task ID | 输入与目标 | 涉及路径 | 验收 | 当前状态 |
 |---|---|---|---|---|
 | [BE-ISS083-T00](../docs/tasks/ISS083-SYSTEM-CONVERGENCE.md#be-iss083-t00) | PR-0 方案落盘与切节修复（S5） | 设计文档、Issue/任务卡/治理同步、`technical_volume.py`、`technical_response_distill.py`、`technical_outline.py`（单轨清查登记的同类第四处）、`tests/backend/test_iss083_section_boundary.py` | AC-01～AC-08 | in-review |
-| [BE-ISS083-T01](../docs/tasks/ISS083-SYSTEM-CONVERGENCE.md#be-iss083-t01) | PR-1 RAG 精准选库、四维标签、章节路由与净化 | `technical_rag.py`、`technical_query_plan.py`、`technical_rag_consume.py`、taxonomy 三文件、回填脚本；前端知识库管理页 | 设计 §8.2 + 边界修正 1/5 | planned |
+| [BE-ISS083-T01](../docs/tasks/ISS083-SYSTEM-CONVERGENCE.md#be-iss083-t01) | PR-1 RAG 精准选库、四维标签、章节路由与净化 | `technical_rag.py`、`technical_query_plan.py`、`technical_rag_consume.py`、taxonomy 三文件、回填脚本；前端知识库管理页 | 设计 §8.2 + 边界修正 1/5 | in-review |
 | [BE-ISS083-T02](../docs/tasks/ISS083-SYSTEM-CONVERGENCE.md#be-iss083-t02) | PR-2 事实表纠偏、四层写作约束、Evidence Gate、承诺分级与跨章去重 | `technical_fact_sheet.py`、`evidence_gate.py`（新）、`section_selfheal.py`（新）、`commitment_ledger.py`、拍板路由；前端拍板抽屉 | 设计 §8.3 + 边界修正 1/2/3/4 | planned |
 | [BE-ISS083-T03](../docs/tasks/ISS083-SYSTEM-CONVERGENCE.md#be-iss083-t03) | PR-3 状态机、SSOT 回流、上游三分流、红线台与下线质量 8 条用户面 | `workflow_guards.py`（新）、`redline_board.py`（新）、`matrix.py`、`scoring_table.py`、`technical_digest.py`；前端覆盖视图 | 设计 §8.4 + 边界修正 5 | planned |
 

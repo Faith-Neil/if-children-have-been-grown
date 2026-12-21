@@ -1639,3 +1639,6 @@
 | D-1284 | 2026-12-18 | [BE-ISS083-T00 交付说明](delivery/BE-ISS083-T00.md) | 交付 | spec-landing-section-boundary-r1 | in-review | ISSUE-083 / BE-ISS083-T00 | 方案落盘、治理同步与切节修复交付记录 |
 | D-1285 | 2026-12-18 | [BE-ISS083-T00 代码说明](code/BE-ISS083-T00.md) | 代码 | spec-landing-section-boundary-r1 | in-review | ISSUE-083 / BE-ISS083-T00 | section_body_for 封装与单轨收口实现说明 |
 | D-1286 | 2026-12-18 | [ISSUE-083 验证记录](testing/iss083-spec-landing-section-boundary-2026-12-18.md) | 测试 | spec-landing-section-boundary-r1 | in-review | ISSUE-083 | 合成回归与门禁实跑记录 |
+| D-1287 | 2026-12-21 | [BE-ISS083-T01 交付说明](delivery/BE-ISS083-T01.md) | 交付 | pr1-rag-routing-sanitization-r1 | in-review | ISSUE-083 / BE-ISS083-T01 | PR-1 RAG 精准选库、四维标签、章节路由与净化交付记录 |
+| D-1288 | 2026-12-21 | [BE-ISS083-T01 代码说明](code/BE-ISS083-T01.md) | 代码 | pr1-rag-routing-sanitization-r1 | in-review | ISSUE-083 / BE-ISS083-T01 | taxonomy 数据驱动、库内分位归一、scrub_fact_tokens 实现说明 |
+| D-1289 | 2026-12-21 | [ISSUE-083 PR-1 验证记录](testing/iss083-pr1-rag-routing-sanitization-2026-12-21.md) | 测试 | pr1-rag-routing-sanitization-r1 | in-review | ISSUE-083 | 新增 26 例合成测试与全套门禁实跑记录 |

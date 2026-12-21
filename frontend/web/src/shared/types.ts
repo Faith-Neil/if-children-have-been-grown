@@ -432,16 +432,20 @@ export type PlanValidation = {
   missing_rejection_ids?: string[];
   duplicate_titles?: string[];
 };
+export type KbDatasetPresenceStatus = 'ok' | 'empty' | 'missing' | string;
 export type TechnicalKbStatus = {
-  history: { name: string; configured: boolean };
-  material: { name: string; configured: boolean };
-  tender?: { name: string; configured: boolean; backend?: string };
+  history: { name: string; configured: boolean; doc_count?: number; status?: KbDatasetPresenceStatus };
+  material: { name: string; configured: boolean; doc_count?: number; status?: KbDatasetPresenceStatus };
+  subkinds?: Record<string, { name: string; configured: boolean; doc_count?: number; status?: KbDatasetPresenceStatus }>;
+  tender?: { name: string; configured: boolean; backend?: string; status?: KbDatasetPresenceStatus; doc_count?: number };
+  datasets_status?: Record<string, KbDatasetPresenceStatus>;
   missing: string[];
   ready: boolean;
 };
 export type TechnicalRagAuditRow = {
   query?: string;
   section?: string;
+  section_type?: string;
   tender_searched?: boolean;
   tender_hits?: number;
   tender_dataset?: string;
@@ -450,6 +454,10 @@ export type TechnicalRagAuditRow = {
   history_hits?: number;
   material_hits?: number;
   skip_reason?: string;
+  degraded_reason?: string;
+  degraded_datasets?: string[];
+  dropped_terms?: Array<{ term?: string; reason?: string }>;
+  datasets_status?: Record<string, KbDatasetPresenceStatus>;
   top?: Array<{ name?: string; dataset_kind?: string; score?: number }>;
 };
 export type TenderIndexStatus = {

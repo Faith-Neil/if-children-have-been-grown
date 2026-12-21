@@ -790,10 +790,17 @@ class KbAdminService:
                                           user=principal.user, overrides=overrides, metadata_condition=meta_cond)
         except Exception as exc:
             raise self._wrap(exc, "检索试查") from None
+        items = [h.to_public() for h in hits]
+        # ISSUE-083 §7：只读路由调试输出（节类型、权重、归一化分、丢弃词），不影响既有契约字段。
+        try:
+            from icg.domain.technical_rag import route_debug
+            debug = route_debug(query, items)
+        except Exception:
+            debug = {}
         return {"query": query, "parameters": {**self._public_settings(read_settings(self.repository.read(),
                                                                                       principal.user.company_id)),
                                                **overrides},
-                "items": [h.to_public() for h in hits], "skipped_reason": reason}
+                "items": items, "skipped_reason": reason, "route_debug": debug}
 
     # ---------- 证书附件 → 资料草稿 ----------
 

@@ -4,13 +4,13 @@
 
 # 项目状态
 
-维护日期：2026-12-18（UTC+8）。
+维护日期：2026-12-21（UTC+8）。
 
 
 
-## ISSUE-083 RAG 精准选库、四层写作约束、Evidence Gate 与覆盖视图收口（2026-12-18，in-review）
+## ISSUE-083 RAG 精准选库、四层写作约束、Evidence Gate 与覆盖视图收口（2026-12-21，in-review）
 
-[ISSUE-083](../issues/ISSUE-083.md) 已登记，任务卡 [BE-ISS083-T00](tasks/ISS083-SYSTEM-CONVERGENCE.md#be-iss083-t00) 为 in-review，T01/T02/T03 为 planned；分支 `feat/iss-083-spec-landing-and-section-boundary-fix` 基于 `origin/main`（`760512e`，PR #75 合入后）。本阶段为四阶段收敛的 PR-0：外部只读核查（GitHub Issue #76）经仓库所有者 2026-12-18 拍板修订的架构设计定稿正式落盘 [docs/superpowers/specs/2026-12-18-iss083-architecture-design.md](superpowers/specs/2026-12-18-iss083-architecture-design.md)（严格保留原稿 8 节架构、SSOT 表、16 项减法清单与验收标准，合入 4 项拍板决定与 5 条边界修正），并落地切节修复（S5）——`technical_volume.py` 新增 `section_body_for` 薄封装，`technical_response_distill.py` 三处与 `technical_outline.py` 目录重排保留处统一切换，修复节正文以编号子标题开头时整节截空（覆盖视图 451 行响应类型为空的真因）；`response_trace.py` 经核查已正确传入 markers 仅以回归测试锁定。新增合成测试 9 例全绿，受影响回归 0 failed，OpenAPI 契约零漂移；待 PR CI 与人工复核，最高保持 in-review，不建议 PM 标 done。PR-1（RAG）与 PR-2（事实表/约束/门禁）待本卡合入后并行，PR-3 最后；全部合入 main 后统一发版 `.17`。
+[ISSUE-083](../issues/ISSUE-083.md) 已登记：PR-0（[BE-ISS083-T00](tasks/ISS083-SYSTEM-CONVERGENCE.md#be-iss083-t00)，方案落盘 + 切节修复）已经 PR #77 合入 `origin/main`（`e300397`）；PR-1 任务卡 [BE-ISS083-T01](tasks/ISS083-SYSTEM-CONVERGENCE.md#be-iss083-t01) 推进至 in-review，T02/T03 保持 planned；分支 `feat/iss-083-pr1-rag-routing-and-sanitization` 基于 `origin/main`（`e300397`）。PR-1 落地：taxonomy 数据驱动三文件（product_family/rag_routes/tech_vocab）消除 `_DOMAIN_VOCAB` 硬编码；四维元数据标签（document_type/project_type/industry/product_family + quality_tier）与空库显式 `datasets_status`/`dataset_empty`；query 净化（资格/商务/格式条款与评分分值不进 query，丢弃词可审计）；章节路由改由 `rag_routes.json` 按节类型决定（fault_cases 文本 haystack 判定删除），manuals/fault_cases/products 叠加本标 `tech_route` 产品族过滤并保留回退阶梯，history 只加权不过滤；库内分位归一 + 短切片惩罚（<200 字 ×0.6）+ 同行业 ×1.3 + 标杆优先 + 预算配比（history ≥50%、fault_cases ≤20%），`retrieve_for_section` 按最终分排序；消费层 `scrub_fact_tokens` 仅作用于入 Prompt 前 RAG 切片，异构产品/专属工具/报错码泛化而本标产品族合法工程标识符严格保留（边界修正 #1）；`retrieval-test` 返回只读 `route_debug`，文档 PATCH 支持 `product_family`/`quality_tier`，前端知识库管理页增加「产品族」「标杆」字段；新增回填脚本 `kb_tag_backfill_dryrun.py`（dry-run 只读/apply 人工 CSV + PATCH）。门禁实录：新增四套件 26 例全绿，受影响回归 136 例 0 failed，OpenAPI `--check`、前端 810 例测试与 lint、`smoke_t06.py`、治理检查、治理测试、`git diff --check` 全部 exit 0；待 PR CI 与人工复核，最高保持 in-review，不建议 PM 标 done。PR-2（事实表/约束/门禁）与本卡可并行，PR-3 最后；全部合入 main 后统一发版 `.17`。
 
 ## ISSUE-082 承诺账本提纯、整句标题根治与核验蒸馏精准化（2026-12-16，in-review）
 

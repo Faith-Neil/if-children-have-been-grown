@@ -104,6 +104,30 @@ const REUSABILITY_LABELS: Record<string, string> = {
   not_reusable: '不可复用',
 };
 
+const PRODUCT_FAMILY_LABELS: Record<string, string> = {
+  database: '数据库',
+  middleware: '中间件',
+  os: '操作系统',
+  storage: '存储',
+  network: '网络',
+  cloud: '云平台',
+  security: '安全',
+  application: '应用',
+  monitor_tool: '监控运维工具',
+  backup: '备份容灾',
+  other: '其他',
+};
+
+export const PRODUCT_FAMILY_OPTIONS = Object.entries(PRODUCT_FAMILY_LABELS).map(([value, label]) => ({ value, label }));
+
+const QUALITY_TIER_LABELS: Record<string, string> = {
+  benchmark: '标杆',
+  normal: '普通',
+  deprecated: '已弃用',
+};
+
+export const QUALITY_TIER_OPTIONS = Object.entries(QUALITY_TIER_LABELS).map(([value, label]) => ({ value, label }));
+
 const METADATA_VALUE_LABELS: Record<string, Record<string, string>> = {
   section_type: SECTION_TYPE_LABELS,
   technical_domain: SECTION_TYPE_LABELS,
@@ -111,6 +135,8 @@ const METADATA_VALUE_LABELS: Record<string, Record<string, string>> = {
   document_type: DOCUMENT_TYPE_LABELS,
   content_role: CONTENT_ROLE_LABELS,
   reusability: REUSABILITY_LABELS,
+  product_family: PRODUCT_FAMILY_LABELS,
+  quality_tier: QUALITY_TIER_LABELS,
 };
 
 export function metadataValueLabel(key: string, value: string): string {
