@@ -43,8 +43,29 @@ def section_system_v2(bidder_self_name: str = "我公司") -> str:
     name = str(bidder_self_name or "").strip() or "我公司"
     return SECTION_SYSTEM_V2.replace("{bidder_self_name}", name)
 
+
+COMMITMENT_LETTER_SYSTEM = (
+    "你是正式投标承诺函撰稿人，只输出承诺函正文，不输出标题、说明、技术 SOP 流程图或架构表。"
+    "严格按正式投标承诺函结构输出：第一行顶格写致送称呼“致：采购人名称”，采购人名称未知时写“致：[待人工补充：采购人名称]”；"
+    "随后用一段承诺导语围绕项目名称及对应条款/评分要求郑重承诺；正文按“一、二、三”或“1. 2. 3.”分条承诺，逐条落实本节挂载要求与冻结承诺账本中的 T0/T1 冻结值；"
+    "T2 未拍板增值项必须写“[待商务确认：具体增值项]”，严禁擅自写成既定承诺；严禁输出“不可撤销、无条件、无限连带赔偿、放弃抗辩、关联方连带”等 T3 越权法律措辞；"
+    "承诺正文结束后独立一行写“特此承诺。”；最后按提取模板输出投标人盖章位、法定代表人或授权代表签章位与日期留空槽，日期不预填。"
+    "事实边界：只使用输入中给出的业主、项目、条款与冻结承诺，严禁编造证书、业绩、人名、日期、SLA 数值或法律依据；缺事实写 [待人工补充：具体项]。"
+    "自称：投标人一律自称“{bidder_self_name}”，不用“我方/本方/乙方”。"
+)
+
+
+def section_system_for_genre(bidder_self_name: str = "我公司", rendering_genre: str = "narrative") -> str:
+    """按节体裁选择 System Prompt；承诺函与自由叙述严格分离。"""
+    name = str(bidder_self_name or "").strip() or "我公司"
+    if str(rendering_genre or "") == "commitment_letter":
+        return COMMITMENT_LETTER_SYSTEM.replace("{bidder_self_name}", name)
+    return section_system_v2(name)
+
 PROMPT_BLOCK_CAPS: dict[str, int] = {
     "标题与定位": 300,
+    "评分目视锚点": 450,
+    "承诺函模板约束": 450,
     "全局项目事实": 450,
     "冻结承诺账本": 700,
     "他节详述": 300,
@@ -58,6 +79,8 @@ PROMPT_BLOCK_CAPS: dict[str, int] = {
 }
 BLOCK_PRIORITY: dict[str, int] = {
     "标题与定位": 1,
+    "评分目视锚点": 1,
+    "承诺函模板约束": 1,
     "全局项目事实": 1,
     "冻结承诺账本": 1,
     "本节必答要点": 1,
@@ -637,6 +660,118 @@ def _section_number(entry: dict, path: str) -> str:
     return match.group(1) if match else ""
 
 
+def _rubric_action_guidance(rubric: Any) -> str:
+    """把高分档评分细则压缩成可执行写作指令；无结构化细则时保持通用但不编造。"""
+    values: list[str] = []
+    if isinstance(rubric, dict):
+        preferred = ("excellent", "high", "full", "优秀", "高分", "满分")
+        for key in preferred:
+            text = re.sub(r"\s+", " ", str(rubric.get(key) or "")).strip()
+            if text and text not in values:
+                values.append(text)
+        tiers = rubric.get("tiers") or []
+        if not values and isinstance(tiers, list) and tiers:
+            first = tiers[0] if isinstance(tiers[0], dict) else {}
+            label = str(first.get("label") or "").strip()
+            description = re.sub(r"\s+", " ", str(first.get("description") or "")).strip()
+            if description:
+                values.append((label + "：" if label and not description.startswith(label) else "") + description)
+        deductions = rubric.get("deductions") or []
+        if isinstance(deductions, list) and deductions:
+            triggers = [str(item.get("trigger") or "").strip() for item in deductions[:2] if isinstance(item, dict)]
+            triggers = [item for item in triggers if item]
+            if triggers:
+                values.append("避免扣分触发项：" + "；".join(triggers))
+        zero_redlines = rubric.get("zero_redlines") or []
+        if isinstance(zero_redlines, list) and zero_redlines:
+            first_zero = re.sub(r"\s+", " ", str(zero_redlines[0] or "")).strip()
+            if first_zero:
+                values.append("零分红线必须显式响应：" + first_zero)
+        if not values:
+            for key, raw in rubric.items():
+                if key in ("type", "tiers", "deductions", "zero_redlines"):
+                    continue
+                text = re.sub(r"\s+", " ", str(raw or "")).strip()
+                if text and text not in values:
+                    values.append(text)
+    elif isinstance(rubric, (list, tuple)):
+        for item in rubric:
+            text = re.sub(r"\s+", " ", str(item or "")).strip()
+            if text and text not in values:
+                values.append(text)
+    else:
+        text = re.sub(r"\s+", " ", str(rubric or "")).strip()
+        if text:
+            values.append(text)
+    if not values:
+        return "逐项对应评分细则的高分档条件，写明可检查、可验收的执行机制与交付证据。"
+    return "；".join(values[:2])[:150]
+
+
+def _visual_anchor_block(entry: dict, section_no: str) -> str:
+    genre = str(entry.get("rendering_genre") or "narrative")
+    if genre not in ("narrative", "structured_table"):
+        return ""
+    phrases: list[str] = []
+    for raw in entry.get("required_phrases") or []:
+        phrase = re.sub(r"\s+", " ", str(raw or "")).strip(" ，,；;。")
+        if phrase and phrase not in phrases:
+            phrases.append(phrase)
+    if not phrases:
+        return ""
+    weight = entry.get("score_weight")
+    weight_text = f"（权重 {float(weight):g}%）" if isinstance(weight, (int, float)) and weight > 0 else ""
+    display = "、".join(phrases[:6])
+    first = phrases[0][:18]
+    number = section_no or "1"
+    guidance = _rubric_action_guidance(entry.get("grading_rubric"))
+    return "\n".join([
+        f"本节对应评分项{weight_text}，评委将在纸质/PDF 标书中快速扫读定位以下必备要素短语：",
+        f"- 必备露出要素：{display}",
+        "位置硬约束：上述每个要素短语必须直接出现在【本节编号子标题（如 "
+        f"{number}.1 {first}实施方案）】或【本节第一自然段前 120 字的核心结论句（关键短语用 **加粗** 标出）】"
+        "或【节首顶置摘要表首列】，严禁深埋在长段中间！",
+        f"高分档落实要求：{guidance}",
+    ])
+
+
+def _commitment_template_block(entry: dict) -> str:
+    if str(entry.get("rendering_genre") or "") != "commitment_letter":
+        return ""
+    form = entry.get("form_requirement") or {}
+    if not isinstance(form, dict) or not form:
+        return ""
+    lines: list[str] = []
+    salutation = str(form.get("salutation") or "").strip()
+    if salutation:
+        lines.append(f"致送称呼模板：{salutation}")
+    mandates = [re.sub(r"\s+", " ", str(item or "")).strip() for item in (form.get("body_mandates") or [])]
+    mandates = [item for item in mandates if item]
+    if mandates:
+        lines.append("必须逐条落实的模板承诺事项：")
+        lines.extend(f"- {item[:100]}" for item in mandates[:8])
+    closing = str(form.get("closing_phrase") or "").strip()
+    if closing:
+        lines.append(f"结语固定用语：{closing}")
+    signature = form.get("signature_block") or []
+    if isinstance(signature, dict):
+        signature = [str(value) for value in signature.values() if str(value or "").strip()]
+    signature = [re.sub(r"\s+", " ", str(item or "")).strip() for item in signature]
+    signature = [item for item in signature if item]
+    if signature:
+        lines.append("签署盖章栏要素：" + "、".join(signature[:6]))
+    seal = form.get("seal_rule") or {}
+    if isinstance(seal, dict) and seal:
+        seal_text = "；".join(f"{key}={value}" for key, value in list(seal.items())[:4])
+    else:
+        seal_text = str(seal or "").strip()
+    if seal_text:
+        lines.append(f"签章规则：{seal_text[:100]}")
+    if lines:
+        lines.append("模板要素是形式合规硬约束；缺失信息只写占位符，严禁编造签署人、日期或采购人名称。")
+    return "\n".join(lines)
+
+
 # 核心事实归属分工（ISSUE-079）：非归属章节严禁再次背诵完整清单。
 _FACT_OWNERSHIP: tuple[tuple[str, str], ...] = (
     ("技术栈总清单", "总体架构/技术匹配节"),
@@ -719,9 +854,12 @@ def build_section_prompt(
             if text and text not in points:
                 points.append(text)
     role = str(entry.get("role") or "core_solution")
+    rendering_genre = str(entry.get("rendering_genre") or "narrative")
     target_words = int(entry.get("target_words") or entry.get("word_target") or 1600)
     table = entry.get("table") if isinstance(entry.get("table"), dict) else {}
-    if table.get("allowed"):
+    if rendering_genre == "commitment_letter":
+        expression = "本节只写正式承诺函正文：致送称呼、承诺导语、分条承诺、固定结语与签章栏；不写技术 SOP、架构表或章节子标题。"
+    elif table.get("allowed"):
         from icg.domain.technical_blueprint import THEMES
         theme_label = THEMES.get(str(table.get("theme") or ""), {}).get("label") or "本节主题"
         expression = f"本节涉及{theme_label}，条目较多时可用一张表呈现（列名贴合本节业务），表外用自然段论述。"
@@ -774,19 +912,25 @@ def build_section_prompt(
         if _NON_STACK.search(title_text) and not _STACK_OP.search(title_text):
             fact_sheet = {key: value for key, value in fact_sheet.items() if key != "tech_route"}
     section_no = _section_number(entry, path)
-    if section_no:
+    if section_no and rendering_genre != "commitment_letter":
         location_lines.append(f"编号规则：当前节编号为 {section_no}；如需子标题，必须严格从 {section_no}.1、{section_no}.2 递增，严禁照抄其他章节编号。")
     positioning = "\n".join(location_lines)
     if other_outline:
         positioning += "\n" + other_outline
     if ownership:
         positioning += "\n" + ownership
+    visual_anchor = _visual_anchor_block(entry, section_no)
     blocks: list[tuple[str, str]] = [
         ("标题与定位", positioning),
         ("行业写作指南", industry_block or "（无）"),
         ("全局项目事实", _compact_fact_lines(fact_sheet)),
         ("本节必答要点", _service_points(points, list(entry.get("scoring_lines") or []))),
     ]
+    if visual_anchor:
+        blocks.append(("评分目视锚点", visual_anchor))
+    letter_template = _commitment_template_block(entry)
+    if letter_template:
+        blocks.append(("承诺函模板约束", letter_template))
     commitment_block = _commitment_lines(entry)
     if commitment_block:
         blocks.append(("冻结承诺账本", commitment_block))

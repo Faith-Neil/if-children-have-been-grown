@@ -629,8 +629,15 @@ def build_from_mounts(workflow: dict, digest: dict, skeleton: list[dict], mounts
     ]
     headings: list[dict] = []
     tasks: list[dict] = []
+    metadata_keys = (
+        "rendering_genre", "form_template_id", "scoring_item_id", "score_weight", "word_budget",
+        "required_phrases", "grading_rubric",
+    )
     for node in skeleton:
         heading = {"level": node["level"], "number": node["number"], "title": node["title"]}
+        for key in metadata_keys:
+            if node.get(key) not in (None, "", [], {}):
+                heading[key] = node.get(key)
         if node.get("leaf"):
             refs = mounts.get(node["number"]) or []
             points, rids = _points_for_refs(refs, digest, index)
@@ -641,7 +648,7 @@ def build_from_mounts(workflow: dict, digest: dict, skeleton: list[dict], mounts
                 "score_refs": [rid for rid in rids if (reqs.get(rid) or {}).get("section_kind") == "scoring"],
                 "constraint_ids": [], "points": points,
             })
-            tasks.append({
+            task = {
                 "task_id": task_id, "title": node["title"], "theme": node["title"],
                 "requirement_ids": rids, "response_strategy": "point_by_point",
                 "response_points": [point["text"] for point in points],
@@ -649,18 +656,33 @@ def build_from_mounts(workflow: dict, digest: dict, skeleton: list[dict], mounts
                 "rejection_requirement_ids": list(rejection_ids), "constraint_ids": [],
                 "generation_status": "pending", "response_status": "not_started",
                 "verification_status": "unchecked", "outline_number": node["number"], "chapter_id": None,
-            })
+            }
+            for key in metadata_keys:
+                if node.get(key) not in (None, "", [], {}):
+                    task[key] = node.get(key)
+            tasks.append(task)
         headings.append(heading)
     # ISSUE-076 T02：初始编目确定性自动兜底挂载——模型挂载后残余合法条款按语义/词面/主题
     # 打分归入最匹配叶子（标注 mount_origin=auto），在 validate_plan 之前消除未挂载残余。
     from icg.domain.outline_auto_mount import auto_mount_remaining
-    auto = auto_mount_remaining(workflow, headings, tasks)
+    mountable_headings = [
+        heading for heading in headings
+        if str(heading.get("rendering_genre") or "narrative") not in ("commitment_letter", "deviation_table")
+    ]
+    auto = auto_mount_remaining(workflow, mountable_headings, tasks)
     missing_rids = sorted({rid for ref in missing_refs for rid in (index.get(ref) or [])})
     rows = [
         row for row in reqs.values()
         if row.get("technical_clause") and row.get("status") != "rejected" and not row.get("merged_into")
     ]
-    check = validate_plan(rows, tasks, headings)
+    validation_tasks = [
+        task for task in tasks
+        if task.get("requirement_ids") or (
+            not task.get("scoring_item_id")
+            and str(task.get("rendering_genre") or "narrative") not in ("commitment_letter", "deviation_table")
+        )
+    ]
+    check = validate_plan(rows, validation_tasks, headings)
     check["auto_mounted"] = auto["mounted"]
     if auto["unplaced"]:
         check["auto_unplaced"] = auto["unplaced"]
@@ -855,6 +877,24 @@ def plan_technical_outline(workflow: dict, model: Any = None) -> dict[str, Any]:
 
     digest = build_digest(workflow)
     model = model or workflow.get("tree_model")
+    from icg.domain.scoring_mirror_outline import build_scoring_mirror_tree, select_outline_mode
+    requested_mode = workflow.get("outline_mode_preference") or workflow.get("requested_outline_mode")
+    selection = select_outline_mode(workflow, requested_mode)
+    workflow["outline_mode"] = selection["outline_mode"]
+    workflow["outline_mode_reason"] = selection["outline_mode_reason"]
+    if selection["outline_mode"] == "scoring_mirror":
+        # 评分镜像的骨架由评分表确定性锁定，不要求模型可用；模型只用于 T-xx 归类，
+        # 无模型时 build_from_mounts 的确定性自动挂载仍保证目录可先进入人工确认闸门。
+        plan = build_scoring_mirror_tree(workflow, digest, model if usable_local_model(model) else None)
+        if plan.get("headings"):
+            workflow.pop("_outline_model_error", None)
+            workflow.pop("outline_model_error", None)
+            workflow["response_tasks"] = {task["task_id"]: task for task in plan["tasks"]}
+            workflow["plan_validation"] = plan["validation"]
+            workflow["outline_source"] = "scoring_mirror"
+            workflow["tree_model_failed"] = False
+            workflow["outline_reason"] = ""
+            return plan
     if not usable_local_model(model):
         return apply_response_plan(workflow, model=None)
     plan = outline_two_stage(workflow, digest, model)
