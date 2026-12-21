@@ -262,6 +262,7 @@ class TenderOrchestratorMixin:
         from icg.domain.technical_sources import technical_only as _technical_only
         model_payloads: dict[str, dict] = {}
         scoring_fallbacks: dict[str, dict] = {}
+        form_extracts: dict[str, dict] = {}
         provider = None
         model_resolution_error = ""
         if _technical_only(initial, project_id) and parsed:
@@ -312,6 +313,13 @@ class TenderOrchestratorMixin:
                 scoring_fallbacks[identity] = extract_scoring_with_model(
                     result.pages, list(signal["pages"]), provider,
                 )
+
+            # ISSUE-084 §3.3：形式要求与格式模板语义提取（事务外，与 extract_with_model 同级）。
+            # 格式区只做形式要求分流提取，技术矩阵/事实表仍由 mask_format_zones 隔离互不污染；
+            # 有本地模型时单次轻量 JSON 精修列角色与分卷，无模型时确定性结构分类兜底。
+            from icg.domain.form_template_extract import extract_form_requirements
+            for identity, result in parsed.items():
+                form_extracts[identity] = extract_form_requirements(result.pages, identity, model=provider)
 
         fill_matrix_after = [False]
         index_tender_after = [False]
@@ -399,6 +407,16 @@ class TenderOrchestratorMixin:
                         model_payload=model_payloads.get(identity),
                         scoring_fallback=scoring_fallbacks.get(identity),
                     )
+                    # ISSUE-084 §3.3：形式模板提取结果幂等并入 workflow["form_requirements"]
+                    # （template_id 内容寻址，跨文件/跨重解析不重复），逐文件审计显式落盘。
+                    form_result = form_extracts.get(identity) or {}
+                    from icg.domain.form_template_extract import merge_form_requirements
+                    merge_form_requirements(actual, form_result.get("items") or [])
+                    if form_result.get("audit"):
+                        actual.setdefault("form_extract_files", {})[str(identity)] = form_result["audit"]
+                        merged_audit = actual.setdefault("form_extract_audit", {})
+                        merged_audit["files"] = len(actual.get("form_extract_files") or {})
+                        merged_audit["items"] = len(actual.get("form_requirements") or [])
                     continue
                 from icg.domain.tender_extraction import extract_facts, extract_requirements, is_fact_line
                 for item in extract_facts(result.pages):

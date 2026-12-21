@@ -21,12 +21,14 @@ def scoring_volume_for_row(row: dict) -> str:
         inferred = scoring_volume(
             str(row.get("score_item") or row.get("text") or ""), str(row.get("criteria") or ""),
             str(row.get("category") or ""), str((row.get("source") or {}).get("quote") or row.get("text") or ""),
+            str(row.get("part_name") or ""),
         )
         return explicit if explicit != "technical" or inferred == "technical" else inferred
     from icg.domain.scoring_table import scoring_volume
     return scoring_volume(
         str(row.get("score_item") or row.get("text") or ""), str(row.get("criteria") or ""),
         str(row.get("category") or ""), str((row.get("source") or {}).get("quote") or row.get("text") or ""),
+        str(row.get("part_name") or ""),
     )
 
 
@@ -74,7 +76,15 @@ def _rows(workflow: dict) -> list[dict]:
             })
             continue
         scope = str(row.get("requirement_scope") or "")
-        if scope in (SCOPE_NON_TECHNICAL, SCOPE_FRAGMENT):
+        # ISSUE-084 §3.1：评分行的 scoring_volume 是结构证据裁决（分区标签/列语义），
+        # 优先级高于关键词清洗——评分标准里 merely 提及「须提供承诺函/盖章」的技术评分行
+        # 会被关键词清洗误判 non_technical(commitment)，但承诺函约束已由 remarks_constraints
+        # 桥接进 form_requirements，评分行本身仍是技术评分项。fragment（残句）拦截不受影响。
+        scoring_structural_technical = bool(
+            (row.get("section_kind") == "scoring" or row.get("score_item"))
+            and scoring_volume_for_row(row) == "technical"
+        )
+        if scope in (SCOPE_NON_TECHNICAL, SCOPE_FRAGMENT) and not (scope == SCOPE_NON_TECHNICAL and scoring_structural_technical):
             intercepted.append({
                 "requirement_id": row.get("id"),
                 "text": str(row.get("extracted_summary") or row.get("text") or "")[:120],
@@ -82,7 +92,7 @@ def _rows(workflow: dict) -> list[dict]:
                 "category": str(row.get("non_tech_category") or ""),
             })
             continue
-        if row_is_non_tech(row):
+        if row_is_non_tech(row) and not scoring_structural_technical:
             intercepted.append({
                 "requirement_id": row.get("id"),
                 "text": str(row.get("extracted_summary") or row.get("text") or "")[:120],
@@ -234,6 +244,10 @@ def recover_scoring_table_rows(workflow: dict) -> list[dict]:
             "id": "", "text": scoring_row.item, "section_kind": "scoring",
             "score_item": scoring_row.item, "score": scoring_row.score, "criteria": scoring_row.criteria,
             "scoring_volume": scoring_row.volume, "response_mode": scoring_row.response_mode,
+            "parent_summary": scoring_row.parent_summary, "sub_items": scoring_row.sub_items,
+            "required_phrases": scoring_row.required_phrases, "remarks_constraints": scoring_row.remarks_constraints,
+            "cross_references": scoring_row.cross_references, "evidence_format": scoring_row.evidence_format,
+            "grading_rubric": scoring_row.grading_rubric,
             "source": {"quote": scoring_row.quote or scoring_row.item, "page": scoring_row.page},
         })
     return recovered
@@ -304,6 +318,13 @@ def build_digest(workflow: dict) -> dict[str, Any]:
                     group["score"] = row.get("score")
                 if not str(group.get("criteria") or "").strip() and str(row.get("criteria") or "").strip():
                     group["criteria"] = str(row.get("criteria") or "")
+            # ISSUE-084 §3.1/§7.1：评分五件套随组落清单——镜像大纲排节、目视锚定与
+            # 红线台核验直接消费 tender_digest.scoring[*]；同组多行合并时空缺互补，绝不覆盖。
+            for pack_key in ("parent_summary", "sub_items", "required_phrases", "remarks_constraints",
+                             "cross_references", "evidence_format", "grading_rubric"):
+                value = row.get(pack_key)
+                if value not in (None, "", [], {}) and group.get(pack_key) in (None, "", [], {}):
+                    group[pack_key] = value
             point_id = f"{group['id']}-{len(group['points']) + 1}"
             group["points"].append({
                 "id": point_id, "text": str(row.get("text") or ""), "requirement_id": row["id"],
@@ -330,6 +351,11 @@ def build_digest(workflow: dict) -> dict[str, Any]:
             "volume": scoring_volume_for_row(recovered), "response_mode": scoring_response_mode(recovered),
             "page": _page(recovered), "file_id": _file_id(recovered), "chunk_id": _chunk_id(recovered), "points": [],
         }
+        for pack_key in ("parent_summary", "sub_items", "required_phrases", "remarks_constraints",
+                         "cross_references", "evidence_format", "grading_rubric"):
+            value = recovered.get(pack_key)
+            if value not in (None, "", [], {}):
+                group[pack_key] = value
         groups[name] = group
     rejection = [
         {
@@ -349,6 +375,13 @@ def build_digest(workflow: dict) -> dict[str, Any]:
         "rejection": rejection,
     }
     workflow["tender_digest"] = digest
+    # ISSUE-084 §3.1：评分备注形式约束闭环——S 编号建成后回填 form_requirements.linked_scoring_ids。
+    try:
+        from icg.domain.form_template_extract import link_scoring_form_ids
+        link_scoring_form_ids(workflow)
+    except Exception as exc:  # 回填是增量增强不阻塞主链路，但异常必须显式落审计，绝不吞错。
+        audit = workflow.setdefault("form_extract_audit", {})
+        audit["link_scoring_error"] = f"{type(exc).__name__}: {str(exc).strip()[:160]}"
     return digest
 
 

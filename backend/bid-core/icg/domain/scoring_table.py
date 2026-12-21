@@ -32,6 +32,23 @@ _PAGE_NOISE = re.compile(r"^第\s*\d+\s*页|^\d{1,3}\s*$|^-+\s*\d+\s*-+$")
 
 
 @dataclass
+class ScoringSubItem:
+    """评分细则单格内嵌层级子项（ISSUE-084 §3.1）：序号切片 + 内嵌小分 + 短标题。"""
+
+    sub_id: str
+    marker: str
+    title: str
+    score: float | None = None
+    criteria: str = ""
+
+    def as_dict(self) -> dict:
+        return {
+            "sub_id": self.sub_id, "marker": self.marker, "title": self.title,
+            "score": self.score, "criteria": self.criteria,
+        }
+
+
+@dataclass
 class ScoringRow:
     item: str
     score: float | None
@@ -42,6 +59,15 @@ class ScoringRow:
     source: str = "table"  # table / flat / heuristic / llm
     volume: str = "technical"  # technical / business / price（ISSUE-083 PR-3）
     response_mode: str = "narrative"  # narrative / evidentiary / hybrid（ISSUE-084 前向兼容）
+    part_name: str = ""  # 评分表分区上下文（技术部分/商务部分/价格部分，ISSUE-084 §3.2）
+    # ---- 五件套层级树（ISSUE-084 §3.1，读时派生、跨行业通用） ----
+    parent_summary: str = ""
+    sub_items: list[dict] = field(default_factory=list)
+    required_phrases: list[str] = field(default_factory=list)
+    remarks_constraints: list[dict] = field(default_factory=list)
+    cross_references: list[dict] = field(default_factory=list)
+    evidence_format: list[str] = field(default_factory=list)
+    grading_rubric: dict = field(default_factory=dict)
 
 
 def parse_score(cell: str) -> float | None:
@@ -155,8 +181,17 @@ def price_formula_item(item: str, criteria: str = "", quote: str = "") -> bool:
     )
 
 
-def scoring_volume(item: str, criteria: str = "", category: str = "", quote: str = "") -> str:
-    """评分行三分流：技术 / 商务 / 价格。缺省按分区上下文与公式语义读时推断。"""
+def scoring_volume(item: str, criteria: str = "", category: str = "", quote: str = "", part_name: str = "") -> str:
+    """评分行三分流：技术 / 商务 / 价格。缺省按分区上下文与公式语义读时推断。
+
+    ISSUE-084 §3.2 尾项 #2：part_name（评分表分区标签）置顶裁决——即便细分类别列写
+    「服务保障/综合实力」等中性词，商务/价格分区标签也 100% 锁定对应 volume，绝不漂进技术分册。
+    """
+    compact_part = re.sub(r"[\s|]+", "", str(part_name or ""))
+    if re.search(r"商务部分|商务评审|商务评分|商务标", compact_part):
+        return "business"
+    if re.search(r"价格部分|报价部分|价格评审|价格评分", compact_part):
+        return "price"
     compact_item = re.sub(r"\s+", "", str(item or ""))
     compact_category = re.sub(r"\s+", "", str(category or ""))
     evidence = " ".join(str(part or "") for part in (item, criteria, category, quote))
@@ -188,14 +223,415 @@ def infer_response_mode(item: str, criteria: str = "", volume: str = "") -> str:
     return "hybrid"
 
 
+# ---------------------------------------------------------------- 评分五件套层级树（ISSUE-084 §3.1）
+# 单格评分细则常内嵌同级序号层级（（一）（二）/（1）（2）/①②③/1、2、）。这里按四族序号
+# 优先级择一切片，全部带连续递增守卫，彻底排除 1.5倍、7×24、2.2.4条 等数值/条号干扰；
+# 规则只依赖序号拓扑与通用句式，不含任何行业、样本或固定表名。
+_CN_DIGIT = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+_CIRCLED = {"①": 1, "②": 2, "③": 3, "④": 4, "⑤": 5, "⑥": 6, "⑦": 7, "⑧": 8, "⑨": 9, "⑩": 10}
+_MARKER_A = re.compile(r"[（(]\s*([一二三四五六七八九十]{1,3})\s*[）)]")
+_MARKER_B = re.compile(r"[（(]\s*(\d{1,2})\s*[）)](?!\s*分)")
+_MARKER_C = re.compile(r"[①②③④⑤⑥⑦⑧⑨⑩]")
+# 族 D 硬守卫：行首或分号/换行后的点顿号序号，序号后必须紧跟非数字词，
+# 从根上排除小数（1.5倍）、乘式（7×24）与条号（2.2.4条）。
+_MARKER_D = re.compile(r"(?:^|[\n；;：:。])\s*(\d{1,2})\s*[、．.]\s*(?=[^\d\s.、．])", re.MULTILINE)
+
+
+def _cn_number(text: str) -> int | None:
+    """中文小写数字（一~九十九）转整数；不认识的串返回 None。"""
+    body = str(text or "").strip()
+    if not body:
+        return None
+    if body in _CN_DIGIT:
+        return _CN_DIGIT[body]
+    if body == "十":
+        return 10
+    if body.startswith("十") and len(body) == 2 and body[1] in _CN_DIGIT:
+        return 10 + _CN_DIGIT[body[1]]
+    if len(body) == 2 and body[0] in _CN_DIGIT and body[1] == "十":
+        return _CN_DIGIT[body[0]] * 10
+    if len(body) == 3 and body[0] in _CN_DIGIT and body[1] == "十" and body[2] in _CN_DIGIT:
+        return _CN_DIGIT[body[0]] * 10 + _CN_DIGIT[body[2]]
+    return None
+
+
+def _ascending_run(candidates: list[tuple[int, int, int, str]]) -> list[tuple[int, int, int, str]]:
+    """从 (start, end, value, marker) 候选中挑出以 1 起、连续递增的最长序号段。
+
+    只有真序号序列才满足「1 紧随其后是 2」；引用性编号（详见（三）条）与散点数值
+    无法构成该拓扑，自然被拒绝。
+    """
+    best: list[tuple[int, int, int, str]] = []
+    run: list[tuple[int, int, int, str]] = []
+    for candidate in candidates:
+        if run and candidate[2] == run[-1][2] + 1:
+            run.append(candidate)
+        else:
+            if len(run) >= 2 and run[0][2] == 1 and len(run) > len(best):
+                best = list(run)
+            run = [candidate] if candidate[2] == 1 else []
+    if len(run) >= 2 and run[0][2] == 1 and len(run) > len(best):
+        best = list(run)
+    return best
+
+
+def _family_candidates(text: str) -> dict[str, list[tuple[int, int, int, str]]]:
+    found: dict[str, list[tuple[int, int, int, str]]] = {"A": [], "B": [], "C": [], "D": []}
+    for matched in _MARKER_A.finditer(text):
+        value = _cn_number(matched.group(1))
+        if value is not None:
+            found["A"].append((matched.start(), matched.end(), value, matched.group(0)))
+    occupied = [(start, end) for start, end, _value, _marker in found["A"]]
+
+    def overlaps(start: int, end: int) -> bool:
+        return any(start < span[1] and span[0] < end for span in occupied)
+
+    for matched in _MARKER_B.finditer(text):
+        if overlaps(matched.start(), matched.end()):
+            continue
+        found["B"].append((matched.start(), matched.end(), int(matched.group(1)), matched.group(0)))
+    for matched in _MARKER_C.finditer(text):
+        found["C"].append((matched.start(), matched.end(), _CIRCLED[matched.group(0)], matched.group(0)))
+    for matched in _MARKER_D.finditer(text):
+        # end() 不含行首/分号前导：切片边界从序号本体起算，前导符号留给上一段。
+        start = matched.start(1)
+        found["D"].append((start, matched.end(), int(matched.group(1)), matched.group(0).strip()))
+    return found
+
+
+def _subitem_title(segment: str) -> str:
+    """子项短标题：取冒号/逗号/句号前名词主干，剥掉内嵌分值形态，控制在 4～22 字。"""
+    head = re.split(r"[：:，,。；;]", segment.strip(), maxsplit=1)[0]
+    head = re.sub(r"[（(]\s*\d+(?:\.\d+)?\s*分\s*[）)]", "", head)
+    head = re.sub(r"\d+(?:\.\d+)?\s*[-~～—]\s*\d+(?:\.\d+)?\s*分", "", head)
+    head = head.strip(" ，,；;。、（）()")
+    if len(head) > 22:
+        head = head[:22].strip(" ，,、的")
+    return head
+
+
+def parse_criteria_hierarchy(criteria: str, total_score: float | None = None) -> dict:
+    """评分细则单格内嵌层级解析：四族同级递增序号按 A→B→C→D 优先级择一匹配切片。
+
+    返回 {"parent_summary": 首个序号前总述, "sub_items": [ScoringSubItem dict], "family": 命中文族}；
+    无有效层级时 sub_items 为空、parent_summary 为空串（调用方回退使用完整 criteria）。
+    """
+    text = str(criteria or "").strip()
+    empty = {"parent_summary": "", "sub_items": [], "family": ""}
+    if len(text) < 8:
+        return empty
+    candidates = _family_candidates(text)
+    for family in ("A", "B", "C", "D"):
+        run = _ascending_run(candidates[family])
+        if len(run) < 2:
+            continue
+        first_start = run[0][0]
+        parent = text[:first_start].strip(" ，,；;。：:")
+        items: list[dict] = []
+        for index, (start, end, value, marker) in enumerate(run):
+            tail = run[index + 1][0] if index + 1 < len(run) else len(text)
+            segment = text[end:tail].strip(" ，,；;。\n")
+            if not segment:
+                continue
+            # 子项内嵌小分只看切片前段（防把后续子项或档位分错挂到本项）。
+            window = segment[:80]
+            sub_score: float | None = None
+            paren = _SCORE_PAREN.search(window)
+            ranged = _SCORE_RANGE.search(window)
+            gain = _SCORE_GAIN.search(window)
+            if paren is not None and (ranged is None or paren.start() <= ranged.start()):
+                sub_score = float(paren.group(1))
+            elif ranged is not None:
+                sub_score = float(ranged.group(2))
+            elif gain is not None:
+                sub_score = float(gain.group(1))
+            items.append(ScoringSubItem(
+                sub_id=f"{value}", marker=marker.strip(), title=_subitem_title(segment),
+                score=sub_score, criteria=segment[:300],
+            ).as_dict())
+        if len(items) < 2:
+            return empty
+        return {"parent_summary": parent[:200], "sub_items": items, "family": family}
+    return empty
+
+
+# 打分套话：不是评标对象本身，进 required_phrases 只会稀释评委目视锚点。
+_GRADING_CLICHE = re.compile(
+    r"方案合理|内容完整|得满分|酌情扣分|横向对比|酌情|打分|评分|得分|扣分|不得分|"
+    r"完全响应|完全符合|优秀|良好|一般|较差|合格|不合格|^(?:优|良|中|差)$"
+)
+
+
+def _clean_phrase(text: str) -> str:
+    phrase = re.sub(r"[（(]\s*\d+(?:\.\d+)?\s*分\s*[）)]", "", str(text or ""))
+    phrase = re.sub(r"\d+(?:\.\d+)?\s*[-~～—]\s*\d+(?:\.\d+)?\s*分", "", phrase)
+    phrase = phrase.strip(" ，,；;。、：:（）()的")
+    # 并列宾语尾部的评审动作词（评审/评价/考核）不是评标对象本体，剥掉保留名词主干。
+    for tail in ("评审", "评价", "考核"):
+        if phrase.endswith(tail) and len(phrase) - len(tail) >= 2:
+            phrase = phrase[: -len(tail)]
+            break
+    return phrase
+
+
+def _phrase_ok(phrase: str) -> bool:
+    if not (2 <= len(phrase) <= 30):
+        return False
+    if _GRADING_CLICHE.search(phrase):
+        return False
+    return bool(re.search(r"[一-鿿A-Za-z]", phrase))
+
+
+def extract_required_phrases(parent_summary: str, sub_items: list[dict], criteria: str) -> list[str]:
+    """评委目视锚点短语：并列宾语词组（围绕/包含/涵盖/针对……）+ 子项标题合并去重，剔除打分套话。"""
+    phrases: list[str] = []
+
+    def add(phrase: str) -> None:
+        cleaned = _clean_phrase(phrase)
+        if _phrase_ok(cleaned) and cleaned not in phrases:
+            phrases.append(cleaned)
+
+    for source in (parent_summary, criteria if not parent_summary else ""):
+        for matched in re.finditer(r"(?:围绕|包含|涵盖|针对|包括|主要包括)([^。；;：:\n]{2,120}?)(?:进行|开展|予以|等|，|。|；|：|$)", str(source or "")):
+            body = matched.group(1)
+            for piece in re.split(r"[、，,]|\s(?:和|及|与)\s", body):
+                add(piece)
+    for item in sub_items or []:
+        add(str((item or {}).get("title") or ""))
+    return phrases[:12]
+
+
+_TIER_LABEL = re.compile(r"(一档|二档|三档|四档|五档|第[一二三四五]档|优秀|良好|优|良|中|一般|合格|较差|差|不合格)")
+_TIER_SCORE_RANGE = re.compile(r"(\d+(?:\.\d+)?)\s*[-~～—]\s*(\d+(?:\.\d+)?)\s*分")
+_TIER_SCORE_SINGLE = re.compile(r"(?:得|计|为)\s*(\d+(?:\.\d+)?)\s*分")
+_DEDUCTION_RULE = re.compile(r"每(缺|少|有一处|项|处|个|条|次)[^。；;]{0,16}?扣\s*(\d+(?:\.\d+)?)\s*分")
+_ZERO_REDLINE = re.compile(r"(未提供|不提供|缺少|缺失|缺项|漏项|否则|未附|未按要求提供)[^。；;]{0,40}?(不得分|计\s*0\s*分|按\s*0\s*分|为\s*0\s*分)")
+
+
+def extract_grading_rubric(criteria: str) -> dict:
+    """赋分逻辑结构化：tiered 档位区间 / deduction 扣分规则 / zero_redlines 一票归零。"""
+    text = str(criteria or "")
+    tiers: list[dict] = []
+    for segment in re.split(r"[。；;\n]", text):
+        piece = segment.strip()
+        if not piece:
+            continue
+        label = _TIER_LABEL.search(piece)
+        if label is None:
+            continue
+        # 单字档位词只在词首或紧跟标点时成立，防止「优先/良好性」等普通词误中。
+        if len(label.group(1)) == 1 and label.start() > 0 and re.search(r"[一-鿿]", piece[label.start() - 1]):
+            continue
+        ranged = _TIER_SCORE_RANGE.search(piece)
+        single = _TIER_SCORE_SINGLE.search(piece)
+        if ranged is None and single is None:
+            continue
+        entry = {"label": label.group(1), "description": piece[:60]}
+        if ranged is not None:
+            entry["min"], entry["max"] = float(ranged.group(1)), float(ranged.group(2))
+        else:
+            entry["score"] = float(single.group(1))
+        tiers.append(entry)
+    deductions = [
+        {"trigger": matched.group(0)[:40], "amount": float(matched.group(2)),
+         "capped": bool(re.search(r"扣完为止|扣完即止|扣完即停", text))}
+        for matched in _DEDUCTION_RULE.finditer(text)
+    ]
+    zero_redlines = [matched.group(0)[:80] for matched in _ZERO_REDLINE.finditer(text)]
+    kinds = sum([bool(tiers), bool(deductions), bool(zero_redlines)])
+    if kinds > 1:
+        rubric_type = "mixed"
+    elif tiers:
+        rubric_type = "tiered"
+    elif deductions:
+        rubric_type = "deduction"
+    elif zero_redlines:
+        rubric_type = "zero_redlines"
+    else:
+        rubric_type = "flat"
+    return {"type": rubric_type, "tiers": tiers, "deductions": deductions, "zero_redlines": zero_redlines}
+
+
+_COMMITMENT_DOC = re.compile(r"承诺函|承诺书|声明书|声明函|保证书")
+_FORMAL_DOC = re.compile(r"检测报告|测试报告|检验报告|公证书|公证文件|审计报告|原厂授权|授权证明|证明文件")
+_SCAN_DOC = re.compile(r"截图|架构图|拓扑图|系统图")
+_CERT_DOC = re.compile(r"证书|资质证明|资格证明")
+_CONTRACT_DOC = re.compile(r"合同|发票|中标通知书")
+_PROVIDE_VERB = re.compile(r"(?:须|需|应|必须|要求)?.{0,10}(?:提供|出具|提交|附|附上|附加)")
+_SEAL_RULE = re.compile(r"加盖[^。；;]{0,12}(?:公章|鲜章|印章|骑缝章)|公章|鲜章")
+
+
+def extract_remarks_constraints(criteria: str) -> list[dict]:
+    """评分标准/备注列硬形式约束：承诺函、盖章、第三方证明——供 form_requirements 自动桥接。"""
+    constraints: list[dict] = []
+    seen: set[str] = set()
+
+    def add(kind: str, obj: str, sentence: str) -> None:
+        key = f"{kind}:{obj}"
+        if key in seen:
+            return
+        seen.add(key)
+        constraints.append({
+            "kind": kind, "object": obj, "text": sentence[:240],
+            "zero_score_if_missing": bool(re.search(r"不得分|计\s*0\s*分|按\s*0\s*分", sentence)),
+        })
+
+    for sentence in re.split(r"(?<=[。；;])|\n", str(criteria or "")):
+        piece = sentence.strip()
+        if len(piece) < 4:
+            continue
+        if not _PROVIDE_VERB.search(piece) and not _SEAL_RULE.search(piece):
+            continue
+        doc = _COMMITMENT_DOC.search(piece)
+        if doc is not None:
+            add("commitment_letter", doc.group(0), piece)
+            continue
+        formal = _FORMAL_DOC.search(piece)
+        if formal is not None:
+            add("formal_deliverable", formal.group(0), piece)
+            continue
+        scan = _SCAN_DOC.search(piece)
+        cert = _CERT_DOC.search(piece)
+        contract = _CONTRACT_DOC.search(piece)
+        if scan is not None:
+            add("evidence_attachment", scan.group(0), piece)
+        elif cert is not None and re.search(r"复印件|扫描件|加盖|盖章", piece):
+            add("evidence_attachment", cert.group(0), piece)
+        elif contract is not None and re.search(r"复印件|扫描件|加盖|盖章|附", piece):
+            add("evidence_attachment", contract.group(0), piece)
+        elif scan is None and cert is None and contract is None and re.search(r"加盖|盖章|公章|鲜章", piece):
+            add("seal", "公章", piece)
+    return constraints
+
+
+_CROSS_REF = re.compile(r"(详见|参见|见|参照)\s*(第[0-9一二三四五六七八九十百]+章(?:第[0-9一二三四五六七八九十百]+节)?|附件\s*[0-9一二三四五六七八九十]+)")
+
+
+def extract_cross_references(criteria: str) -> list[dict]:
+    """条款映射引用（详见第X章第Y节/见附件N）。"""
+    found: list[dict] = []
+    for matched in _CROSS_REF.finditer(str(criteria or "")):
+        entry = {"text": matched.group(0)[:60], "target": matched.group(2)}
+        if entry not in found:
+            found.append(entry)
+    return found[:6]
+
+
+def infer_evidence_format(criteria: str, remarks: list[dict], volume: str) -> list[str]:
+    """举证形式枚举：scheme_narrative / commitment_letter / certificate_scan /
+    contract_invoice / test_report / screenshot_architecture。"""
+    text = str(criteria or "")
+    formats: list[str] = []
+
+    def add(kind: str) -> None:
+        if kind not in formats:
+            formats.append(kind)
+
+    for constraint in remarks or []:
+        kind = str((constraint or {}).get("kind") or "")
+        obj = str((constraint or {}).get("object") or "")
+        if kind == "commitment_letter":
+            add("commitment_letter")
+        elif kind == "formal_deliverable":
+            if re.search(r"检测|测试|检验", obj):
+                add("test_report")
+            else:
+                add("certificate_scan")
+        elif kind == "evidence_attachment":
+            if re.search(r"截图|架构图|拓扑", obj):
+                add("screenshot_architecture")
+            elif re.search(r"合同|发票", obj):
+                add("contract_invoice")
+            else:
+                add("certificate_scan")
+    if re.search(r"截图|架构图|拓扑图", text):
+        add("screenshot_architecture")
+    if re.search(r"检测报告|测试报告|检验报告", text):
+        add("test_report")
+    if re.search(r"合同|发票|中标通知书", text) and re.search(r"业绩|案例|复印|扫描", text):
+        add("contract_invoice")
+    if re.search(r"证书|资格证|职称|学历", text):
+        add("certificate_scan")
+    if not formats and volume == "technical":
+        add("scheme_narrative")
+    return formats
+
+
+def build_scoring_five_pack(row: ScoringRow) -> ScoringRow:
+    """评分五件套抽取器（ISSUE-084 §3.1）：层级树 + 目视锚点短语 + 赋分结构 + 备注形式约束 + 引用/举证。
+
+    幂等：显式已置的非空值保留，空缺部分按 criteria/quote 确定性补齐。
+    """
+    evidence_text = str(row.criteria or "") or str(row.quote or "")
+    hierarchy = parse_criteria_hierarchy(evidence_text, row.score)
+    if not row.parent_summary and hierarchy["parent_summary"]:
+        row.parent_summary = hierarchy["parent_summary"]
+    if not row.sub_items and hierarchy["sub_items"]:
+        row.sub_items = hierarchy["sub_items"]
+    if not row.required_phrases:
+        row.required_phrases = extract_required_phrases(row.parent_summary, row.sub_items, evidence_text)
+    if not row.grading_rubric:
+        row.grading_rubric = extract_grading_rubric(evidence_text)
+    if not row.remarks_constraints:
+        row.remarks_constraints = extract_remarks_constraints(evidence_text)
+    if not row.cross_references:
+        row.cross_references = extract_cross_references(evidence_text)
+    if not row.evidence_format:
+        row.evidence_format = infer_evidence_format(evidence_text, row.remarks_constraints, row.volume)
+    return row
+
+
+def five_pack_fields(item: str, score: float | None, criteria: str, category: str = "",
+                     quote: str = "", volume: str = "technical", part_name: str = "") -> dict:
+    """从散字段构造五件套（供非表来源评分行补齐，状态机/模型兜底路径同源）。"""
+    row = ScoringRow(
+        item=str(item or ""), score=score, criteria=str(criteria or ""), category=str(category or ""),
+        page=1, quote=str(quote or ""), volume=volume if volume in {"technical", "business", "price"} else "technical",
+        part_name=str(part_name or ""),
+    )
+    build_scoring_five_pack(row)
+    return {
+        "parent_summary": row.parent_summary, "sub_items": row.sub_items,
+        "required_phrases": row.required_phrases, "remarks_constraints": row.remarks_constraints,
+        "cross_references": row.cross_references, "evidence_format": row.evidence_format,
+        "grading_rubric": row.grading_rubric,
+    }
+
+
+FIVE_PACK_KEYS = (
+    "parent_summary", "sub_items", "required_phrases", "remarks_constraints",
+    "cross_references", "evidence_format", "grading_rubric",
+)
+
+
+def ensure_five_pack_extra(extra: dict) -> dict:
+    """评分 extra 缺哪个五件套字段补哪个；已有显式值绝不覆盖。"""
+    if not isinstance(extra, dict):
+        return extra
+    missing = [key for key in FIVE_PACK_KEYS if not extra.get(key)]
+    if not missing:
+        return extra
+    built = five_pack_fields(
+        str(extra.get("score_item") or ""), extra.get("score"), str(extra.get("criteria") or ""),
+        str(extra.get("category") or ""), str(extra.get("quote") or ""), str(extra.get("volume") or "technical"),
+        str(extra.get("part_name") or ""),
+    )
+    for key in missing:
+        if built.get(key):
+            extra[key] = built[key]
+    return extra
+
+
+
 def annotate_scoring_row(row: ScoringRow) -> ScoringRow:
     """补齐 ScoringRow 的三分流与响应模式派生字段（人工显式值优先）。"""
-    row.volume = row.volume if row.volume in {"technical", "business", "price"} else scoring_volume(row.item, row.criteria, row.category, row.quote)
+    row.volume = row.volume if row.volume in {"technical", "business", "price"} else scoring_volume(row.item, row.criteria, row.category, row.quote, row.part_name)
     if row.volume == "technical":
-        inferred = scoring_volume(row.item, row.criteria, row.category, row.quote)
+        inferred = scoring_volume(row.item, row.criteria, row.category, row.quote, row.part_name)
         row.volume = inferred
     # dataclass 默认 narrative 只是缺省占位，不代表人工显式选择；缺省值仍按语义重推断。
     row.response_mode = infer_response_mode(row.item, row.criteria, row.volume) if row.response_mode in {"", "narrative"} or row.response_mode not in {"narrative", "evidentiary", "hybrid"} else row.response_mode
+    build_scoring_five_pack(row)
     return row
 
 
@@ -349,13 +785,13 @@ def _scoring_item_key(text: str) -> str:
 def normalize_scoring_rows(rows: list[ScoringRow]) -> list[ScoringRow]:
     """评分项代表行归一：说明行不独立计分；同一评分项同一总分只保留一条。"""
     normalized: list[ScoringRow] = []
-    seen: set[tuple[str, float | None]] = set()
+    seen: set[tuple[str, str, float | None]] = set()
     for row in rows:
         annotate_scoring_row(row)
         item = re.sub(r"\s+", "", str(row.item or ""))
         if _SCORING_INSTRUCTION_ITEM.search(item) or objective_or_price_item(row.item, row.criteria):
             continue
-        key = (_scoring_item_key(row.item), row.score)
+        key = (row.volume, _scoring_item_key(row.item), row.score)
         if key in seen:
             continue
         seen.add(key)
@@ -367,7 +803,7 @@ def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
     """列感知评分表解析主入口。跨页续表：活动表头在换页后同列数时保持；
     遇连续 ≥2 行长度 >30 的非表格正文、新表头或结构标题结束。返回 (rows, audit)。"""
     rows: list[ScoringRow] = []
-    audit: dict[str, Any] = {"skipped_business": 0, "skipped_objective": 0, "tables": 0}
+    audit: dict[str, Any] = {"non_technical_rows": 0, "skipped_objective": 0, "tables": 0}
     active_map: dict[str, int] | None = None
     prev_values: dict[str, str] = {}
     prose_run = 0
@@ -486,15 +922,25 @@ def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
             row, prev_values = _row_from_cells(cells, active_map, prev_values, page_no, line)
             if row is None:
                 continue
-            row.category = row.category or part_context
-            subjective_row = bool(_SUBJECTIVE_HINT.search(f"{row.item} {row.criteria}"))
-            if _is_business(row.category, row.item) or (part_context in ("商务部分", "价格部分") and not subjective_row):
-                audit["skipped_business"] += 1
-                continue
+            # ISSUE-084 §3.2 尾项 #2：分区标签显式落行并拼入类别，part_name 置顶锁定商务/价格分流，
+            # 带细分类别的商务评分行绝不混入技术卷。
+            row.part_name = part_context
+            if part_context and part_context not in row.category:
+                row.category = f"{part_context}·{row.category}" if row.category else part_context
+            annotate_scoring_row(row)
+            # ISSUE-084 §3.2 尾项 #1：商务/价格评分行不再解析即丢，携带准确 volume 完整保留；
+            # 技术挂载由下游 technical_scope.scoring_volume_allows_mount 统一拦截，
+            # 卷首《评标索引表》因此可见技术 + 商务 + 价格全量评分清单。
+            if row.volume in {"business", "price"}:
+                audit["non_technical_rows"] += 1
             rows.append(row)
 
     # 一格一行形态：≥2 个连续表头词行 → 列数 k，后续按 k 行一组，组内 score 列可解析才接受。
     rows.extend(_parse_line_by_line(pages, audit))
+    # ISSUE-084 §3.2：skipped_business 更名 non_technical_rows；保留同名兼容别名，
+    # 旧审计消费者（含既有测试）读取口径不变——计数含义为「识别为商务/价格的评分行」，
+    # 区别仅在行不再被丢弃而是携带 volume 完整保留。
+    audit["skipped_business"] = audit.get("non_technical_rows", 0)
     return normalize_scoring_rows(rows), audit
 
 
@@ -533,13 +979,13 @@ def _parse_line_by_line(pages: list[str], audit: dict) -> list[ScoringRow]:
                     item = re.split(r"[，,。；;]", criteria)[0].strip()[:30]
                 if len(item) < 2:
                     break
-                if _is_business("", item):
-                    audit["skipped_business"] += 1
-                else:
-                    found.append(ScoringRow(
-                        item=item[:60], score=score, criteria=criteria[:400], category="",
-                        page=page_no, quote="\n".join(group)[:400], source="table",
-                    ))
+                line_row = annotate_scoring_row(ScoringRow(
+                    item=item[:60], score=score, criteria=criteria[:400], category="",
+                    page=page_no, quote="\n".join(group)[:400], source="table",
+                ))
+                if line_row.volume in {"business", "price"}:
+                    audit["non_technical_rows"] += 1
+                found.append(line_row)
                 idx += col_count
             # 无论是否抽到行，指针都继续前进
     return found
