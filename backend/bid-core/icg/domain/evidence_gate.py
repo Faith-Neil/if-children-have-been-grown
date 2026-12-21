@@ -171,9 +171,10 @@ def evidence_corpus(workflow: dict | None, materials: str = "") -> str:
 class EvidenceMaterials(str):
     """企业资料视图字符串，附带不参与正文拼接的结构化材料元数据。"""
 
-    def __new__(cls, value: str, material_items: list[dict] | None = None):
+    def __new__(cls, value: str, material_items: list[dict] | None = None, company_aliases: list[str] | None = None):
         obj = str.__new__(cls, value)
         obj.material_items = list(material_items or [])
+        obj.company_aliases = list(company_aliases or [])
         return obj
 
 
@@ -191,6 +192,14 @@ def enterprise_materials_view(state: Any, project_id: str, workflow: dict | None
     company_id = str(getattr(project, "company_id", "") or "")
     deadline = str(getattr(project, "deadline", "") or "") or None
     wf = workflow or {}
+    company_aliases: list[str] = []
+    try:
+        from icg.domain.company_settings import company_display_name
+        display_name = company_display_name(state, company_id) if company_id else ""
+        if str(display_name or "").strip():
+            company_aliases.append(str(display_name).strip())
+    except Exception:
+        pass
     try:
         from icg.domain.generation_context import evidence_expired
     except Exception:
@@ -250,7 +259,7 @@ def enterprise_materials_view(state: Any, project_id: str, workflow: dict | None
     for item_id, item in library.items():
         if usable(item):
             emit(str(item_id), item)
-    return EvidenceMaterials("\n".join(parts), material_items)
+    return EvidenceMaterials("\n".join(parts), material_items, company_aliases=company_aliases)
 
 
 def _tender_corpus(workflow: dict | None) -> str:
@@ -399,6 +408,33 @@ def _norm_entity(text: str) -> str:
     return re.sub(r"[\s，,。；;：:（）()《》「」『』\"'“”‘’、/|-]+", "", str(text or ""))
 
 
+_SELF_HOLDER_TERMS = frozenset({"我公司", "本公司", "投标人", "我司", "我方"})
+_ORG_HOLDER_SUFFIX = re.compile(r"公司|集团|研究院|设计院|事务所|中心|大学|医院|机构|联合体")
+
+
+def _entity_alias_match(holder: str, aliases: list[str] | set[str]) -> bool:
+    normalized = _norm_entity(holder)
+    if not normalized:
+        return False
+    for item in aliases:
+        alias = _norm_entity(item)
+        if len(alias) < 2:
+            continue
+        if normalized == alias or (len(alias) >= 4 and normalized.startswith(alias)) or (len(normalized) >= 4 and alias.startswith(normalized)):
+            return True
+    return False
+
+
+def _external_org_holder(holder: str, company_aliases: list[str] | set[str]) -> bool:
+    """own 层条目的显像持有人是外单位组织时才拦截；人员姓名不构成外单位。"""
+    normalized = _norm_entity(holder)
+    if not normalized or normalized in {_norm_entity(item) for item in _SELF_HOLDER_TERMS}:
+        return False
+    if not _ORG_HOLDER_SUFFIX.search(normalized):
+        return False
+    return not _entity_alias_match(normalized, company_aliases)
+
+
 _COMPANY_LIKE = re.compile(
     r"[一-鿿A-Za-z0-9（）()]{1,40}?(?:有限责任公司|股份有限公司|有限公司|集团公司|集团|公司|研究院|设计院|事务所)"
 )
@@ -426,18 +462,26 @@ def _partner_materials_for(statement: str, items: list[dict], fallback: str) -> 
     if not partners:
         return ""
     normalized_statement = _norm_entity(statement)
-    matched: list[dict] = []
+    partner_groups: dict[str, list[dict]] = {}
     for item in partners:
-        aliases = {
-            _norm_entity(item.get("partner_entity_id")),
-            _norm_entity(item.get("holder")),
-        }
-        if any(alias and len(alias) >= 2 and alias in normalized_statement for alias in aliases):
-            matched.append(item)
+        entity_id = _norm_entity(item.get("partner_entity_id") or item.get("holder")) or str(item.get("id") or id(item))
+        partner_groups.setdefault(entity_id, []).append(item)
+    matched: list[dict] = []
+    for group in partner_groups.values():
+        hit = False
+        for item in group:
+            aliases = {
+                _norm_entity(item.get("partner_entity_id")),
+                _norm_entity(item.get("holder")),
+            }
+            if any(alias and len(alias) >= 2 and alias in normalized_statement for alias in aliases):
+                hit = True
+                break
+        if hit:
+            matched.extend(group)
     if not matched:
-        # 只有一名合作方且声明确实泛指「合作方」时，语义上唯一指向该实体；
-        # 一旦句内出现指名组织，未匹配到该实体就不得借用唯一合作方证书。
-        return fallback if len(partners) == 1 and not _company_like_subject(statement) else ""
+        # 只有一名合作实体且声明确实泛指「合作方」时，语义上唯一指向该实体。
+        return fallback if len(partner_groups) == 1 and not _company_like_subject(statement) else ""
     return "\n".join(str(item.get("text") or "") for item in matched)
 
 
@@ -465,16 +509,19 @@ def certification_hits(body: str, *, workflow: dict | None = None, materials: st
             except (TypeError, ValueError):
                 registry_side += "\n" + str(value)
     material_items = list(getattr(materials, "material_items", []) or [])
+    company_aliases = list(getattr(materials, "company_aliases", []) or [])
     partner_items: list[dict] = []
+    own_items: list[dict] = []
     if material_items:
-        own_materials = "\n".join(
-            str(item.get("text") or "") for item in material_items
-            if str(item.get("source_tier") or "own") != "partner"
-        )
-        partner_items = [
-            item for item in material_items
-            if str(item.get("source_tier") or "own") == "partner"
-        ]
+        for item in material_items:
+            tier = str(item.get("source_tier") or "own")
+            if tier == "partner":
+                partner_items.append(item)
+                continue
+            holder = str(item.get("holder") or "")
+            if not _external_org_holder(holder, company_aliases):
+                own_items.append(item)
+        own_materials = "\n".join(str(item.get("text") or "") for item in own_items)
         partner_materials = "\n".join(str(item.get("text") or "") for item in partner_items)
         own_side = registry_side + "\n" + own_materials
         partner_side = partner_materials
@@ -495,10 +542,14 @@ def certification_hits(body: str, *, workflow: dict | None = None, materials: st
         normalized_statement = _norm_entity(statement)
         own_aliases = {
             alias
-            for item in material_items if str(item.get("source_tier") or "own") != "partner"
+            for item in own_items
             for alias in {_norm_entity(item.get("holder"))}
-            if alias and len(alias) >= 2 and alias not in {"我公司", "本公司", "投标人", "我司"}
+            if alias and len(alias) >= 2 and alias not in {"我公司", "本公司", "投标人", "我司", "我方"}
         }
+        own_aliases.update(
+            alias for alias in (_norm_entity(item) for item in company_aliases)
+            if alias and len(alias) >= 2
+        )
         company_names = _company_like_names(statement)
         named_own = any(alias in normalized_statement for alias in own_aliases)
         own_subject = bool(re.search(r"我公司|本公司|投标人|我司", statement)) or named_own

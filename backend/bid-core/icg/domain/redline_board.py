@@ -35,7 +35,7 @@ def _section_ref(section: dict) -> dict[str, str]:
 
 def _sections(outline: dict | None, content: str) -> list[dict]:
     from icg.domain.technical_volume import (
-        _boundary, _leaf_key, _leaves, normalize_heading_line, outline_heading_markers, section_body,
+        _boundary, _leaf_key, normalize_heading_line, outline_heading_markers, section_body,
     )
 
     outline = outline or {}
@@ -55,7 +55,32 @@ def _sections(outline: dict | None, content: str) -> list[dict]:
     found: list[dict] = []
     from icg.domain.technical_verifier import _leaf_verify_key
 
-    for heading in _leaves(outline):
+    headings = list(outline.get("headings") or [])
+
+    def hierarchy_leaf(index: int) -> bool:
+        try:
+            level = int((headings[index] or {}).get("level") or 1)
+        except (TypeError, ValueError):
+            level = 1
+        for later in headings[index + 1:]:
+            try:
+                later_level = int((later or {}).get("level") or 1)
+            except (TypeError, ValueError):
+                later_level = 1
+            if later_level <= level:
+                return True
+            if later_level > level:
+                return False
+        return True
+
+    for index, heading in enumerate(headings):
+        if not (heading.get("task_id") or heading.get("requirement_id")):
+            genre = str(heading.get("rendering_genre") or "narrative")
+            semantic_leaf = bool(
+                heading.get("scoring_item_id") or heading.get("form_template_id") or genre != "narrative"
+            )
+            if not (semantic_leaf and hierarchy_leaf(index)):
+                continue
         key = _leaf_key(heading)
         verify_key = _leaf_verify_key(heading)
         number = str(heading.get("number") or "")
@@ -395,6 +420,544 @@ def _placeholder_fact(excerpt: str) -> str:
     return "placeholder.manual_completion"
 
 
+def _obj_get(value: Any, key: str, default: Any = None) -> Any:
+    if isinstance(value, dict):
+        return value.get(key, default)
+    return getattr(value, key, default)
+
+
+def _flatten_text_values(value: Any) -> list[str]:
+    if value is None or isinstance(value, bool):
+        return []
+    if isinstance(value, str):
+        return [value] if value.strip() else []
+    if isinstance(value, dict):
+        out: list[str] = []
+        for item in value.values():
+            out.extend(_flatten_text_values(item))
+        return out
+    if isinstance(value, (list, tuple, set)):
+        out = []
+        for item in value:
+            out.extend(_flatten_text_values(item))
+        return out
+    return [str(value)] if str(value).strip() else []
+
+
+def _normalize_phrase_text(text: str) -> str:
+    blob = re.sub(r"\*+", "", str(text or "").lower())
+    blob = re.sub(r"[\s　、，,。；;：:！!？?（）()【】\[\]《》<>「」『』\"'“”‘’/\\|._~`#>-]+", "", blob)
+    for word in ("相关", "方面", "进行", "的", "了", "及", "与", "和", "并", "或"):
+        blob = blob.replace(word, "")
+    return blob
+
+
+def _phrase_present(phrase: str, text: str) -> bool:
+    key = _normalize_phrase_text(phrase)
+    if len(key) < 2:
+        return False
+    return key in _normalize_phrase_text(text)
+
+
+def _phrase_list(value: Any) -> list[str]:
+    raw: list[str] = []
+    if isinstance(value, str):
+        raw = [piece for piece in re.split(r"[、，,；;/|\n]+", value) if piece.strip()]
+    elif isinstance(value, (list, tuple, set)):
+        for item in value:
+            if isinstance(item, str):
+                raw.append(item)
+            elif isinstance(item, (list, tuple, set)):
+                raw.extend(str(piece) for piece in item if isinstance(piece, str))
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        phrase = re.sub(r"\s+", "", str(item or "")).strip("。；;，,、：: ")
+        if not phrase:
+            continue
+        key = _normalize_phrase_text(phrase)
+        if len(key) < 2 or key in seen:
+            continue
+        seen.add(key)
+        out.append(phrase)
+    return out
+
+
+def _derive_required_phrases(text: str) -> list[str]:
+    """存量评分行缺五件套时的轻量兼容派生；只取“围绕/包含/涵盖/针对”后的并列宾语。"""
+    blob = str(text or "")
+    found: list[str] = []
+    noise = (
+        "方案合理", "内容完整", "得满分", "酌情扣分", "横向对比", "评分标准", "评标办法",
+        "评分", "得分", "扣分", "不得分", "满分", "分值", "完全响应", "完全符合", "优秀", "良好", "合格", "不合格",
+    )
+    for match in re.finditer(r"(?:围绕|包含|涵盖|针对|包括|须包含|应包含)([^。；;：:]{4,160})", blob):
+        segment = match.group(1)
+        for piece in re.split(r"[、，,／/]|及|和|或", segment):
+            phrase = re.sub(r"^[（(]?[一二三四五六七八九十\d]+[）).、]?\s*", "", str(piece or "")).strip(" ：:，,。；;、")
+            phrase = re.sub(r"[:：]\s*$", "", phrase)
+            for tail in ("进行评审", "进行打分", "予以评审", "评审", "等内容", "内容"):
+                if phrase.endswith(tail) and len(phrase) > len(tail) + 1:
+                    phrase = phrase[:-len(tail)]
+            key = _normalize_phrase_text(phrase)
+            if 3 <= len(key) <= 24 and not any(word in phrase for word in noise) and not re.search(r"\d+(?:\.\d+)?\s*分(?!钟)", phrase):
+                found.append(phrase)
+    return _phrase_list(found)
+
+
+def _scoring_rows(workflow: dict) -> list[Any]:
+    digest = (workflow or {}).get("tender_digest") or {}
+    rows = digest.get("scoring") if isinstance(digest, dict) else None
+    if rows:
+        return list(rows)
+    return list((workflow or {}).get("scoring_rows") or [])
+
+
+def _scoring_context_for_heading(workflow: dict, heading: dict) -> dict[str, Any] | None:
+    scoring_id = str((heading or {}).get("scoring_item_id") or "").strip()
+    if not scoring_id:
+        return None
+    wanted = re.sub(r"[^0-9A-Za-z]", "", scoring_id.upper())
+    heading_phrases = _phrase_list((heading or {}).get("required_phrases") or [])
+    for row in _scoring_rows(workflow):
+        row_id = str(_obj_get(row, "id", "") or "").strip()
+        matched_sub: Any = None
+        candidates = {row_id}
+        candidates.update(str(point.get("id") or "") for point in (_obj_get(row, "points", []) or []) if isinstance(point, dict))
+        for sub in _obj_get(row, "sub_items", []) or []:
+            local_id = str(_obj_get(sub, "sub_id", "") or _obj_get(sub, "id", "") or "").strip()
+            digest_id = str(_obj_get(sub, "digest_id", "") or "").strip()
+            explicit_id = str(_obj_get(sub, "scoring_item_id", "") or _obj_get(sub, "id", "") or "").strip()
+            full_id = f"{row_id}.{local_id}" if row_id and local_id and not local_id.startswith(row_id + ".") else local_id
+            hyphen_id = f"{row_id}-{local_id}" if row_id and local_id and not local_id.startswith(row_id + "-") else local_id
+            sub_candidates = {item for item in (local_id, digest_id, explicit_id, full_id, hyphen_id) if item}
+            if wanted and wanted in {re.sub(r"[^0-9A-Za-z]", "", item.upper()) for item in sub_candidates}:
+                matched_sub = sub
+                candidates.update(sub_candidates)
+                break
+        matched = bool(wanted and wanted in {re.sub(r"[^0-9A-Za-z]", "", item.upper()) for item in candidates if item})
+        if not matched:
+            continue
+        phrases = list(heading_phrases)
+        if not phrases:
+            phrases = _phrase_list(_obj_get(matched_sub, "required_phrases", []) if matched_sub is not None else [])
+        if matched_sub is not None and not phrases:
+            phrases = _phrase_list([_obj_get(matched_sub, "title", "") or ""])
+        if not phrases:
+            phrases = _phrase_list(_obj_get(row, "required_phrases", []) or [])
+        if not phrases:
+            basis = "\n".join(str(part or "") for part in (
+                _obj_get(matched_sub, "criteria", "") if matched_sub is not None else "",
+                _obj_get(row, "parent_summary", ""),
+                _obj_get(row, "criteria", ""),
+            ))
+            phrases = _derive_required_phrases(basis)
+        return {
+            "id": scoring_id,
+            "row": row,
+            "sub_item": matched_sub,
+            "phrases": phrases,
+            "response_mode": str(_obj_get(matched_sub, "response_mode", "") or _obj_get(row, "response_mode", "") or "narrative"),
+            "volume": str(_obj_get(row, "volume", "") or "technical"),
+        }
+    if heading_phrases:
+        return {
+            "id": scoring_id, "row": None, "sub_item": None, "phrases": heading_phrases,
+            "response_mode": "narrative", "volume": "technical",
+        }
+    return None
+
+
+def _is_numbered_subheading(line: str) -> bool:
+    return bool(re.match(r"^\s*(?:#{1,4}\s*)?(?:\d+(?:\.\d+){1,5}|[一二三四五六七八九十]{1,3}[、．.])\s*\S+", str(line or "")))
+
+
+def _table_cells(line: str) -> list[str] | None:
+    stripped = str(line or "").strip()
+    if "|" not in stripped:
+        return None
+    if stripped.startswith("|"):
+        stripped = stripped[1:]
+    if stripped.endswith("|"):
+        stripped = stripped[:-1]
+    cells = [cell.strip() for cell in stripped.split("|")]
+    return cells if len(cells) >= 2 and any(cells) else None
+
+
+def _is_table_separator(cells: list[str]) -> bool:
+    return all(re.fullmatch(r":?-{3,}:?", re.sub(r"\s+", "", cell or "")) for cell in cells)
+
+
+def _leading_table_first_column(body: str) -> list[str]:
+    lines = str(body or "").splitlines()
+    index = 0
+    while index < len(lines) and not lines[index].strip():
+        index += 1
+    if index >= len(lines) or _table_cells(lines[index]) is None:
+        return []
+    first_column: list[str] = []
+    while index < len(lines):
+        cells = _table_cells(lines[index])
+        if cells is None:
+            break
+        if not _is_table_separator(cells) and cells[0].strip():
+            first_column.append(cells[0])
+        index += 1
+    return first_column
+
+
+def _first_paragraph_prefix(body: str, limit: int = 160) -> str:
+    for line in str(body or "").splitlines():
+        stripped = line.strip()
+        if not stripped or _table_cells(stripped) is not None or _is_numbered_subheading(stripped):
+            continue
+        return stripped[:limit]
+    return ""
+
+
+def _visual_anchor_blob(section: dict) -> str:
+    body = str(section.get("body") or "")
+    subheadings = [line.strip() for line in body.splitlines() if _is_numbered_subheading(line)]
+    pieces = [str(section.get("title") or ""), *subheadings, _first_paragraph_prefix(body), *_leading_table_first_column(body)]
+    return "\n".join(piece for piece in pieces if piece)
+
+
+def _collect_scoring_visual(workflow: dict, sections: list[dict], groups: dict) -> None:
+    for section in sections:
+        heading = section.get("heading") or {}
+        context = _scoring_context_for_heading(workflow, heading)
+        if not context:
+            continue
+        if str(context.get("response_mode") or "narrative") not in ("narrative", "hybrid"):
+            continue
+        if str(context.get("volume") or "technical") != "technical":
+            continue
+        phrases = list(context.get("phrases") or [])
+        if not phrases:
+            continue
+        body = str(section.get("body") or "")
+        full_blob = str(section.get("title") or "") + "\n" + body
+        visual_blob = _visual_anchor_blob(section)
+        missing = [phrase for phrase in phrases if not _phrase_present(phrase, full_blob)]
+        buried = [phrase for phrase in phrases if phrase not in missing and not _phrase_present(phrase, visual_blob)]
+        fact_key = f"scoring.{context.get('id') or section.get('key') or 'unknown'}"
+        for phrase in missing:
+            _add_group_item(
+                groups,
+                category="technical_redline", root_cause="scoring_phrase_missing", fact_key=fact_key,
+                section=section, quote=phrase,
+                detail=f"评分要素「{phrase}」未出现在本节标题或正文中",
+                action=_action("jump_section", "跳到该节补写评分要素", str(section.get("key") or "")),
+                identity=f"score-missing|{section.get('key')}|{_normalize_phrase_text(phrase)}",
+                item_section=str(section.get("title") or ""), task_id=str(heading.get("task_id") or ""),
+            )
+        for phrase in buried:
+            _add_group_item(
+                groups,
+                category="manual_completion", root_cause="scoring_visual_buried", fact_key=fact_key,
+                section=section, quote=phrase,
+                detail=f"评分要素「{phrase}」仅在正文后部出现，未在标题、编号子标题、首段前 160 字或节首顶置表首列露出",
+                action=_action("jump_section", "跳到该节提炼目视锚点", str(section.get("key") or "")),
+                identity=f"score-buried|{section.get('key')}|{_normalize_phrase_text(phrase)}",
+                item_section=str(section.get("title") or ""), task_id=str(heading.get("task_id") or ""),
+            )
+
+
+def _form_requirements(workflow: dict) -> list[Any]:
+    rows = list((workflow or {}).get("form_requirements") or [])
+    if rows:
+        return rows
+    nested = (workflow or {}).get("form_template_extract") or {}
+    if isinstance(nested, dict):
+        return list(nested.get("form_requirements") or [])
+    return []
+
+
+def _form_requirement_index(workflow: dict) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for item in _form_requirements(workflow):
+        template_id = str(_obj_get(item, "template_id", "") or _obj_get(item, "id", "") or "").strip()
+        if template_id:
+            out[template_id] = item
+    return out
+
+
+def _commitment_missing_elements(body: str, form: Any) -> list[str]:
+    text = str(body or "")
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    salutation = str(_obj_get(form, "salutation", "") or "")
+    has_salutation = bool(re.search(r"(?m)^\s*(?:致\s*[:：]|[^\n]{0,30}敬启者\s*[:：]?)", text))
+    if not has_salutation and salutation:
+        custom = re.sub(r"\{[^}]+\}", "", salutation).strip(" ：:")
+        has_salutation = len(custom) >= 2 and _phrase_present(custom, "\n".join(lines[:2]))
+
+    mandates = _phrase_list(_obj_get(form, "body_mandates", []) or [])
+    has_body = any(_phrase_present(item, text) for item in mandates)
+    if not has_body:
+        promise_lines = [
+            line for line in lines
+            if re.search(r"承诺|声明|保证", line) and "特此承诺" not in line and not re.match(r"^致\s*[:：]", line)
+        ]
+        has_body = any(
+            re.search(r"^(?:[一二三四五六七八九十]+|\d+)[、．.]\s*", line) or re.search(r"我公司|本公司|我司|我方", line)
+            for line in promise_lines
+        )
+
+    closing = str(_obj_get(form, "closing_phrase", "") or "特此承诺").strip() or "特此承诺"
+    has_closing = _phrase_present(closing.rstrip("。；;."), text)
+
+    tail = "\n".join(lines[-8:])
+    signature_items = _phrase_list(_obj_get(form, "signature_block", []) or [])
+    has_signature = bool(re.search(r"签字|签章|盖章|法定代表人|授权代表|日期", tail))
+    if signature_items and not has_signature:
+        has_signature = any(_phrase_present(item, tail) for item in signature_items)
+    missing = []
+    if not has_salutation:
+        missing.append("称呼")
+    if not has_body:
+        missing.append("承诺正文")
+    if not has_closing:
+        missing.append("特此承诺结语")
+    if not has_signature:
+        missing.append("签署盖章栏")
+    return missing
+
+
+def _form_column_specs(form: Any) -> list[dict[str, Any]]:
+    specs = []
+    for item in _obj_get(form, "columns", []) or []:
+        specs.append({
+            "raw_header": str(_obj_get(item, "raw_header", "") or ""),
+            "semantic_role": str(_obj_get(item, "semantic_role", "custom") or "custom"),
+            "required": bool(_obj_get(item, "required", True)),
+        })
+    return specs
+
+
+def _infer_form_column_role(header: str) -> str:
+    compact = _compact(header).lower()
+    if not compact:
+        return "custom"
+    if compact in {"序号", "编号"}:
+        return "seq"
+    if any(word in compact for word in ("页码", "章节号", "投标文件对应", "对应章节")):
+        return "section_page_ref"
+    if "偏离" in compact or "响应程度" in compact or "满足情况" in compact:
+        return "deviation_status"
+    if any(word in compact for word in ("投标响应", "应答", "响应内容", "响应说明", "投标说明", "符合性说明")):
+        return "bid_response"
+    if any(word in compact for word in ("条款号", "条目号", "条文号")):
+        return "clause_no"
+    if any(word in compact for word in ("招标", "需求", "技术规格", "条款内容", "要求")):
+        return "tender_req"
+    return "custom"
+
+
+def _first_markdown_table(body: str) -> tuple[list[str], list[list[str]]] | None:
+    lines = str(body or "").splitlines()
+    for start, line in enumerate(lines):
+        header = _table_cells(line)
+        if header is None or _is_table_separator(header):
+            continue
+        rows: list[list[str]] = []
+        index = start + 1
+        while index < len(lines):
+            cells = _table_cells(lines[index])
+            if cells is None:
+                break
+            if not _is_table_separator(cells) and any(cell.strip() for cell in cells):
+                rows.append(cells)
+            index += 1
+        return header, rows
+    return None
+
+
+def _label_norm(text: str) -> str:
+    return re.sub(r"[\s（）()：:。；;，,]+", "", str(text or ""))
+
+
+def _deviation_table_issues(body: str, form: Any) -> list[tuple[str, str, str]]:
+    table = _first_markdown_table(body)
+    if table is None:
+        return [("missing_table", "偏离表节未检出可用于点对点应答的表格结构", "")]
+    header, rows = table
+    specs = _form_column_specs(form)
+    roles: list[str] = []
+    spec_by_header = {_compact(spec["raw_header"]): spec for spec in specs if spec.get("raw_header")}
+    for index, cell in enumerate(header):
+        spec = spec_by_header.get(_compact(cell))
+        if spec is None and len(specs) == len(header):
+            spec = specs[index]
+        roles.append(str((spec or {}).get("semantic_role") or "") or _infer_form_column_role(cell))
+    required = {str(spec.get("semantic_role") or "") for spec in specs if spec.get("required", True)}
+    if not required:
+        required = {"tender_req", "bid_response", "deviation_status"}
+    required.discard("custom")
+    issues: list[tuple[str, str, str]] = []
+    missing_roles = sorted(role for role in required if role not in roles)
+    if missing_roles:
+        issues.append(("column_mismatch", "偏离表列结构缺少必需语义列：" + "、".join(missing_roles), " | ".join(header)))
+    for row_index, row in enumerate(rows, start=1):
+        if len(row) != len(header):
+            issues.append((
+                "column_mismatch",
+                f"偏离表第 {row_index} 行列数 {len(row)} 与表头列数 {len(header)} 不一致",
+                " | ".join(row),
+            ))
+    if "deviation_status" not in roles:
+        return issues
+    status_index = roles.index("deviation_status")
+    fill_rules = _obj_get(form, "fill_rules", {}) or {}
+    labels = [
+        str(_obj_get(fill_rules, key, "") or "")
+        for key in ("comply_label", "exceed_label", "deviate_label")
+    ]
+    labels = [item for item in labels if item.strip()]
+    valid = {_label_norm(item) for item in labels} if labels else {
+        _label_norm(item) for item in ("无偏离", "正偏离", "负偏离", "完全响应", "满足", "响应", "优于", "偏离")
+    }
+    deviate_label = _label_norm(str(_obj_get(fill_rules, "deviate_label", "") or "负偏离")) or "负偏离"
+    for row_index, row in enumerate(rows, start=1):
+        if status_index >= len(row):
+            continue
+        raw = str(row[status_index] or "").strip()
+        compact = _label_norm(raw)
+        if not compact:
+            issues.append(("enum_out_of_range", f"偏离表第 {row_index} 行偏离状态为空，超出模板枚举", " | ".join(row)))
+            continue
+        negative = "负偏离" in compact or compact == deviate_label or (deviate_label and compact.startswith(deviate_label) and compact != "无偏离")
+        if negative:
+            issues.append(("negative_deviation", f"偏离表第 {row_index} 行登记为负偏离，须项目负责人核实并补登记理由", " | ".join(row)))
+        elif compact not in valid:
+            issues.append(("enum_out_of_range", f"偏离表第 {row_index} 行偏离状态「{raw}」超出模板枚举", " | ".join(row)))
+    return issues
+
+
+def _collect_form_compliance(workflow: dict, outline: dict, content: str, sections: list[dict], groups: dict) -> None:
+    forms = _form_requirement_index(workflow)
+    for section in sections:
+        heading = section.get("heading") or {}
+        template_id = str(heading.get("form_template_id") or "")
+        form = forms.get(template_id) or {}
+        genre = str(heading.get("rendering_genre") or "narrative")
+        form_genre = str(_obj_get(form, "genre", "") or "")
+        if genre == "narrative" and form_genre in ("commitment_letter", "deviation_table"):
+            genre = form_genre
+        issues: list[tuple[str, str, str]] = []
+        if genre == "commitment_letter":
+            for element in _commitment_missing_elements(str(section.get("body") or ""), form):
+                issues.append(("commitment_element_missing", f"承诺函缺少{element}", element))
+        elif genre == "deviation_table":
+            issues.extend(_deviation_table_issues(str(section.get("body") or ""), form))
+        fact_key = f"form.{template_id or genre or 'section_compliance'}"
+        for kind, detail, quote in issues:
+            _add_group_item(
+                groups,
+                category="technical_redline", root_cause="form_compliance_invalid", fact_key=fact_key,
+                section=section, quote=quote or str(section.get("title") or ""), detail=detail,
+                action=_action("jump_section", "跳到形式合规章节修复", str(section.get("key") or "")),
+                identity=f"form|{section.get('key')}|{kind}|{_compact(detail)}",
+                item_section=str(section.get("title") or ""), task_id=str(heading.get("task_id") or ""),
+            )
+
+    try:
+        from icg.domain.section_refs import scan_internal_section_refs
+        refs = scan_internal_section_refs(str(content or ""), outline or {})
+    except Exception:
+        refs = []
+    for ref in refs or []:
+        if not ref.get("broken"):
+            continue
+        position = int(ref.get("position") or 0)
+        section = next(
+            (
+                item for item in sections
+                if int(item.get("char_start") or 0) <= position < int(item.get("char_end") or 0)
+            ),
+            _VOLUME_SECTION,
+        )
+        section_ref = str(ref.get("section_ref") or "")
+        line_start = str(content or "").rfind("\n", 0, position) + 1
+        line_end = str(content or "").find("\n", position)
+        if line_end < 0:
+            line_end = len(str(content or ""))
+        line_context = str(content or "")[line_start:line_end].strip()
+        _add_group_item(
+            groups,
+            category="technical_redline", root_cause="form_compliance_invalid", fact_key="form.internal_section_ref",
+            section=section, quote=f"第 {section_ref} 节",
+            detail=f"自由正文引用第 {section_ref} 节，但确认目录中不存在该节号；上下文：{line_context[:120]}",
+            action=_action("jump_section", "跳到断链引用所在章节", str(section.get("key") or "")),
+            identity=f"form-ref|{section.get('key')}|{section_ref}|{position}",
+            item_section=str(section.get("title") or ""),
+        )
+
+
+def _form_packaging_reasons(item: Any) -> list[str]:
+    genre = str(_obj_get(item, "genre", "") or "")
+    target_volume = str(_obj_get(item, "target_volume", "") or "")
+    placement = str(_obj_get(item, "placement", "") or "")
+    seal_rule = _obj_get(item, "seal_rule", {}) or {}
+    electronic_spec = _obj_get(item, "electronic_spec", {}) or {}
+    blob_parts = [
+        str(_obj_get(item, "title", "") or ""),
+        *list(_obj_get(item, "body_mandates", []) or []),
+        *_flatten_text_values(seal_rule),
+        *_flatten_text_values(electronic_spec),
+        *_flatten_text_values(_obj_get(item, "fill_rules", {}) or {}),
+    ]
+    blob = "\n".join(str(piece) for piece in blob_parts if str(piece or "").strip())
+    reasons: list[str] = []
+
+    def seal_flag(key: str) -> bool:
+        return bool(_obj_get(seal_rule, key, False))
+
+    if seal_flag("every_page_seal") or re.search(r"(?:每页|逐页)[^。\n]{0,12}(?:盖章|公章|签章)", blob):
+        reasons.append("逐页盖章")
+    if seal_flag("paging_seal") or re.search(r"骑缝章|骑缝加盖", blob):
+        reasons.append("骑缝章")
+    if seal_flag("official_seal") or re.search(r"公章|鲜章", blob):
+        reasons.append("公章或鲜章")
+    if seal_flag("legal_rep_sign") or re.search(r"法定代表人|授权代表", blob):
+        reasons.append("法定代表人或授权代表签署")
+    if _obj_get(seal_rule, "copies") or re.search(r"正本|副本", blob):
+        reasons.append("正副本份数")
+    if genre == "signature_seal" and seal_rule and not reasons:
+        reasons.append("签署盖章规则")
+    if re.search(r"公证|核验原件|原件核验|原件备查|证书原件", blob):
+        reasons.append("公证或原件核验")
+    elif genre == "formal_deliverable" and re.search(r"检测报告|测试报告|检验报告|审计报告|原厂授权|授权证明", blob):
+        reasons.append("第三方书面交付物")
+    if target_volume in ("business", "packaging") or placement in ("business_volume", "packaging_check", "standalone_attachment"):
+        if genre in ("commitment_letter", "structured_form", "formal_deliverable", "signature_seal") or target_volume == "packaging":
+            reasons.append("商务卷或线下递交必交文件")
+    if genre == "electronic_file" or re.search(r"U盘|优盘|光盘|电子介质|电子版", blob, re.IGNORECASE):
+        if electronic_spec or genre == "electronic_file" or re.search(r"U盘|优盘|光盘|电子介质|电子版", blob, re.IGNORECASE):
+            reasons.append("电子版介质与格式")
+    return list(dict.fromkeys(reasons))
+
+
+def _collect_form_seal_packaging(workflow: dict, sections: list[dict], groups: dict) -> None:
+    rows: list[str] = []
+    for item in _form_requirements(workflow):
+        reasons = _form_packaging_reasons(item)
+        if not reasons:
+            continue
+        title = str(_obj_get(item, "title", "") or _obj_get(item, "template_id", "") or "形式要求")
+        rows.append(f"{title}：{'、'.join(reasons)}")
+    if not rows:
+        return
+    target = str((sections[0] or {}).get("key") or "") if sections else ""
+    _add_group_item(
+        groups,
+        category="manual_completion", root_cause="form_seal_packaging", fact_key="form.seal_packaging",
+        section=_VOLUME_SECTION, quote=f"本书存在 {len(rows)} 项签章、封装或商务卷形式要求",
+        detail="导出前按招标形式清单统一核对：" + "；".join(rows[:8]),
+        action=_action("jump_section", "查看形式要求清单", target),
+        identity="form-seal-packaging|volume",
+    )
+
+
 def _parse_cross_warning(warning: str) -> tuple[str, str, str] | None:
     text = str(warning or "")
     prefix = "跨节口径冲突："
@@ -637,6 +1200,9 @@ def build_redline_board(
         verify_ready = _collect_verify_warnings(workflow, sections, grouped, body, outline)
         if not verify_ready:
             _collect_numeric_conflicts(sections, grouped)
+        _collect_scoring_visual(workflow, sections, grouped)
+        _collect_form_compliance(workflow, outline, body, sections, grouped)
+    _collect_form_seal_packaging(workflow, sections, grouped)
     _collect_commitments(workflow, sections, grouped, releases=releases or {})
     if sections:
         _collect_empty_libraries(workflow, sections, grouped)

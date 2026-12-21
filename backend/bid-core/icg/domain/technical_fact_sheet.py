@@ -512,6 +512,11 @@ def update_global_fact_sheet(state: Any, project_id: str, workflow: dict, patch:
             for key in FACT_SHEET_FIELDS:
                 if key in patch and patch[key] is not None and isinstance(current.get(key), dict):
                     snap_sources[key] = dict(current[key])
+    workflow.pop("technical_verify", None)
+    workflow.pop("technical_deviation_llm_cache", None)
+    for task in (workflow.get("response_tasks") or {}).values():
+        if isinstance(task, dict):
+            task.pop("verify_body_hash", None)
     return build_global_fact_sheet(state, project_id, workflow)
 
 

@@ -803,51 +803,70 @@ def verify_sections(workflow: dict | None, sections: list[dict]) -> dict[str, An
 
     # 跨节槽位互查：SLA 同维度同严重度、频次同维度、人数同维度才比较；
     # 全书统一且严于招标的内部目标不报警，只有口径分裂才报警。
-    from icg.domain.metric_slots import cadence_slots, format_interval, headcount_slots, interval_sort_key, memoized_sla_slots
+    from icg.domain.metric_slots import cadence_slots, compare, format_interval, headcount_slots, interval_sort_key, memoized_sla_slots
 
     def _slot_value(slot) -> tuple[float | None, float | None, str]:
         return (slot.value.low, slot.value.high, slot.value.unit)
 
-    sla_map: dict[tuple[str, str], dict[str, set[tuple[float | None, float | None, str]]]] = {}
-    cadence_map: dict[str, dict[str, set[tuple[float | None, float | None, str]]]] = {}
+    sla_map: dict[tuple[str, str], dict[str, dict[tuple[float | None, float | None, str], object]]] = {}
+    cadence_map: dict[str, dict[str, dict[tuple[float | None, float | None, str], object]]] = {}
     headcount_map: dict[str, dict[str, set[int]]] = {}
     for sec in sections:
         key = str(sec.get("key") or "")
         body = str(sec.get("body") or "")
         for slot in memoized_sla_slots(body):
             group = (slot.dimension, slot.severity)
-            sla_map.setdefault(group, {}).setdefault(key, set()).add(_slot_value(slot))
+            sla_map.setdefault(group, {}).setdefault(key, {})[_slot_value(slot)] = slot
         for slot in cadence_slots(body):
-            cadence_map.setdefault(slot.dimension, {}).setdefault(key, set()).add(_slot_value(slot))
+            cadence_map.setdefault(slot.dimension, {}).setdefault(key, {})[_slot_value(slot)] = slot
         for slot in headcount_slots(body):
             if slot.value.low:
                 headcount_map.setdefault(slot.dimension, {}).setdefault(key, set()).add(int(slot.value.low))
 
+    def _slot_conflicts(by_key: dict[str, dict[tuple[float | None, float | None, str], object]]) -> dict[str, tuple[list[object], list[object]]]:
+        """与 redline_board._collect_numeric_conflicts 同口径：双向 compare 任一非 ok 才是真冲突。"""
+        out: dict[str, tuple[list[object], list[object]]] = {}
+        for key, local_map in by_key.items():
+            other_map: dict[tuple[float | None, float | None, str], object] = {}
+            for other_key, slots in by_key.items():
+                if other_key == key:
+                    continue
+                for identity, slot in slots.items():
+                    other_map.setdefault(identity, slot)
+            bad_local: dict[tuple[float | None, float | None, str], object] = {}
+            bad_other: dict[tuple[float | None, float | None, str], object] = {}
+            for local_identity, local_slot in local_map.items():
+                for other_identity, other_slot in other_map.items():
+                    if compare(local_slot, other_slot) != "ok" or compare(other_slot, local_slot) != "ok":
+                        bad_local[local_identity] = local_slot
+                        bad_other[other_identity] = other_slot
+            if bad_local:
+                out[key] = (list(bad_local.values()), list(bad_other.values()))
+        return out
+
     sla_labels = {"response": "SLA响应", "arrival": "故障到场", "recovery": "故障恢复"}
     severity_labels = {"critical": "严重/一级", "major": "二级", "minor": "一般/三级", "general": "通用"}
     for (dimension, severity), by_key in sla_map.items():
-        all_values = set().union(*by_key.values()) if by_key else set()
-        if len(all_values) < 2:
+        if len(by_key) < 2:
             continue
-        for key, values in by_key.items():
-            others = sorted(all_values - values, key=interval_sort_key)
-            if others:
-                label = f"{severity_labels.get(severity, severity)}{sla_labels.get(dimension, dimension)}"
-                local = "、".join(format_interval(v) for v in sorted(values, key=interval_sort_key)[:2])
-                other = "、".join(format_interval(v) for v in others[:2])
-                per_section.setdefault(key, []).append(f"跨节口径冲突：{label}本节取{local}，他节出现{other}")
+        for key, (local_slots, other_slots) in _slot_conflicts(by_key).items():
+            label = f"{severity_labels.get(severity, severity)}{sla_labels.get(dimension, dimension)}"
+            local_values = sorted((slot.value for slot in local_slots), key=interval_sort_key)
+            other_values = sorted((slot.value for slot in other_slots), key=interval_sort_key)
+            local = "、".join(format_interval(v) for v in local_values[:2])
+            other = "、".join(format_interval(v) for v in other_values[:2])
+            per_section.setdefault(key, []).append(f"跨节口径冲突：{label}本节取{local}，他节出现{other}")
 
     cadence_labels = {"inspection": "巡检频次", "backup": "备份频次", "drill": "演练频次"}
     for dimension, by_key in cadence_map.items():
-        all_values = set().union(*by_key.values()) if by_key else set()
-        if len(all_values) < 2:
+        if len(by_key) < 2:
             continue
-        for key, values in by_key.items():
-            others = sorted(all_values - values, key=interval_sort_key)
-            if others:
-                local = "、".join(format_interval(v) for v in sorted(values, key=interval_sort_key)[:2])
-                other = "、".join(format_interval(v) for v in others[:2])
-                per_section.setdefault(key, []).append(f"跨节口径冲突：{cadence_labels.get(dimension, dimension)}本节取{local}，他节出现{other}")
+        for key, (local_slots, other_slots) in _slot_conflicts(by_key).items():
+            local_values = sorted((slot.value for slot in local_slots), key=interval_sort_key)
+            other_values = sorted((slot.value for slot in other_slots), key=interval_sort_key)
+            local = "、".join(format_interval(v) for v in local_values[:2])
+            other = "、".join(format_interval(v) for v in other_values[:2])
+            per_section.setdefault(key, []).append(f"跨节口径冲突：{cadence_labels.get(dimension, dimension)}本节取{local}，他节出现{other}")
 
     headcount_labels = {"total_team_size": "团队人数", "onsite_staff_count": "驻场人数"}
     for dimension, by_key in headcount_map.items():
@@ -915,11 +934,13 @@ def refresh_verification(workflow: dict, content: str, outline: dict) -> dict[st
     by_key = {str(k): list(v or []) for k, v in (verified.get("sections") or {}).items()}
     tasks = workflow.get("response_tasks") or {}
     bodies = {str(sec.get("key")): str(sec.get("body") or "") for sec in sections}
+    from icg.domain.technical_fact_sheet import prompt_fact_sheet_json
+    fact_sheet = prompt_fact_sheet_json(workflow)
     for key, values in by_key.items():
         task = tasks.get(key)
         if isinstance(task, dict):
             task["verify_warnings"] = list(values or [])
-            task["verify_body_hash"] = _body_hash(bodies.get(key) or "")
+            task["verify_body_hash"] = _verify_cache_hash(bodies.get(key) or "", fact_sheet)
     summary = dict(verified.get("summary") or {})
     workflow["technical_verify"] = {**summary, "summary": summary, "sections": by_key}
     workflow["technical_verify"].pop("error", None)
@@ -929,6 +950,15 @@ def refresh_verification(workflow: dict, content: str, outline: dict) -> dict[st
 def _body_hash(body: str) -> str:
     import hashlib
     return hashlib.sha256(str(body or "").encode("utf-8")).hexdigest()
+
+
+def _verify_cache_hash(body: str, fact_sheet: dict | None) -> str:
+    """核验缓存键：正文哈希 + 规范化事实表摘要，事实表改动后旧告警不得滞留。"""
+    import hashlib
+    import json
+    blob = json.dumps(fact_sheet or {}, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":"))
+    sheet_digest = hashlib.sha256(blob.encode("utf-8")).hexdigest()
+    return hashlib.sha256((str(body or "") + "\n--fact-sheet--\n" + sheet_digest).encode("utf-8")).hexdigest()
 
 
 def effective_verify_warnings(workflow: dict, content: str, outline: dict) -> dict[str, list[str]]:
@@ -944,11 +974,13 @@ def effective_verify_warnings(workflow: dict, content: str, outline: dict) -> di
     sections = _verification_sections(workflow, content or "", outline)
     out: dict[str, list[str]] = {}
     stale = False
+    from icg.domain.technical_fact_sheet import prompt_fact_sheet_json
+    fact_sheet = prompt_fact_sheet_json(workflow)
     for sec in sections:
         key = str(sec.get("key") or "")
         task = tasks.get(key) if isinstance(tasks, dict) else None
         saved_hash = str((task or {}).get("verify_body_hash") or "")
-        if saved_hash != _body_hash(str(sec.get("body") or "")) or key not in (stored_sections or {}):
+        if saved_hash != _verify_cache_hash(str(sec.get("body") or ""), fact_sheet) or key not in (stored_sections or {}):
             stale = True
             break
     if stale:
