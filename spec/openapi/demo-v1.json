@@ -52271,6 +52271,164 @@
         ],
         "title": "FilteredClauseRow"
       },
+      "FormColumnSpec": {
+        "properties": {
+          "raw_header": {
+            "type": "string",
+            "title": "Raw Header"
+          },
+          "semantic_role": {
+            "type": "string",
+            "enum": [
+              "seq",
+              "clause_no",
+              "tender_req",
+              "bid_response",
+              "deviation_status",
+              "section_page_ref",
+              "remark",
+              "custom"
+            ],
+            "title": "Semantic Role",
+            "default": "custom"
+          },
+          "required": {
+            "type": "boolean",
+            "title": "Required",
+            "default": true
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "raw_header"
+        ],
+        "title": "FormColumnSpec",
+        "description": "ISSUE-084 §2.2：招标形式要求表格列的语义角色映射。"
+      },
+      "FormRequirement": {
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "title": "Template Id",
+            "description": "稳定哈希 ID，如 form-<sha1[:10]>"
+          },
+          "genre": {
+            "type": "string",
+            "enum": [
+              "deviation_table",
+              "commitment_letter",
+              "structured_form",
+              "formal_deliverable",
+              "signature_seal",
+              "electronic_file"
+            ],
+            "title": "Genre"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "default": ""
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "format_zone",
+              "scoring_remark",
+              "body_instruction"
+            ],
+            "title": "Origin",
+            "default": "format_zone"
+          },
+          "target_volume": {
+            "type": "string",
+            "enum": [
+              "technical",
+              "business",
+              "both",
+              "packaging"
+            ],
+            "title": "Target Volume",
+            "default": "technical"
+          },
+          "placement": {
+            "type": "string",
+            "enum": [
+              "inline_section",
+              "standalone_attachment",
+              "business_volume",
+              "packaging_check"
+            ],
+            "title": "Placement",
+            "default": "inline_section"
+          },
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/FormColumnSpec"
+            },
+            "type": "array",
+            "title": "Columns"
+          },
+          "fill_rules": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Fill Rules"
+          },
+          "salutation": {
+            "type": "string",
+            "title": "Salutation",
+            "default": ""
+          },
+          "body_mandates": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Body Mandates"
+          },
+          "closing_phrase": {
+            "type": "string",
+            "title": "Closing Phrase",
+            "default": "特此承诺。"
+          },
+          "signature_block": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Signature Block"
+          },
+          "seal_rule": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Seal Rule"
+          },
+          "electronic_spec": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Electronic Spec"
+          },
+          "linked_scoring_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Linked Scoring Ids"
+          },
+          "source_ref": {
+            "$ref": "#/components/schemas/Source"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "template_id",
+          "genre",
+          "source_ref"
+        ],
+        "title": "FormRequirement",
+        "description": "ISSUE-084 §2.2：招标形式要求与格式模板；只增不删、读时兼容。"
+      },
       "FullValueInfo": {
         "properties": {
           "categories": {
@@ -56614,6 +56772,71 @@
             },
             "type": "array",
             "title": "Requirement Ids"
+          },
+          "rendering_genre": {
+            "type": "string",
+            "enum": [
+              "narrative",
+              "commitment_letter",
+              "deviation_table",
+              "structured_table"
+            ],
+            "title": "Rendering Genre",
+            "description": "节体裁：叙述、承诺函、偏离表或结构化表格",
+            "default": "narrative"
+          },
+          "form_template_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Form Template Id",
+            "description": "关联的招标形式要求模板 ID"
+          },
+          "scoring_item_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scoring Item Id",
+            "description": "对应评分项标识（如 S-02 或 S-02.1）"
+          },
+          "score_weight": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score Weight",
+            "description": "本节占技术分百分比"
+          },
+          "word_budget": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Word Budget",
+            "description": "分值与条款密度加权后的字数区间 {min_words, target_words, max_words}"
           }
         },
         "additionalProperties": false,
@@ -57351,6 +57574,22 @@
               }
             ],
             "description": "确认目录前同步保存的全局项目事实表"
+          },
+          "outline_mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "scoring_mirror",
+                  "topic"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outline Mode",
+            "description": "显式指定目录生成模式；不传按解析结果自动择优（评分镜像或主题模式）"
           }
         },
         "additionalProperties": false,
@@ -64594,6 +64833,69 @@
             "type": "array",
             "title": "Auto Mounted Ids",
             "description": "初始编目确定性自动挂载归入本节的条款（允许用户可选微调）"
+          },
+          "rendering_genre": {
+            "type": "string",
+            "enum": [
+              "narrative",
+              "commitment_letter",
+              "deviation_table",
+              "structured_table"
+            ],
+            "title": "Rendering Genre",
+            "description": "节体裁：叙述、承诺函、偏离表或结构化表格",
+            "default": "narrative"
+          },
+          "form_template_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Form Template Id",
+            "description": "关联的招标形式要求模板 ID"
+          },
+          "scoring_item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scoring Item Id",
+            "description": "对应评分项标识（如 S-02 或 S-02.1）"
+          },
+          "score_weight": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score Weight",
+            "description": "本节占技术分百分比"
+          },
+          "word_budget": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Word Budget",
+            "description": "分值与条款密度加权后的字数区间 {min_words, target_words, max_words}"
           }
         },
         "additionalProperties": true,
@@ -64672,6 +64974,22 @@
           "chapter_id": {
             "type": "string",
             "title": "Chapter Id"
+          },
+          "outline_mode": {
+            "type": "string",
+            "enum": [
+              "scoring_mirror",
+              "topic"
+            ],
+            "title": "Outline Mode",
+            "description": "目录生成模式：scoring_mirror=评分镜像 / topic=主题模式；读时兼容旧快照",
+            "default": "topic"
+          },
+          "outline_mode_reason": {
+            "type": "string",
+            "title": "Outline Mode Reason",
+            "description": "选用该模式的透明原因（如回退主题模式的具体条件）",
+            "default": ""
           },
           "headings": {
             "items": {
@@ -67935,6 +68253,23 @@
               }
             ],
             "description": "覆盖视图三栏红线台；任务级告警只在此聚合展示"
+          },
+          "form_requirements": {
+            "items": {
+              "$ref": "#/components/schemas/FormRequirement"
+            },
+            "type": "array",
+            "title": "Form Requirements",
+            "description": "ISSUE-084：招标形式要求与格式模板（偏离表、承诺函、固定样表、签署盖章、电子版）"
+          },
+          "form_compliance_checklist": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Form Compliance Checklist",
+            "description": "ISSUE-084：商务/封装类形式要求检查清单（不塞入技术卷）"
           },
           "filtered_clause_rows": {
             "items": {

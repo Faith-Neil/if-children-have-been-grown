@@ -161,12 +161,23 @@ class PlannedChapter(RequestBody):
         return values
 
 
+RenderingGenre = Literal["narrative", "commitment_letter", "deviation_table", "structured_table"]
+OutlineMode = Literal["scoring_mirror", "topic"]
+FormGenre = Literal["deviation_table", "commitment_letter", "structured_form", "formal_deliverable", "signature_seal", "electronic_file"]
+ColumnSemanticRole = Literal["seq", "clause_no", "tender_req", "bid_response", "deviation_status", "section_page_ref", "remark", "custom"]
+
+
 class OutlineHeadingInput(RequestBody):
     level: int = Field(ge=1, le=4)
     title: str = Field(min_length=1, max_length=80)
     requirement_id: str | None = Field(default=None, max_length=80)
     task_id: str | None = Field(default=None, max_length=80)
     requirement_ids: list[str] = Field(default_factory=list)
+    rendering_genre: RenderingGenre = Field(default="narrative", description="节体裁：叙述、承诺函、偏离表或结构化表格")
+    form_template_id: str | None = Field(default=None, max_length=80, description="关联的招标形式要求模板 ID")
+    scoring_item_id: str | None = Field(default=None, max_length=80, description="对应评分项标识（如 S-02 或 S-02.1）")
+    score_weight: float | None = Field(default=None, description="本节占技术分百分比")
+    word_budget: dict[str, int] | None = Field(default=None, description="分值与条款密度加权后的字数区间 {min_words, target_words, max_words}")
 
 
 class GlobalFactSheetUpdate(RequestBody):
@@ -198,6 +209,7 @@ class PlanRequest(RequestBody):
     auto_mount_unassigned: bool = Field(default=False, description="未挂载池非空时自动归入最匹配章节并确认（不含用户删章退回项）")
     acknowledge_scoring_missing: bool = Field(default=False, description="评分表信号存在但评分项未抽出时显式确认继续")
     global_fact_sheet: GlobalFactSheetUpdate | None = Field(default=None, description="确认目录前同步保存的全局项目事实表")
+    outline_mode: OutlineMode | None = Field(default=None, description="显式指定目录生成模式；不传按解析结果自动择优（评分镜像或主题模式）")
 
 
 class ChapterPlanPatch(RequestBody):
@@ -338,6 +350,33 @@ class Source(ResponseBody):
     file_id: str
     page: int
     quote: str
+
+
+class FormColumnSpec(ResponseBody):
+    """ISSUE-084 §2.2：招标形式要求表格列的语义角色映射。"""
+    raw_header: str
+    semantic_role: ColumnSemanticRole = "custom"
+    required: bool = True
+
+
+class FormRequirement(ResponseBody):
+    """ISSUE-084 §2.2：招标形式要求与格式模板；只增不删、读时兼容。"""
+    template_id: str = Field(description="稳定哈希 ID，如 form-<sha1[:10]>")
+    genre: FormGenre
+    title: str = ""
+    origin: Literal["format_zone", "scoring_remark", "body_instruction"] = "format_zone"
+    target_volume: Literal["technical", "business", "both", "packaging"] = "technical"
+    placement: Literal["inline_section", "standalone_attachment", "business_volume", "packaging_check"] = "inline_section"
+    columns: list[FormColumnSpec] = Field(default_factory=list)
+    fill_rules: dict[str, Any] = Field(default_factory=dict)
+    salutation: str = ""
+    body_mandates: list[str] = Field(default_factory=list)
+    closing_phrase: str = "特此承诺。"
+    signature_block: list[str] = Field(default_factory=list)
+    seal_rule: dict[str, Any] = Field(default_factory=dict)
+    electronic_spec: dict[str, Any] = Field(default_factory=dict)
+    linked_scoring_ids: list[str] = Field(default_factory=list)
+    source_ref: Source
 
 
 class TenderFile(ResponseBody):
@@ -969,6 +1008,11 @@ class TechnicalHeading(ResponseBody):
     task_id: str | None = None
     requirement_ids: list[str] = Field(default_factory=list)
     auto_mounted_ids: list[str] = Field(default_factory=list, description="初始编目确定性自动挂载归入本节的条款（允许用户可选微调）")
+    rendering_genre: RenderingGenre = Field(default="narrative", description="节体裁：叙述、承诺函、偏离表或结构化表格")
+    form_template_id: str | None = Field(default=None, description="关联的招标形式要求模板 ID")
+    scoring_item_id: str | None = Field(default=None, description="对应评分项标识（如 S-02 或 S-02.1）")
+    score_weight: float | None = Field(default=None, description="本节占技术分百分比")
+    word_budget: dict[str, int] | None = Field(default=None, description="分值与条款密度加权后的字数区间 {min_words, target_words, max_words}")
 
 
 class UnassignedRequirementItem(ResponseBody):
@@ -1056,6 +1100,8 @@ class GlobalFactSheet(ResponseBody):
 class TechnicalOutline(ResponseBody):
     title: str
     chapter_id: str
+    outline_mode: OutlineMode = Field(default="topic", description="目录生成模式：scoring_mirror=评分镜像 / topic=主题模式；读时兼容旧快照")
+    outline_mode_reason: str = Field(default="", description="选用该模式的透明原因（如回退主题模式的具体条件）")
     headings: list[TechnicalHeading]
     missing: list[str] = Field(default_factory=list, description="还没有挂进目录的条款")
     unassigned_requirements: list[UnassignedRequirementItem] = Field(default_factory=list, description="未挂载池：删除或未分配到章节的评分点与技术要求")
@@ -1289,6 +1335,8 @@ class Workspace(ResponseBody):
     response_tasks: list[ResponseTask] = Field(default_factory=list, description="响应任务（要求→章节映射）")
     coverage_rows: list[CoverageRow] = Field(default_factory=list, description="覆盖视图五行数据源")
     redline_board: RedlineBoard | None = Field(default=None, description="覆盖视图三栏红线台；任务级告警只在此聚合展示")
+    form_requirements: list[FormRequirement] = Field(default_factory=list, description="ISSUE-084：招标形式要求与格式模板（偏离表、承诺函、固定样表、签署盖章、电子版）")
+    form_compliance_checklist: list[dict[str, Any]] = Field(default_factory=list, description="ISSUE-084：商务/封装类形式要求检查清单（不塞入技术卷）")
     filtered_clause_rows: list[FilteredClauseRow] = Field(default_factory=list, description="已过滤的非技术/残句条款只读查阅区")
     tender_digest: dict[str, Any] | None = Field(default=None, description="三张清单：tech、scoring、rejection，带编号与原文页码")
     plan_validation: dict[str, Any] | None = Field(default=None, description="生成计划确定性校验结果")
