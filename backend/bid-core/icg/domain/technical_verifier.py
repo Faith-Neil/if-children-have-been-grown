@@ -151,7 +151,13 @@ def _period_slot(text: str, dimension: str):
 
 
 def _period_body_slots(body: str, keyword: str, dimension: str) -> list:
-    """按关键词就近抽取服务期/质保期数值，避免同句前一个期限串扰。"""
+    """按关键词就近抽取服务期/质保期数值，避免同句前一个期限串扰。
+
+    ISSUE-083 PR-2 §5.1：只收与本节比对同周期角色的句子——
+    「3 个月延保」（warranty_extension）与「两个月内制定预案」（plan_deadline）
+    不再被当成服务期/质保期冲突。
+    """
+    from icg.domain.technical_fact_sheet import classify_period_role
     blob = str(body or "")
     out: list = []
     units = r"个工作日|工作日|自然日|周|个月|月|年|天|日"
@@ -162,6 +168,9 @@ def _period_body_slots(body: str, keyword: str, dimension: str) -> list:
         ends = [blob.find(c, hit.end()) for c in ("。", "；", ";", chr(10))]
         end = min((pos for pos in ends if pos >= 0), default=len(blob))
         sentence = blob[start:end]
+        role = classify_period_role(sentence)
+        if role and role != dimension:
+            continue
         rel = hit.start() - start
         forward: list[tuple[int, str]] = []
         backward: list[tuple[int, str]] = []
@@ -486,15 +495,15 @@ def _year_achievement_sentences(body: str) -> list[str]:
 
 
 def _fabrication_warnings(body: str, workflow: dict | None) -> list[str]:
-    """轻量防造假核验：假人名与无材料佐证的具体年份客户战绩，仅提示不阻断。"""
-    corpus = _material_corpus(workflow)
-    warnings = _fake_person_name_warnings(body, corpus)
-    for sentence in _year_achievement_sentences(body):
-        if _achievement_supported(sentence, corpus):
-            continue
-        clip = sentence[:36] + ("…" if len(sentence) > 36 else "")
+    """编造类判定统一下沉 Evidence Gate（ISSUE-083 PR-2 §5.2，单轨）——
+    假人名与无佐证过往战绩的判定源是 `evidence_gate.scan_body`，本函数只做映射。"""
+    from icg.domain.evidence_gate import achievement_hits, person_name_hits
+    warnings: list[str] = []
+    for hit in person_name_hits(body, workflow=workflow)[:1]:
+        warnings.append(str(hit.get("message") or ""))
+    for hit in achievement_hits(body, workflow=workflow)[:1]:
+        clip = str(hit.get("excerpt") or "")[:36]
         warnings.append(f"疑似虚构过往战绩：{clip}未在项目材料中找到佐证，请人工复核")
-        break
     return warnings
 
 

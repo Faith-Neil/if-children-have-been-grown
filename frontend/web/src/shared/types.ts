@@ -326,20 +326,63 @@ export type SlaSlot = {
   value?: { low?: number | null; high?: number | null; unit?: string; raw?: string };
 };
 
+// ISSUE-083 PR-2：事实表条目结构化 {"value","source_kind","source_ref","period_type"}；
+// 兼容旧字符串（读时不做批量迁移）。
+export type FactValueObject = {
+  value: string;
+  source_kind?: 'tender_clause' | 'ledger' | 'manual' | 'model_candidate' | 'scoring_row' | 'legacy' | string;
+  source_ref?: string;
+  period_type?: 'service_period' | 'warranty_extension' | 'plan_deadline' | 'delivery_deadline' | 'warranty_period' | string;
+};
+export type FactScalar = string | FactValueObject;
 export type GlobalFactSheet = {
-  project_name: string;
-  client_name: string;
-  service_period: string;
-  warranty_period: string;
-  sla_response: string;
-  on_site_staff: string;
-  project_manager: string;
+  project_name: FactScalar;
+  client_name: FactScalar;
+  service_period: FactScalar;
+  warranty_period: FactScalar;
+  sla_response: FactScalar;
+  on_site_staff: FactScalar;
+  project_manager: FactScalar;
   target_models: string[];
-  tech_route: string;
+  tech_route: FactScalar;
   frozen_at?: string | null;
-  agency_name?: string;
+  agency_name?: FactScalar;
   identity_warnings?: string[];
   sla_slots?: SlaSlot[];
+  sla_terms?: Record<string, FactScalar>;
+  fact_audit?: Array<Record<string, unknown>>;
+};
+/** 事实标量取值：结构化对象取 .value，旧字符串原样。 */
+export function factScalar(value: FactScalar | null | undefined): string {
+  if (value && typeof value === 'object') return String(value.value ?? '');
+  return String(value ?? '');
+}
+export type CommitmentEntry = {
+  commitment_key: string;
+  category?: string;
+  tier?: 'T0' | 'T1' | 'T2' | 'T3';
+  frozen_value?: string;
+  stance?: string;
+  evidence_status?: string;
+  owner_chapter_id?: string;
+  decision?: 'approve' | 'reject';
+  decision_note?: string;
+  approved_by?: string;
+  approved_at?: string;
+  tender_baseline?: { value?: string; page?: number | null; quote?: string };
+};
+export type EvidenceGateHit = {
+  category: string;
+  excerpt?: string;
+  message?: string;
+  missing_evidence?: string;
+  action?: string;
+};
+export type EvidenceGateReport = {
+  mode?: string;
+  hits?: EvidenceGateHit[];
+  healed?: EvidenceGateHit[];
+  gaps?: EvidenceGateHit[];
 };
 export type TechnicalHeading = {
   level: number;
@@ -423,6 +466,8 @@ export type ResponseTask = {
   verification_status?: string;
   outline_number?: string | null;
   chapter_id?: string | null;
+  evidence_gate?: EvidenceGateReport;
+  section_selfheal?: Record<string, unknown>;
 };
 export type PlanValidation = {
   passed?: boolean;
@@ -485,7 +530,7 @@ export type TechnicalQuality = {
   warning_count?: number;
 };
 export type TechnicalSectionApplyResult = { chapter_id: string; chapter_revision: number; project_revision: number; input_fingerprint: string; section: string; section_key: string; mode: SectionApplyMode; before_body: string; after_body: string; content: string; technical_quality?: TechnicalQuality | null };
-export type Workspace = { revision: number; input_fingerprint: string; source_fingerprint?: string; parsed_source_fingerprint?: string; technical_extract_empty?: boolean; extract_degraded?: boolean; scoring_extract_missing?: boolean; scoring_fallback_truncated?: boolean; extract_timeout_count?: number; extract_pages_read?: number; outline_source?: string; tree_model_failed?: boolean; outline_reason?: string; technical_outline?: TechnicalOutline | null; global_fact_sheet?: GlobalFactSheet | null; technical_deviation_note?: string; technical_needs_review?: string[]; technical_kb?: TechnicalKbStatus | null; technical_quality?: TechnicalQuality | null; technical_verify?: unknown; response_tasks?: ResponseTask[]; coverage_rows?: CoverageRow[]; filtered_clause_rows?: FilteredClauseRow[]; tender_digest?: TenderDigest | null; plan_validation?: PlanValidation | null; technical_rag_audit?: TechnicalRagAuditRow[]; tender_index?: TenderIndexStatus | null; writer_model?: WriterModelStatus | null; project: Project; stage: string; files: TenderFile[]; requirements: Requirement[]; facts: Fact[]; conflicts: Conflict[]; chapters: Chapter[]; checks: Check[]; exports: Export[]; jobs: Job[]; parse_confirmed: boolean; plan_confirmed: boolean; sla?: ProjectSla | null; writing_plan?: WritingPlan; team?: ProjectTeam; permissions?: ProjectPermissions; volumes?: VolumeStatus[]; human_queue_pending?: number; omissions_pending?: number; project_status?: { status: string; label: string; read_only: boolean; registered: boolean; result?: string | null; result_label?: string | null; history: Array<Record<string, unknown>> } };
+export type Workspace = { commitment_ledger?: { entries?: CommitmentEntry[]; version?: number; frozen_at?: string } | null; revision: number; input_fingerprint: string; source_fingerprint?: string; parsed_source_fingerprint?: string; technical_extract_empty?: boolean; extract_degraded?: boolean; scoring_extract_missing?: boolean; scoring_fallback_truncated?: boolean; extract_timeout_count?: number; extract_pages_read?: number; outline_source?: string; tree_model_failed?: boolean; outline_reason?: string; technical_outline?: TechnicalOutline | null; global_fact_sheet?: GlobalFactSheet | null; technical_deviation_note?: string; technical_needs_review?: string[]; technical_kb?: TechnicalKbStatus | null; technical_quality?: TechnicalQuality | null; technical_verify?: unknown; response_tasks?: ResponseTask[]; coverage_rows?: CoverageRow[]; filtered_clause_rows?: FilteredClauseRow[]; tender_digest?: TenderDigest | null; plan_validation?: PlanValidation | null; technical_rag_audit?: TechnicalRagAuditRow[]; tender_index?: TenderIndexStatus | null; writer_model?: WriterModelStatus | null; project: Project; stage: string; files: TenderFile[]; requirements: Requirement[]; facts: Fact[]; conflicts: Conflict[]; chapters: Chapter[]; checks: Check[]; exports: Export[]; jobs: Job[]; parse_confirmed: boolean; plan_confirmed: boolean; sla?: ProjectSla | null; writing_plan?: WritingPlan; team?: ProjectTeam; permissions?: ProjectPermissions; volumes?: VolumeStatus[]; human_queue_pending?: number; omissions_pending?: number; project_status?: { status: string; label: string; read_only: boolean; registered: boolean; result?: string | null; result_label?: string | null; history: Array<Record<string, unknown>> } };
 
 export type SnippetSyncStatus = 'synced' | 'unsynced' | 'failed' | 'sync_failed' | string;
 export type SnippetPublication = {

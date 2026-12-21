@@ -46,6 +46,21 @@ def project_profile(workflow: dict | None) -> dict:
     return {"industry": industry, "confidence": hits / total, "hits": [industry], "corpus": corpus}
 
 
+def _covered_by_native(text: str, term: str, native: set[str]) -> bool:
+    """短语级命中（ISSUE-083 PR-2 S12）：外行词的每一处出现都被本域/通用 IT
+    更长短语完整覆盖时不算跨行业证据——IT 运维「备件库存」覆盖零售词「库存」。"""
+    body = str(text or "")
+    hits = [match.start() for match in re.finditer(re.escape(term), body)]
+    if not hits:
+        return True
+    for phrase in native:
+        if len(phrase) <= len(term) or term not in phrase:
+            continue
+        for match in re.finditer(re.escape(phrase), body):
+            hits = [pos for pos in hits if not (match.start() <= pos < match.end())]
+    return not hits
+
+
 def foreign_domain_terms(text: str, profile: dict | None) -> list[str]:
     prof = profile or {}
     own = str(prof.get("industry") or "generic")
@@ -62,6 +77,8 @@ def foreign_domain_terms(text: str, profile: dict | None) -> list[str]:
             if term in native:
                 continue
             if term in str(text or "") and term not in corpus and term not in foreign:
+                if _covered_by_native(text, term, native):
+                    continue
                 foreign.append(term)
     return sorted(foreign, key=len, reverse=True)
 

@@ -1642,3 +1642,6 @@
 | D-1287 | 2026-12-21 | [BE-ISS083-T01 交付说明](delivery/BE-ISS083-T01.md) | 交付 | pr1-rag-routing-sanitization-r1 | in-review | ISSUE-083 / BE-ISS083-T01 | PR-1 RAG 精准选库、四维标签、章节路由与净化交付记录 |
 | D-1288 | 2026-12-21 | [BE-ISS083-T01 代码说明](code/BE-ISS083-T01.md) | 代码 | pr1-rag-routing-sanitization-r1 | in-review | ISSUE-083 / BE-ISS083-T01 | taxonomy 数据驱动、库内分位归一、scrub_fact_tokens 实现说明 |
 | D-1289 | 2026-12-21 | [ISSUE-083 PR-1 验证记录](testing/iss083-pr1-rag-routing-sanitization-2026-12-21.md) | 测试 | pr1-rag-routing-sanitization-r1 | in-review | ISSUE-083 | 新增 26 例合成测试与全套门禁实跑记录 |
+| D-1290 | 2026-12-21 | [BE-ISS083-T02 交付说明](delivery/BE-ISS083-T02.md) | 交付 | pr2-fact-sheet-evidence-gate-r1 | in-review | ISSUE-083 / BE-ISS083-T02 | PR-2 事实表纠偏、四层写作约束、Evidence Gate、承诺分级与跨章去重交付记录 |
+| D-1291 | 2026-12-21 | [BE-ISS083-T02 代码说明](code/BE-ISS083-T02.md) | 代码 | pr2-fact-sheet-evidence-gate-r1 | in-review | ISSUE-083 / BE-ISS083-T02 | evidence_gate/section_selfheal/cross_dedupe 与承诺分级实现说明 |
+| D-1292 | 2026-12-21 | [ISSUE-083 PR-2 验证记录](testing/iss083-pr2-fact-sheet-evidence-gate-2026-12-21.md) | 测试 | pr2-fact-sheet-evidence-gate-r1 | in-review | ISSUE-083 | 新增 36 例合成测试与全套门禁实跑记录 |

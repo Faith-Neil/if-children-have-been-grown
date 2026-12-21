@@ -914,7 +914,8 @@ def produce_section(title: str, row: dict, model: Any, *, knowledge: str = "",
                     cancel: Any = None, foreign_names: list[str] | None = None,
                     path: str = "", neighbors: str = "", running_summary: str = "",
                     chapter_number: str = "", memory_block: str = "",
-                    knowledge_blocks: dict[str, str] | None = None) -> str:
+                    knowledge_blocks: dict[str, str] | None = None,
+                    materials: str = "") -> str:
     rows = requirements or ([row] if row else [])
     primary = rows[0] if rows else (row or {})
     emitted = False
@@ -928,7 +929,10 @@ def produce_section(title: str, row: dict, model: Any, *, knowledge: str = "",
         )
         weight = _section_weight(rows, task)
         profile = _section_profile(weight)
-        text = _complete_section(model, user, on_delta=on_delta, cancel=cancel, profile=profile)
+        from icg.domain.section_selfheal import bidder_self_name
+        from icg.domain.technical_section_prompt import section_system_v2
+        system_prompt = section_system_v2(bidder_self_name(workflow))
+        text = _complete_section(model, user, on_delta=on_delta, cancel=cancel, profile=profile, system=system_prompt)
         emitted = on_delta is not None
         reason = _finish_reason(model)
         if reason == "length":
@@ -976,6 +980,22 @@ def produce_section(title: str, row: dict, model: Any, *, knowledge: str = "",
     from icg.domain.export_sanitizer import normalize_written_markdown, strip_duplicate_title
     text = strip_duplicate_title(text, title)
     text = normalize_written_markdown(text, chapter_number=chapter_number)
+    # ISSUE-083 PR-2 §4.4：L3 写后静默自愈（自称统一/机械前缀/表格占位/伪标题），
+    # 紧接着 Evidence Gate mode="heal" 的可自愈处置；结果写 task.evidence_gate。
+    try:
+        from icg.domain.section_selfheal import heal_section_body
+        text, selfheal_report = heal_section_body(text, workflow=workflow)
+        if isinstance(task, dict) and selfheal_report.get("changed"):
+            task.setdefault("section_selfheal", selfheal_report)
+    except Exception:
+        pass
+    try:
+        from icg.domain.evidence_gate import run_heal
+        text, gate_report = run_heal(text, workflow=workflow, task=task, materials=materials)
+        if isinstance(task, dict):
+            task["evidence_gate"] = gate_report
+    except Exception:
+        pass
     if len(str(text or "").strip()) < 40:
         raise RuntimeError("本节不完整")
     return text
@@ -1296,7 +1316,7 @@ def _retrieve_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: 
 
 def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dict, knowledge_base: Any,
                company_id: str, emit: Callable[[dict], None] | None, cancel: Any,
-               plan_ctx: dict | None = None, retrieved: dict | None = None) -> dict:
+               plan_ctx: dict | None = None, retrieved: dict | None = None, materials: str = "") -> dict:
     """写一节。只返回这一节的正文和任务补丁，不改共享的 bodies。"""
     from icg.domain.technical_rag import knowledge_prompt_block, rag_summary, retrieve_for_section, section_query
     from icg.infra.openai_model import ModelCancelled
@@ -1409,6 +1429,7 @@ def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dic
             running_summary=ctx.get("running_summary") or "",
             chapter_number=(str(heading.get("number") or "") if "." not in str(heading.get("number") or "") else ""),
             memory_block=ctx.get("memory_block") or "", knowledge_blocks=knowledge_blocks,
+            materials=materials,
         )
     except ModelCancelled:
         if emit is not None:
@@ -1514,6 +1535,13 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
     # 写前自动冻结承诺账本；人工事实表修改由账本构建逻辑优先采用。
     from icg.domain.commitment_ledger import freeze_commitment_ledger, ledger_entries
     freeze_commitment_ledger(workflow)
+    # 终修 #4：企业资料视图（矩阵已绑定证据 + 拟派人员 + 适用公司证书/产品材料），
+    # 生成期 Evidence Gate 与检查/定稿/导出使用完全一致的资料口径。
+    try:
+        from icg.domain.evidence_gate import enterprise_materials_view
+        gate_materials = enterprise_materials_view(state, project_id, workflow)
+    except Exception:
+        gate_materials = ""
     # 写作规划卡：按确认目录全量确定性重算。主责表格分配依赖同章兄弟节，
     # 因此不能沿用早期按单节独立推断的旧卡，否则会把“每节必写表”的矛盾指令继续传给模型。
     all_outline_leaves = _leaves(outline)
@@ -1657,7 +1685,7 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
         listener = emit if on_event is not None else None
         patch = _draft_one(
             heading, rows, tasks, model, workflow, knowledge_base, company_id, listener, cancel,
-            plan_ctx=plan_ctx, retrieved=retrieved,
+            plan_ctx=plan_ctx, retrieved=retrieved, materials=gate_materials,
         )
         breaker_note(patch)
         return patch
@@ -1768,6 +1796,26 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
             reviews.add(_leaf_key(item))
     intro = preamble(current, outline)
     chapter.content = (f"{intro}\n\n" if intro else "") + _assemble(outline, bodies, reviews)
+    # ISSUE-083 PR-2 §5.4：跨节 SimHash 去重（≥0.78 且 ≥120 字；表格/独立产品名/
+    # 专属评分点段不替换；替换写审计日志；数值冲突段交 metric_slots.compare）。
+    try:
+        from icg.domain.cross_dedupe import dedupe_cross_sections
+        # 终修 #6：无论整卷生成还是部分重试，仅本轮「成功生成并应用正文补丁」的节
+        # 允许被去重改写；失败（保留旧正文）、取消或跳过的节只作只读参考参与
+        # 归属与相似判定，正文逐字节不动。
+        key_number = {_leaf_key(item): str(item.get("number") or "").strip() for item in headings}
+        editable = {
+            key_number.get(str(patch.get("key") or ""), "")
+            for patch in patches
+            if patch.get("body") and not patch.get("failed") and not patch.get("cancelled")
+        }
+        editable.discard("")
+        chapter.content, dedupe_audit = dedupe_cross_sections(
+            chapter.content, outline, workflow=workflow, now_iso=_now_iso(), editable_sections=editable)
+        if dedupe_audit:
+            workflow.setdefault("cross_dedupe_audit", []).extend(dedupe_audit)
+    except Exception:
+        pass
     from icg.domain.technical_quality import apply_quality_markers, evaluate_quality
     quality = evaluate_quality(workflow, chapter.content)
     chapter.content = apply_quality_markers(chapter.content, quality.get("review_titles") or [], outline)

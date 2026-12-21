@@ -7,7 +7,24 @@ import hashlib
 import re
 from typing import Any
 
-from icg.domain.domain import iso_time
+from icg.domain.domain import DomainError, iso_time
+
+# ISSUE-083 PR-2 §5.3：承诺分级 T0～T3。
+# T0 招标强制 / T1 已登记可承诺 / T2 增值承诺（未拍板写 [待商务确认]，拍板转 T1）/
+# T3 法律资金类（模型不得生成，正文出现即阻断，只允许来自招标原文）。
+COMMITMENT_TIERS = frozenset({"T0", "T1", "T2", "T3"})
+
+
+def _entry_tier(category: str, stance: str, manual: str, baseline: str) -> str:
+    """冻结条目自动分级：招标硬要求 T0；已登记（人工/可追溯历史）T1；
+    超出招标的让利类承诺 T2；T3 永不自动产生（法律措辞只允许来自招标原文）。"""
+    if stance == "exceed" and not manual:
+        return "T2"
+    if manual:
+        return "T1"
+    if category == "redline" or stance in ("comply", "missing_evidence"):
+        return "T0"
+    return "T1"
 
 _PRIVATE_FACT = re.compile(r"姓名|履历|简历|业绩|合同|证书|资质|案例|社保|职称|项目经理|负责人")
 _NUMERIC = re.compile(r"\d+(?:\.\d+)?\s*(?:分钟|小时|天|日|周|个月|月|年|人|名|次|台|套|%|％)")
@@ -77,17 +94,18 @@ def _baseline(text: str) -> str:
 
 
 def _manual_value(family: str, key: str, sheet: dict) -> str:
+    from icg.domain.technical_fact_sheet import fact_value
     scalars = {
         "sla.response": "sla_response",
         "warranty.period": "warranty_period",
     }
-    if key in scalars and str(sheet.get(scalars[key]) or "").strip():
-        return str(sheet.get(scalars[key]) or "").strip()
+    if key in scalars and fact_value(sheet.get(scalars[key])):
+        return fact_value(sheet.get(scalars[key]))
     if key == "service_duration" or key.startswith("service_duration."):
-        if str(sheet.get("service_period") or "").strip():
-            return str(sheet.get("service_period") or "").strip()
-    if key == "headcount.onsite" and str(sheet.get("on_site_staff") or "").strip():
-        return str(sheet.get("on_site_staff") or "").strip()
+        if fact_value(sheet.get("service_period")):
+            return fact_value(sheet.get("service_period"))
+    if key == "headcount.onsite" and fact_value(sheet.get("on_site_staff")):
+        return fact_value(sheet.get("on_site_staff"))
     terms = sheet.get("sla_terms") if isinstance(sheet.get("sla_terms"), dict) else {}
     value = str(terms.get(key) or "").strip()
     return value
@@ -126,9 +144,10 @@ def _owner_chapter(workflow: dict, rid: str) -> str:
 
 
 def _company_evidence(workflow: dict, sheet: dict, text: str) -> bool:
+    from icg.domain.technical_fact_sheet import fact_value
     blob = _compact(text)
     if re.search(r"项目经理|负责人|人员|团队|姓名|履历|社保", blob):
-        return bool(workflow.get("proposed_staff") or str(sheet.get("project_manager") or "").strip() or str(sheet.get("on_site_staff") or "").strip())
+        return bool(workflow.get("proposed_staff") or fact_value(sheet.get("project_manager")) or fact_value(sheet.get("on_site_staff")))
     if re.search(r"业绩|合同|案例", blob):
         facts = workflow.get("facts") or {}
         return bool(facts or sheet.get("asset_profile") or sheet.get("service_modules"))
@@ -143,6 +162,9 @@ def entries_from_workflow(workflow: dict) -> list[dict[str, Any]]:
     rows = []
     for row in (workflow.get("requirements") or {}).values():
         if not isinstance(row, dict) or row.get("merged_into") or not row.get("technical_clause"):
+            continue
+        if row.get("superseded_by") or str(row.get("effective_status") or "") == "superseded":
+            # 终修 #1：已替代/废止条款不再进入账本——重冻也不会带回旧版义务。
             continue
         if str(row.get("requirement_scope") or "") in ("non_technical", "fragment_filtered"):
             continue
@@ -194,10 +216,41 @@ def entries_from_workflow(workflow: dict) -> list[dict[str, Any]]:
             "tender_baseline": {"value": baseline, "page": source.get("page"), "quote": str(source.get("quote") or "")[:240]},
             "frozen_value": frozen,
             "stance": stance,
+            "tier": _entry_tier(category, stance, manual, baseline),
             "evidence_status": evidence_status,
             "owner_chapter_id": _owner_chapter(workflow, rid),
             "source_requirement_ids": [rid] if rid else [],
         })
+    # 已拍板决策跨重冻结保留（终修 #3）：approve 与 reject 连同审批记录一并续存，
+    # 但严格绑定「稳定条款身份 + 归一化承诺值 + 有效依据」——承诺值或招标依据
+    # 发生变化时绝不沿用旧批准/旧拒绝，重新判级并要求重新拍板。
+    def _norm_value(value: object) -> str:
+        import re as _re
+        return _re.sub(r"\s+", "", str(value or ""))
+
+    previous_entries = (
+        ((workflow.get("technical_facts") or {}).get("commitment_ledger") or {}).get("entries") or []
+    )
+    decided = {
+        str(item.get("commitment_key") or ""): item
+        for item in previous_entries
+        if isinstance(item, dict) and str(item.get("decision") or "") in ("approve", "reject")
+    }
+    for entry in entries:
+        prior = decided.get(str(entry.get("commitment_key") or ""))
+        if prior is None:
+            continue
+        prior_baseline = str((prior.get("tender_baseline") or {}).get("value") or "")
+        entry_baseline = str((entry.get("tender_baseline") or {}).get("value") or "")
+        same_value = _norm_value(prior.get("frozen_value")) == _norm_value(entry.get("frozen_value"))
+        same_basis = _norm_value(prior_baseline) == _norm_value(entry_baseline)
+        if not (same_value and same_basis):
+            continue
+        for field in ("decision", "decision_note", "approved_by", "approved_at"):
+            if prior.get(field):
+                entry[field] = prior[field]
+        if str(prior.get("decision") or "") == "approve":
+            entry["tier"] = "T1"
     return entries
 
 
@@ -220,7 +273,101 @@ def freeze_commitment_ledger(workflow: dict, *, now: float | None = None) -> dic
 def ledger_entries(workflow: dict | None) -> list[dict[str, Any]]:
     facts = (workflow or {}).get("technical_facts") or {}
     ledger = facts.get("commitment_ledger") or {}
-    return [dict(item) for item in (ledger.get("entries") or []) if isinstance(item, dict)]
+    out: list[dict[str, Any]] = []
+    for item in ledger.get("entries") or []:
+        if not isinstance(item, dict):
+            continue
+        entry = dict(item)
+        # 读时兼容缺省 T1（§7.3 向后兼容：不做批量库迁移）。
+        if str(entry.get("tier") or "") not in COMMITMENT_TIERS:
+            entry["tier"] = "T1"
+        out.append(entry)
+    return out
+
+
+def find_entry(workflow: dict | None, entry_id: str) -> dict[str, Any] | None:
+    for entry in ledger_entries(workflow):
+        if str(entry.get("commitment_key") or "") == str(entry_id or ""):
+            return entry
+    return None
+
+
+def t2_pending_workflow(workflow: dict | None) -> list[dict[str, Any]]:
+    """未拍板的 T2 增值承诺（已 approved_by/decision=approve 的不计）。"""
+    out: list[dict[str, Any]] = []
+    for entry in ledger_entries(workflow):
+        if str(entry.get("tier") or "T1") != "T2" or entry.get("approved_by"):
+            continue
+        out.append({"entry_id": str(entry.get("commitment_key") or ""),
+                    "excerpt": str(entry.get("frozen_value") or "")[:60]})
+    return out
+
+
+def apply_decision(workflow: dict, entry_id: str, decision: str, note: str, user: Any, *, now: float | None = None) -> dict[str, Any]:
+    """商务拍板：T2 approve → 转 T1；reject → 保留条目但标记拒绝（正文只出提示不承诺）。
+    账本版本 +1 触发 distilled_ledger_version 失效重算。返回更新后的条目。"""
+    facts = workflow.setdefault("technical_facts", {})
+    ledger = facts.setdefault("commitment_ledger", {"entries": [], "version": 0})
+    entries = ledger.get("entries") or []
+    target = None
+    for item in entries:
+        if isinstance(item, dict) and str(item.get("commitment_key") or "") == str(entry_id or ""):
+            target = item
+            break
+    if target is None:
+        raise DomainError(404, "NOT_FOUND", "未找到该承诺账本条目。")
+    tier = str(target.get("tier") or "T1")
+    if tier == "T3":
+        raise DomainError(409, "COMMITMENT_DECISION_REQUIRED", "法律/资金类承诺不可在线拍板，须按招标文件与法务流程线下确认。")
+    if tier not in ("T1", "T2"):
+        raise DomainError(422, "VALIDATION_ERROR", "该承诺条目当前级别不支持拍板。")
+    if decision == "approve" and tier == "T1":
+        # T1 已登记可承诺；幂等允许重复批准留痕。
+        pass
+    target["decision"] = decision
+    target["decision_note"] = str(note or "")[:500]
+    target["approved_by"] = getattr(getattr(user, "user", user), "id", "") or str(getattr(user, "id", "") or "")
+    target["approved_at"] = iso_time(now)
+    if decision == "approve":
+        target["tier"] = "T1"
+    elif decision == "reject" and tier == "T2":
+        target["tier"] = "T2"
+        target["decision"] = "reject"
+    ledger["version"] = int(ledger.get("version") or 0) + 1
+    return target
+
+
+class CommitmentLedgerMixin:
+    """承诺账本拍板领域编排 Mixin（ISSUE-083 PR-2 §5.3）。"""
+
+    def decide_commitment(self, principal: Any, project_id: str, entry_id: str, payload: dict,
+                          expected: str | None, key: str | None) -> dict[str, Any]:
+        decision = str(payload.get("decision") or "").strip()
+        if decision not in ("approve", "reject"):
+            raise DomainError(422, "VALIDATION_ERROR", "decision 仅支持 approve|reject。")
+        note = str(payload.get("note") or "").strip()
+
+        def operation(state, project, workflow):
+            from icg.domain.project_access import lead, is_platform_super, normalize_role
+            # 仅项目负责人或商务角色（公司管理员）可调拍板接口。
+            allowed = (
+                lead(state, project_id, principal.user.id)
+                or normalize_role(principal.user.role) == "company_admin"
+                or is_platform_super(principal.user)
+            )
+            if not allowed:
+                raise DomainError(403, "FORBIDDEN", "承诺拍板仅限项目负责人或商务角色办理。")
+            entry = apply_decision(
+                workflow, entry_id, decision, note, principal, now=self.demo._now()
+            )
+            version = int(((workflow.get("technical_facts") or {}).get("commitment_ledger") or {}).get("version") or 0)
+            self._audit(
+                state, principal, project_id, "commitment.decision",
+                {"entry_id": entry_id, "decision": decision, "tier": entry.get("tier"), "ledger_version": version},
+            )
+            return {"entry": entry, "ledger_version": version}
+
+        return self._write(principal, project_id, f"commitment.decision:{entry_id}", payload, expected, key, operation)
 
 
 def partition_for_section(entries: list[dict[str, Any]], section_keys: set[str], limit: int = 12) -> tuple[list[dict], list[dict]]:

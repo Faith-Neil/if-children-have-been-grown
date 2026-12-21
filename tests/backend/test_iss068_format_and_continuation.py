@@ -89,7 +89,9 @@ def test_length_finish_reason_uses_continuation_system(monkeypatch):
 
     def fake_complete(model, user, *, on_delta, cancel, profile=None, system=None):
         calls.append(system)
-        if system in (None, SECTION_SYSTEM):
+        # ISSUE-083 PR-2：首轮 System Prompt 升级为 section_system_v2（自称可配），
+        # 续写轮仍固定使用 _CONTINUE_SYSTEM；按续写轮特征区分即可。
+        if system != _CONTINUE_SYSTEM:
             return "本节先写巡检组织和记录要求，"
         return "随后补充复核、报告输出与归档闭环，确保执行过程完整可追溯。"
 

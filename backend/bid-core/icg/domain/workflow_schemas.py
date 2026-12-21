@@ -982,16 +982,63 @@ class UnassignedRequirementItem(ResponseBody):
     pool_origin: str = Field(default="", description="退回原因：user_removed=用户删章退回（自动挂载绝不再挂走）")
 
 
+class FactValueObject(ResponseBody):
+    """ISSUE-083 PR-2 §5.1：结构化事实条目；读时兼容旧字符串形态。"""
+    value: str = ""
+    source_kind: str = Field(default="", description="tender_clause|ledger|manual|model_candidate|scoring_row|legacy")
+    source_ref: str = ""
+    period_type: str = ""
+
+
+ScalarFact = str | FactValueObject
+
+
+class CommitmentEntry(ResponseBody):
+    commitment_key: str = ""
+    category: str = ""
+    frozen_value: str = ""
+    stance: str = ""
+    tier: str = Field(default="T1", description="T0 招标强制 / T1 已登记可承诺 / T2 增值待拍板 / T3 法律资金类")
+    evidence_status: str = ""
+    owner_chapter_id: str = ""
+    decision: str | None = None
+    decision_note: str | None = None
+    approved_by: str | None = None
+    approved_at: str | None = None
+
+
+class CommitmentDecisionRequest(RequestBody):
+    decision: Literal["approve", "reject"]
+    note: str = Field(default="", max_length=500, description="拍板意见")
+
+
+class EvidenceGateItem(ResponseBody):
+    section_key: str = ""
+    section_number: str = ""
+    category: str = ""
+    quote: str = ""
+    action: str = ""
+    missing_sources: list[str] = Field(default_factory=list)
+    release_key: str = ""
+
+
+class EvidenceGateResult(ResponseBody):
+    mode: str = ""
+    items: list[EvidenceGateItem] = Field(default_factory=list)
+    healed: int = 0
+    blocked: int = 0
+
+
 class GlobalFactSheet(ResponseBody):
-    project_name: str = ""
-    client_name: str = ""
-    service_period: str = ""
-    warranty_period: str = ""
-    sla_response: str = ""
-    on_site_staff: str = ""
-    project_manager: str = ""
+    project_name: ScalarFact = ""
+    client_name: ScalarFact = ""
+    service_period: ScalarFact = ""
+    warranty_period: ScalarFact = ""
+    sla_response: ScalarFact = ""
+    on_site_staff: ScalarFact = ""
+    project_manager: ScalarFact = ""
     target_models: list[str] = Field(default_factory=list)
-    tech_route: str = ""
+    tech_route: ScalarFact = ""
     sla_terms: dict[str, str] | None = None
     asset_profile: dict[str, str] | None = None
     scoring_decisions: dict[str, str] | None = None
@@ -1002,6 +1049,8 @@ class GlobalFactSheet(ResponseBody):
     sla_slots: list[dict[str, Any]] = Field(default_factory=list, description="SLA/人数/频次量化承诺槽位（只读派生）")
     agency_name: str = Field(default="", description="角色锚定抽取的招标代理机构（只读派生）")
     identity_warnings: list[str] = Field(default_factory=list, description="采购人/项目名疑似代理特征的人工复核警示（只读派生）")
+    commitment_ledger: dict[str, Any] | None = Field(default=None, description="冻结承诺账本（含 tier 分级）")
+    fact_sources: dict[str, FactValueObject] | None = Field(default=None, description="事实条目来源元数据（只读派生，值域见 FactValueObject）")
 
 
 class TechnicalOutline(ResponseBody):
@@ -1250,6 +1299,8 @@ class MutationResult(ResponseBody):
     split_ids: list[str] | None = None
     merged_ids: list[str] | None = None
     suggestion: MergeSuggestion | None = None
+    entry: CommitmentEntry | None = Field(default=None, description="承诺账本条目（拍板结果）")
+    ledger_version: int | None = Field(default=None, description="承诺账本版本号")
     replacement: TenderFile | None = Field(default=None, description="设为被替代时的新版文件")
     rechecks: int | None = Field(default=None, description="旧版中人工改过、回到待确认由人核对的条目数")
 

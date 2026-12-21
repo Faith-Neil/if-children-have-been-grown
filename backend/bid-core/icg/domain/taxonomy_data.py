@@ -126,3 +126,22 @@ def route_allows_fault_cases(section_type: str) -> bool:
         return float(route_for(section_type).get("fault_cases") or 0) > 0
     except (TypeError, ValueError):
         return False
+
+
+def legal_terms_data() -> dict[str, Any]:
+    """Evidence Gate 法律词表与百分比判定上下文（legal_terms.json）。"""
+    return _load("legal_terms.json")
+
+
+def t3_legal_terms() -> list[str]:
+    return [str(t) for t in legal_terms_data().get("t3_legal_terms") or [] if str(t).strip()]
+
+
+def monitoring_context_terms() -> list[str]:
+    """常规工程监控告警上下文指标词——邻近的百分比是阈值写法，不是承诺口径。"""
+    return [str(t) for t in legal_terms_data().get("monitoring_context_terms") or [] if str(t).strip()]
+
+
+def commitment_percent_contexts() -> list[str]:
+    """承诺性/战绩性百分比语境词——这类百分比必须可追溯。"""
+    return [str(t) for t in legal_terms_data().get("commitment_percent_contexts") or [] if str(t).strip()]

@@ -57,7 +57,7 @@
 | 项目 | 内容 |
 |---|---|
 | Task ID | BE-ISS083-T02 |
-| 状态 | planned |
+| 状态 | in-review |
 | 输入 | 定稿设计 §4.2～§4.4、§5 全部、§2 S6/S12/S13；BE-ISS083-T00 合入 main |
 | 目标 | 事实表带来源与周期类型；L1/L2 写作约束；L3 写后自愈；硬 Evidence Gate（三证据源、分层阻断）；承诺分级 T0～T3 与商务拍板接口；跨章去重 |
 | 涉及路径 | `domain/technical_fact_sheet.py`、`domain/technical_model_extract.py`、`domain/technical_fact_prefill.py`、`domain/technical_verifier.py`、`domain/commitment_ledger.py`、`domain/technical_section_prompt.py`、`domain/text_humanizer.py`、`domain/export_sanitizer.py`、`domain/check_orchestrator.py`、`domain/volume_finalize.py`、`domain/industry_profile.py`、`taxonomy/industry_lexicon.json`、新增 `domain/evidence_gate.py`、`domain/section_selfheal.py`、`taxonomy/legal_terms.json`、承诺拍板路由、`domain/workflow_schemas.py`；前端拍板抽屉与节级 gate 显示 |
