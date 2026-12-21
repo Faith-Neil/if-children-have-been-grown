@@ -1015,12 +1015,27 @@ def _cross_score_item_conflict(row: dict, clause: TechnicalClause) -> bool:
 
 def _remember_scoring(row: dict, clause: TechnicalClause) -> None:
     """模型三张清单里的评分项、分值、评分标准与★标记，挂到要求行上供清单与目录使用。"""
-    for key in ("score_item", "criteria", "star", "score_point"):
+    for key in ("score_item", "criteria", "star", "score_point", "response_mode"):
         value = clause.extra.get(key)
         if value not in (None, "") and not row.get(key):
             row[key] = value
     if clause.extra.get("score") is not None and row.get("score") is None:
         row["score"] = clause.extra["score"]
+    if row.get("section_kind") == "scoring" or row.get("score_item"):
+        from icg.domain.scoring_table import infer_response_mode, scoring_volume
+        volume = str(clause.extra.get("volume") or "")
+        if volume not in {"technical", "business", "price"}:
+            volume = scoring_volume(
+                str(row.get("score_item") or row.get("text") or ""), str(row.get("criteria") or ""),
+                str(row.get("category") or ""), str((row.get("source") or {}).get("quote") or row.get("text") or ""),
+            )
+        if volume in {"business", "price"}:
+            # requirements.volume 只表示投标分册路由（technical/business）；price 是评分来源分类，
+            # 不是可写分册。价格/商务评分点默认归入商务卷，来源分类另存 scoring_volume。
+            row["volume"] = "business"
+        row["scoring_volume"] = volume
+        if str(row.get("response_mode") or "") not in {"narrative", "evidentiary", "hybrid"}:
+            row["response_mode"] = infer_response_mode(str(row.get("score_item") or row.get("text") or ""), str(row.get("criteria") or ""), volume)
     if _valid_score_value(row.get("score")):
         row["score_point"] = False
 

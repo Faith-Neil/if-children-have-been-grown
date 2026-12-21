@@ -2,9 +2,42 @@
 # 它解决什么问题：目录编排、覆盖视图和正文约束共用同一份带编号、可追溯原文的清单。
 from __future__ import annotations
 
+import re
 from typing import Any
 
 NON_SERVICE_SECTION_KINDS = frozenset({"business", "qualification"})
+
+
+def scoring_volume_for_row(row: dict) -> str:
+    """评分来源三分流读时兼容：scoring_volume 优先，存量行按通用公式/分区语义推断。
+
+    requirements.volume 是投标分册路由（只有 technical/business），不能混入 price；
+    这里绝不把它当作评分来源分类，避免价格行因归商务卷而丢失 price 事实。
+    """
+    explicit = str(row.get("scoring_volume") or "")
+    if explicit in {"technical", "business", "price"} and (row.get("section_kind") == "scoring" or row.get("score_item")):
+        # 评分行仍要重新识别价格公式，防止存量 technical 遮盖 price。
+        from icg.domain.scoring_table import scoring_volume
+        inferred = scoring_volume(
+            str(row.get("score_item") or row.get("text") or ""), str(row.get("criteria") or ""),
+            str(row.get("category") or ""), str((row.get("source") or {}).get("quote") or row.get("text") or ""),
+        )
+        return explicit if explicit != "technical" or inferred == "technical" else inferred
+    from icg.domain.scoring_table import scoring_volume
+    return scoring_volume(
+        str(row.get("score_item") or row.get("text") or ""), str(row.get("criteria") or ""),
+        str(row.get("category") or ""), str((row.get("source") or {}).get("quote") or row.get("text") or ""),
+    )
+
+
+def scoring_response_mode(row: dict) -> str:
+    explicit = str(row.get("response_mode") or "")
+    if explicit in {"narrative", "evidentiary", "hybrid"}:
+        return explicit
+    from icg.domain.scoring_table import infer_response_mode
+    return infer_response_mode(
+        str(row.get("score_item") or row.get("text") or ""), str(row.get("criteria") or ""), scoring_volume_for_row(row),
+    )
 
 
 def _rows(workflow: dict) -> list[dict]:
@@ -21,6 +54,14 @@ def _rows(workflow: dict) -> list[dict]:
         # 被并入的条款由保留它的完整句代表，不再作为独立的目录输入或评分点出现。
         if (not row.get("technical_clause") or row.get("status") == "rejected"
                 or row.get("merged_into") or row.get("section_kind") in NON_SERVICE_SECTION_KINDS):
+            continue
+        if (row.get("section_kind") == "scoring" or row.get("score_item")) and scoring_volume_for_row(row) != "technical":
+            intercepted.append({
+                "requirement_id": row.get("id"),
+                "text": str(row.get("extracted_summary") or row.get("text") or "")[:120],
+                "reason": "scoring_volume_" + scoring_volume_for_row(row),
+                "category": "scoring_volume",
+            })
             continue
         # Devin Review 修复4：整条豁免（未要求驻场不含本条类）派生行不得获得 T/S 编号、
         # 不得进入模型目录规划输入——与 _mountable_clauses 同一豁免口径；矩阵中保留行供审计。
@@ -71,6 +112,47 @@ def _chunk_id(row: dict) -> str:
 
 def _quote(row: dict) -> str:
     return str((row.get("source") or {}).get("quote") or row.get("text") or "")[:400]
+
+
+def triage_rejection_item(item: dict | str) -> str:
+    """废标/否决项五类分流：技术红线 / 商务 / 资格 / 格式 / 未分类。
+
+    判定复用 technical_clause_cleaning 的非技术类目与投标人技术义务正则；
+    混合句中确有投标人侧可执行技术义务时优先保留为 tech_redline。
+    """
+    if isinstance(item, dict):
+        text = " ".join(str(part or "") for part in (item.get("text"), item.get("quote")))
+        explicit = str(item.get("category") or "").strip()
+    else:
+        text = str(item or "")
+        explicit = ""
+    if explicit in {"tech_redline", "business", "qualification", "format", "unclassified"}:
+        return explicit
+    from icg.domain.technical_clause_cleaning import (
+        _BIDDER_OBLIGATION,
+        _has_executable_technical_obligation,
+        _has_technical_obligation,
+        non_tech_category,
+    )
+    if _has_executable_technical_obligation(text) and _BIDDER_OBLIGATION.search(text):
+        return "tech_redline"
+    category = non_tech_category(text)
+    if category == "qualification":
+        return "qualification"
+    if category in {"format", "format_sample"}:
+        return "format"
+    if category:
+        return "business"
+    if _has_technical_obligation(text):
+        return "tech_redline"
+    # 否决清单的上下文已经表明这是否决/无效后果；服务方案、技术方案、运维保障等
+    # 方案类对象即使缺少「投标人须」主语，也仍是技术红线。资格证照门槛则在
+    # 非技术规则漏判时兜底归入 qualification，不进入技术大纲。
+    if re.search(r"营业执照|资格证|资质证书|认证证书|社保缴纳|纳税证明|审计报告|财务报告", text):
+        return "qualification"
+    if re.search(r"(?:服务|技术|实施|运维|应急|巡检|保障)(?:方案|措施|计划)|方案.{0,8}(?:投标无效|无效投标|否决|废标)", text):
+        return "tech_redline"
+    return "unclassified"
 
 
 def _rejections(workflow: dict) -> list[dict]:
@@ -136,17 +218,22 @@ def recover_scoring_table_rows(workflow: dict) -> list[dict]:
                 name, score, criteria = parse_score_table_row(fake)
                 if name and score is not None:
                     fake.update({"score_item": name, "score": score, "criteria": criteria})
-                    recovered.append(fake)
+                    volume = scoring_volume_for_row(fake)
+                    if volume == "technical":
+                        fake["scoring_volume"] = volume
+                        fake["response_mode"] = scoring_response_mode(fake)
+                        recovered.append(fake)
     # 列感知解析命中的行同样作为回补候选（表头变体/跨页续表形态）。
     table_rows, _audit = parse_scoring_tables(all_pages)
     known = {str(row.get("score_item") or "") for row in recovered}
     for scoring_row in table_rows:
-        if not scoring_row.item or scoring_row.item in known:
+        if not scoring_row.item or scoring_row.item in known or scoring_row.volume != "technical":
             continue
         known.add(scoring_row.item)
         recovered.append({
             "id": "", "text": scoring_row.item, "section_kind": "scoring",
             "score_item": scoring_row.item, "score": scoring_row.score, "criteria": scoring_row.criteria,
+            "scoring_volume": scoring_row.volume, "response_mode": scoring_row.response_mode,
             "source": {"quote": scoring_row.quote or scoring_row.item, "page": scoring_row.page},
         })
     return recovered
@@ -208,6 +295,7 @@ def build_digest(workflow: dict) -> dict[str, Any]:
                 group = {
                     "id": f"S-{len(groups) + 1:02d}", "item": name, "score": row.get("score"),
                     "criteria": str(row.get("criteria") or ""), "quote": _quote(row),
+                    "volume": scoring_volume_for_row(row), "response_mode": scoring_response_mode(row),
                     "page": _page(row), "file_id": _file_id(row), "chunk_id": _chunk_id(row), "points": [],
                 }
                 groups[name] = group
@@ -239,6 +327,7 @@ def build_digest(workflow: dict) -> dict[str, Any]:
         group = {
             "id": f"S-{len(groups) + 1:02d}", "item": name, "score": recovered.get("score"),
             "criteria": str(recovered.get("criteria") or ""), "quote": _quote(recovered),
+            "volume": scoring_volume_for_row(recovered), "response_mode": scoring_response_mode(recovered),
             "page": _page(recovered), "file_id": _file_id(recovered), "chunk_id": _chunk_id(recovered), "points": [],
         }
         groups[name] = group
@@ -248,6 +337,7 @@ def build_digest(workflow: dict) -> dict[str, Any]:
             "quote": str(item.get("quote") or "")[:400], "page": item.get("page"),
             "file_id": str(item.get("file_id") or ""), "chunk_id": str(item.get("chunk_id") or ""),
             "category": item.get("category") or "",
+            "triage": triage_rejection_item(item),
         }
         for index, item in enumerate(_rejections(workflow), start=1)
     ]
@@ -274,10 +364,13 @@ def digest_index(digest: dict) -> dict[str, list[str]]:
     return index
 
 
-def rejection_lines(workflow: dict | None, *, limit: int | None = None) -> list[str]:
+def rejection_lines(workflow: dict | None, *, limit: int | None = None, technical_only: bool = True) -> list[str]:
     digest = (workflow or {}).get("tender_digest") or {}
+    items = list(digest.get("rejection") or [])
+    if technical_only:
+        items = [item for item in items if str(item.get("triage") or "unclassified") == "tech_redline"]
     return [
-        f"{item['id']} {item['text']}" for item in (digest.get("rejection") or [])[:limit] if item.get("text")
+        f"{item['id']} {item['text']}" for item in items[:limit] if item.get("text")
     ]
 
 

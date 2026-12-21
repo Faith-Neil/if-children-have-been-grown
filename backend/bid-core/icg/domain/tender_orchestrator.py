@@ -961,8 +961,11 @@ class TenderOrchestratorMixin:
                 updated.update(volume_confirmed_by=None, volume_confirmed_at=None)
             if updated["status"] == "confirmed" and (requirement["status"] != "confirmed" or text_changed):
                 # 响应追溯表（APP-M2-T201）需要“确认人”
+                confirmed_now = iso_time(self.demo._now())
                 updated.update(confirmed_by=principal.user.id, confirmed_by_name=principal.user.name,
-                               confirmed_at=iso_time(self.demo._now()))
+                               confirmed_at=confirmed_now)
+                if updated.get("volume") and not updated.get("volume_confirmed_at"):
+                    updated.update(volume_confirmed_by=principal.user.id, volume_confirmed_at=confirmed_now)
             elif updated["status"] != "confirmed":
                 updated.update(confirmed_by=None, confirmed_by_name=None, confirmed_at=None)
             from icg.domain.parse_quality import unresolved_unreadable

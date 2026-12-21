@@ -89,7 +89,16 @@ def enrich_requirement(row: dict) -> dict:
     row["is_rejection_criterion"] = is_rejection
     row["criticality"] = bool(row.get("criticality") or is_rejection or risk in ("critical", "high"))
     row["extracted_summary"] = row.get("extracted_summary") or clip_summary(text, 80)
-    row["response_mode"] = row.get("response_mode") or "explicit"
+    if row.get("section_kind") == "scoring" or row.get("score_item"):
+        if str(row.get("response_mode") or "") not in {"narrative", "evidentiary", "hybrid"}:
+            from icg.domain.scoring_table import infer_response_mode, scoring_volume
+            volume = scoring_volume(
+                str(row.get("score_item") or row.get("text") or ""), str(row.get("criteria") or ""),
+                str(row.get("category") or ""), str((row.get("source") or {}).get("quote") or row.get("text") or ""),
+            )
+            row["response_mode"] = infer_response_mode(str(row.get("score_item") or row.get("text") or ""), str(row.get("criteria") or ""), volume)
+    else:
+        row["response_mode"] = row.get("response_mode") or "explicit"
     row["review_status"] = row.get("review_status") or row.get("status") or "pending"
     return row
 
@@ -130,6 +139,10 @@ def build_response_tasks(rows: list[dict]) -> list[dict]:
             continue
         if row.get("section_kind") in NON_SERVICE_SECTION_KINDS:
             continue
+        if row.get("section_kind") == "scoring" or row.get("score_item"):
+            from icg.domain.technical_digest import scoring_volume_for_row
+            if scoring_volume_for_row(row) != "technical":
+                continue
         theme = _theme_for(row)
         buckets.setdefault(theme, []).append(row)
 
@@ -370,26 +383,17 @@ def coverage_rows(workflow: dict, outline: dict | None = None, content: str | No
     outline = outline or workflow.get("technical_outline") or {}
     headings = {item.get("task_id"): item for item in (outline.get("headings") or []) if item.get("task_id")}
     reqs = workflow.get("requirements") or {}
-    review = set((workflow.get("technical_quality") or {}).get("review_titles") or [])
     rows = []
-    verify_map = {}
-    if content is not None:
-        try:
-            from icg.domain.technical_verifier import effective_verify_warnings
-            verify_map = effective_verify_warnings(workflow, content, outline)
-        except Exception:
-            verify_map = {}
     for task in (workflow.get("response_tasks") or {}).values():
         heading = headings.get(task["task_id"]) or {}
         task = effective_task(task, heading, content, outline)
-        if str(task.get("task_id") or "") in verify_map:
-            task = dict(task)
-            task["verify_warnings"] = verify_map.get(str(task.get("task_id") or "")) or []
         title = heading.get("title") or task.get("title")
-        reasons = confirm_reasons(task, title in review)
+        reasons = confirm_reasons(task)
         for rid in task.get("requirement_ids") or []:
             req = reqs.get(rid) or {}
             source = req.get("source") or {}
+            effective_type = _coverage_type(req, task, content, outline, workflow)
+            type_source = "manual" if str(req.get("response_type") or "").strip() else ("derived" if effective_type else "none")
             rows.append({
                 "requirement_id": rid,
                 "task_id": task["task_id"],
@@ -403,14 +407,17 @@ def coverage_rows(workflow: dict, outline: dict | None = None, content: str | No
                 "outline_title": heading.get("title") or task.get("title"),
                 "response_status": task.get("response_status") or "not_started",
                 "generation_status": task.get("generation_status") or "pending",
-                "response_type": _coverage_type(req, task, content, outline, workflow),
+                "response_type": effective_type,
+                "effective_response_type": effective_type,
+                "response_type_source": type_source,
                 "digest_id": req.get("digest_id") or "",
                 "kind": "scoring" if req.get("section_kind") == "scoring" else "tech",
                 "score_item": req.get("score_item") or "",
                 "score": req.get("score") if isinstance(req.get("score"), (int, float)) else None,
                 "rag": task.get("rag"),
                 "confirm_reasons": reasons,
-                "verify_warnings": [w for w in (task.get("verify_warnings") or []) if w not in set(task.get("dismissed_warnings") or [])],
+                # 红线台是任务级告警唯一出口；覆盖行只保留行级告警，当前无行级核验族。
+                "verify_warnings": [],
                 "dismissed_warnings_count": len(task.get("dismissed_warnings") or []),
                 "failure_reason": task.get("failure_reason") or "",
                 "confirmed_at": task.get("confirmed_at"),
@@ -419,7 +426,7 @@ def coverage_rows(workflow: dict, outline: dict | None = None, content: str | No
     return rows
 
 
-def confirm_reasons(task: dict, quality_review: bool) -> list[str]:
+def confirm_reasons(task: dict) -> list[str]:
     """这一节为什么要人工确认；已人工确认或还没生成的节不提示。"""
     if task.get("response_status") == "confirmed":
         return []
@@ -436,6 +443,5 @@ def confirm_reasons(task: dict, quality_review: bool) -> list[str]:
     active_warnings = [w for w in (task.get("verify_warnings") or []) if w not in set(task.get("dismissed_warnings") or [])]
     if active_warnings:
         reasons.append("后置核验待复核")
-    if quality_review:
-        reasons.append("质量八条未达标")
+
     return reasons

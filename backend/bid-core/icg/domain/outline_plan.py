@@ -191,6 +191,8 @@ class OutlinePlanService:
                 raise DomainError(404, "NOT_FOUND", "项目不存在或当前公司无权访问。")
 
             workflow = state.workflows.setdefault(project_id, {})
+            from icg.domain.workflow_guards import require_parse_confirmed
+            require_parse_confirmed(workflow)
             requirements = list(workflow.get("requirements", {}).values())
 
             # 1. 权限门禁：只读系统角色与项目只读成员拦截

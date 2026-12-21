@@ -1,0 +1,461 @@
+# 为什么有这个文件：覆盖视图需要把任务级风险聚成可处理的三类红线台，而不是逐条复制告警。
+# 它解决什么问题：技术废标/负偏离、跨章核心数值冲突、人工补录与商务拍板共用只读聚合口径；
+# 每条组都给出受影响节、代表原文和处理入口，且不改变正文或工作流事实。
+
+from __future__ import annotations
+
+import hashlib
+import re
+from typing import Any
+
+CATEGORY_ORDER = ("technical_redline", "numeric_conflict", "manual_completion")
+CATEGORY_TITLES = {
+    "technical_redline": "技术废标红线 / 负偏离阻断",
+    "numeric_conflict": "跨章核心数值冲突",
+    "manual_completion": "人工补录与商务拍板",
+}
+_VOLUME_SECTION = {"key": "", "number": "", "title": "全卷", "body": ""}
+
+
+def _sha(text: str, length: int = 10) -> str:
+    return hashlib.sha1(str(text or "").encode("utf-8")).hexdigest()[:length]
+
+
+def _compact(text: str) -> str:
+    return re.sub(r"[\s、，,；;。.（）()【】\[\]/|]+", "", str(text or ""))
+
+
+def _section_ref(section: dict) -> dict[str, str]:
+    return {
+        "key": str(section.get("key") or ""),
+        "number": str(section.get("number") or ""),
+        "title": str(section.get("title") or ""),
+    }
+
+
+def _sections(outline: dict | None, content: str) -> list[dict]:
+    from icg.domain.technical_volume import _leaf_key, _leaves, outline_heading_markers, section_body
+
+    outline = outline or {}
+    markers = outline_heading_markers(outline)
+    found: list[dict] = []
+    for heading in _leaves(outline):
+        key = _leaf_key(heading)
+        found.append({
+            "key": key,
+            "number": str(heading.get("number") or ""),
+            "title": str(heading.get("title") or ""),
+            "heading": heading,
+            "body": section_body(content or "", heading.get("number") or "", heading.get("title") or "", markers),
+        })
+    if not found and str(content or "").strip():
+        found.append({**_VOLUME_SECTION, "key": "document", "title": "全文", "heading": {}, "body": str(content or "")})
+    return found
+
+
+def _slot_fact_key(slot: Any, *, include_severity: bool = False) -> str:
+    dimension = str(getattr(slot, "dimension", "") or "")
+    kind = str(getattr(slot, "kind", "") or "")
+    if kind == "sla":
+        base = f"sla.{dimension or 'unknown'}"
+    elif kind == "headcount":
+        base = "headcount.onsite" if dimension == "onsite_staff_count" else f"headcount.{dimension or 'unknown'}"
+    elif kind == "cadence":
+        base = f"frequency.{dimension or 'unknown'}"
+    else:
+        base = f"{kind or 'metric'}.{dimension or 'unknown'}"
+    severity = str(getattr(slot, "severity", "") or "")
+    if include_severity and severity and severity != "general":
+        return f"{base}.{severity}"
+    return base
+
+
+def _metric_slots(text: str) -> list[Any]:
+    from icg.domain.metric_slots import cadence_slots, headcount_slots, memoized_sla_slots
+
+    return [*memoized_sla_slots(text), *headcount_slots(text), *cadence_slots(text)]
+
+
+def _fact_key_for_text(text: str, *, prefix: str = "fact") -> str:
+    blob = str(text or "")
+    slots = _metric_slots(blob)
+    if slots:
+        return _slot_fact_key(slots[0])
+    compact = _compact(blob)
+    if re.search(r"资质|证书|认证", compact):
+        return "qualification.evidence"
+    if re.search(r"案例|业绩|项目经验", compact):
+        return "case.evidence"
+    if re.search(r"承诺|拍板|商务", compact):
+        return "commitment.business"
+    return f"{prefix}.{_sha(compact, 8) if compact else 'unknown'}"
+
+
+def _action(kind: str, label: str, target: str = "") -> dict[str, str]:
+    return {"kind": kind, "label": label, "target": str(target or "")}
+
+
+def _add_group_item(
+    groups: dict[tuple[str, str, str, str], dict],
+    *,
+    category: str,
+    root_cause: str,
+    fact_key: str,
+    section: dict | None,
+    quote: str,
+    detail: str,
+    action: dict[str, str],
+    value: str = "",
+    entry_id: str = "",
+    identity: str = "",
+    section_refs: list[dict] | None = None,
+    item_section: str = "",
+) -> None:
+    section = section or _VOLUME_SECTION
+    section_key = str(section.get("key") or "")
+    key = (category, root_cause, fact_key, section_key)
+    group = groups.get(key)
+    if group is None:
+        group = {
+            "category": category,
+            "root_cause_code": root_cause,
+            "fact_key": fact_key,
+            "section": section_key,
+            "items": [],
+            "action": action,
+            "section_refs": [],
+            "_seen": set(),
+        }
+        groups[key] = group
+    marker = identity or "|".join([section_key, quote[:160], detail[:160], value, entry_id])
+    if marker in group["_seen"]:
+        return
+    group["_seen"].add(marker)
+    refs = list(section_refs or [])
+    if section_key and not refs:
+        refs = [section]
+    for ref in refs:
+        public = _section_ref(ref)
+        if public not in group["section_refs"]:
+            group["section_refs"].append(public)
+    item = {
+        "section": str(item_section or section.get("title") or ""),
+        "quote": str(quote or "")[:240],
+        "detail": str(detail or "")[:300],
+    }
+    if value:
+        item["value"] = str(value)
+    if entry_id:
+        item["entry_id"] = str(entry_id)
+    group["items"].append(item)
+
+
+def _finish_groups(groups: dict[tuple[str, str, str, str], dict]) -> list[dict]:
+    finished: list[dict] = []
+    for (category, root_cause, fact_key, section), group in groups.items():
+        items = list(group.get("items") or [])
+        quote = next((str(item.get("quote") or "") for item in items if item.get("quote")), "")
+        group_id = "rlg-" + _sha("|".join([category, root_cause, fact_key, section, quote]), 14)
+        finished.append({
+            "id": group_id,
+            "category": category,
+            "root_cause_code": root_cause,
+            "fact_key": fact_key,
+            "section": section,
+            "sections": list(group.get("section_refs") or []),
+            "count": len(items),
+            "quote": quote,
+            "action": dict(group.get("action") or {}),
+            "items": items[:20],
+        })
+    return finished
+
+
+def _collect_constraint_redlines(workflow: dict, sections: list[dict], groups: dict) -> None:
+    from icg.domain.technical_constraint_check import evaluate_volume
+    from icg.domain.technical_digest import triage_rejection_item
+
+    requirements = workflow.get("requirements") or {}
+    check_sections: list[dict] = []
+    for section in sections:
+        heading = section.get("heading") or {}
+        row = requirements.get(heading.get("requirement_id")) or {}
+        check_sections.append({
+            "key": section.get("key"), "title": section.get("title"),
+            "rows": [row] if row else [], "body": section.get("body") or "",
+        })
+    check = evaluate_volume(workflow, check_sections)
+    by_title = {str(section.get("title") or ""): section for section in sections}
+
+    for item in check.get("missing") or []:
+        line = str(item.get("text") or "").strip()
+        if not line:
+            continue
+        if str(item.get("level") or "") == "L0" and triage_rejection_item({"text": line, "quote": line}) != "tech_redline":
+            continue
+        unaddressed = str(item.get("reason") or "") == "unaddressed"
+        root = "redline_unaddressed" if unaddressed else "negative_deviation"
+        section = by_title.get(str(item.get("section") or ""), _VOLUME_SECTION)
+        detail = "技术废标红线未在正文中形成实质响应" if unaddressed else "正文表述否定、放宽或未实质满足技术废标红线"
+        refs = list(sections) if unaddressed else [section]
+        target = str(section.get("key") or (sections[0].get("key") if sections else "") or "")
+        _add_group_item(
+            groups,
+            category="technical_redline", root_cause=root, fact_key=_fact_key_for_text(line, prefix="redline"),
+            section=section, quote=line, detail=detail,
+            action=_action("jump_section", "跳到对应章节处理", target),
+            identity=f"{root}|{section.get('key')}|{_compact(line)}",
+            section_refs=refs,
+        )
+
+    for conflict in check.get("conflicts") or []:
+        line = str(conflict.get("text") or "").strip()
+        if not line or triage_rejection_item({"text": line, "quote": line}) != "tech_redline":
+            continue
+        refs = [by_title[title] for title in conflict.get("sections") or [] if title in by_title]
+        values = "、".join(str(value) for value in conflict.get("values") or [])
+        _add_group_item(
+            groups,
+            category="technical_redline", root_cause="redline_conflict", fact_key=_fact_key_for_text(line, prefix="redline"),
+            section=_VOLUME_SECTION, quote=line,
+            detail=f"同一技术红线在不同章节出现互相矛盾的承诺：{values}",
+            action=_action("jump_section", "跳到冲突章节核对", str((refs[0] or {}).get("key") or "") if refs else ""),
+            identity=f"redline_conflict|{_compact(line)}|{values}",
+            section_refs=refs,
+        )
+
+
+def _collect_evidence_gate(workflow: dict, sections: list[dict], groups: dict) -> None:
+    from icg.domain.evidence_gate import scan_body
+
+    for section in sections:
+        body = str(section.get("body") or "")
+        if not body.strip():
+            continue
+        hits = scan_body(body, workflow=workflow)
+        for hit in hits:
+            category = str(hit.get("category") or "")
+            if not category or category in {"placeholder_gap", "commitment_t2_pending"}:
+                continue
+            quote = str(hit.get("excerpt") or "").strip()
+            message = str(hit.get("message") or "Evidence Gate 命中未闭环证据缺口")
+            fact_key = _fact_key_for_text(" ".join(part for part in (quote, message) if part), prefix="evidence")
+            span = hit.get("span")
+            occurrence = "" if not span else f"{span[0]}:{span[1]}"
+            _add_group_item(
+                groups,
+                category="technical_redline", root_cause=f"evidence_gate.{category}", fact_key=fact_key,
+                section=section, quote=quote, detail=message,
+                action=_action("release_gate", "核验证据或按审计流程放行", f"{section.get('key') or ''}:{category}"),
+                identity=f"gate|{section.get('key')}|{category}|{occurrence}|{_compact(quote)}",
+            )
+
+
+def _interval_identity(slot: Any) -> tuple[float | None, float | None, str]:
+    value = slot.value
+    return (value.low, value.high, value.unit)
+
+
+def _collect_numeric_conflicts(sections: list[dict], groups: dict) -> None:
+    from icg.domain.metric_slots import compare, format_interval
+
+    slot_groups: dict[tuple[str, str, str, str], list[tuple[dict, Any]]] = {}
+    for section in sections:
+        body = str(section.get("body") or "")
+        if not body.strip():
+            continue
+        seen_in_section: set[tuple[str, str, str, float | None, float | None, str]] = set()
+        for slot in _metric_slots(body):
+            key = (str(slot.kind), str(slot.dimension), str(slot.severity), str(slot.value.unit))
+            identity = (*key, *_interval_identity(slot))
+            if identity in seen_in_section:
+                continue
+            seen_in_section.add(identity)
+            slot_groups.setdefault(key, []).append((section, slot))
+
+    for (kind, dimension, severity, unit), rows in slot_groups.items():
+        sections_involved = {str(section.get("key") or "") for section, _slot in rows}
+        values = {_interval_identity(slot) for _section, slot in rows}
+        if len(sections_involved) < 2 or len(values) < 2:
+            continue
+        representatives: list[Any] = []
+        seen_values: set[tuple[float | None, float | None, str]] = set()
+        for _section, slot in rows:
+            identity = _interval_identity(slot)
+            if identity in seen_values:
+                continue
+            seen_values.add(identity)
+            representatives.append(slot)
+        incompatible = False
+        for index, left in enumerate(representatives):
+            for right in representatives[index + 1:]:
+                if compare(left, right) != "ok" or compare(right, left) != "ok":
+                    incompatible = True
+                    break
+            if incompatible:
+                break
+        if not incompatible:
+            continue
+        first_slot = rows[0][1]
+        fact_key = _slot_fact_key(first_slot, include_severity=True)
+        refs: list[dict] = []
+        for section, slot in rows:
+            if section not in refs:
+                refs.append(section)
+            value = format_interval(slot.value)
+            _add_group_item(
+                groups,
+                category="numeric_conflict", root_cause="cross_section_numeric_conflict", fact_key=fact_key,
+                section=_VOLUME_SECTION, quote=str(slot.quote or slot.value.raw or "")[:240],
+                detail=f"跨章同一核心数值口径不一致：{dimension}/{severity} 在本节取 {value}",
+                action=_action("jump_section", "跳到数值冲突章节", str((rows[0][0] or {}).get("key") or "")),
+                value=value,
+                identity=f"numeric|{kind}|{dimension}|{severity}|{unit}|{section.get('key')}|{value}",
+                section_refs=refs,
+                item_section=str(section.get("title") or ""),
+            )
+
+
+def _placeholder_fact(excerpt: str) -> str:
+    text = str(excerpt or "")
+    if "资质占位符" in text:
+        return "placeholder.qualification"
+    if "待商务确认" in text:
+        return "placeholder.business_decision"
+    return "placeholder.manual_completion"
+
+
+def _collect_placeholders(sections: list[dict], groups: dict) -> None:
+    from icg.domain.evidence_gate import placeholder_hits
+
+    for section in sections:
+        for hit in placeholder_hits(str(section.get("body") or "")):
+            quote = str(hit.get("excerpt") or "")
+            _add_group_item(
+                groups,
+                category="manual_completion", root_cause="placeholder_gap", fact_key=_placeholder_fact(quote),
+                section=section, quote=quote,
+                detail=str(hit.get("message") or "正文遗留人工补录占位"),
+                action=_action("jump_section", "跳到占位符所在章节补录", str(section.get("key") or "")),
+                identity=f"placeholder|{section.get('key')}|{_compact(quote)}",
+            )
+
+
+def _ledger_entries(workflow: dict) -> dict[str, dict]:
+    ledger = (workflow.get("technical_facts") or {}).get("commitment_ledger") or workflow.get("commitment_ledger") or {}
+    entries: dict[str, dict] = {}
+    for entry in (ledger.get("entries") or ledger.get("ledger_entries") or []):
+        if not isinstance(entry, dict):
+            continue
+        key = str(entry.get("entry_id") or entry.get("id") or entry.get("commitment_key") or "")
+        if key:
+            entries[key] = entry
+    return entries
+
+
+def _collect_commitments(workflow: dict, sections: list[dict], groups: dict) -> None:
+    from icg.domain.evidence_gate import t2_pending_hits
+
+    by_key = {str(section.get("key") or ""): section for section in sections}
+    entries = _ledger_entries(workflow)
+    for hit in t2_pending_hits(workflow):
+        entry_id = str(hit.get("entry_id") or "")
+        entry = entries.get(entry_id) or {}
+        owner = str(entry.get("owner_chapter_id") or "")
+        section = by_key.get(owner, _VOLUME_SECTION)
+        quote = str(hit.get("excerpt") or entry.get("frozen_value") or "")
+        _add_group_item(
+            groups,
+            category="manual_completion", root_cause="commitment_t2_pending",
+            fact_key=_fact_key_for_text(quote, prefix="commitment"),
+            section=section, quote=quote,
+            detail=str(hit.get("message") or "T2 增值承诺尚未商务拍板"),
+            action=_action("decide_commitment", "打开商务拍板", entry_id),
+            entry_id=entry_id,
+            identity=f"t2|{entry_id}|{_compact(quote)}",
+        )
+
+
+def _empty_datasets_from_rag(rag: dict | None) -> set[str]:
+    rag = rag or {}
+    found: set[str] = set()
+    statuses = rag.get("datasets_status") or {}
+    if isinstance(statuses, dict):
+        for kind, status in statuses.items():
+            value = status
+            if isinstance(status, dict):
+                value = status.get("status") or status.get("state")
+            if str(value or "") == "empty" and str(kind or ""):
+                found.add(str(kind))
+    degraded = str(rag.get("degraded_reason") or "")
+    if degraded.startswith("dataset_empty:"):
+        found.add(degraded.split(":", 1)[1])
+    for item in rag.get("degraded_datasets") or []:
+        text = str(item or "")
+        if text.startswith("dataset_empty:"):
+            found.add(text.split(":", 1)[1])
+    return {item for item in found if item}
+
+
+def _collect_empty_libraries(workflow: dict, sections: list[dict], groups: dict) -> None:
+    tasks = workflow.get("response_tasks") or {}
+    audits = list(workflow.get("technical_rag_audit") or [])
+    empty: dict[str, list[dict]] = {}
+    for section in sections:
+        heading = section.get("heading") or {}
+        task = tasks.get(heading.get("task_id")) or {}
+        kinds = _empty_datasets_from_rag(task.get("rag") or {})
+        section_key = str(section.get("key") or "")
+        for audit in audits:
+            if str(audit.get("task_id") or "") not in {str(heading.get("task_id") or ""), section_key}:
+                continue
+            kinds.update(_empty_datasets_from_rag(audit))
+        for kind in sorted(kinds):
+            empty.setdefault(kind, [])
+            if section not in empty[kind]:
+                empty[kind].append(section)
+    for kind, refs in sorted(empty.items()):
+        detail = f"{kind} 库本次检索为空；涉及 {len(refs)} 个章节，需补充企业资料或确认可写口径"
+        _add_group_item(
+            groups,
+            category="manual_completion", root_cause="dataset_empty", fact_key=f"library.{kind}",
+            section=_VOLUME_SECTION, quote=f"{kind} 库为空", detail=detail,
+            action=_action("open_library", "打开企业资料库补充材料", kind),
+            identity=f"empty-library|{kind}",
+            section_refs=refs,
+        )
+
+
+def build_redline_board(workflow: dict | None, outline: dict | None, content: str | None) -> dict[str, Any]:
+    """只读聚合覆盖视图红线台。分组键为（类别、根因码、规范化事实键、章节）。"""
+    workflow = workflow or {}
+    outline = outline or workflow.get("technical_outline") or {}
+    sections = _sections(outline, str(content or ""))
+    grouped: dict[tuple[str, str, str, str], dict] = {}
+    if sections:
+        _collect_constraint_redlines(workflow, sections, grouped)
+        _collect_evidence_gate(workflow, sections, grouped)
+        _collect_numeric_conflicts(sections, grouped)
+        _collect_placeholders(sections, grouped)
+    _collect_commitments(workflow, sections, grouped)
+    if sections:
+        _collect_empty_libraries(workflow, sections, grouped)
+
+    groups = _finish_groups(grouped)
+    categories: dict[str, dict[str, Any]] = {}
+    for key in CATEGORY_ORDER:
+        rows = [group for group in groups if group["category"] == key]
+        categories[key] = {
+            "key": key,
+            "title": CATEGORY_TITLES[key],
+            "count": sum(int(group.get("count") or 0) for group in rows),
+            "group_count": len(rows),
+            "groups": rows,
+        }
+    return {
+        "version": 1,
+        "category_order": list(CATEGORY_ORDER),
+        "categories": categories,
+        "total_groups": len(groups),
+        "total_items": sum(int(group.get("count") or 0) for group in groups),
+    }

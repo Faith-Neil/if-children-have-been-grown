@@ -1271,6 +1271,10 @@ class DemoService:
                             "label": item.get("source_label") or "粘贴自对话助手", "paragraph_index": item.get("paragraph_index"),
                             "text": item.get("text") or "", "issues": item["issues"], "at": iso_time(self._now()),
                             "actor_id": principal.user.id})
+            workflow = state.workflows.get(chapter.project_id) or {}
+            if (workflow.get("technical_outline") or {}).get("chapter_id") == chapter.id:
+                from .technical_response_distill import refresh_distilled_types
+                refresh_distilled_types(workflow, chapter.content or "")
             chapter.versions.append({**{k: v for k, v in result.items() if k != "paste_detected"}, "actor_id": principal.user.id,
                                      "created_at": iso_time(self._now()),
                                      **({"paragraph_sources": [{k: v for k, v in p.items() if k != "issues"} for p in pasted]} if pasted else {})})

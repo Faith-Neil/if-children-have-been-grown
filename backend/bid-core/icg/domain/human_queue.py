@@ -24,6 +24,7 @@ LOOP_STATUS_LABELS = {
     "pending_human": "待人工处理",
     "human_handled": "人工已处理",
     "interrupted": "异常中断",
+    "generated_unchecked": "已生成未检查",
 }
 
 
@@ -78,7 +79,16 @@ class HumanQueueMixin(QueueParagraphEditMixin):
 
     def _public_loop(self, state, chapter, loop: dict | None) -> dict | None:
         if not loop:
-            return None
+            if not str(getattr(chapter, "content", "") or "").strip():
+                return None
+            return {
+                "chapter_id": chapter.id, "loop_no": 0, "kind": "unrecorded",
+                "status": "generated_unchecked", "status_label": LOOP_STATUS_LABELS["generated_unchecked"],
+                "stop_reason": "", "stop_reason_label": "", "rounds": [], "max_rounds": 0,
+                "rolled_back": False, "started_at": "", "started_by": None,
+                "checked_revision": chapter.revision, "result_revision": chapter.revision,
+                "meta": {}, "stale": False, "loop_count": 0,
+            }
         return {
             **{k: v for k, v in loop.items() if k != "history"},
             "status_label": LOOP_STATUS_LABELS.get(loop.get("status"), loop.get("status")),
@@ -137,7 +147,7 @@ class HumanQueueMixin(QueueParagraphEditMixin):
         workflow = self._workflow(state, project_id)
         store = workflow.get("human_queue", {"loops": {}, "issues": {}})
         rows = []
-        totals = {"chapters": 0, "not_started": 0, "completed": 0, "pending_human": 0, "human_handled": 0, "interrupted": 0, "stale": 0}
+        totals = {"chapters": 0, "not_started": 0, "generated_unchecked": 0, "completed": 0, "pending_human": 0, "human_handled": 0, "interrupted": 0, "stale": 0}
         for chapter in self._ordered_chapters(state, project_id, workflow):
             if volume and volume != "all" and chapter.volume != volume:
                 continue

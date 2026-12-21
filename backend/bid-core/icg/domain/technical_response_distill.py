@@ -48,8 +48,8 @@ def _validation_text(entry: dict, row: dict) -> str:
 
 
 def _all_metric_slots(text: str) -> list:
-    from icg.domain.metric_slots import cadence_slots, headcount_slots, sla_slots
-    return [*sla_slots(text), *headcount_slots(text), *cadence_slots(text)]
+    from icg.domain.metric_slots import cadence_slots, headcount_slots, memoized_sla_slots
+    return [*memoized_sla_slots(text), *headcount_slots(text), *cadence_slots(text)]
 
 
 def _slots_satisfied(required_text: str, body: str) -> bool | None:
@@ -163,9 +163,9 @@ def effective_response_type(row: dict, task: dict, section_body: str, workflow: 
             return "comply"
         return PENDING
 
-    from icg.domain.metric_slots import compare, sla_slots
-    fact_slots = sla_slots(str(row.get("text") or row.get("extracted_summary") or ""))
-    body_slots = sla_slots(section_body)
+    from icg.domain.metric_slots import compare, memoized_sla_slots
+    fact_slots = memoized_sla_slots(str(row.get("text") or row.get("extracted_summary") or ""))
+    body_slots = memoized_sla_slots(section_body)
     if fact_slots:
         any_stricter = False
         for fact in fact_slots:
@@ -257,3 +257,10 @@ def coverage_response_type(row: dict, task: dict, content: str, outline: dict, w
     if stored and ledger_current and str(task.get("distilled_body_hash") or "") == section_body_hash(body):
         return stored
     return effective_response_type(row, task, body, workflow)
+
+
+def response_type_source(row: dict, task: dict, content: str, outline: dict, workflow: dict | None = None) -> str:
+    """effective_response_type 来源：人工矩阵值 / 正文派生 / 无可用投影。"""
+    if str(row.get("response_type") or "").strip():
+        return "manual"
+    return "derived" if coverage_response_type(row, task, content, outline, workflow) else "none"

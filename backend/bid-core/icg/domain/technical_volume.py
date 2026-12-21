@@ -209,6 +209,8 @@ def writable(row: dict) -> bool:
 
 def assert_ready(state: Any, project_id: str, workflow: dict) -> None:
     """确认目录是进入生成的唯一强制闸门；矩阵确认不挡。"""
+    from icg.domain.workflow_guards import require_parse_confirmed
+    require_parse_confirmed(workflow)
     if not workflow.get("plan_confirmed") or not workflow.get("technical_outline"):
         raise DomainError(409, "REQUIREMENT_NOT_READY", "目录还没确认。")
     if workflow.get("technical_retrieval") == "running":
@@ -1520,9 +1522,78 @@ def rebuild_volume_writing_ledger(workflow: dict, content: str, outline: dict, *
     return ledger
 
 
+def _record_volume_loop(state: Any, project_id: str, workflow: dict, chapter: Any, actor_id: str = "") -> dict | None:
+    """整卷生成完成后登记章节循环事实。
+
+    这里不重跑自动修正循环，也不把生成前已存在的人工问题伪装成已解决；
+    既有未闭环问题以原指纹重新带入本次记录，问题处理审计保持连续。
+    """
+    if not str(getattr(chapter, "content", "") or "").strip():
+        return None
+    from icg.domain.chapter_loop import OPEN_STATUSES, STOP_REASONS, queue_store, record_loop
+    from icg.domain.domain import iso_time
+    import time
+
+    store = queue_store(workflow)
+    open_issues = [
+        issue for issue in (store.get("issues") or {}).values()
+        if issue.get("chapter_id") == chapter.id and issue.get("status") in OPEN_STATUSES
+    ]
+    finding_keys = (
+        "code", "rule", "source", "level", "severity", "paragraph_index", "quote", "message",
+        "suggestion", "route", "human_reason", "tokens", "first_round", "last_round", "fix_count",
+    )
+    findings: list[dict] = []
+    for issue in open_issues:
+        finding = {key: issue.get(key) for key in finding_keys}
+        finding.update({
+            "fingerprint": issue.get("fingerprint") or "",
+            "code": finding.get("code") or "EXISTING_HUMAN_ISSUE",
+            "rule": finding.get("rule") or "R15",
+            "source": finding.get("source") or "rule",
+            "level": finding.get("level") or "warning",
+            "severity": finding.get("severity") or ("high" if finding.get("level") == "blocker" else "medium"),
+            "paragraph_index": finding.get("paragraph_index") if isinstance(finding.get("paragraph_index"), int) else 0,
+            "quote": finding.get("quote") or "",
+            "message": finding.get("message") or "整卷重新生成前已存在的人工处理问题",
+            "suggestion": finding.get("suggestion") or "请按原问题记录继续处理。",
+            "route": finding.get("route") or "direct_human",
+            "human_reason": finding.get("human_reason") or "LOOP_STOPPED",
+            "tokens": list(finding.get("tokens") or []),
+            "first_round": int(finding.get("first_round") or 1),
+            "last_round": int(finding.get("last_round") or 1),
+            "fix_count": int(finding.get("fix_count") or 0),
+        })
+        if finding["fingerprint"]:
+            findings.append(finding)
+    stop_reason = "NEED_HUMAN" if findings else "ALL_RESOLVED"
+    outcome = {
+        "issues": findings,
+        "rounds": [],
+        "max_rounds": 0,
+        "stop_reason": stop_reason,
+        "stop_reason_label": STOP_REASONS[stop_reason],
+        "rolled_back": False,
+    }
+    ordered = workflow.get("chapter_order") or [item.id for item in state.chapters.values() if getattr(item, "project_id", project_id) == project_id]
+    chapter_number = ordered.index(chapter.id) + 1 if chapter.id in ordered else 1
+    return record_loop(
+        workflow,
+        chapter,
+        chapter_number,
+        outcome,
+        actor_id=actor_id or ((workflow.get("writing_plan") or {}).get("confirmed_by") or "system"),
+        now_iso=iso_time(time.time()),
+        checked_revision=int(getattr(chapter, "revision", 0) or 0),
+        kind="technical_volume",
+        meta={"task": "technical_volume", "task_label": "技术分册整卷生成", "fixer": "不改动正文"},
+    )
+
+
 def write_volume(state: Any, project_id: str, workflow: dict, section: str | None, model: Any,
                  *, knowledge_base: Any = None, on_event: Callable[[dict], None] | None = None,
-                 cancel: Any = None, retry_failed: bool = False, sections: list[str] | None = None) -> dict:
+                 cancel: Any = None, retry_failed: bool = False, sections: list[str] | None = None,
+                 actor_id: str = "") -> dict:
     """按确认目录任务叶子写正文。目录顺序不改。失败的节保留原正文。先检索本标，公司库只作可引用证据，并记审计。
     on_event 收到节流事件。多节同时生成时，进行中的模型调用不超过章内并发上限（ICG_SECTION_CONCURRENCY，默认 2）。
     cancel 置位后，还没写完的节保留原正文。"""
@@ -1839,11 +1910,8 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
             workflow.setdefault("cross_dedupe_audit", []).extend(dedupe_audit)
     except Exception:
         pass
-    from icg.domain.technical_quality import apply_quality_markers, evaluate_quality
-    quality = evaluate_quality(workflow, chapter.content)
-    chapter.content = apply_quality_markers(chapter.content, quality.get("review_titles") or [], outline)
-    quality = evaluate_quality(workflow, chapter.content)
-    workflow["technical_quality"] = quality
+    # 质量 8 条用户面已退役；底层检测能力由 Evidence Gate/L3 复用，正文不再插入“需要核对”标记。
+    workflow.pop("technical_quality", None)
     check_sections = []
     for item in _leaves(outline):
         key = _leaf_key(item)
@@ -1892,6 +1960,9 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
     from icg.domain.technical_response_distill import refresh_distilled_types
     refresh_distilled_types(workflow, chapter.content or "")
     chapter.revision = int(getattr(chapter, "revision", 1) or 1) + 1
+    volume_loop = None
+    if not section and not sections:
+        volume_loop = _record_volume_loop(state, project_id, workflow, chapter, actor_id)
     if not failed and not section and not sections:
         workflow["needs_regeneration"] = [
             item for item in (workflow.get("needs_regeneration") or []) if item != chapter.id
@@ -1903,8 +1974,11 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
         "failed": failed,
         "chapter_id": chapter.id,
         "rag_audit": audits,
-        "quality": quality,
+        "quality": None,
         "constraint_check": workflow.get("constraint_check"),
+        # 流式/批量编排先在快照上试写，真正落库在 _apply_technical_volume；
+        # 该标记只用于让落盘事务在 live workflow 上补记同一条循环事实。
+        "volume_loop_recorded": bool(volume_loop),
     }
 
 

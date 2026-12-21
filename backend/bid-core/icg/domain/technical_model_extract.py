@@ -33,7 +33,7 @@ EXTRACT_SYSTEM = (
 )
 
 
-EXTRA_KEYS = ("score_item", "score", "criteria", "star", "category", "score_point")
+EXTRA_KEYS = ("score_item", "score", "criteria", "star", "category", "score_point", "volume", "response_mode")
 
 
 def _valid_score(value: Any) -> bool:
@@ -577,14 +577,25 @@ def _verify_main_scoring_payload(payload: dict, pages: list[str]) -> tuple[dict,
             rejected.append({"item": name[:60], "quote": str(item.get("quote") or "")[:120],
                 "reason": "missing_score" if score is None else "empty_item"})
             continue
+        from icg.domain.scoring_table import infer_response_mode, scoring_volume
+        volume = scoring_volume(
+            name, str(item.get("criteria") or ""), str(item.get("category") or ""), str(item.get("quote") or ""),
+        )
+        response_mode = infer_response_mode(name, str(item.get("criteria") or ""), volume)
+        if volume == "price":
+            rejected.append({"item": name[:60], "quote": str(item.get("quote") or "")[:120],
+                "reason": "objective_or_price_item", "volume": "price", "response_mode": "evidentiary"})
+            continue
         reject_reason = _rejectable_scoring_name(name, item)
         if reject_reason:
             rejected.append({"item": name[:60], "quote": str(item.get("quote") or "")[:120],
-                "reason": reject_reason})
+                "reason": reject_reason, "volume": volume, "response_mode": response_mode})
             continue
         accepted, item_rejected = verify_llm_scoring_items([item], pages)
         if accepted:
             verified = dict(item)
+            verified["volume"] = volume
+            verified["response_mode"] = response_mode
             verified["score"] = accepted[0].score
             verified["page"] = accepted[0].page
             raw_points = verified.get("points") if isinstance(verified.get("points"), list) else []

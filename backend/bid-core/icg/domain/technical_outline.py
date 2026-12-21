@@ -557,6 +557,8 @@ def confirm_directory(
     auto_mount_unassigned: bool = False,
     acknowledge_scoring_missing: bool = False,
 ) -> Chapter:
+    from icg.domain.workflow_guards import require_parse_confirmed
+    require_parse_confirmed(workflow)
     if not _clauses(workflow):
         raise DomainError(409, "REQUIREMENTS_EMPTY", "还没有抽出技术条款，不能确认目录。")
     outline = workflow.get("technical_outline") or {}
@@ -713,8 +715,10 @@ def workspace_fields(state: Any, project_id: str, workflow: dict) -> dict[str, A
     from icg.domain.technical_sources import technical_only
     from icg.domain.technical_fact_sheet import build_global_fact_sheet
     if not technical_only(state, project_id):
+        effective_confirmed = bool(workflow.get("parse_confirmed")) and plan_is_current(state, project_id)
         return {
-            "plan_confirmed": bool(workflow.get("parse_confirmed")) and plan_is_current(state, project_id),
+            "plan_confirmed": effective_confirmed,
+            "plan_confirmed_effective": effective_confirmed,
             "technical_outline": None,
             "global_fact_sheet": build_global_fact_sheet(state, project_id, workflow),
             "technical_deviation_note": "",
@@ -744,23 +748,19 @@ def workspace_fields(state: Any, project_id: str, workflow: dict) -> dict[str, A
             "tree_model_failed": bool(stored.get("tree_model_failed") or workflow.get("tree_model_failed") or stale_failed),
             "outline_reason": str((stale_failed or {}).get("outline_reason") or stored.get("outline_reason") or workflow.get("outline_reason") or ""),
         }
-    confirmed = bool(workflow.get("plan_confirmed")) and outline is not None
+    confirmed = bool(workflow.get("parse_confirmed")) and bool(workflow.get("plan_confirmed")) and outline is not None
     from icg.domain.technical_volume import deviation_note, review_titles
     from icg.domain.technical_rag import dataset_presence
-    from icg.domain.technical_quality import evaluate_quality
     from icg.domain.technical_fact_sheet import build_global_fact_sheet
     content = ""
     if stored:
         chapter = state.chapters.get(stored.get("chapter_id") or "")
         content = chapter.content if chapter is not None else ""
     company_id = getattr(state.projects.get(project_id), "company_id", "") or ""
-    quality = evaluate_quality(workflow, content) if stored and content else workflow.get("technical_quality")
     review = list(review_titles(workflow, content) if stored else [])
-    if quality:
-        for title in quality.get("review_titles") or []:
-            if title and title not in review:
-                review.append(title)
     from icg.domain.technical_response_plan import coverage_rows
+    from icg.domain.redline_board import build_redline_board
+    redline_board = build_redline_board(workflow, outline, content) if stored else build_redline_board(workflow, {}, "")
     filtered_clause_rows = []
     for row in (workflow.get("requirements") or {}).values():
         scope = str(row.get("requirement_scope") or "")
@@ -780,14 +780,17 @@ def workspace_fields(state: Any, project_id: str, workflow: dict) -> dict[str, A
         })
     return {
         "plan_confirmed": confirmed,
+        "plan_confirmed_effective": confirmed,
         "technical_outline": outline,
         "global_fact_sheet": build_global_fact_sheet(state, project_id, workflow),
         "technical_deviation_note": deviation_note(workflow) if stored else "",
         "technical_needs_review": review,
         "technical_kb": dataset_presence(state, company_id, workflow),
-        "technical_quality": quality,
+        # ISSUE-083 PR-3：质量 8 条用户面退役；字段保留一个版本，恒为 null。
+        "technical_quality": None,
         "response_tasks": list((workflow.get("response_tasks") or {}).values()) if stored else [],
         "coverage_rows": coverage_rows(workflow, outline, content) if stored else [],
+        "redline_board": redline_board,
         "filtered_clause_rows": filtered_clause_rows,
         "tender_digest": workflow.get("tender_digest"),
         "plan_validation": (stored or {}).get("plan_validation") or workflow.get("plan_validation"),

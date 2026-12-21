@@ -361,7 +361,7 @@ def sla_baseline_corpus(workflow: dict | None) -> str:
 def sla_deviation_hits(body: str, *, workflow: dict | None = None) -> list[dict]:
     """正文 SLA 与强约束基准（生效招标义务 + 已生效/已批准账本承诺）同维度槽位冲突
     （负偏离）——内部稿也硬阻断。辅助上传文件与未决/拒决承诺不参与基准。"""
-    from icg.domain.metric_slots import compare, sla_slots
+    from icg.domain.metric_slots import compare, memoized_sla_slots, sla_slots
     corpus = sla_baseline_corpus(workflow)
     if not corpus.strip():
         return []
@@ -370,7 +370,7 @@ def sla_deviation_hits(body: str, *, workflow: dict | None = None) -> list[dict]
         return []
     hits: list[dict] = []
     seen: set[str] = set()
-    for slot in sla_slots(body):
+    for slot in memoized_sla_slots(body):
         for fact in fact_slots:
             verdict = compare(fact, slot)
             if verdict != "weaker":

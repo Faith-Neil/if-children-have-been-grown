@@ -803,7 +803,7 @@ def verify_sections(workflow: dict | None, sections: list[dict]) -> dict[str, An
 
     # 跨节槽位互查：SLA 同维度同严重度、频次同维度、人数同维度才比较；
     # 全书统一且严于招标的内部目标不报警，只有口径分裂才报警。
-    from icg.domain.metric_slots import cadence_slots, format_interval, headcount_slots, interval_sort_key, sla_slots
+    from icg.domain.metric_slots import cadence_slots, format_interval, headcount_slots, interval_sort_key, memoized_sla_slots
 
     def _slot_value(slot) -> tuple[float | None, float | None, str]:
         return (slot.value.low, slot.value.high, slot.value.unit)
@@ -814,7 +814,7 @@ def verify_sections(workflow: dict | None, sections: list[dict]) -> dict[str, An
     for sec in sections:
         key = str(sec.get("key") or "")
         body = str(sec.get("body") or "")
-        for slot in sla_slots(body):
+        for slot in memoized_sla_slots(body):
             group = (slot.dimension, slot.severity)
             sla_map.setdefault(group, {}).setdefault(key, set()).add(_slot_value(slot))
         for slot in cadence_slots(body):

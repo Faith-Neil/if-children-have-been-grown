@@ -8,7 +8,6 @@ from typing import Any
 
 HEADING = re.compile(r"^(\d+(?:\.\d+)*)\s+(\S.*)$")
 TABLE_LINE = re.compile(r"^\|.+\|$")
-COMMERCIAL = re.compile(r"报价|投标保证金|营业执照|资质证书|业绩证明|开标一览")
 
 
 def _leaves(outline: dict) -> list[dict]:
@@ -339,9 +338,6 @@ def evaluate_quality(workflow: dict, content: str) -> dict[str, Any]:
                 thin_open_close.append(title)
                 hits_by_rule[5].append(_hit(workflow, leaf, "缺少开篇—措施—收束结构", "按目标、步骤、表格/交付物、验收总结的次序补足段落。"))
             tables += sum(1 for line in lines if TABLE_LINE.match(line))
-            if COMMERCIAL.search(body) and not COMMERCIAL.search(title):
-                commercial_noise.append(title)
-                hits_by_rule[8].append(_hit(workflow, leaf, "技术小节混入报价、保证金或资质等商务材料", "删除商务材料罗列，改写为该条款要求的技术措施和实施证据。"))
             row = rows.get(leaf.get("requirement_id") or "") or {}
             clause = str(row.get("text") or "")
             if clause and clause[:4] not in body and "本项目" not in body and "招标" not in body:

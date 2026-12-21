@@ -48,7 +48,7 @@ class ChapterLoopState(ResponseBody):
     chapter_id: str
     loop_no: int
     kind: str
-    status: str
+    status: Literal["not_started", "generated_unchecked", "completed", "pending_human", "human_handled", "interrupted"]
     status_label: str
     stop_reason: str
     stop_reason_label: str
