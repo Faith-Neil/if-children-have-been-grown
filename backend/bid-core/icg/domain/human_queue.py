@@ -32,6 +32,40 @@ def _volume_finalized(workflow: dict, volume: str) -> bool:
     return bool(workflow.get("volumes", {}).get(volume, {}).get("is_finalized"))
 
 
+def _refresh_volume_constraint_findings(workflow: dict, content: str) -> list[dict]:
+    """技术分册重检时同步整卷约束检查，返回仍需保留在人工队列的 R31 缺口。"""
+    outline = workflow.get("technical_outline") or {}
+    if not isinstance(outline, dict) or not outline.get("headings"):
+        return []
+    from .technical_verifier import _verification_sections
+    sections = _verification_sections(workflow, content or "", outline)
+    if not sections:
+        return []
+    from .technical_constraint_check import evaluate_volume
+    checked = evaluate_volume(workflow, sections)
+    workflow["constraint_check"] = {
+        "status": checked["status"],
+        "missing": checked["missing"],
+        "conflicts": checked["conflicts"],
+        "notice": checked["notice"],
+    }
+    tasks = workflow.get("response_tasks") or {}
+    for section in sections:
+        key = str(section.get("key") or "")
+        task = tasks.get(key) if isinstance(tasks, dict) else None
+        if not isinstance(task, dict):
+            continue
+        view = (checked.get("sections") or {}).get(key) or {}
+        task["constraint_check"] = {
+            "status": view.get("status") or "passed",
+            "missing": view.get("missing") or [],
+            "conflicts": view.get("conflicts") or [],
+            "notice": view.get("notice") or "",
+        }
+    from .technical_volume import _constraint_loop_findings
+    return _constraint_loop_findings(workflow)
+
+
 class HumanQueueMixin(QueueParagraphEditMixin):
     """WorkflowService 的人工处理队列能力。"""
 
@@ -69,6 +103,8 @@ class HumanQueueMixin(QueueParagraphEditMixin):
 
     def _public_issue(self, state, principal, project_id, chapter, issue, workflow) -> dict:
         public = {k: v for k, v in issue.items() if k != "fingerprint"}
+        if public.get("paragraph_index") is None:
+            public["paragraph_index"] = -1
         public["human_reason_label"] = HUMAN_REASONS.get(issue.get("human_reason") or "", "")
         public["permissions"] = self._issue_permissions(state, principal, project_id, chapter, issue, workflow)
         lines = (chapter.content or "").split("\n")
@@ -324,6 +360,19 @@ class HumanQueueMixin(QueueParagraphEditMixin):
                         "stop_reason": "INTERRUPTED", "stop_reason_label": STOP_REASONS["INTERRUPTED"],
                         "pending_issues": len([i for i in queue_store(workflow)["issues"].values()
                                                if i["chapter_id"] == chapter_id and i["status"] in OPEN_STATUSES])}
+            outline = workflow.get("technical_outline") or {}
+            if str(outline.get("chapter_id") or "") == chapter_id:
+                constraint_findings = _refresh_volume_constraint_findings(workflow, outcome["content"])
+                if constraint_findings:
+                    existing = {str(item.get("fingerprint") or "") for item in outcome["issues"]}
+                    outcome["issues"].extend(
+                        item for item in constraint_findings
+                        if str(item.get("fingerprint") or "") not in existing
+                    )
+                    outcome["passed"] = False
+                    if outcome["stop_reason"] == "ALL_RESOLVED":
+                        outcome["stop_reason"] = "NEED_HUMAN"
+                        outcome["stop_reason_label"] = STOP_REASONS["NEED_HUMAN"]
             fixed = outcome["content"] != chapter.content
             now = iso_time(now_ts)
             if fixed:
