@@ -299,6 +299,7 @@ class TenderOrchestratorMixin:
             # 无本地模型同样显式记录 error="no local model"，绝不静默退化。
             from icg.domain.scoring_table import (
                 extract_scoring_with_model,
+                has_verified_technical_scoring,
                 parse_scoring_tables,
                 scoring_signal,
             )
@@ -310,8 +311,7 @@ class TenderOrchestratorMixin:
                 payload = model_payloads.get(identity)
                 # ISSUE-084 封板：兜底跳过判定只统计技术评分行——商务/价格评分表存在
                 # 绝不能顶替技术评分兜底（模型 scoring 提示词本就只收技术评分，口径一致）。
-                technical_table_rows = [row for row in table_rows if row.volume == "technical"]
-                if technical_table_rows or int((payload or {}).get("scoring_count") or 0) > 0:
+                if has_verified_technical_scoring(table_rows, payload):
                     continue
                 scoring_fallbacks[identity] = extract_scoring_with_model(
                     result.pages, list(signal["pages"]), provider,
@@ -609,6 +609,7 @@ class TenderOrchestratorMixin:
         workflow = state.workflows.get(project_id) or {}
         if not any(row.get("technical_clause") for row in (workflow.get("requirements") or {}).values()):
             return
+        import copy
         draft = {
             "requirements": dict(workflow.get("requirements") or {}),
             # 残句补全必须能看到招标原文页；否则重跑存量目录时只能凭碎片猜，甚至把可补全条款永久过滤。
@@ -617,6 +618,11 @@ class TenderOrchestratorMixin:
             "response_tasks": {key: dict(value) for key, value in (workflow.get("response_tasks") or {}).items()},
             "technical_facts": dict(workflow.get("technical_facts") or {}),
             "technical_promises": dict(workflow.get("technical_promises") or {}),
+            # 锁外草稿必须携带形式库与人工目录模式偏好：评分镜像刷新依赖它们保留
+            # 承诺函/应答表体裁节；缺省时生产模型路径会把镜像目录退化冲掉。
+            "form_requirements": copy.deepcopy(workflow.get("form_requirements") or []),
+            "outline_mode_preference": workflow.get("outline_mode_preference") or workflow.get("requested_outline_mode"),
+            "requested_outline_mode": workflow.get("requested_outline_mode"),
             "tree_model": provider,
         }
         plan_error: Exception | None = None
@@ -641,6 +647,8 @@ class TenderOrchestratorMixin:
         source = draft.get("outline_source") or ""
         failed = bool(draft.get("tree_model_failed"))
         reason = draft.get("outline_reason") or ""
+        outline_mode = str(draft.get("outline_mode") or workflow.get("outline_mode") or "topic")
+        outline_mode_reason = str(draft.get("outline_mode_reason") or workflow.get("outline_mode_reason") or "")
         from icg.domain.technical_outline import detect_title, render
 
         title = detect_title(draft)
@@ -683,6 +691,8 @@ class TenderOrchestratorMixin:
                     outline["outline_source"] = kept
                     outline["tree_model_failed"] = failed
                     outline["outline_reason"] = reason
+                    outline["outline_mode"] = outline_mode
+                    outline["outline_mode_reason"] = outline_mode_reason
                 if draft.get("outline_model_error"):
                     actual["outline_model_error"] = draft["outline_model_error"]
                 return {"ok": True}
@@ -713,7 +723,11 @@ class TenderOrchestratorMixin:
                 "outline_source": actual["outline_source"],
                 "tree_model_failed": failed,
                 "outline_reason": reason,
+                "outline_mode": outline_mode,
+                "outline_mode_reason": outline_mode_reason,
             }
+            actual["outline_mode"] = outline_mode
+            actual["outline_mode_reason"] = outline_mode_reason
             return {"ok": True}
 
         try:

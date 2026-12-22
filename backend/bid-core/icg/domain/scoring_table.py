@@ -159,6 +159,32 @@ def detect_header(cells: list[str]) -> dict[str, int] | None:
     return None
 
 
+def weight_only_header(cells: list[str], col_map: dict[str, int] | None = None) -> bool:
+    """纯权重汇总表表头：只有评分对象 + 权重列，没有评审细则列。
+
+    这类表常用于招标文件前部总述（技术 60 / 商务 10 / 价格 30），不是逐项评分办法；
+    绝不能被当作可镜像的评分明细表。"""
+    mapping = col_map if col_map is not None else detect_header(cells)
+    if not mapping or "criteria" in mapping or "score" not in mapping:
+        return False
+    score_idx = mapping["score"]
+    return score_idx < len(cells) and "权重" in re.sub(r"\s+", "", str(cells[score_idx] or ""))
+
+
+def has_verified_technical_scoring(table_rows: list, model_payload: dict | None) -> bool:
+    """技术评分兜底跳过判定：只看技术分卷，商务/价格同名或计数不得顶替。"""
+    for row in table_rows or []:
+        volume = getattr(row, "volume", None)
+        if volume is None and isinstance(row, dict):
+            volume = row.get("volume")
+        if str(volume or "") == "technical":
+            return True
+    try:
+        return int((model_payload or {}).get("technical_scoring_count") or 0) > 0
+    except (TypeError, ValueError):
+        return False
+
+
 def _is_business(category: str, factor: str) -> bool:
     joined = f"{category} {factor}"
     return bool(_BUSINESS_HINT.search(joined)) and not _SUBJECTIVE_HINT.search(joined)
@@ -569,27 +595,26 @@ def build_scoring_five_pack(row: ScoringRow) -> ScoringRow:
 
     幂等：显式已置的非空值保留，空缺部分按 criteria/quote 确定性补齐。
     """
-    evidence_text = str(row.criteria or "") or str(row.quote or "")
-    # 备注列原文并入提取语料：承诺函/第三方报告/否则不得分等硬约束常独立写在备注列，
-    # 不并入评分标准正文但必须是备注约束与赋分归零红线的提取输入。
+    criteria_text = str(row.criteria or "") or str(row.quote or "")
+    # 备注列只服务形式约束/举证形式/一票否决提取；评分层级与目视锚点必须只从
+    # criteria 解析，避免「（一）提交签字版承诺函；（二）附公章」被拆成假评分小节。
     remark_text = str(row.remarks or "").strip()
-    if remark_text:
-        evidence_text = f"{evidence_text}；{remark_text}" if evidence_text else remark_text
-    hierarchy = parse_criteria_hierarchy(evidence_text, row.score)
+    constraint_text = f"{criteria_text}；{remark_text}" if criteria_text and remark_text else (remark_text or criteria_text)
+    hierarchy = parse_criteria_hierarchy(criteria_text, row.score)
     if not row.parent_summary and hierarchy["parent_summary"]:
         row.parent_summary = hierarchy["parent_summary"]
     if not row.sub_items and hierarchy["sub_items"]:
         row.sub_items = hierarchy["sub_items"]
     if not row.required_phrases:
-        row.required_phrases = extract_required_phrases(row.parent_summary, row.sub_items, evidence_text)
+        row.required_phrases = extract_required_phrases(row.parent_summary, row.sub_items, criteria_text)
     if not row.grading_rubric:
-        row.grading_rubric = extract_grading_rubric(evidence_text)
+        row.grading_rubric = extract_grading_rubric(constraint_text)
     if not row.remarks_constraints:
-        row.remarks_constraints = extract_remarks_constraints(evidence_text)
+        row.remarks_constraints = extract_remarks_constraints(constraint_text)
     if not row.cross_references:
-        row.cross_references = extract_cross_references(evidence_text)
+        row.cross_references = extract_cross_references(criteria_text)
     if not row.evidence_format:
-        row.evidence_format = infer_evidence_format(evidence_text, row.remarks_constraints, row.volume)
+        row.evidence_format = infer_evidence_format(constraint_text, row.remarks_constraints, row.volume)
     return row
 
 
@@ -830,14 +855,16 @@ def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
     rows: list[ScoringRow] = []
     audit: dict[str, Any] = {"non_technical_rows": 0, "skipped_objective": 0, "tables": 0}
     active_map: dict[str, int] | None = None
+    active_weight_only = False
     prev_values: dict[str, str] = {}
     prose_run = 0
     part_context = ""
     pending_part = ""
 
     def end_table(clear_pending: bool = False) -> None:
-        nonlocal active_map, prev_values, prose_run, part_context, pending_part
+        nonlocal active_map, active_weight_only, prev_values, prose_run, part_context, pending_part
         active_map = None
+        active_weight_only = False
         prev_values = {}
         prose_run = 0
         # 表内继承分区随表结束；跨表头分区状态只在明确离开当前评分片段时清空。
@@ -915,6 +942,7 @@ def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
             if header is not None:
                 continued = "续" in line or active_map == header
                 active_map = header
+                active_weight_only = weight_only_header(cells, header)
                 prev_values = {}
                 prose_run = 0
                 if not continued:
@@ -925,6 +953,9 @@ def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
                 continue
             if active_map is None:
                 continue
+            if active_weight_only:
+                prose_run = 0
+                continue  # 权重汇总行不是逐项评审细则，不参与评分明细与镜像触发。
             if len(cells) != (max(active_map.values()) + 1) and len(cells) > (max(active_map.values()) + 1):
                 pass  # 多格并入 criteria，仍按本表解析
             prose_run = 0

@@ -111,6 +111,12 @@ def detect_letter_structure(block_text: str) -> dict:
         sentence = matched.group(0).strip(" ，,；;。")[:120]
         if sentence and sentence not in mandates:
             mandates.append(sentence)
+    first_line = next((line.strip() for line in text.splitlines() if line.strip()), "")
+    delegation_title = bool(re.search(r"^(?:法定代表人|法人)?授权(?:委托)?书\s*$|^授权委托书", first_line))
+    delegation_body = bool(re.search(
+        r"本授权委托书|兹委托|现委托|特委托|委托.{0,10}作为.{0,10}授权代表|授权代表.{0,16}(?:签署|办理|参加|澄清)",
+        text,
+    ))
     return {
         "hits": hits,
         "is_letter": hits >= 2,
@@ -118,7 +124,8 @@ def detect_letter_structure(block_text: str) -> dict:
         "body_mandates": mandates[:6],
         "closing_phrase": (closing_match.group(0) + "。") if closing_match else "",
         "signature_block": signature_lines[:6],
-        "delegation_letter": bool(re.search(r"授权委托书|委托代理书|法定代表人授权|授权书", text)),
+        # 承诺函正文提及「原厂授权书」只是旁证材料，不能把整封信误判成行政授权委托书。
+        "delegation_letter": delegation_title or delegation_body,
         "bid_letter": bool(re.search(r"投标函|报价函|开标一览", text)),
     }
 
@@ -438,18 +445,20 @@ def _forms_from_zone_block(block: dict, file_id: str) -> tuple[list[dict], dict]
         return re.sub(r"\s+", "", "|".join(parts))
 
     text_units = ["\n".join(unit["lines"]) for unit in units if unit["kind"] == "text"]
+    letter_text = "\n".join(line.strip() for line in str(whole_text or "").splitlines())
     registered_keys: set[str] = set()
-    candidates = list(text_units) + [whole_text]
-    for chunk in candidates:
+
+    def register_letter(chunk: str) -> bool:
+        """登记一封独立信函；返回值表示该碎片已被信函边界认领。"""
         structure = detect_letter_structure(chunk)
         if not structure["is_letter"]:
-            continue
+            return False
         stats["letters"] += 1
         if structure["delegation_letter"]:
-            continue  # 授权委托书是固定行政文书，不作为承诺函模板重复登记
+            return True  # 授权委托书是固定行政文书；仍算已认领碎片，避免拼进复合幽灵信函
         key = _letter_key(structure)
         if key and key in registered_keys:
-            continue  # 整块回退命中已识别信函：去重跳过，不重复合并
+            return True
         first_line = next((line.strip() for line in chunk.splitlines() if line.strip()), "")
         title = first_line.strip("：:")[:40] if len(first_line) <= 40 else ""
         volume = "business" if structure["bid_letter"] else infer_target_volume(chunk)
@@ -462,6 +471,21 @@ def _forms_from_zone_block(block: dict, file_id: str) -> tuple[list[dict], dict]
         ))
         if key:
             registered_keys.add(key)
+        return True
+
+    claimed: list[str] = []
+    for chunk in text_units:
+        if register_letter(chunk):
+            claimed.append(chunk)
+    # 整块回退只扫描未被独立信函认领的残留碎片。直接把整块再跑一遍会把
+    # 第一封的称呼/正文与第二封的结语/签署拼成「第三封」幽灵模板。
+    residual = letter_text
+    for chunk in claimed:
+        residual = residual.replace(chunk, "\n", 1)
+    for fragment in re.split(r"\n\s*\n+", residual):
+        fragment = fragment.strip()
+        if fragment and fragment not in text_units:
+            register_letter(fragment)
     # 格式区内的签署/电子版指令一并提取（常作为格式说明附在样表区）。
     seal = extract_seal_rule(whole_text)
     if seal:
@@ -664,7 +688,7 @@ def _merge_one(target: dict, source: dict) -> None:
     for key in ("salutation", "closing_phrase", "title"):
         if not target.get(key) and source.get(key):
             target[key] = source[key]
-    for key in ("body_mandates", "signature_block", "linked_scoring_ids"):
+    for key in ("body_mandates", "signature_block", "linked_scoring_ids", "_linked_scoring_keys"):
         bucket = target.setdefault(key, [])
         for value in source.get(key) or []:
             if value not in bucket:
@@ -706,6 +730,7 @@ def rebuild_form_requirements(workflow: dict) -> dict:
     ordered_ids = sorted(per_file, key=lambda fid: ordering.get(fid, (0, 0)), reverse=True)
     merged: dict[str, dict] = {}
     sequence: list[str] = []
+    import copy
     for file_id in ordered_ids:
         for item in per_file.get(file_id) or []:
             if not isinstance(item, dict) or not item.get("template_id"):
@@ -713,12 +738,17 @@ def rebuild_form_requirements(workflow: dict) -> dict:
             key = str(item["template_id"])
             existing = merged.get(key)
             if existing is None:
-                merged[key] = item
+                # 活跃库是逐文件桶之外的独立聚合视图；合并绝不能回写/污染只读源桶，
+                # 否则已废止旧文件规则会滞留到后续重解析结果里。
+                merged[key] = copy.deepcopy(item)
                 sequence.append(key)
             else:
                 _merge_one(existing, item)
     active = [merged[key] for key in sequence]
     workflow["form_requirements"] = active
+    # 跨文件共享模板先取 _linked_scoring_keys 并集，再按当前 digest 统一派生 S 编号；
+    # digest 尚未建成时保留已合并的显式 linked_scoring_ids，不虚构编号。
+    link_scoring_form_ids(workflow)
     return {"files": len(ordered_ids), "items": len(active)}
 
 
@@ -793,7 +823,6 @@ def sync_scoring_remark_forms(workflow: dict, scoring_rows: list, file_id: str) 
     形成「评分备注 → 形式库 → 蓝图排节 → 红线台核验」全自动闭环。
     """
     items: list[dict] = []
-    linked_keys: dict[str, list[str]] = {}
     for clause in scoring_rows or []:
         extra = getattr(clause, "extra", None) or (clause if isinstance(clause, dict) else {})
         remarks = extra.get("remarks_constraints") or []
@@ -828,21 +857,11 @@ def sync_scoring_remark_forms(workflow: dict, scoring_rows: list, file_id: str) 
             else:
                 continue
             if score_item:
-                keys = linked_keys.setdefault(str(item["template_id"]), [])
-                if score_item not in keys:
-                    keys.append(score_item)
+                item["_linked_scoring_keys"] = [score_item]
             items.append(item)
-    # 源 C 条目并入本文件桶（重解析整桶替换后随本文件重新生成），再按有效文件重建活跃库。
+    # 源 C 条目并入本文件桶（重解析整桶替换后随本文件重新生成），再按有效文件重建活跃库；
+    # `_linked_scoring_keys` 随条目本身进桶，跨模板合并与未来重建都不丢评分链。
     stats = dict(add_file_form_items(workflow, str(file_id), items))
-    by_id = {str(item.get("template_id") or ""): item for item in workflow.get("form_requirements") or [] if isinstance(item, dict)}
-    for template_id, keys in linked_keys.items():
-        target = by_id.get(template_id)
-        if target is None:
-            continue
-        bucket = target.setdefault("_linked_scoring_keys", [])
-        for key in keys:
-            if key not in bucket:
-                bucket.append(key)
     stats["scoring_remark_items"] = len(items)
     return stats
 

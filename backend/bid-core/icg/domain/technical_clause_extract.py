@@ -1520,20 +1520,34 @@ def apply_technical_extract(
             name = str(item.get("item") or "").strip()
             if not name:
                 continue
+            criteria = str(item.get("criteria") or "")[:400]
+            category = str(item.get("category") or "")
+            volume = str(item.get("volume") or "")
+            if volume not in {"technical", "business", "price"}:
+                from icg.domain.scoring_table import scoring_volume as _fallback_volume
+                volume = _fallback_volume(name, criteria, category, str(item.get("quote") or name), str(item.get("part_name") or ""))
             clause = TechnicalClause(
                 text=name, page=int(item.get("page") or 1), quote=str(item.get("quote") or name)[:400],
                 kind="scoring", extract_source="scoring_llm_fallback",
                 extra={
-                    "score_item": name, "score": item.get("score"), "criteria": str(item.get("criteria") or "")[:400],
-                    "category": str(item.get("category") or ""), "volume": str(item.get("volume") or ""), "response_mode": str(item.get("response_mode") or ""),
+                    "score_item": name, "score": item.get("score"), "criteria": criteria,
+                    "category": category, "volume": volume, "response_mode": str(item.get("response_mode") or ""),
+                    "part_name": str(item.get("part_name") or ""),
                 },
             )
             key = _matter_key(name)
-            duplicate = any(
-                key and key in (_matter_key(existing.extra.get("score_item") or existing.text), _matter_key(existing.text))
-                for existing in clauses
-            )
-            if duplicate:
+
+            def _fallback_duplicate(existing) -> bool:
+                if not key or key not in (_matter_key(existing.extra.get("score_item") or existing.text), _matter_key(existing.text)):
+                    return False
+                other = str(existing.extra.get("volume") or "")
+                return not (
+                    volume in {"technical", "business", "price"}
+                    and other in {"technical", "business", "price"}
+                    and volume != other
+                )
+
+            if any(_fallback_duplicate(existing) for existing in clauses):
                 continue
             clauses.append(clause)
             fallback_accepted.append(name)

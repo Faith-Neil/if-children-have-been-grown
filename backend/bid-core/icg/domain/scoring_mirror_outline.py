@@ -52,8 +52,8 @@ def _pages(workflow: dict) -> list[str]:
     files = (workflow or {}).get("files") or {}
     records = files.values() if isinstance(files, dict) else files
     for record in records or []:
-        if not isinstance(record, dict):
-            continue
+        if not isinstance(record, dict) or record.get("superseded_by"):
+            continue  # 评分法检测只看当前有效招标文件，旧版废止页不得左右新模式选择。
         for page in record.get("pages") or []:
             pages.append(str(page.get("text") if isinstance(page, dict) else page or ""))
     return pages
@@ -112,8 +112,14 @@ def select_outline_mode(workflow: dict, requested_mode: str | None = None) -> di
         explicit_non_comprehensive = bool(_NON_COMPREHENSIVE_METHOD.search(corpus))
     except Exception:
         explicit_non_comprehensive = non_detailed
-    detailed = len(scoring) >= 2 or bool(
-        len(scoring) == 1 and len(_sub_items(scoring[0])) >= 2
+    # 纯权重/光秃分值行没有评审细则，不是可镜像对象；只有带细则文本或内嵌子项的
+    # 技术评分行才计入镜像可行性，防止「评分因素 | 权重」汇总表误启评分镜像。
+    detailed_rows = [
+        item for item in scoring
+        if str(item.get("criteria") or "").strip() or len(_sub_items(item)) >= 2
+    ]
+    detailed = len(detailed_rows) >= 2 or bool(
+        len(detailed_rows) == 1 and len(_sub_items(detailed_rows[0])) >= 2
     )
     requested = str(requested_mode or "").strip() or None
     if requested == "topic":

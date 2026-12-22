@@ -703,6 +703,8 @@ def extract_with_model(pages: list[str], model: Any, on_chunk=None) -> dict[str,
         "requirement_count": 0,
         "scoring_count": 0,
         "rejection_count": 0,
+        # 技术评分兜底跳过判定的严格口径：只统计经原文验证且分卷为 technical 的主评分项。
+        "technical_scoring_count": 0,
         # ISSUE-076：who 累积全部候选供角色锚定复核（首个非空块胜出的旧逻辑会把先出现的代理机构锁死）；
         # agency 承接模型识别到的招标代理机构。who 保留为首个不命中强代理特征的候选，兼容旧缓存。
         "who_candidates": [],
@@ -789,6 +791,10 @@ def extract_with_model(pages: list[str], model: Any, on_chunk=None) -> dict[str,
                 })
             continue
         payload, scoring_rejected = _verify_main_scoring_payload(payload, pages)
+        result["technical_scoring_count"] += sum(
+            1 for item in payload.get("scoring") or []
+            if isinstance(item, dict) and str(item.get("volume") or "") == "technical"
+        )
         for rejected in scoring_rejected:
             result["scoring_rejected"].append({"chunk": index, "page": page_no, **rejected})
         result["pages_read"] += 1
@@ -1009,7 +1015,7 @@ def absorb_model_facts(workflow: dict, payload: dict[str, Any]) -> None:
         "item_count": int(previous.get("item_count") or 0) + len(payload.get("items") or []),
         **{
             key: int(previous.get(key) or 0) + int(payload.get(key) or 0)
-            for key in ("requirement_count", "scoring_count", "rejection_count")
+            for key in ("requirement_count", "scoring_count", "technical_scoring_count", "rejection_count")
         },
         "timeout_count": timeout_count,
         "chunks_attempted": chunks_attempted,
