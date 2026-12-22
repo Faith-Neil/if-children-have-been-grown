@@ -140,8 +140,53 @@ def _pages(record: dict) -> list[str]:
     return lines
 
 
+def _form_obj(value: Any, key: str, default: Any = None) -> Any:
+    if isinstance(value, dict):
+        return value.get(key, default)
+    return getattr(value, key, default)
+
+
+def _form_deviation_samples(workflow: dict) -> list[dict]:
+    """form_requirements 中的 deviation_table 模板转换为旧样表兼容结构。"""
+    rows = list((workflow or {}).get("form_requirements") or [])
+    if not rows:
+        nested = (workflow or {}).get("form_template_extract") or {}
+        if isinstance(nested, dict):
+            rows = list(nested.get("form_requirements") or [])
+    samples: list[dict] = []
+    for form in rows:
+        if str(_form_obj(form, "genre", "") or "") != "deviation_table":
+            continue
+        target = str(_form_obj(form, "target_volume", "technical") or "technical")
+        if target not in ("technical", "both"):
+            continue
+        headers: list[str] = []
+        for column in _form_obj(form, "columns", []) or []:
+            header = str(_form_obj(column, "raw_header", "") or _form_obj(column, "header", "") or "").strip()
+            if header:
+                headers.append(header)
+        if not headers:
+            continue
+        rules = _form_obj(form, "fill_rules", {}) or {}
+        scope_mode = str(_form_obj(rules, "scope_mode", "") if isinstance(rules, dict) else "")
+        source = _form_obj(form, "source_ref", {}) or {}
+        samples.append({
+            "title": str(_form_obj(form, "title", "") or "技术偏离表"),
+            "headers": headers,
+            "mode": "deviations" if scope_mode == "deviations_only" else "all" if scope_mode == "all" else "unspecified",
+            "scope": "technical",
+            "attachment": str(_form_obj(form, "placement", "") or "") == "standalone_attachment",
+            "file_id": str(_form_obj(source, "file_id", "") or ""),
+            "template_id": str(_form_obj(form, "template_id", "") or _form_obj(form, "id", "") or ""),
+        })
+    return samples
+
+
 def find_samples(workflow: dict) -> list[dict]:
-    """只认招标文件和技术规范书里的技术偏离表。商务偏离表、报价偏离表跳过。"""
+    """偏离表样例兼容薄封装：形式模板优先，历史项目再扫描招标/技术规范原文。"""
+    form_samples = _form_deviation_samples(workflow)
+    if form_samples:
+        return form_samples
     samples = []
     for record in (workflow.get("files") or {}).values():
         if record.get("file_role") not in ("tender", "tech_spec"):
@@ -361,10 +406,13 @@ def select_primary_table_sections(leaves: list[dict], rows: dict[str, dict], tas
     return selected
 
 
-def build_volume_blueprints(leaves: list[dict], rows: dict[str, dict], tasks: dict, commitments: list[dict] | None = None) -> dict[str, dict]:
-    """按确认目录全量重建写作规划卡；主题所有权与表格建议由全书蓝图确定性派生。"""
+def build_volume_blueprints(
+    leaves: list[dict], rows: dict[str, dict], tasks: dict,
+    commitments: list[dict] | None = None, workflow: dict | None = None,
+) -> dict[str, dict]:
+    """按确认目录全量重建写作规划卡；主题所有权、体裁与篇幅预算由全书蓝图确定性派生。"""
     from icg.domain.technical_blueprint import build_document_blueprint
-    document = build_document_blueprint(leaves, rows, tasks)
+    document = build_document_blueprint(leaves, rows, tasks, workflow=workflow)
     sections = document.get("sections") or {}
     from icg.domain.commitment_ledger import partition_for_section
     blueprints: dict[str, dict] = {}
@@ -386,7 +434,16 @@ def build_volume_blueprints(leaves: list[dict], rows: dict[str, dict], tasks: di
             "table": dict(entry.get("table") or {"allowed": False, "theme": ""}),
             "prev": entry.get("prev") or "",
             "next": entry.get("next") or "",
-            "word_target": card.get("target_words"),
+            "rendering_genre": entry.get("rendering_genre") or item.get("rendering_genre") or "narrative",
+            "form_template_id": entry.get("form_template_id") or item.get("form_template_id"),
+            "form_requirement": entry.get("form_requirement") or None,
+            "scoring_item_id": entry.get("scoring_item_id") or item.get("scoring_item_id"),
+            "required_phrases": list(entry.get("required_phrases") or item.get("required_phrases") or []),
+            "grading_rubric": entry.get("grading_rubric") if entry.get("grading_rubric") not in (None, "", [], {}) else item.get("grading_rubric"),
+            "score_weight": entry.get("score_weight") if entry.get("score_weight") is not None else item.get("score_weight"),
+            "word_budget": dict(entry.get("word_budget") or item.get("word_budget") or {}) or None,
+            "target_words": entry.get("target_words") if entry.get("target_words") is not None else card.get("target_words"),
+            "word_target": entry.get("target_words") if entry.get("target_words") is not None else card.get("target_words"),
         })
         card["must_cover"] = list(card.get("own_points") or [])[:6]
         section_keys = {key, str(item.get("task_id") or ""), str(item.get("number") or ""), str(item.get("chapter_id") or "")}
@@ -413,8 +470,17 @@ def _section_weight(rows: list[dict], task: dict | None) -> str:
     return "normal"
 
 
-def _section_profile(weight: str):
+def _section_profile(weight: str, target_words: int | None = None, rendering_genre: str = "narrative"):
+    """评分预算与模型档位联动：高分长文用 core，普通叙述用 normal，承诺函/短节用 brief。"""
     from icg.infra.openai_model import SECTION_BRIEF_CALL, SECTION_CALL, SECTION_CORE_CALL
+    if rendering_genre in ("commitment_letter", "deviation_table"):
+        return SECTION_BRIEF_CALL
+    if isinstance(target_words, (int, float)) and target_words > 0:
+        if target_words >= 2200:
+            return SECTION_CORE_CALL
+        if target_words < 1300:
+            return SECTION_BRIEF_CALL
+        return SECTION_CALL
     return {"core": SECTION_CORE_CALL, "brief": SECTION_BRIEF_CALL}.get(weight, SECTION_CALL)
 
 
@@ -930,10 +996,19 @@ def produce_section(title: str, row: dict, model: Any, *, knowledge: str = "",
             memory_block=memory_block, knowledge_blocks=knowledge_blocks,
         )
         weight = _section_weight(rows, task)
-        profile = _section_profile(weight)
+        key = str((task or {}).get("task_id") or "")
+        document = (workflow or {}).get("document_blueprint") or {}
+        blueprint_entry = ((document.get("sections") or {}).get(key) or {}) if isinstance(document, dict) else {}
+        if not blueprint_entry:
+            blueprint_entry = (((workflow or {}).get("writing_blueprints") or {}).get(key) or {})
+        target_words = blueprint_entry.get("target_words") or blueprint_entry.get("word_target")
+        if not target_words and isinstance(blueprint_entry.get("word_budget"), dict):
+            target_words = blueprint_entry["word_budget"].get("target_words")
+        rendering_genre = str(blueprint_entry.get("rendering_genre") or (task or {}).get("rendering_genre") or "narrative")
+        profile = _section_profile(weight, target_words=target_words, rendering_genre=rendering_genre)
         from icg.domain.section_selfheal import bidder_self_name
-        from icg.domain.technical_section_prompt import section_system_v2
-        system_prompt = section_system_v2(bidder_self_name(workflow))
+        from icg.domain.technical_section_prompt import section_system_for_genre
+        system_prompt = section_system_for_genre(bidder_self_name(workflow), rendering_genre)
         text = _complete_section(model, user, on_delta=on_delta, cancel=cancel, profile=profile, system=system_prompt)
         emitted = on_delta is not None
         reason = _finish_reason(model)
@@ -1288,6 +1363,69 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def _deviation_template_for_heading(workflow: dict, heading: dict) -> Any:
+    template_id = str(heading.get("form_template_id") or "")
+    rows = list((workflow or {}).get("form_requirements") or [])
+    if not rows:
+        nested = (workflow or {}).get("form_template_extract") or {}
+        if isinstance(nested, dict):
+            rows = list(nested.get("form_requirements") or [])
+    for form in rows:
+        if str(_form_obj(form, "template_id", "") or _form_obj(form, "id", "") or "") == template_id:
+            return form
+    for form in rows:
+        if str(_form_obj(form, "genre", "") or "") == "deviation_table" and str(_form_obj(form, "target_volume", "technical") or "technical") in ("technical", "both"):
+            return form
+    return None
+
+
+def render_deferred_deviation_sections(workflow: dict, content: str, outline: dict, *, model: Any = None) -> tuple[dict[str, str], list[dict]]:
+    """偏离表节绕过自由写作；deviation_renderer 未合入时自动回退既有 markdown_table。"""
+    try:
+        from icg.domain.deviation_renderer import render_deviation_section_markdown, template_from_legacy_sample
+    except ImportError:
+        render_deviation_section_markdown = None
+        template_from_legacy_sample = None
+    rendered: dict[str, str] = {}
+    audits: list[dict] = []
+    samples = find_samples(workflow)
+    for heading in _leaves(outline):
+        if str(heading.get("rendering_genre") or "narrative") != "deviation_table":
+            continue
+        key = _leaf_key(heading)
+        template = _deviation_template_for_heading(workflow, heading)
+        if template is None and samples:
+            template = template_from_legacy_sample(samples[0]) if template_from_legacy_sample is not None else samples[0]
+        mode = "deterministic"
+        try:
+            if render_deviation_section_markdown is not None:
+                if template is None:
+                    template = {
+                        "template_id": str(heading.get("form_template_id") or ""),
+                        "title": str(heading.get("title") or "技术偏离表"),
+                        "columns": [],
+                    }
+                body = render_deviation_section_markdown(workflow, content, template, model=model)
+            else:
+                mode = "legacy_markdown_table"
+                sample = next(
+                    (item for item in samples if str(item.get("template_id") or "") == str(heading.get("form_template_id") or "")),
+                    samples[0] if samples else None,
+                )
+                body = markdown_table(sample, workflow, content=content, model=model) if sample else ""
+        except Exception as exc:
+            body = ""
+            audits.append({"section": str(heading.get("title") or ""), "task_id": heading.get("task_id"), "deviation_render_error": str(exc)[:160]})
+        if not str(body or "").strip():
+            body = "[待人工补充：偏离表模板列结构未能识别，请按招标文件样表人工编制]"
+        rendered[key] = body
+        audits.append({
+            "section": str(heading.get("title") or ""), "task_id": heading.get("task_id"),
+            "deviation_renderer": mode, "form_template_id": str(heading.get("form_template_id") or ""),
+        })
+    return rendered, audits
+
+
 
 def _retrieve_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dict, knowledge_base: Any,
                   company_id: str, plan_ctx: dict | None = None) -> dict:
@@ -1303,6 +1441,49 @@ def _retrieve_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: 
         req_ids = list(task.get("requirement_ids") or req_ids)
     req_rows = [rows[rid] for rid in req_ids if rid in rows]
     primary = req_rows[0] if req_rows else rows.get(heading.get("requirement_id"))
+    genre = str(heading.get("rendering_genre") or (task or {}).get("rendering_genre") or "narrative")
+    if primary is None and genre == "commitment_letter":
+        # 承诺函是形式模板驱动的写作节，常不挂普通技术条款；为它构造合成主行，
+        # 让同一套检索、Prompt、Evidence Gate 与失败审计链路照常运行，绝不误报“未挂接”。
+        template_id = str(heading.get("form_template_id") or (task or {}).get("form_template_id") or "")
+        form_rows = list((workflow or {}).get("form_requirements") or [])
+        if not form_rows:
+            nested = (workflow or {}).get("form_template_extract") or {}
+            if isinstance(nested, dict):
+                form_rows = list(nested.get("form_requirements") or [])
+        form = next(
+            (item for item in form_rows
+             if str(_form_obj(item, "template_id", "") or _form_obj(item, "id", "") or "") == template_id),
+            None,
+        ) or next((item for item in form_rows if str(_form_obj(item, "genre", "") or "") == "commitment_letter"), None)
+        mandates = [str(item) for item in (_form_obj(form, "body_mandates", []) or []) if str(item or "").strip()]
+        summary = "；".join(mandates[:4]) or str(_form_obj(form, "title", "") or title)
+        primary = {
+            "id": "form:" + (template_id or key),
+            "text": summary,
+            "extracted_summary": summary,
+            "response_type": "comply",
+            "synthetic_form_row": True,
+        }
+    scoring_item_id = str(heading.get("scoring_item_id") or (task or {}).get("scoring_item_id") or "")
+    if primary is None and scoring_item_id:
+        evidence_parts: list[str] = []
+        for value in [
+            *((task or {}).get("response_points") or []),
+            *(heading.get("required_phrases") or (task or {}).get("required_phrases") or []),
+        ]:
+            text = str(value or "").strip()
+            if text and text not in evidence_parts:
+                evidence_parts.append(text)
+        summary = "；".join(evidence_parts[:5]) or str(title or scoring_item_id)
+        primary = {
+            "id": "scoring:" + scoring_item_id,
+            "text": summary,
+            "extracted_summary": summary,
+            "score_item": str(title or scoring_item_id),
+            "response_type": "comply",
+            "synthetic_scoring_row": True,
+        }
     if primary is None:
         return {
             "key": key, "title": title, "heading": heading, "task": task, "req_rows": req_rows,
@@ -1348,6 +1529,11 @@ def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dic
 
     key = _leaf_key(heading)
     title = heading.get("title") or ""
+    if str(heading.get("rendering_genre") or (tasks.get(str(heading.get("task_id") or "")) or {}).get("rendering_genre") or "narrative") == "deviation_table":
+        return {
+            "key": key, "title": title, "body": "", "skipped": True,
+            "audit": {"section": title, "task_id": heading.get("task_id"), "skipped": "deviation_deferred"},
+        }
     if emit is not None and _cancelled(cancel):
         emit({"event": "section.cancelled", "section_id": key})
         return {"key": key, "title": title, "cancelled": True}
@@ -1748,9 +1934,9 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
     # 因此不能沿用早期按单节独立推断的旧卡，否则会把“每节必写表”的矛盾指令继续传给模型。
     all_outline_leaves = _leaves(outline)
     blueprints = dict(workflow.get("writing_blueprints") or {})
-    blueprints.update(build_volume_blueprints(all_outline_leaves, rows, tasks, ledger_entries(workflow)))
+    blueprints.update(build_volume_blueprints(all_outline_leaves, rows, tasks, ledger_entries(workflow), workflow=workflow))
     from icg.domain.technical_blueprint import build_document_blueprint
-    document_blueprint = build_document_blueprint(all_outline_leaves, rows, tasks)
+    document_blueprint = build_document_blueprint(all_outline_leaves, rows, tasks, workflow=workflow)
     for section_key, card in blueprints.items():
         target = (document_blueprint.get("sections") or {}).get(section_key)
         if isinstance(target, dict):
@@ -1866,7 +2052,7 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
             return
         item = headings[index]
         key = _leaf_key(item)
-        if key in prefetch_futures:
+        if key in prefetch_futures or str(item.get("rendering_genre") or "narrative") == "deviation_table":
             return
         ctx = {"path": _breadcrumb(item, outline)}
         prefetch_futures[key] = prefetch_pool.submit(
@@ -1974,6 +2160,30 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
         workflow["chapter_summaries"] = summaries
     for patch in patches:
         _apply_one(patch, bodies, failed, audits)
+    # 偏离表必须在叙述节与承诺函正文完成后确定性装配：它单向提炼本标正文 SSOT，
+    # 不参与自由写作模型调用。模块未合入时 ImportError 软解耦，目录与生成主流程不受阻。
+    deviation_headings = [item for item in _leaves(outline) if str(item.get("rendering_genre") or "narrative") == "deviation_table"]
+    if deviation_headings:
+        intro_for_deviation = preamble(current, outline)
+        pre_deviation_content = (f"{intro_for_deviation}\n\n" if intro_for_deviation else "") + _assemble(outline, bodies, set())
+        rendered_deviations, deviation_audits = render_deferred_deviation_sections(
+            workflow, pre_deviation_content, outline, model=model,
+        )
+        for item in deviation_headings:
+            key = _leaf_key(item)
+            body = rendered_deviations.get(key)
+            if not body:
+                continue
+            bodies[key] = body
+            task = tasks.get(item.get("task_id") or "") if item.get("task_id") else None
+            if isinstance(task, dict):
+                task.update({
+                    "generation_status": "generated",
+                    "response_status": "generated",
+                    "failure_reason": "",
+                })
+            emit({"event": "section.done", "section_id": key, "text": body})
+        audits.extend(deviation_audits)
     workflow["technical_rag_audit"] = audits[-20:]
     if model is not None:
         name = str(
@@ -2605,14 +2815,77 @@ def chapter_markdown(title: str, content: str) -> str:
     return "\n".join(lines)
 
 
+def _deviation_table_markdown(sample: dict, workflow: dict, *, content: str = "", model: Any = None) -> str:
+    """导出偏离表统一入口：PR-3 渲染器可用即接管，不可用时回退既有样表渲染。"""
+    try:
+        from icg.domain.deviation_renderer import render_deviation_table, template_from_legacy_sample
+    except ImportError:
+        return markdown_table(sample, workflow, content=content, model=model)
+    pseudo_heading = {"form_template_id": sample.get("template_id") or ""}
+    template = _deviation_template_for_heading(workflow, pseudo_heading) or template_from_legacy_sample(sample)
+    return render_deviation_table(workflow, content, template, model=model)
+
+
+def _content_heading_level(line: str) -> int:
+    """正文行视为节标题时的层级（数字编号或 markdown #）；非标题行为 0。"""
+    stripped = line.strip()
+    if not stripped:
+        return 0
+    matched = re.match(r"^(#{1,6})\s+\S", stripped)
+    if matched:
+        return len(matched.group(1))
+    matched = HEADING.match(stripped)
+    if matched:
+        return str(matched.group(1)).count(".") + 1
+    return 0
+
+
+def _inline_table_already_rendered(sample: dict, content: str) -> bool:
+    """正文对应节内已渲染完整同构表格时才跳过文末重复追加。
+
+    核验必须命中「该表标题节 + 完整解析表头」：仅凭正文任意位置命中前两个列子串，
+    会把共享「序号/招标要求」通用列名的无关表格误判为偏离表已渲染，导致必交偏离表丢失。"""
+    headers = [str(header or "").strip() for header in (sample.get("headers") or []) if str(header or "").strip()]
+    if len(headers) < 2:
+        return False
+    title = re.sub(r"[《》\s]", "", str(sample.get("title") or ""))
+    if not title:
+        return False
+    lines = (content or "").splitlines()
+    section_start = -1
+    section_level = 0
+    for index, line in enumerate(lines):
+        level = _content_heading_level(line)
+        if not level:
+            continue
+        heading_text = re.sub(r"[《》\s]", "", line)
+        if title in heading_text:
+            section_start = index + 1
+            section_level = level
+            break
+    if section_start < 0:
+        return False
+    for line in lines[section_start:]:
+        level = _content_heading_level(line)
+        if level and level <= section_level:
+            break
+        stripped = line.strip()
+        if stripped.startswith("|") and all(header in stripped for header in headers):
+            return True
+    return False
+
+
 def export_parts(workflow: dict, title: str, content: str, *, model: Any = None) -> dict:
     """偏离表只在导出时按当时矩阵与最终正文填写，不写回服务方案正文。
 
     无论招标书是否抽出样表，都稳定产出独立《技术偏离表.docx》；未抽到样表时使用
-    标准 5 列兜底模板。样表若为正文内嵌格式，仍同时附在正文末尾。
+    标准 5 列兜底模板。正文内嵌偏离表节已由整卷生成渲染时，导出不再重复追加同一张表。
     """
     samples = find_samples(workflow)
-    inline = [sample for sample in samples if not sample["attachment"]]
+    inline = [
+        sample for sample in samples
+        if not sample["attachment"] and not _inline_table_already_rendered(sample, content)
+    ]
     attached = [sample for sample in samples if sample["attachment"]]
     if not attached:
         attached = [dict(FALLBACK_DEVIATION_SAMPLE)]
@@ -2622,8 +2895,8 @@ def export_parts(workflow: dict, title: str, content: str, *, model: Any = None)
     fact_prompt = prompt_fact_sheet_json(workflow)
     markdown = inject_scoring_scorecard(markdown, fact_prompt.get("scoring_rules"))
     if inline:
-        markdown += "\n\n" + "\n\n".join(markdown_table(sample, workflow, content=content, model=model) for sample in inline)
-    attachment = "\n\n".join(markdown_table(sample, workflow, content=content, model=model) for sample in attached)
+        markdown += "\n\n" + "\n\n".join(_deviation_table_markdown(sample, workflow, content=content, model=model) for sample in inline)
+    attachment = "\n\n".join(_deviation_table_markdown(sample, workflow, content=content, model=model) for sample in attached)
     return {
         "markdown": sanitize_markdown(markdown),
         "attachment": sanitize_markdown(attachment),

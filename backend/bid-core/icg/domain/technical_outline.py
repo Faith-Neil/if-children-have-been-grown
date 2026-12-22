@@ -81,7 +81,7 @@ def assign_numbers(items: list[dict]) -> list[dict]:
         for deeper in range(level, 4):
             counters[deeper] = 0
         number = ".".join(str(counters[index]) for index in range(level))
-        cleaned.append({
+        node = {
             "level": level,
             "number": number,
             "title": item["title"],
@@ -91,7 +91,11 @@ def assign_numbers(items: list[dict]) -> list[dict]:
             "score_refs": list(item.get("score_refs") or []),
             "mount_ids": list(item.get("mount_ids") or []),
             "constraint_ids": list(item.get("constraint_ids") or []),
-        })
+        }
+        for key in ("rendering_genre", "form_template_id", "scoring_item_id", "score_weight", "word_budget", "required_phrases", "grading_rubric"):
+            if item.get(key) not in (None, "", [], {}):
+                node[key] = item.get(key)
+        cleaned.append(node)
     return enforce_leaf_mounts(cleaned)
 
 
@@ -276,6 +280,8 @@ def _fill_technical_outline(state: Any, project_id: str, workflow: dict) -> None
         "title": title,
         "chapter_id": chapter.id,
         "text": text,
+        "outline_mode": workflow.get("outline_mode") or "topic",
+        "outline_mode_reason": workflow.get("outline_mode_reason") or "",
         "headings": headings,
         "plan_validation": plan["validation"],
         "outline_source": workflow.get("outline_source") or "rule",
@@ -424,6 +430,12 @@ def _sync_response_tasks(workflow: dict, headings: list[dict], chapter_id: str) 
                 "outline_number": item["number"],
                 "chapter_id": chapter_id,
             }
+        metadata_keys = ("rendering_genre", "form_template_id", "scoring_item_id", "score_weight", "word_budget", "required_phrases", "grading_rubric")
+        for key in metadata_keys:
+            next_tasks[candidate_tid].pop(key, None)
+        for key in metadata_keys:
+            if item.get(key) not in (None, "", [], {}):
+                next_tasks[candidate_tid][key] = item.get(key)
     workflow["response_tasks"] = next_tasks
 
 
@@ -434,9 +446,27 @@ def replace_outline(state: Any, project_id: str, workflow: dict, headings: list[
     if chapter is None:
         raise DomainError(409, "REQUIREMENT_NOT_READY", "目录还没有排出来。")
     known = {row.get("id") for row in _clauses(workflow)}
+    # ISSUE-084 §7.2 风险 1：旧前端保存目录时不知道新增体裁/评分元数据，
+    # 未显式传入的字段必须按 task_id（优先）或标题从上一版目录继承，防止保存即洗空。
+    previous_headings = list(outline.get("headings") or [])
+    previous_by_task = {
+        str(old.get("task_id") or ""): old for old in previous_headings if old.get("task_id")
+    }
+    previous_by_title = {
+        str(old.get("title") or ""): old for old in previous_headings if old.get("title")
+    }
+    metadata_keys = ("rendering_genre", "form_template_id", "scoring_item_id", "score_weight", "word_budget", "required_phrases", "grading_rubric")
     drafted: list[dict] = []
     for item in headings:
         text = str(item.get("title") or "").strip()
+        source = previous_by_task.get(str(item.get("task_id") or "")) or previous_by_title.get(text) or {}
+        inherited: dict[str, Any] = {}
+        for key in metadata_keys:
+            if key in item:
+                if item.get(key) not in (None, "", [], {}):
+                    inherited[key] = item.get(key)
+            elif source.get(key) not in (None, "", [], {}):
+                inherited[key] = source.get(key)
         if not text:
             raise DomainError(422, "VALIDATION_ERROR", "目录标题不能为空。")
         level = int(item.get("level") or 0)
@@ -459,6 +489,7 @@ def replace_outline(state: Any, project_id: str, workflow: dict, headings: list[
             "requirement_id": requirement_id,
             "task_id": item.get("task_id"),
             "requirement_ids": requirement_ids,
+            **inherited,
         })
     if not drafted:
         raise DomainError(422, "VALIDATION_ERROR", "目录至少留一条。")
@@ -529,7 +560,14 @@ def replace_outline(state: Any, project_id: str, workflow: dict, headings: list[
     from icg.domain.technical_response_plan import validate_plan
     rows = [row for row in (workflow.get("requirements") or {}).values()
             if row.get("technical_clause") and row.get("status") != "rejected"]
-    validation = validate_plan(rows, list((workflow.get("response_tasks") or {}).values()), cleaned)
+    validation_tasks = [
+        task for task in (workflow.get("response_tasks") or {}).values()
+        if task.get("requirement_ids") or (
+            not task.get("scoring_item_id")
+            and str(task.get("rendering_genre") or "narrative") not in ("commitment_letter", "deviation_table")
+        )
+    ]
+    validation = validate_plan(rows, validation_tasks, cleaned)
     from icg.domain.technical_blueprint import attach_outline_warnings
     validation = attach_outline_warnings(validation, cleaned)
     workflow["plan_validation"] = validation
@@ -537,6 +575,8 @@ def replace_outline(state: Any, project_id: str, workflow: dict, headings: list[
         "title": chapter.title,
         "chapter_id": chapter.id,
         "text": text,
+        "outline_mode": previous.get("outline_mode") or workflow.get("outline_mode") or "topic",
+        "outline_mode_reason": previous.get("outline_mode_reason") or workflow.get("outline_mode_reason") or "",
         "headings": cleaned,
         "plan_validation": validation,
         "outline_source": previous.get("outline_source") or workflow.get("outline_source") or "",
@@ -744,6 +784,8 @@ def workspace_fields(state: Any, project_id: str, workflow: dict) -> dict[str, A
             "headings": list(stored.get("headings") or []),
             "missing": missing,
             "unassigned_requirements": pool,
+            "outline_mode": stored.get("outline_mode") or workflow.get("outline_mode") or "topic",
+            "outline_mode_reason": stored.get("outline_mode_reason") or workflow.get("outline_mode_reason") or "",
             "outline_source": stored.get("outline_source") or workflow.get("outline_source") or "",
             "tree_model_failed": bool(stored.get("tree_model_failed") or workflow.get("tree_model_failed") or stale_failed),
             "outline_reason": str((stale_failed or {}).get("outline_reason") or stored.get("outline_reason") or workflow.get("outline_reason") or ""),

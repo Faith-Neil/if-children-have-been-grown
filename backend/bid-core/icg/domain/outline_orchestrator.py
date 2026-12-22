@@ -103,6 +103,8 @@ class OutlineOrchestratorMixin:
     def plan(self, principal, project_id, payload, expected, key):
         """确认与更新大纲章节规划（增删改、两册约束、事实与要点校验）。"""
         def operation(state, project, workflow):
+            if payload.get("outline_mode"):
+                workflow["outline_mode_preference"] = payload.get("outline_mode")
             if workflow.get("technical_outline"):
                 from icg.domain.technical_outline import confirm_directory, plan_result, replace_outline
                 if isinstance(payload.get("global_fact_sheet"), dict):

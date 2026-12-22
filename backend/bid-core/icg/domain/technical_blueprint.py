@@ -23,6 +23,10 @@ THEMES: dict[str, dict[str, Any]] = {
 TABLEABLE_THEMES = {key for key, item in THEMES.items() if item.get("tableable")}
 GENERIC_COMPANY_WORDS = {"诊断", "分析", "审核", "优化", "监控", "知识库", "自动化", "可视化", "平台"}
 SECTION_ROLES = ("overview", "delivery_acceptance", "compliance", "governance", "core_solution")
+RESERVE_RATIO = 0.15
+CHARS_PER_PAGE = 700
+COMMITMENT_WORD_BUDGET = {"min_words": 400, "target_words": 650, "max_words": 900}
+DEVIATION_WORD_BUDGET = {"min_words": 0, "target_words": 0, "max_words": 0}
 
 _COMMITMENT_PATTERNS: tuple[tuple[str, str], ...] = (
     ("service_period", r"(?:服务期|服务期限|合同期|维保期|运维期)[^\n。；]{0,20}\d+\s*(?:年|个月|月|天|日)"),
@@ -121,7 +125,250 @@ def _leaf_task_and_points(leaf: dict, rows: Any, tasks: dict | None) -> tuple[di
     return task, points, scoring_lines
 
 
-def build_document_blueprint(leaves: list[dict], rows: Any, tasks: dict | None) -> dict[str, Any]:
+def _row_map(rows: Any) -> dict[str, dict]:
+    if isinstance(rows, dict):
+        return {str(key): row for key, row in rows.items() if isinstance(row, dict)}
+    return {str(row.get("id")): row for row in _rows_iter(rows) if row.get("id")}
+
+
+def _leaf_req_ids(leaf: dict, task: dict | None) -> list[str]:
+    req_ids = list((task or {}).get("requirement_ids") or leaf.get("requirement_ids") or [])
+    if not req_ids and leaf.get("requirement_id"):
+        req_ids = [leaf.get("requirement_id")]
+    return [str(rid) for rid in req_ids if rid]
+
+
+def _positive_float(value: Any) -> float:
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+        return float(value)
+    return 0.0
+
+
+def _leaf_raw_score(leaf: dict, task: dict | None, req_ids: list[str], row_map: dict[str, dict]) -> float:
+    explicit = _positive_float(leaf.get("score_weight")) or _positive_float((task or {}).get("score_weight"))
+    if explicit:
+        return explicit
+    total = 0.0
+    for rid in req_ids:
+        score = (row_map.get(rid) or {}).get("score")
+        if isinstance(score, (int, float)) and not isinstance(score, bool) and score > 0:
+            total += float(score)
+    return total
+
+
+def _workflow_pages(workflow: dict | None) -> list[str]:
+    files = ((workflow or {}).get("files") or {})
+    records = files.values() if isinstance(files, dict) else files
+    pages: list[str] = []
+    for record in records or []:
+        if not isinstance(record, dict):
+            continue
+        for page in record.get("pages") or []:
+            pages.append(str(page.get("text") if isinstance(page, dict) else page or ""))
+    return pages
+
+
+def _form_get(value: Any, key: str, default: Any = None) -> Any:
+    if isinstance(value, dict):
+        return value.get(key, default)
+    return getattr(value, key, default)
+
+
+def _workflow_form_rows(workflow: dict | None) -> list[Any]:
+    rows = list((workflow or {}).get("form_requirements") or [])
+    if rows:
+        return rows
+    nested = (workflow or {}).get("form_template_extract") or {}
+    if isinstance(nested, dict):
+        return list(nested.get("form_requirements") or [])
+    return []
+
+
+def _find_form_requirement(workflow: dict | None, template_id: Any, genre: str = "") -> Any:
+    wanted = str(template_id or "")
+    rows = _workflow_form_rows(workflow)
+    if wanted:
+        for form in rows:
+            if str(_form_get(form, "template_id", "") or _form_get(form, "id", "") or "") == wanted:
+                return form
+    for form in rows:
+        if genre and str(_form_get(form, "genre", "") or "") == genre:
+            return form
+    return None
+
+
+def _form_prompt_payload(form: Any) -> dict[str, Any]:
+    if form is None:
+        return {}
+    rules = _form_get(form, "fill_rules", {}) or {}
+    payload = {
+        "template_id": str(_form_get(form, "template_id", "") or _form_get(form, "id", "") or ""),
+        "title": str(_form_get(form, "title", "") or ""),
+        "salutation": str(_form_get(form, "salutation", "") or ""),
+        "body_mandates": [str(item) for item in (_form_get(form, "body_mandates", []) or []) if str(item or "").strip()],
+        "closing_phrase": str(_form_get(form, "closing_phrase", "") or ""),
+        "signature_block": [str(item) for item in (_form_get(form, "signature_block", []) or []) if str(item or "").strip()] if isinstance(_form_get(form, "signature_block", []), list) else _form_get(form, "signature_block", {}) or {},
+        "seal_rule": _form_get(form, "seal_rule", {}) or {},
+    }
+    if isinstance(rules, dict) and rules.get("scope_mode"):
+        payload["scope_mode"] = str(rules.get("scope_mode") or "")
+    return {key: value for key, value in payload.items() if value not in (None, "", [], {})}
+
+
+_TECH_PAGE_LIMIT = re.compile(r"(?:技术(?:标书|标|分册|部分|方案)|技术投标文件)[^。\n]{0,25}(?:不超过|不得超过|控制在|限制在)\s*(\d{1,4})\s*页")
+_TECH_PAGE_LIMIT_ALT = re.compile(r"(?:不超过|不得超过|控制在|限制在)\s*(\d{1,4})\s*页[^。\n]{0,14}(?:技术标书|技术标|技术分册|技术部分)")
+
+
+def _explicit_capacity(workflow: dict | None) -> tuple[int, int]:
+    """读取结构化字数/页数上限；返回 (total_words, page_cap)，未知为 0。"""
+    wf = workflow or {}
+    for key in ("technical_word_cap", "word_cap", "target_total_words", "total_words"):
+        value = wf.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+            return int(value), 0
+    for key in ("technical_page_cap", "page_cap", "max_pages", "technical_max_pages", "technical_page_limit"):
+        value = wf.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+            return 0, int(value)
+    return 0, 0
+
+
+def _tender_page_cap(workflow: dict | None) -> int:
+    """通用识别技术卷页数硬上限；只命中明确限定技术卷语境的句子，避免误读 PDF 解析限制。"""
+    for page in _workflow_pages(workflow):
+        for pattern in (_TECH_PAGE_LIMIT, _TECH_PAGE_LIMIT_ALT):
+            match = pattern.search(page)
+            if match:
+                return int(match.group(1))
+    return 0
+
+
+def assign_word_budgets(
+    infos: list[dict], rows: Any, tasks: dict | None,
+    *, total_words: int | None = None, page_cap: int | None = None, workflow: dict | None = None,
+) -> tuple[dict[str, dict[str, int]], dict[str, Any]]:
+    """15% 版式余量后的「65% 分值权重 + 35% 平方根条款密度」篇幅分配。"""
+    row_map = _row_map(rows)
+    for info in infos:
+        leaf = info.get("leaf") or {}
+        task = (tasks or {}).get(str(leaf.get("task_id") or "")) if leaf.get("task_id") else None
+        req_ids = _leaf_req_ids(leaf, task if isinstance(task, dict) else {})
+        info["req_ids"] = req_ids
+        info["req_count"] = max(1, len(req_ids))
+        info["leaf_score"] = _leaf_raw_score(leaf, task if isinstance(task, dict) else {}, req_ids, row_map)
+    explicit_total = sum(info.get("leaf_score") or 0.0 for info in infos)
+    for info in infos:
+        leaf = info.get("leaf") or {}
+        explicit = _positive_float(leaf.get("score_weight"))
+        if explicit:
+            info["score_weight"] = round(explicit, 2)
+        elif info.get("leaf_score") and explicit_total:
+            info["score_weight"] = round(float(info["leaf_score"]) * 100.0 / explicit_total, 2)
+        else:
+            info["score_weight"] = None
+
+    narrative = [
+        info for info in infos
+        if str((info.get("leaf") or {}).get("rendering_genre") or "narrative") not in ("commitment_letter", "deviation_table")
+    ]
+    commitments = [info for info in infos if str((info.get("leaf") or {}).get("rendering_genre") or "") == "commitment_letter"]
+    deviations = [info for info in infos if str((info.get("leaf") or {}).get("rendering_genre") or "") == "deviation_table"]
+    budgets: dict[str, dict[str, int]] = {}
+    for info in commitments:
+        budgets[info["key"]] = dict(COMMITMENT_WORD_BUDGET)
+    for info in deviations:
+        budgets[info["key"]] = dict(DEVIATION_WORD_BUDGET)
+
+    explicit_words, explicit_pages = _explicit_capacity(workflow)
+    cap_words = int(total_words or explicit_words or 0)
+    cap_pages = int(page_cap or explicit_pages or _tender_page_cap(workflow) or 0)
+    if not cap_words and cap_pages:
+        cap_words = cap_pages * CHARS_PER_PAGE
+    capacity_source = "explicit" if cap_words else "baseline"
+    if not cap_words:
+        cap_words = max(1, len(narrative)) * 1600 + len(commitments) * COMMITMENT_WORD_BUDGET["target_words"]
+    usable = int(round(cap_words * (1 - RESERVE_RATIO)))
+    fixed = len(commitments) * COMMITMENT_WORD_BUDGET["target_words"]
+    remaining = max(0, usable - fixed)
+
+    count = max(1, len(narrative))
+    score_weights: list[float] = []
+    density_weights: list[float] = []
+    for info in narrative:
+        score = float(info.get("leaf_score") or 0.0)
+        if score <= 0:
+            score = 0.35 / count
+        score_weights.append(score)
+        density_weights.append((max(1, int(info.get("req_count") or 1))) ** 0.5)
+    score_total = max(1.0, sum(score_weights))
+    density_total = max(1e-9, sum(density_weights))
+    combined: list[float] = []
+    for index, info in enumerate(narrative):
+        s_i = score_weights[index] / score_total
+        d_i = density_weights[index] / density_total
+        combined.append(0.65 * s_i + 0.35 * d_i)
+    combined_total = sum(combined) or 1.0
+    targets: list[int] = []
+    for index, info in enumerate(narrative):
+        weight = combined[index] / combined_total
+        target = int(round((remaining * weight) / 50.0)) * 50
+        targets.append(max(800, min(3200, target)))
+    # 容量硬约束：800 字保底在页数硬上限过紧时会让总目标静默突破可用总量。
+    # 超量时按比例下调并以 50 步进确定性微调，保证全部叙述节目标之和严格不超出
+    # remaining；压缩/冲突事实显式落审计，绝不静默下发超出页数上限的预算。
+    compressed = False
+    conflict = False
+    raw_total = sum(targets)
+    if targets and raw_total > remaining:
+        compressed = True
+        if remaining >= len(targets) * 50:
+            scale = remaining / raw_total
+            targets = [max(50, int(round((target * scale) / 50.0)) * 50) for target in targets]
+            guard = len(targets) * 64 + 8
+            while sum(targets) > remaining and guard > 0:
+                guard -= 1
+                position = max(range(len(targets)), key=lambda i: (targets[i], -i))
+                if targets[position] <= 50:
+                    break
+                targets[position] -= 50
+            if sum(targets) > remaining:
+                conflict = True
+        else:
+            # 每节 50 字下限都装不下的极端硬上限：保留下限但显式标冲突，绝不假装可行。
+            conflict = True
+            targets = [50 for _ in targets]
+    for index, info in enumerate(narrative):
+        target = targets[index]
+        budgets[info["key"]] = {
+            "min_words": int(round(target * 0.8)),
+            "target_words": target,
+            "max_words": int(round(target * 1.15)),
+        }
+    audit = {
+        "reserve_ratio": RESERVE_RATIO,
+        "capacity_source": capacity_source,
+        "total_words": cap_words,
+        "page_cap": cap_pages,
+        "usable_words": usable,
+        "narrative_words": remaining,
+        "commitment_words": fixed,
+    }
+    if compressed:
+        audit["budget_constrained"] = True
+        audit["compression"] = {
+            "before_words": raw_total,
+            "after_words": sum(targets),
+            "capacity_words": remaining,
+        }
+    if conflict:
+        audit["budget_conflict"] = True
+    return budgets, audit
+
+
+def build_document_blueprint(
+    leaves: list[dict], rows: Any, tasks: dict | None,
+    *, total_words: int | None = None, page_cap: int | None = None, workflow: dict | None = None,
+) -> dict[str, Any]:
     """按目录全量构建全书蓝图：角色、主题所有权、必答/承接要点、表格建议与前后邻。"""
     leaves = list(leaves or [])
     infos: list[dict[str, Any]] = []
@@ -130,7 +377,7 @@ def build_document_blueprint(leaves: list[dict], rows: Any, tasks: dict | None) 
         key = leaf_key(leaf)
         title = str(leaf.get("title") or "")
         number = str(leaf.get("number") or "")
-        _task, points, scoring_lines = _leaf_task_and_points(leaf, rows, tasks)
+        task, points, scoring_lines = _leaf_task_and_points(leaf, rows, tasks)
         per_theme: dict[str, int] = {}
         for theme in THEMES:
             title_hits = _theme_count(title, theme)
@@ -140,11 +387,15 @@ def build_document_blueprint(leaves: list[dict], rows: Any, tasks: dict | None) 
                 per_theme[theme] = score
         scores[key] = per_theme
         infos.append({
-            "key": key, "leaf": leaf, "number": number, "title": title, "points": points,
+            "key": key, "leaf": leaf, "task": task, "number": number, "title": title, "points": points,
             "scoring_lines": scoring_lines,
             "role": classify_section_role(title, str(leaf.get("path") or ""), index),
             "order_index": index,
         })
+
+    budgets, budget_audit = assign_word_budgets(
+        infos, rows, tasks, total_words=total_words, page_cap=page_cap, workflow=workflow,
+    )
 
     owners: dict[str, str] = {}
     for theme in THEMES:
@@ -189,10 +440,28 @@ def build_document_blueprint(leaves: list[dict], rows: Any, tasks: dict | None) 
                 table_theme = theme
                 table_allowed = True
                 break
+        leaf = info.get("leaf") or {}
+        task = info.get("task") or {}
+        rendering_genre = str(leaf.get("rendering_genre") or task.get("rendering_genre") or "narrative")
+        form_template_id = leaf.get("form_template_id") or task.get("form_template_id")
+        form_payload = {}
+        if rendering_genre in ("commitment_letter", "deviation_table"):
+            form_payload = _form_prompt_payload(_find_form_requirement(workflow, form_template_id, rendering_genre))
+        budget = dict(budgets.get(key) or {})
         sections[key] = {
             "number": info["number"], "title": info["title"], "role": info["role"],
             "owned_themes": owned, "own_points": list(own_points), "cross_points": list(cross_points),
             "scoring_lines": list(info.get("scoring_lines") or []),
+            "rendering_genre": rendering_genre,
+            "form_template_id": form_template_id,
+            "form_requirement": form_payload or None,
+            "scoring_item_id": leaf.get("scoring_item_id") or task.get("scoring_item_id"),
+            "required_phrases": list(leaf.get("required_phrases") or task.get("required_phrases") or []),
+            "grading_rubric": leaf.get("grading_rubric") if leaf.get("grading_rubric") not in (None, "", [], {}) else task.get("grading_rubric"),
+            "score_weight": info.get("score_weight"),
+            "word_budget": budget or None,
+            "target_words": budget.get("target_words"),
+            "word_target": budget.get("target_words"),
             "table": {"allowed": table_allowed, "theme": table_theme},
             "prev": infos[index - 1]["key"] if index else "",
             "next": infos[index + 1]["key"] if index + 1 < len(infos) else "",
@@ -231,6 +500,7 @@ def build_document_blueprint(leaves: list[dict], rows: Any, tasks: dict | None) 
 
     return {
         "version": 1,
+        "budget": budget_audit,
         "themes": {
             theme: {"label": THEMES[theme]["label"], "owner": owner}
             for theme, owner in owners.items()
@@ -418,6 +688,9 @@ def outline_theme_collisions(headings: list[dict]) -> list[str]:
     warnings: list[str] = []
     for theme, items in hits.items():
         if len(items) < 2:
+            continue
+        distinct_scoring = {str(item.get("scoring_item_id") or "") for item in items if item.get("scoring_item_id")}
+        if len(distinct_scoring) >= 2:
             continue
         refs = "、".join(str(item.get("number") or item.get("title") or "") for item in items[:5])
         warnings.append(f"主题重复：{THEMES[theme]['label']}（{refs}），建议合并为一节")

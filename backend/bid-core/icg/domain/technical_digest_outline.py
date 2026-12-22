@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from typing import Any
 
@@ -550,8 +551,15 @@ def _max_leaf_share(mounts: dict[str, list[str]], expected_count: int) -> float:
     return max((len(refs) for refs in mounts.values()), default=0) / max(1, expected_count)
 
 
+def _discrete_share_limit(expected_count: int, cap: float) -> int:
+    """离散可行单叶上限：少量编号的合法分配不可能满足比例上限时（如 1 条编号
+    必然 100% 集中于某一叶），按 ceil 换算为可数上限且至少允许 1 条。"""
+    return max(1, math.ceil(max(0, expected_count) * cap))
+
+
 def _select_merged_mounts(
     candidates: list[dict[str, list[str]]], expected: list[str], weights: dict[str, float], leaf_count: int,
+    *, discrete_share_cap: bool = False,
 ) -> dict[str, list[str]] | None:
     """重试耗尽后在多次模型输出间仲裁。合并只在集中度门槛内接受；
     合并会把某叶推回倾倒状态时，宁可换平衡候选或显式失败，也不产出失真目录。"""
@@ -560,12 +568,19 @@ def _select_merged_mounts(
     best_key: tuple[float, int, float] | None = None
     cap = leaf_share_cap(leaf_count)
     enforce_share = cap < 1.0
-    max_leaf_count = max(1, int(len(expected) * cap)) if enforce_share else None
+    if enforce_share and discrete_share_cap:
+        max_leaf_count = _discrete_share_limit(len(expected), cap)
+    else:
+        max_leaf_count = max(1, int(len(expected) * cap)) if enforce_share else None
     min_mounted = len(expected) * MIN_MOUNT_RATIO
     for base in ordered:
         merged = _merge_missing_mounts(base, ordered, expected, weights, max_leaf_count)
-        if enforce_share and _max_leaf_share(merged, len(expected)) > cap:
-            continue
+        if enforce_share:
+            if discrete_share_cap:
+                if max((len(refs) for refs in merged.values()), default=0) > _discrete_share_limit(len(expected), cap):
+                    continue
+            elif _max_leaf_share(merged, len(expected)) > cap:
+                continue
         key = _mount_quality(merged, weights)
         if key[1] < min_mounted:
             # 覆盖率硬门槛：淘汰超限基底后，宁可显式失败也绝不返回低覆盖目录。
@@ -629,8 +644,15 @@ def build_from_mounts(workflow: dict, digest: dict, skeleton: list[dict], mounts
     ]
     headings: list[dict] = []
     tasks: list[dict] = []
+    metadata_keys = (
+        "rendering_genre", "form_template_id", "scoring_item_id", "score_weight", "word_budget",
+        "required_phrases", "grading_rubric",
+    )
     for node in skeleton:
         heading = {"level": node["level"], "number": node["number"], "title": node["title"]}
+        for key in metadata_keys:
+            if node.get(key) not in (None, "", [], {}):
+                heading[key] = node.get(key)
         if node.get("leaf"):
             refs = mounts.get(node["number"]) or []
             points, rids = _points_for_refs(refs, digest, index)
@@ -641,7 +663,7 @@ def build_from_mounts(workflow: dict, digest: dict, skeleton: list[dict], mounts
                 "score_refs": [rid for rid in rids if (reqs.get(rid) or {}).get("section_kind") == "scoring"],
                 "constraint_ids": [], "points": points,
             })
-            tasks.append({
+            task = {
                 "task_id": task_id, "title": node["title"], "theme": node["title"],
                 "requirement_ids": rids, "response_strategy": "point_by_point",
                 "response_points": [point["text"] for point in points],
@@ -649,18 +671,33 @@ def build_from_mounts(workflow: dict, digest: dict, skeleton: list[dict], mounts
                 "rejection_requirement_ids": list(rejection_ids), "constraint_ids": [],
                 "generation_status": "pending", "response_status": "not_started",
                 "verification_status": "unchecked", "outline_number": node["number"], "chapter_id": None,
-            })
+            }
+            for key in metadata_keys:
+                if node.get(key) not in (None, "", [], {}):
+                    task[key] = node.get(key)
+            tasks.append(task)
         headings.append(heading)
     # ISSUE-076 T02：初始编目确定性自动兜底挂载——模型挂载后残余合法条款按语义/词面/主题
     # 打分归入最匹配叶子（标注 mount_origin=auto），在 validate_plan 之前消除未挂载残余。
     from icg.domain.outline_auto_mount import auto_mount_remaining
-    auto = auto_mount_remaining(workflow, headings, tasks)
+    mountable_headings = [
+        heading for heading in headings
+        if str(heading.get("rendering_genre") or "narrative") not in ("commitment_letter", "deviation_table")
+    ]
+    auto = auto_mount_remaining(workflow, mountable_headings, tasks)
     missing_rids = sorted({rid for ref in missing_refs for rid in (index.get(ref) or [])})
     rows = [
         row for row in reqs.values()
         if row.get("technical_clause") and row.get("status") != "rejected" and not row.get("merged_into")
     ]
-    check = validate_plan(rows, tasks, headings)
+    validation_tasks = [
+        task for task in tasks
+        if task.get("requirement_ids") or (
+            not task.get("scoring_item_id")
+            and str(task.get("rendering_genre") or "narrative") not in ("commitment_letter", "deviation_table")
+        )
+    ]
+    check = validate_plan(rows, validation_tasks, headings)
     check["auto_mounted"] = auto["mounted"]
     if auto["unplaced"]:
         check["auto_unplaced"] = auto["unplaced"]
@@ -726,6 +763,7 @@ def _mount_batches(expected: list[str]) -> list[list[str]]:
 
 def _stage_mount(
     workflow: dict, digest: dict, model: Any, skeleton: list[dict], index: dict[str, list[str]],
+    *, discrete_share_cap: bool = False,
 ) -> tuple[dict[str, list[str]], dict[str, Any] | None]:
     expected = _expected_refs(digest)
     feedback = ""
@@ -778,7 +816,15 @@ def _stage_mount(
         mounted = {ref for refs in mounts.values() for ref in refs}
         missing = [ref for ref in expected if ref not in mounted]
         leaf_count = sum(1 for node in skeleton if node.get("leaf"))
-        max_share = max((len(refs) for refs in mounts.values()), default=0) / max(1, len(expected))
+        max_count = max((len(refs) for refs in mounts.values()), default=0)
+        max_share = max_count / max(1, len(expected))
+        cap = leaf_share_cap(leaf_count)
+        if discrete_share_cap:
+            # 镜像增量挂载：编号量小（常仅剩 1～2 条），比例上限在数学上不可满足，
+            # 按 ceil 离散上限判定——1 条编号合法落进 3+ 叶子之一不再被误拒。
+            concentrated = max_count > _discrete_share_limit(len(expected), cap)
+        else:
+            concentrated = max_share > cap
         candidates.append(mounts)
         problems = sorted(set(batch_problems))
         problems_text = "；".join(
@@ -786,7 +832,7 @@ def _stage_mount(
                 f"未挂载编号 {len(missing)} 个：{'、'.join(missing[:30])}，必须全部挂到叶子节点" if missing else "",
                 "node 必须是叶子节点编号" if "non_leaf_node" in problems else "",
                 "同一编号重复挂载：" + next((item.split(":", 1)[1] for item in problems if item.startswith("duplicate_refs:")), "") if any(item.startswith("duplicate_refs:") for item in problems) else "",
-                f"挂载过度集中在同一节（占 {max_share:.0%}，上限 {leaf_share_cap(leaf_count):.0%}），请按语义均衡分散到各章节" if max_share > leaf_share_cap(leaf_count) else "",
+                f"挂载过度集中在同一节（占 {max_share:.0%}，上限 {leaf_share_cap(leaf_count):.0%}），请按语义均衡分散到各章节" if concentrated else "",
             ] if item
         )
         if not problems_text:
@@ -800,7 +846,7 @@ def _stage_mount(
         # 不再用单次最高挂载数作前置门禁——单次高权低覆盖候选不应阻断合并；
         # 最低覆盖率与单节上限由 _select_merged_mounts 作为双硬约束统一执行。
         leaf_count = sum(1 for node in skeleton if node.get("leaf"))
-        merged = _select_merged_mounts(candidates, expected, weights, leaf_count)
+        merged = _select_merged_mounts(candidates, expected, weights, leaf_count, discrete_share_cap=discrete_share_cap)
         if merged is not None:
             return merged, None
         invalid = True
@@ -855,6 +901,24 @@ def plan_technical_outline(workflow: dict, model: Any = None) -> dict[str, Any]:
 
     digest = build_digest(workflow)
     model = model or workflow.get("tree_model")
+    from icg.domain.scoring_mirror_outline import build_scoring_mirror_tree, select_outline_mode
+    requested_mode = workflow.get("outline_mode_preference") or workflow.get("requested_outline_mode")
+    selection = select_outline_mode(workflow, requested_mode)
+    workflow["outline_mode"] = selection["outline_mode"]
+    workflow["outline_mode_reason"] = selection["outline_mode_reason"]
+    if selection["outline_mode"] == "scoring_mirror":
+        # 评分镜像的骨架由评分表确定性锁定，不要求模型可用；模型只用于 T-xx 归类，
+        # 无模型时 build_from_mounts 的确定性自动挂载仍保证目录可先进入人工确认闸门。
+        plan = build_scoring_mirror_tree(workflow, digest, model if usable_local_model(model) else None)
+        if plan.get("headings"):
+            workflow.pop("_outline_model_error", None)
+            workflow.pop("outline_model_error", None)
+            workflow["response_tasks"] = {task["task_id"]: task for task in plan["tasks"]}
+            workflow["plan_validation"] = plan["validation"]
+            workflow["outline_source"] = "scoring_mirror"
+            workflow["tree_model_failed"] = False
+            workflow["outline_reason"] = ""
+            return plan
     if not usable_local_model(model):
         return apply_response_plan(workflow, model=None)
     plan = outline_two_stage(workflow, digest, model)
