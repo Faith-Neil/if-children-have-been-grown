@@ -41,7 +41,7 @@
 | 项目 | 内容 |
 |---|---|
 | Task ID | BE-ISS084-T01 |
-| 状态 | planned |
+| 状态 | in-review |
 | 输入 | 定稿设计 §2.1、§2.2、§3 全部；CONTRACT-ISS084-T00 合入 main |
 | 目标 | `parse_criteria_hierarchy` 单格内嵌层级子项解析（四族序号 + 防误拆守卫）；五件套抽取（required_phrases/remarks_constraints/cross_references/evidence_format/grading_rubric）；`form_template_extract.py` 格式区语义分流（列角色语义识别，零表名硬编码）；评分备注硬约束自动桥接 `form_requirements`；收口评分 2 尾项（双分部去重保留 volume、细分类别商务行不丢分部） |
 | 涉及路径 | `domain/scoring_table.py`、`domain/form_template_extract.py`（新）、`domain/technical_clause_extract.py`、`domain/technical_model_extract.py`、`domain/technical_digest.py`、`domain/tender_orchestrator.py`、`tests/backend/test_iss084_scoring_five_pack.py`（新）、`tests/backend/test_iss084_form_template_extract.py`（新） |
@@ -59,7 +59,7 @@
 | 项目 | 内容 |
 |---|---|
 | Task ID | BE-ISS084-T02 |
-| 状态 | planned |
+| 状态 | in-review |
 | 输入 | 定稿设计 §2.3、§4.1、§4.2、§4.3；CONTRACT-ISS084-T00 合入 main |
 | 目标 | `scoring_mirror_outline.py` 评分镜像大纲（默认 scoring_mirror，无细分表优雅回退 topic 并写透明原因）；蓝图体裁调度（rendering_genre/form_template_id）与 15% 结构余量篇幅预算（65% 分值权重 + 35% 条款密度平方根阻尼）；L2 分体裁 Prompt（narrative 目视锚点 P1 块、commitment_letter 信函四段结构）；`replace_outline` 按 task_id 继承体裁元数据防保存冲空 |
 | 涉及路径 | `domain/scoring_mirror_outline.py`（新）、`domain/technical_outline.py`、`domain/technical_digest_outline.py`、`domain/outline_orchestrator.py`、`domain/technical_blueprint.py`、`domain/technical_section_prompt.py`、`domain/technical_volume.py`、`domain/generation_orchestrator.py`、`tests/backend/test_iss084_scoring_mirror_outline.py`（新）、`tests/backend/test_iss084_genre_prompt_and_budget.py`（新） |
@@ -76,7 +76,7 @@
 | 项目 | 内容 |
 |---|---|
 | Task ID | BE-ISS084-T03 |
-| 状态 | planned |
+| 状态 | in-review |
 | 输入 | 定稿设计 §4.4、§4.5、§5.2；CONTRACT-ISS084-T00 合入 main |
 | 目标 | `deviation_renderer.py` 偏离表确定性装配（列语义角色精确路由 + SSOT 单向提炼 + 零自动负偏离 + `[[ref:task_id]]` 锚点）；`scoring_index_docx.py` 卷首《评标索引表》（`_Sec_*` 稳定书签 + PAGEREF 动态页码 + 混合项双链 + 商务/价格分册指引）；`cross_dedupe` 静态节号升级动态锚点；`export_qa.py` 结构 QA（标题连续性/防跳号/表格占位符/孤立拉丁词四层白名单豁免）；`blob_store` `.tmp`→QA→`os.replace` 原子落盘；`export_sanitizer` 成对闭合粗体保留修复；`inject_scoring_scorecard` 局部补丁退役收口 |
 | 涉及路径 | `domain/deviation_renderer.py`（新）、`domain/scoring_index_docx.py`（新）、`domain/export_qa.py`（新）、`domain/cross_dedupe.py`、`domain/export_service.py`、`domain/export_batch.py`、`domain/export_sanitizer.py`、`infra/docx_style.py`、`infra/docx_markdown.py`、`infra/blob_store.py`、`tests/backend/test_iss084_deviation_and_index_docx.py`（新）、`tests/backend/test_iss084_export_qa_atomic.py`（新） |
@@ -93,7 +93,7 @@
 | 项目 | 内容 |
 |---|---|
 | Task ID | BE-ISS084-T04 |
-| 状态 | planned |
+| 状态 | in-review |
 | 输入 | 定稿设计 §5.1、§5.3；CONTRACT-ISS084-T00 合入 main |
 | 目标 | 红线台新增 `scoring_phrase_missing`/`scoring_visual_buried`/`form_compliance_invalid`/`form_seal_packaging` 四类根因聚合（按小节/全书聚合绝不刷屏）；收口 5 尾项：`recheck_chapter` 保留整卷约束缺口、evidence_gate 绑定租户工商全称与自有证书、partner_entity_id 按实体分组佐证、保存事实表失效核验缓存、跨节响应时间复用 metric_slots 兼容判定 |
 | 涉及路径 | `domain/redline_board.py`、`domain/evidence_gate.py`、`domain/human_queue.py`、`domain/technical_fact_sheet.py`、`domain/technical_verifier.py`、`tests/backend/test_iss084_redline_visual_and_form.py`（新）、`tests/backend/test_iss084_pr80_leftovers.py`（新） |
@@ -110,7 +110,7 @@
 | 项目 | 内容 |
 |---|---|
 | Task ID | FE-INT-ISS084-T05 |
-| 状态 | planned |
+| 状态 | in-review |
 | 输入 | 定稿设计 §7.1；BE-ISS084-T01～T04 全部合入 main |
 | 目标 | 编辑台目录编排增加「评分镜像 \| 主题编排」切换与体裁/分值轻量徽标（Layout First 克制表达）；`saveDirectory` 透传 `rendering_genre`/`form_template_id`/`scoring_item_id`；解析页只读分类树增加「形式与格式要求」折叠组；红线台四个新根因中文标签映射；全链路端到端集成测试（解析 → 镜像大纲 → 分体裁生成 → 红线台 → 导出《评标索引表》结构 QA）；统一刷新看板/状态/Issue 至 in-review |
 | 涉及路径 | `frontend/web/src/editor/EditorPage.tsx`、`frontend/web/src/project/ParseTab.tsx`、`frontend/web/src/project/coverage-quality-core.ts`、集成测试、`docs/TASK_BOARD.md`、`docs/PROJECT_STATUS.md`、`issues/ISSUE-084.md` |

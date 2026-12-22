@@ -11,17 +11,17 @@
 | 优先级 | P0 |
 | 状态 | in-review |
 | 登记日期 | 2026-12-21 |
-| 最后更新日期 | 2026-12-21 |
+| 最后更新日期 | 2026-12-22 |
 | revision | contracts-and-stubs-r1 |
 | 关联 Task | [CONTRACT-ISS084-T00](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#contract-iss084-t00)、[BE-ISS084-T01](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-t01)、[BE-ISS084-T02](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-t02)、[BE-ISS084-T03](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-t03)、[BE-ISS084-T04](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-t04)、[FE-INT-ISS084-T05](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#fe-int-iss084-t05) |
-| 关联 PR | 待创建（PR-0 分支 feat/iss-084-pr0-contracts-and-stubs） |
-| 本地验收 | PR-0 门禁实跑通过（详见验证记录） |
-| 合入 | 未合入 |
+| 关联 PR | PR #81（T00，已合入 main@f12126a）；PR #82（T04，已合入 main@b7e6fb5）；PR #83（T01，已合入 main@b825573）；PR #84（T02，已合入 main@0cfba5c）；PR #85（T03，已合入 main@de03f59）；PR-5（T05，分支 feat/iss-084-pr5-frontend-and-e2e-convergence，本地收口完成） |
+| 本地验收 | PR-0～PR-5 本地门禁实跑通过（详见各验证记录） |
+| 合入 | T00～T04 已分别经 PR #81～#85 合入 main；T05 未合入 |
 | 发布 | 未发布 |
 | 设计真源 | [2026-12-21 ISSUE-084 架构设计与多智能体并行实施计划（定稿）](../docs/superpowers/specs/2026-12-21-iss084-architecture-design.md) |
-| 交付说明 | [CONTRACT-ISS084-T00](../docs/delivery/CONTRACT-ISS084-T00.md) |
-| 代码 / 流程解释 | [CONTRACT-ISS084-T00](../docs/code/CONTRACT-ISS084-T00.md) |
-| 验证记录 | [PR-0 验证记录](../docs/testing/iss084-t00-verification.md) |
+| 交付说明 | [CONTRACT-ISS084-T00](../docs/delivery/CONTRACT-ISS084-T00.md)、[BE-ISS084-T01](../docs/delivery/BE-ISS084-T01.md)、[BE-ISS084-T02](../docs/delivery/BE-ISS084-T02.md)、[BE-ISS084-T03](../docs/delivery/BE-ISS084-T03.md)、[BE-ISS084-T04](../docs/delivery/BE-ISS084-T04.md)、[FE-INT-ISS084-T05](../docs/delivery/FE-INT-ISS084-T05.md) |
+| 代码 / 流程解释 | [CONTRACT-ISS084-T00](../docs/code/CONTRACT-ISS084-T00.md)、[BE-ISS084-T01](../docs/code/BE-ISS084-T01.md)、[BE-ISS084-T02](../docs/code/BE-ISS084-T02.md)、[BE-ISS084-T03](../docs/code/BE-ISS084-T03.md)、[BE-ISS084-T04](../docs/code/BE-ISS084-T04.md)、[FE-INT-ISS084-T05](../docs/code/FE-INT-ISS084-T05.md) |
+| 验证记录 | [PR-0 验证记录](../docs/testing/iss084-t00-verification.md)、[PR-1 验证记录](../docs/testing/iss084-t01-verification.md)、[PR-2 验证记录](../docs/testing/iss084-t02-verification.md)、[PR-3 验证记录](../docs/testing/iss084-t03-verification.md)、[PR-4 验证记录](../docs/testing/iss084-t04-verification.md)、[PR-5 验证记录](../docs/testing/iss084-t05-verification.md) |
 
 ## 现象与证据（只读源码核查，基线 `origin/main` = `af121f8` / PR #80 mergeCommit `4501d26`）
 
@@ -50,11 +50,11 @@
 | Task ID | 输入与目标 | 涉及路径 | 验收 | 当前状态 |
 |---|---|---|---|---|
 | [CONTRACT-ISS084-T00](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#contract-iss084-t00) | PR-0 契约冻结、共享锚点底座与治理预注册 | `workflow_schemas.py`、`demo-v1.json`、`types.ts`、`section_refs.py`（新）、`tech_vocab.json`、spec/Issue/任务卡/索引 | AC-01～AC-08 | in-review |
-| [BE-ISS084-T01](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-t01) | PR-1 评分五件套层级树 + 形式模板语义分流 + 评分 2 尾项 | `scoring_table.py`、`form_template_extract.py`（新）、`technical_clause_extract.py`、`technical_model_extract.py`、`technical_digest.py`、`tender_orchestrator.py` | 设计 §7.3 | planned |
-| [BE-ISS084-T02](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-t02) | PR-2 评分镜像大纲 + 蓝图体裁/15% 余量预算 + L2 分体裁目视锚定 Prompt | `scoring_mirror_outline.py`（新）、`technical_outline.py`、`technical_digest_outline.py`、`outline_orchestrator.py`、`technical_blueprint.py`、`technical_section_prompt.py`、`technical_volume.py`、`generation_orchestrator.py` | 设计 §7.3 | planned |
-| [BE-ISS084-T03](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-t03) | PR-3 确定性偏离表 + Word《评标索引表》PAGEREF + 导出结构 QA 与原子落盘 | `deviation_renderer.py`/`scoring_index_docx.py`/`export_qa.py`（新）、`cross_dedupe.py`、`export_service.py`、`export_batch.py`、`export_sanitizer.py`、`docx_style.py`、`docx_markdown.py`、`blob_store.py` | 设计 §7.3 | planned |
-| [BE-ISS084-T04](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-t04) | PR-4 红线台目视/形式/断链扩展 + PR #80 其余 5 尾项收口 | `redline_board.py`、`evidence_gate.py`、`human_queue.py`、`technical_fact_sheet.py`、`technical_verifier.py` | 设计 §7.3 | planned |
-| [FE-INT-ISS084-T05](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#fe-int-iss084-t05) | PR-5 前端镜像/主题切换、体裁徽标、红线台新标签与全链路合龙 | `EditorPage.tsx`、`ParseTab.tsx`、`coverage-quality-core.ts` + 集成测试 + 看板收口 | 设计 §7.3 | planned |
+| [BE-ISS084-T01](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-t01) | PR-1 评分五件套层级树 + 形式模板语义分流 + 评分 2 尾项 | `scoring_table.py`、`form_template_extract.py`（新）、`technical_clause_extract.py`、`technical_model_extract.py`、`technical_digest.py`、`tender_orchestrator.py` | 设计 §7.3 | in-review |
+| [BE-ISS084-T02](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-t02) | PR-2 评分镜像大纲 + 蓝图体裁/15% 余量预算 + L2 分体裁目视锚定 Prompt | `scoring_mirror_outline.py`（新）、`technical_outline.py`、`technical_digest_outline.py`、`outline_orchestrator.py`、`technical_blueprint.py`、`technical_section_prompt.py`、`technical_volume.py`、`generation_orchestrator.py` | 设计 §7.3 | in-review |
+| [BE-ISS084-T03](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-t03) | PR-3 确定性偏离表 + Word《评标索引表》PAGEREF + 导出结构 QA 与原子落盘 | `deviation_renderer.py`/`scoring_index_docx.py`/`export_qa.py`（新）、`cross_dedupe.py`、`export_service.py`、`export_batch.py`、`export_sanitizer.py`、`docx_style.py`、`docx_markdown.py`、`blob_store.py` | 设计 §7.3 | in-review |
+| [BE-ISS084-T04](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-t04) | PR-4 红线台目视/形式/断链扩展 + PR #80 其余 5 尾项收口 | `redline_board.py`、`evidence_gate.py`、`human_queue.py`、`technical_fact_sheet.py`、`technical_verifier.py` | 设计 §7.3 | in-review |
+| [FE-INT-ISS084-T05](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#fe-int-iss084-t05) | PR-5 前端镜像/主题切换、体裁徽标、红线台新标签与全链路合龙 | `EditorPage.tsx`、`ParseTab.tsx`、`coverage-quality-core.ts` + 集成测试 + 看板收口 | 设计 §7.3 | in-review |
 
 ## 验收条目（CONTRACT-ISS084-T00 / PR-0）
 
@@ -71,7 +71,7 @@
 
 ## 后续
 
-PR-0 已创建，最高 in-review；待 PR CI、QA 签署、PD 产品验收与 PM 确认。PR-0 合入 main 后 Wave 1 四个智能体并行开工（T01～T04 互无生产文件交集，可按任意顺序合入），T05 在 T01～T04 全部合入后收口。全部合入 main 后统一发版 `.17` 执行三行业真机终验（量化指标见设计文档 §7.4）。
+T00～T05 已统一收口至 in-review。T00～T04 已分别经 PR #81～#85 合入 main；T05 已完成 Wave 1 跨卡集成、共享契约与前端集成、端到端真实链路合龙及本地门禁验证。仍待 PR-5 CI、QA 签署、PD 产品验收与人类 PM 确认；不建议当前标 done。全部合入 main 后统一发版 `.17` 执行三行业真机终验（量化指标见设计文档 §7.4）。
 
 ## 治理同步缺口登记（如实记录，不在本卡修复）
 

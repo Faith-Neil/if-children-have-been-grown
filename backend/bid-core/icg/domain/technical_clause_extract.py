@@ -1231,6 +1231,12 @@ def _filter_model_rejected_objective(scoring_clauses: list[TechnicalClause], pay
     for clause in scoring_clauses:
         item = str(clause.extra.get("score_item") or clause.text or "")
         criteria = str(clause.extra.get("criteria") or "")
+        volume = str(clause.extra.get("volume") or "")
+        if volume in {"business", "price"}:
+            # ISSUE-084 §3.2：模型“客观/报价项”拒收只表示不进入技术写作，
+            # 商务/价格评分事实仍须保留给卷首评标索引；挂载由 volume 门禁拦截。
+            kept.append(clause)
+            continue
         key = _matter_key(item)
         quantified_objective = objective_or_price_item(item, criteria)
         # 拥有独立主观评审细则的评分行不是客观/报价项，同名称相近的拒收不传播。

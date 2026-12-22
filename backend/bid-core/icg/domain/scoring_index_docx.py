@@ -18,9 +18,47 @@ def _get(value: Any, key: str, default: Any = None) -> Any:
 
 
 def scoring_items(workflow: dict) -> list[dict]:
+    """卷首索引消费的全量评分清单：技术叙述项取 digest（保留 S 编号映射），
+    商务/价格项从技术矩阵现状补齐——它们不进技术目录挂载，但必须给评委分册指引。"""
     digest = (workflow or {}).get("tender_digest") or {}
-    items = digest.get("scoring") or (workflow or {}).get("scoring_rows") or (workflow or {}).get("scoring") or []
-    return [item for item in items if isinstance(item, dict)]
+    items = [item for item in (digest.get("scoring") or []) if isinstance(item, dict)]
+    if not items:
+        items = [item for item in ((workflow or {}).get("scoring_rows") or (workflow or {}).get("scoring") or []) if isinstance(item, dict)]
+    seen = {
+        (str(item.get("volume") or item.get("scoring_volume") or ""), re.sub(r"\s+", "", str(item.get("item") or item.get("score_item") or "")), str(item.get("score") or ""))
+        for item in items
+    }
+    files = (workflow or {}).get("files") if isinstance((workflow or {}).get("files"), dict) else {}
+    from icg.domain.scoring_table import infer_response_mode
+    from icg.domain.technical_digest import scoring_volume_for_row
+    supplemental: list[dict] = []
+    for row in ((workflow or {}).get("requirements") or {}).values():
+        if not isinstance(row, dict) or row.get("status") == "rejected" or row.get("merged_into"):
+            continue
+        if row.get("section_kind") != "scoring" and not row.get("score_item"):
+            continue
+        source_file = str((row.get("source") or {}).get("file_id") or row.get("file_id") or "")
+        if source_file and isinstance(files.get(source_file), dict) and files[source_file].get("superseded_by"):
+            continue
+        name = str(row.get("score_item") or "").strip()
+        if not name:
+            continue
+        volume = scoring_volume_for_row(row)
+        if volume == "technical":
+            continue  # 技术项必须由 digest 提供 S 编号与子项映射，不能用矩阵行替代。
+        key = (volume, re.sub(r"\s+", "", name), str(row.get("score") or ""))
+        if key in seen:
+            continue
+        seen.add(key)
+        mode = str(row.get("response_mode") or "") or infer_response_mode(
+            name, str(row.get("criteria") or ""), volume,
+        )
+        supplemental.append({
+            "id": str(row.get("digest_id") or row.get("id") or ""),
+            "item": name, "score": row.get("score"), "criteria": str(row.get("criteria") or ""),
+            "volume": volume, "response_mode": mode,
+        })
+    return items + supplemental
 
 
 def has_scoring_index_entries(workflow: dict) -> bool:

@@ -16,6 +16,8 @@ _CITATION_LABELED = re.compile(r"\[(?:标|片|证)[:：]([^\]\n]{0,80})\]")
 _RISK_TAG = re.compile(r"\[(?:high|medium|low)\]", re.IGNORECASE)
 # 32 位十六进制文档/chunk ID
 _HEX_ID = re.compile(r"(?<![0-9a-fA-F])[0-9a-f]{32}(?![0-9a-fA-F])")
+# 跨章动态锚点：导出期必须保留给 docx 超链接渲染，不能被通用 hex ID 清理截断。
+_SECTION_REF_ANCHOR = re.compile(r"\[\[ref:[^\[\]\n]{1,160}\]\]")
 # 核验标记行
 _REVIEW_MARK = re.compile(r"^\s*需要核对\s*$")
 _REVIEW_INLINE = re.compile(r"[（(【\[]\s*需要核对\s*[）)】\]]")
@@ -117,6 +119,13 @@ _CN_PLACEHOLDER = re.compile(r"【\s*待人工补充\s*[：:]\s*([^】\n]{0,80}?
 def strip_internal_markers(text: str) -> str:
     """清除引用、风险标签、hex ID、核验标记。保留占位符【待确认】/[待人工补充]（那是给用户看的）。"""
     out = _PREP_CITATION.sub(_strip_citation_phrases, str(text or ""))
+    protected_refs: list[str] = []
+
+    def stash_ref(match: re.Match) -> str:
+        protected_refs.append(match.group(0))
+        return f"\x00ICGREF{len(protected_refs) - 1}\x00"
+
+    out = _SECTION_REF_ANCHOR.sub(stash_ref, out)
     out = _CN_PLACEHOLDER.sub(lambda m: "[待人工补充：" + m.group(1).strip() + "]", out)
     out = _MACHINE_KEY.sub("", out)
     out = _INTERNAL_LABEL_PAREN.sub("", out)
@@ -124,6 +133,8 @@ def strip_internal_markers(text: str) -> str:
     out = _CITATION.sub("", out)
     out = _RISK_TAG.sub("", out)
     out = _HEX_ID.sub("", out)
+    for index, value in enumerate(protected_refs):
+        out = out.replace(f"\x00ICGREF{index}\x00", value)
     out = _REVIEW_INLINE.sub("", out)
     out = re.sub(r"[ 	]+([，。；：、])", lambda m: m.group(1), out)
     out = re.sub(r"([，。；：、])[ 	]*", lambda m: m.group(1), out)

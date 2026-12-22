@@ -39,6 +39,27 @@ def test_scoring_phrase_missing_and_visual_buried_aggregate_by_section():
     assert "首段前 160 字" in buried[0]["items"][0]["detail"]
 
 
+def test_structured_table_keeps_scoring_visual_check_while_letter_is_form_only():
+    workflow = {
+        "requirements": {}, "response_tasks": {},
+        "tender_digest": {"scoring": [
+            {"id": "S-01", "volume": "technical", "response_mode": "hybrid", "required_phrases": ["监控告警体系"]},
+            {"id": "S-02", "volume": "technical", "response_mode": "narrative", "required_phrases": ["应急保障机制"]},
+        ]},
+    }
+    outline = {"chapter_id": "ch-tech", "headings": [
+        {"level": 2, "number": "1.1", "title": "监控矩阵", "scoring_item_id": "S-01", "rendering_genre": "structured_table"},
+        {"level": 2, "number": "1.2", "title": "服务承诺函", "scoring_item_id": "S-02", "rendering_genre": "commitment_letter"},
+    ]}
+    content = "1.1 监控矩阵\n| 要素 | 实施安排 |\n| --- | --- |\n| 例行巡检 | 按台账执行 |\n1.2 服务承诺函\n致：采购人\n我公司承诺按合同履约。\n"
+
+    board = build_redline_board(workflow, outline, content)
+
+    missing = _groups(board, "technical_redline", "scoring_phrase_missing")
+    assert [group["section"] for group in missing] == ["1.1"]
+    assert missing[0]["quote"] == "监控告警体系"
+
+
 def test_scoring_required_phrase_visible_in_any_anchor_is_not_buried():
     cases = [
         ("title", "监控告警体系方案", "本节先写总体安排。\n后续补充实施细节。\n"),

@@ -651,6 +651,9 @@ def _collect_scoring_visual(workflow: dict, sections: list[dict], groups: dict) 
         context = _scoring_context_for_heading(workflow, heading)
         if not context:
             continue
+        rendering_genre = str(heading.get("rendering_genre") or "narrative")
+        if rendering_genre in ("commitment_letter", "deviation_table"):
+            continue  # 信函/偏离表由形式合规检查负责；structured_table 仍按设计做评分目视锚点检查。
         if str(context.get("response_mode") or "narrative") not in ("narrative", "hybrid"):
             continue
         if str(context.get("volume") or "technical") != "technical":

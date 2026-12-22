@@ -579,8 +579,21 @@ def build_scoring_mirror_tree(workflow: dict, digest: dict, model: Any = None) -
             for rid in (item.get("requirement_ids") or [])
             if rid
         }
+        structurally_covered_refs: set[str] = set()
+        for group in scoring:
+            group_id = str(group.get("id") or "")
+            if not leaf_specs_by_group.get(group_id):
+                continue
+            structurally_covered_refs.add(group_id)
+            structurally_covered_refs.update(
+                str(point.get("id") or "")
+                for point in (group.get("points") or [])
+                if point.get("id")
+            )
         remaining_missing: list[str] = []
         for ref in validation.get("unmounted_digest_refs") or []:
+            if ref in structurally_covered_refs:
+                continue
             rids = [str(rid) for rid in (index.get(ref) or []) if rid]
             if not rids or not any(rid in mounted_rids for rid in rids):
                 remaining_missing.append(ref)

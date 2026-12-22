@@ -26,10 +26,9 @@ def test_identity_never_uses_neighbor_form_label_as_project_value():
 def test_scoring_rules_do_not_inflate_parent_score_and_decibel_is_not_score():
     pages = ["| 评分因素 | 分值 | 评分标准 |\n| 服务方案 | 15 | 方案完整得满分；每缺少一项扣3.75分，扣完为止 |\n| 业绩 | 10 | 每提供一个合同得2分，最高10分，需提供合同复印件盖章 |"]
     rows, _audit = parse_scoring_tables(pages)
-    assert len(rows) == 1
-    assert rows[0].item == "服务方案"
-    assert rows[0].score == 15
-    assert sum(row.score or 0 for row in rows) == 15
+    assert [(row.item, row.score) for row in rows] == [("服务方案", 15.0), ("业绩", 10.0)]
+    assert rows[1].volume == "business"
+    assert sum(row.score or 0 for row in rows) == 25
     assert parse_score("最高65分贝") is None
 
 
@@ -116,8 +115,9 @@ def test_standard_four_column_scoring_rows_are_not_inflated_after_state_machine_
 | 服务方案 | 15 | 根据供应商提供的综合服务方案的要求，按照完整性扣分 |
 | 业绩 | 10 | 每提供一个合同得2分，最高10分，需提供合同复印件盖章 |"""
     rows = extract_scoring_rows([page])
-    assert [row.extra.get("score_item") for row in rows] == ["技术参数响应", "服务方案"]
-    assert sum(float(row.extra.get("score") or 0) for row in rows) == 60.0
+    assert [row.extra.get("score_item") for row in rows] == ["技术参数响应", "服务方案", "业绩"]
+    assert rows[-1].extra.get("volume") == "business"
+    assert sum(float(row.extra.get("score") or 0) for row in rows) == 70.0
 
 
 def test_identity_reads_transposed_form_values_without_label_confusion():

@@ -839,8 +839,13 @@ def normalize_scoring_rows(rows: list[ScoringRow]) -> list[ScoringRow]:
     for row in rows:
         annotate_scoring_row(row)
         item = re.sub(r"\s+", "", str(row.item or ""))
-        if _SCORING_INSTRUCTION_ITEM.search(item) or objective_or_price_item(row.item, row.criteria):
+        if _SCORING_INSTRUCTION_ITEM.search(item):
             continue
+        explicit_technical_part = bool(re.search(
+            r"技术部分|技术评审|技术评分", str(row.part_name or "") + str(row.category or "")
+        ))
+        if objective_or_price_item(row.item, row.criteria) and (row.volume == "technical" or explicit_technical_part):
+            continue  # 技术卷客观项不进技术写作矩阵；明确商务/价格分区行由下游 volume 门禁拦截挂载，保留给评标索引分册指引。
         key = (row.volume, _scoring_item_key(row.item), row.score)
         if key in seen:
             continue
