@@ -413,6 +413,11 @@ def _norm_entity(text: str) -> str:
     return re.sub(r"[\s，,。；;：:（）()《》「」『』\"'“”‘’、/|-]+", "", str(text or ""))
 
 
+def _strip_entity_preposition(text: str) -> str:
+    """持证主体前的轻介词不是公司名称的一部分（由/通过/经/受/以 + 全称）。"""
+    return re.sub(r"^(?:通过|经过|由|经|受|以)", "", str(text or "").strip())
+
+
 _SELF_HOLDER_TERMS = frozenset({"我公司", "本公司", "投标人", "我司", "我方"})
 _ORG_HOLDER_SUFFIX = re.compile(r"公司|集团|研究院|设计院|事务所|中心|大学|医院|机构|联合体")
 
@@ -428,6 +433,14 @@ def _entity_alias_match(holder: str, aliases: list[str] | set[str]) -> bool:
         if normalized == alias or (len(alias) >= 4 and normalized.startswith(alias)) or (len(normalized) >= 4 and alias.startswith(normalized)):
             return True
     return False
+
+
+def _entity_alias_match_as_is_first(holder: str, aliases: list[str] | set[str]) -> bool:
+    """先按原样名称匹配；未命中时才把句首轻介词视作语法成分剥离。"""
+    if _entity_alias_match(holder, aliases):
+        return True
+    stripped = _strip_entity_preposition(str(holder or ""))
+    return stripped != str(holder or "").strip() and _entity_alias_match(stripped, aliases)
 
 
 def _external_org_holder(holder: str, company_aliases: list[str] | set[str]) -> bool:
@@ -449,7 +462,7 @@ def _company_like_names(statement: str) -> list[str]:
     """句内指名组织主体；泛称「合作方/伙伴公司」与本公司代称不算。"""
     names: list[str] = []
     for match in _COMPANY_LIKE.finditer(str(statement or "")):
-        name = _norm_entity(match.group(0))
+        name = _norm_entity(_strip_entity_preposition(match.group(0)))
         if not name or re.search(r"(我公司|本公司|我司|伙伴公司|合作公司)$", name):
             continue
         if name not in names:
@@ -481,8 +494,8 @@ def _claim_subject_text(statement: str, claim_offset: int | None = None) -> str:
         return ""
     candidates: list[tuple[int, int, str]] = []
     for match in _COMPANY_LIKE.finditer(clause):
-        name = match.group(0)
-        if re.search(r"(我公司|本公司|我司|伙伴公司|合作公司)$", name):
+        name = str(match.group(0) or "").strip()
+        if not name or re.search(r"(我公司|本公司|我司|伙伴公司|合作公司)$", name):
             continue
         candidates.append((match.end(), match.start(), name))
     for match in _CLAIM_SUBJECT_TERM.finditer(clause):
@@ -643,7 +656,7 @@ def certification_hits(body: str, *, workflow: dict | None = None, materials: st
         subject_scope = subject_text or statement
         normalized_subject_scope = _norm_entity(subject_scope)
         if subject_text:
-            named_own = _entity_alias_match(subject_text, own_aliases)
+            named_own = _entity_alias_match_as_is_first(subject_text, own_aliases)
             own_subject = bool(re.search(r"我公司|本公司|投标人|我司", subject_text)) or named_own
             partner_subject = bool(re.search(r"合作方|联合体|分包|伙伴单位|伙伴公司", subject_text))
             company_subject = bool(_company_like_names(subject_text))

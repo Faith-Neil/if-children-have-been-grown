@@ -160,8 +160,8 @@ class LocalTextParser:
                         vmerge_carry.pop(target_col, None)
                     cells_out.append(cell_text)
                 col_idx += span
-            while cells_out and not cells_out[-1]:
-                cells_out.pop()
+            # 尾部空单元格也是列位置信息：评分表常见「末尾备注为空」，
+            # 若在这里裁掉，下游会把裸数字分值左对齐误当备注列而丢行。
             if any(cells_out):
                 rendered_rows.append(" | ".join(cells_out))
         return "\n".join(rendered_rows)

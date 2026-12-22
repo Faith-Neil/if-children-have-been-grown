@@ -31,7 +31,13 @@ export function sectionsOf(outline: TechnicalOutline | null | undefined): Sectio
   return out;
 }
 
-export type AssistantPrefill = { section: string; instruction: string; source?: 'coverage' | 'redline'; ruleId?: number; outlineNumber?: string; outlineTitle?: string };
+export type AssistantPrefill = { section: string; instruction: string; source?: 'coverage' | 'redline'; ruleId?: number; outlineNumber?: string; outlineTitle?: string; locate?: 'preamble' };
+
+/** 卷首导语只做纯导航：没有可写回的章节键，绝不退绑到第一章。 */
+export function assistantSectionForPrefill(prefill: Pick<AssistantPrefill, 'section' | 'locate'>): string {
+  return prefill.locate === 'preamble' || prefill.section === 'document:preamble' ? '' : prefill.section;
+}
+
 const prefillKey = (projectId: string) => `icg.assistant.prefill.${projectId}`;
 
 export function storePrefill(projectId: string, value: AssistantPrefill, store: Pick<Storage, 'setItem'> = sessionStorage) {
@@ -52,6 +58,7 @@ export function takePrefill(projectId: string, store: Pick<Storage, 'getItem' | 
       ruleId: typeof value.ruleId === 'number' ? value.ruleId : undefined,
       outlineNumber: typeof value.outlineNumber === 'string' ? value.outlineNumber : undefined,
       outlineTitle: typeof value.outlineTitle === 'string' ? value.outlineTitle : undefined,
+      locate: value.locate === 'preamble' && value.section === 'document:preamble' ? 'preamble' : undefined,
     };
   } catch {
     return null;

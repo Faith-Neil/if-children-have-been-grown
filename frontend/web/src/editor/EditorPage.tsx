@@ -1,7 +1,7 @@
 // 为什么有这个文件：保留示例的章节目录、正文和助手三栏编辑流程。
 // 它解决什么问题：编辑权、旧草稿、正式版本与建议确认都以后台实际校验为准。
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, App as AntApp, Button, Card, Drawer, Empty, Form, Input, Modal, Progress, Skeleton, Space, Tag, Tooltip } from 'antd';
+import { Alert, App as AntApp, Button, Card, Drawer, Empty, Form, Input, Modal, Progress, Segmented, Skeleton, Space, Tag, Tooltip } from 'antd';
 import {
   BoldOutlined,
   HistoryOutlined,
@@ -17,7 +17,7 @@ import {
 } from '@ant-design/icons';
 import { ApiError, newIdempotencyKey, request } from '../shared/api.ts';
 import { useProject, volumeName } from '../app/context.tsx';
-import type { Candidate, Chapter, CommitmentEntry, EvidenceGateHit, ResponseTask, SectionApplyMode, TechnicalSectionApplyResult, Volume, Workspace, WritingInputPreview } from '../shared/types.ts';
+import type { Candidate, Chapter, CommitmentEntry, EvidenceGateHit, OutlineMode, ResponseTask, SectionApplyMode, TechnicalSectionApplyResult, Volume, Workspace, WritingInputPreview } from '../shared/types.ts';
 import { factScalar } from '../shared/types.ts';
 import { candidateProblem } from './writing-input.ts';
 import { acquiredEditingFingerprint, editingContentWrite, loadedEditingFingerprint } from './editing-source.ts';
@@ -25,6 +25,7 @@ import { isInputFingerprintError, recoverFingerprintedWrite, type FingerprintRec
 import { chapterCan, projectCan } from '../project/project-team.ts';
 import { parseHonesty } from '../project/parse-honesty.ts';
 import { outlineFailureState } from '../project/outline-rebuild-core.ts';
+import { outlineModeFallbackNotice, outlineModeOf } from './outline-mode-core.ts';
 import { OutlineRebuildNotice } from '../project/OutlineRebuildNotice.tsx';
 import { AiTag } from '../library/BusinessTags.tsx';
 import { ReadonlyBanner } from '../status/StatusViews';
@@ -32,7 +33,7 @@ import { useDataPermission } from '../shell/useDataPermission';
 import { OutlineTreeView, type GeneratedDirectory } from '../project/OutlineTreeView';
 import { PaperEditor, type PaperEditorHandle } from './PaperEditor';
 import { ChapterTypeBadge } from '../project/ChapterTypeBadge';
-import { mapChaptersToOutlineNodes, type ChapterOutlineNode } from '../project/outline-tree';
+import { mapChaptersToOutlineNodes, outlineHeadingPayload, type ChapterOutlineNode, type OutlineHeadingPayload } from '../project/outline-tree';
 import { useBreakpoint } from '../shell/responsive';
 import {
   calculateWordCount,
@@ -44,7 +45,7 @@ import {
 import { CiteCapsule, RichParagraphWithCites } from './CiteCapsule';
 import { SelectionBubble } from './SelectionBubble';
 import { EditorAssistantPanel } from './EditorAssistantPanel.tsx';
-import { sectionApplyPath, sectionsOf, takePrefill, type AssistantPrefill } from './technical-assistant.ts';
+import { assistantSectionForPrefill, sectionApplyPath, sectionsOf, takePrefill, type AssistantPrefill } from './technical-assistant.ts';
 import { SelectionRewritePanel, type RewriteSelection } from './SelectionRewritePanel.tsx';
 import { pasteNotice, type PastedParagraph } from './paste-notice.ts';
 import { paragraphAtOffset, paragraphsMatch } from './paragraph-keys.ts';
@@ -90,6 +91,8 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
   const breakpoint = useBreakpoint();
   const [directoryCollapsed, setDirectoryCollapsed] = useState(false);
   const [unassignedModalOpen, setUnassignedModalOpen] = useState(false);
+  const [outlineModeNotice, setOutlineModeNotice] = useState('');
+  const [orphanViewerOpen, setOrphanViewerOpen] = useState(false);
   const [factSheetOpen, setFactSheetOpen] = useState(false);
   const [commitmentOpen, setCommitmentOpen] = useState(false);
   const [removedRequirementIds, setRemovedRequirementIds] = useState<string[]>([]);
@@ -98,6 +101,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
   const [assistantDrawerOpen, setAssistantDrawerOpen] = useState(false);
   const [outlineDrawerOpen, setOutlineDrawerOpen] = useState(false);
   const [techSection, setTechSection] = useState('');
+  const [preambleNavigation, setPreambleNavigation] = useState(false);
   const [assistantPrefill, setAssistantPrefill] = useState<AssistantPrefill | null>(null);
   const [paperSelection, setPaperSelection] = useState<{ start: number; end: number; text: string } | null>(null);
   const [applyPreview, setApplyPreview] = useState<{
@@ -735,6 +739,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
   }
 
   const technicalOutline = workspace.technical_outline ?? null;
+  const orphanedOutlineContent = technicalOutline?.orphaned_content ?? [];
   // 目录模型失败时由专用告警（含「重新生成目录」）承担失败原因，parse-honesty 不再重复同一句话。
   const outlineFailure = outlineFailureState(workspace);
   const honesty = parseHonesty(workspace, { includeOutline: !outlineFailure.failed });
@@ -766,12 +771,23 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
     const prefill = takePrefill(workspace.project.id);
     if (!prefill) return;
     setAssistantPrefill(prefill);
-    setTechSection(prefill.section);
+    const preamble = prefill.locate === 'preamble' || prefill.section === 'document:preamble';
+    setPreambleNavigation(preamble);
+    setTechSection(assistantSectionForPrefill(prefill));
+    if (preamble) {
+      ops.setSuggestion(null);
+      setSuggestionBinding(null);
+      setApplyPreview(null);
+    }
     ops.setInstruction(prefill.instruction);
     setRightTab('assistant');
     setAssistantCollapsed(false);
     if (breakpoint.isSubCompact) setAssistantDrawerOpen(true);
     window.setTimeout(() => {
+      if (preamble) {
+        paperRef.current?.scrollToDocumentStart();
+        return;
+      }
       const heading = technicalOutline.headings.find(item => (item.task_id || item.requirement_id || item.number) === prefill.section || item.title === prefill.section);
       if (heading) paperRef.current?.scrollToHeading(prefill.outlineNumber ?? heading.number, prefill.outlineTitle ?? heading.title);
     }, 120);
@@ -790,13 +806,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
 
   async function saveDirectory(payload: {
     title: string;
-    headings: Array<{
-      level: number;
-      title: string;
-      requirement_id: string | null;
-      task_id?: string | null;
-      requirement_ids?: string[];
-    }>;
+    headings: OutlineHeadingPayload[];
     confirm: boolean;
     allow_unassigned?: boolean;
     auto_mount_unassigned?: boolean;
@@ -808,6 +818,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
       chapters: [{ id: outlineChapter.id, title: payload.title.trim() || technicalOutline?.title || outlineChapter.title, volume: 'technical', fact_ids: [], writing_points: '' }],
       outline_title: payload.title.trim() || technicalOutline?.title,
       outline_headings: payload.headings.map(item => ({
+        ...item,
         level: [1, 2, 3, 4].includes(item.level) ? item.level : 2,
         title: item.title.trim(),
         requirement_id: item.requirement_id ?? null,
@@ -850,6 +861,19 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
       report(error);
       throw error;
     }
+  }
+
+  async function changeOutlineMode(nextMode: OutlineMode) {
+    if (!technicalOutline || !outlineChapter || outlineModeOf(technicalOutline) === nextMode || projectBusy || busy || streaming) return;
+    setOutlineModeNotice('');
+    await request(`/api/v1/projects/${workspace.project.id}/plan`, token, 'POST', {
+      scope: 'technical',
+      chapters: [{ id: outlineChapter.id, title: technicalOutline.title || outlineChapter.title, volume: 'technical', fact_ids: [], writing_points: '' }],
+      outline_mode: nextMode,
+    }, workspace.revision);
+    const fresh = await reload().catch(() => undefined);
+    await refreshOutlineChapter().catch(() => undefined);
+    setOutlineModeNotice(outlineModeFallbackNotice(nextMode, fresh?.technical_outline ?? technicalOutline));
   }
 
   async function saveFactSheet() {
@@ -1080,6 +1104,10 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
   }
 
   function suggestCurrentSection() {
+    if (preambleNavigation || !techSection) {
+      setNotice('已定位到卷首导语；导语不属于第一章，请直接在正文卷首编辑，写作助手不会把第一章作为替换目标。');
+      return;
+    }
     const range = currentSectionRange;
     const selected = range ? selectionWithinSection(range, paperSelection) : null;
     if (applyMode === 'replace_selection' && !selected) {
@@ -1117,6 +1145,10 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
   }, [applyMode, techSection, paperSelection, candidate, suggestionBinding, currentSectionRange]);
 
   function openApplyPreview(value: Candidate) {
+    if (preambleNavigation) {
+      setNotice('卷首导语只做定位核对；请直接编辑导语，不能把建议写回第一章。');
+      return;
+    }
     if (!candidateMatchesBinding(value, suggestionBinding)) {
       setNotice('这份候选与当前写入模式、小节或选区不一致，请重新生成。');
       return;
@@ -1222,13 +1254,19 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
     });
   }
 
+  function chooseTechSection(value: string) {
+    setPreambleNavigation(false);
+    setTechSection(value);
+  }
+
   const renderAssistantPanel = (inDrawer = false) => (
     <EditorAssistantPanel
       rightTab={rightTab} setRightTab={setRightTab} candidate={candidate} candidateIssue={candidateIssue} instruction={ops.instruction} setInstruction={ops.setInstruction}
       combinedBusy={combinedBusy} held={held} canEdit={canEdit} canGenerate={canGenerate} chapter={chapter} planCurrent={planCurrent} modified={modified} workspace={workspace}
       chapterId={chapterId} onViewInput={() => ops.setInputOpen(true)} onShowDiff={ops.showDiff} onSuggest={ops.suggest}
       technicalAssistant
-      sections={assistantSections} section={techSection} setSection={setTechSection}
+      sections={assistantSections} section={techSection} setSection={chooseTechSection}
+      preambleNavigation={preambleNavigation}
       onSuggestSection={suggestCurrentSection}
       sectionDetails={assistantSectionDetails}
       selectionAvailable={Boolean(currentSectionRange && selectionWithinSection(currentSectionRange, paperSelection))}
@@ -1352,6 +1390,17 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
         )}
         {generatedDirectory && (
           <div className="editor-main-path" data-testid="technical-main-path" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+            <Segmented<OutlineMode>
+              data-testid="outline-mode-switch"
+              value={outlineModeOf(technicalOutline)}
+              disabled={!generatedDirectory.canPrepare || !!generatedDirectory.busy}
+              options={[
+                { value: 'scoring_mirror', label: '评分镜像' },
+                { value: 'topic', label: '主题编排' },
+              ]}
+              onChange={value => void run(() => changeOutlineMode(value))}
+            />
+            {outlineModeNotice && <span className="muted" data-testid="outline-mode-reason">{outlineModeNotice}</span>}
             <Button
               type={generatedDirectory.confirmed ? 'default' : 'primary'}
               disabled={generatedDirectory.confirmed || !generatedDirectory.canPrepare || !!generatedDirectory.busy}
@@ -1362,13 +1411,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
                 }
                 void generatedDirectory.onSave({
                   title: generatedDirectory.title,
-                  headings: generatedDirectory.headings.map(item => ({
-                    level: item.level,
-                    title: item.title,
-                    requirement_id: item.requirement_id ?? null,
-                    task_id: item.task_id ?? null,
-                    requirement_ids: item.requirement_ids ?? (item.requirement_id ? [item.requirement_id] : []),
-                  })),
+                  headings: generatedDirectory.headings.map(outlineHeadingPayload),
                   confirm: true,
                 });
               }}
@@ -1418,6 +1461,21 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
               <Button type="primary" data-testid="editor-next-coverage" onClick={() => navigate('analyze')}>下一步：进入覆盖视图质检</Button>
             )}
           </div>
+        )}
+        {orphanedOutlineContent.length > 0 && (
+          <Alert
+            className="editor-notice"
+            type="warning"
+            showIcon
+            data-testid="outline-orphaned-content"
+            message={`有 ${orphanedOutlineContent.length} 段原正文未匹配到新目录`}
+            description={(
+              <Space size={6} wrap>
+                <span>正文已保留，不会静默丢失；重建同名标题可自动回迁。</span>
+                <Button size="small" type="link" onClick={() => setOrphanViewerOpen(true)} data-testid="view-outline-orphans">查看保留正文</Button>
+              </Space>
+            )}
+          />
         )}
 
         <div className="editor-toolbar" data-testid="technical-editor-toolbar">
@@ -1552,7 +1610,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
                 onActivity={() => lock.markActivity()}
                 sectionHeadings={chapterId === technicalOutline?.chapter_id ? technicalOutline.headings : []}
                 onSectionChange={section => {
-                  if (section && section.key !== techSection) setTechSection(section.key);
+                  if (section && section.key !== techSection) chooseTechSection(section.key);
                 }}
                 onSelection={range => {
                   selection.current = range ? { start: range.start, end: range.end } : null;
@@ -1722,6 +1780,23 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
       )}
     </Modal>
 
+    <Modal
+      title="未匹配到新目录的原正文"
+      open={orphanViewerOpen}
+      onCancel={() => setOrphanViewerOpen(false)}
+      footer={<Button type="primary" onClick={() => setOrphanViewerOpen(false)}>知道了</Button>}
+      width="min(760px, 94vw)"
+      data-testid="outline-orphans-modal"
+    >
+      <p className="muted">这些内容已从旧目录保留。需要迁回时，在目录中重建同名标题并保存，系统会按标题自动回迁。</p>
+      {orphanedOutlineContent.map((item, index) => (
+        <div key={`${item.number}-${item.title}-${index}`} data-testid="outline-orphan-item" style={{ marginBottom: 14 }}>
+          <h4>{[item.number, item.title].filter(Boolean).join(' ')}</h4>
+          <pre className="section-apply-preview-text" style={{ maxHeight: 220, overflow: 'auto' }}>{item.body}</pre>
+        </div>
+      ))}
+    </Modal>
+
     {/* 8. 正文版本冲突检测与合并弹窗 */}
     <Modal
       title="正文已被其他成员更新" open={!!conflict} onCancel={() => setConflict(null)} width="min(880px, 92vw)" data-testid="conflict-resolution-modal"
@@ -1763,13 +1838,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
               setUnassignedModalOpen(false);
               void generatedDirectory.onSave({
                 title: generatedDirectory.title,
-                headings: generatedDirectory.headings.map(item => ({
-                  level: item.level,
-                  title: item.title,
-                  requirement_id: item.requirement_id ?? null,
-                  task_id: item.task_id ?? null,
-                  requirement_ids: item.requirement_ids ?? (item.requirement_id ? [item.requirement_id] : []),
-                })),
+                headings: generatedDirectory.headings.map(outlineHeadingPayload),
                 confirm: true,
                 allow_unassigned: true,
               });
@@ -1785,13 +1854,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
               setUnassignedModalOpen(false);
               void generatedDirectory.onSave({
                 title: generatedDirectory.title,
-                headings: generatedDirectory.headings.map(item => ({
-                  level: item.level,
-                  title: item.title,
-                  requirement_id: item.requirement_id ?? null,
-                  task_id: item.task_id ?? null,
-                  requirement_ids: item.requirement_ids ?? (item.requirement_id ? [item.requirement_id] : []),
-                })),
+                headings: generatedDirectory.headings.map(outlineHeadingPayload),
                 confirm: true,
                 auto_mount_unassigned: true,
               });

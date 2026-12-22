@@ -32,6 +32,148 @@ def demote_colliding_body_lines(body: str, markers: frozenset) -> str:
     return "\n".join(rewritten)
 
 
+def _outline_source_key(item: dict) -> str:
+    task_id = str(item.get("task_id") or "").strip()
+    if task_id:
+        return "task:" + task_id
+    return "heading:" + str(item.get("number") or "") + " " + str(item.get("title") or "")
+
+
+def _outline_title_key(title: str) -> str:
+    return " ".join(str(title or "").split())
+
+
+def _substantive_outline_body(body: str) -> bool:
+    text = str(body or "").strip()
+    return bool(text and text != "待补")
+
+
+def migrate_outline_content(
+    old_content: str,
+    previous_outline: dict,
+    cleaned: list[dict],
+    skeleton_text: str,
+    *,
+    carried_orphans: list[dict] | None = None,
+) -> dict:
+    """按旧目录边界迁移正文，并把无法匹配到新目录的实质正文留在 orphaned_content。
+
+    返回文本永远以新骨架为主；能按 task_id/标题匹配的节体原位回迁。匹配不上的
+    旧节不静默丢弃：先保留为结构化孤本；用户后续重建同名标题时，回迁并消耗该孤本。"""
+    from icg.domain.technical_volume import normalize_heading_line, outline_heading_markers, section_body_for
+
+    previous_headings = list((previous_outline or {}).get("headings") or [])
+    old_by_task = {
+        str(item.get("task_id") or ""): item
+        for item in previous_headings
+        if item.get("task_id")
+    }
+    old_by_title = {
+        _outline_title_key(str(item.get("title") or "")): item
+        for item in previous_headings
+        if item.get("title")
+    }
+    carried = [dict(item) for item in carried_orphans or [] if isinstance(item, dict) and str(item.get("body") or "").strip()]
+    carried_by_title: dict[str, list[int]] = {}
+    for index, item in enumerate(carried):
+        carried_by_title.setdefault(_outline_title_key(str(item.get("title") or "")), []).append(index)
+    consumed_carried: set[int] = set()
+    body_cache: dict[str, str] = {}
+
+    def body_for(source: dict) -> str:
+        key = _outline_source_key(source)
+        if key not in body_cache:
+            body_cache[key] = section_body_for(old_content or "", previous_outline or {}, source)
+        return body_cache[key]
+
+    new_markers = outline_heading_markers({"headings": cleaned})
+    matched_sources: set[str] = set()
+    preserved: dict[str, str] = {}
+    for item in cleaned:
+        title_key = _outline_title_key(str(item.get("title") or ""))
+        source = old_by_task.get(str(item.get("task_id") or "")) or old_by_title.get(title_key)
+        body = ""
+        if source:
+            matched_sources.add(_outline_source_key(source))
+            body = body_for(source)
+        if not _substantive_outline_body(body):
+            for orphan_index in reversed(carried_by_title.get(title_key) or []):
+                if orphan_index in consumed_carried:
+                    continue
+                candidate = str(carried[orphan_index].get("body") or "")
+                if _substantive_outline_body(candidate):
+                    body = candidate
+                    consumed_carried.add(orphan_index)
+                    break
+        if _substantive_outline_body(body):
+            body = demote_colliding_body_lines(body, new_markers)
+            preserved[str(item.get("number") or "") + " " + str(item.get("title") or "")] = body
+
+    text = str(skeleton_text or "")
+    if preserved:
+        lines = text.splitlines()
+        merged: list[str] = []
+        for line in lines:
+            merged.append(line)
+            body = preserved.get(line.strip())
+            if body:
+                merged.append(body)
+                merged.append("")
+        text = "\n".join(merged).strip() + "\n"
+
+    orphaned: list[dict] = []
+    orphan_keys: set[str] = set()
+
+    def append_orphan(record: dict) -> None:
+        body = str(record.get("body") or "")
+        if not _substantive_outline_body(body):
+            return
+        key = "|".join([
+            str(record.get("number") or ""),
+            _outline_title_key(str(record.get("title") or "")),
+            body,
+        ])
+        if key in orphan_keys:
+            return
+        orphan_keys.add(key)
+        orphaned.append(record)
+
+    for index, item in enumerate(carried):
+        if index not in consumed_carried:
+            append_orphan(item)
+    for source in previous_headings:
+        key = _outline_source_key(source)
+        if key in matched_sources:
+            continue
+        body = body_for(source)
+        if not _substantive_outline_body(body):
+            continue
+        append_orphan({
+            "number": str(source.get("number") or ""),
+            "title": str(source.get("title") or ""),
+            "task_id": str(source.get("task_id") or ""),
+            "body": body,
+            "reason": "heading_not_in_new_outline",
+        })
+
+    old_lines = str(old_content or "").splitlines()
+    old_markers = outline_heading_markers(previous_outline or {})
+    first_heading = next(
+        (index for index, line in enumerate(old_lines) if normalize_heading_line(line) in old_markers),
+        len(old_lines),
+    )
+    preamble = "\n".join(old_lines[:first_heading]).strip()
+    if first_heading > 0 and _substantive_outline_body(preamble):
+        append_orphan({
+            "number": "",
+            "title": "卷首未匹配正文",
+            "task_id": "",
+            "body": preamble,
+            "reason": "preamble_not_in_new_outline",
+        })
+    return {"text": text, "orphaned_content": orphaned}
+
+
 def detect_title(workflow: dict) -> str:
     """招标文件单独成行的标题优先。没有时用「服务方案」。"""
     for record in (workflow.get("files") or {}).values():
@@ -515,44 +657,22 @@ def replace_outline(state: Any, project_id: str, workflow: dict, headings: list[
     _sync_response_tasks(workflow, cleaned, chapter.id)
     if title and title.strip():
         chapter.title = title.strip()
-    text = render(cleaned)
+    skeleton_text = render(cleaned)
     # 已生成正文保留：目录重排/重挂不得静默丢弃节体（真机数据丢失根因）。
-    # 按 task_id（优先）或标题从旧正文提取节体，注入新骨架对应标题行之后。
-    # ISSUE-083：提取必须走 section_body_for（内部按上一版目录标题行作边界），
-    # 否则旧节正文以编号小标题（如 1.1.1）开头时整节被误切为空串，迁移即静默丢正文。
-    from icg.domain.technical_volume import outline_heading_markers, section_body_for
-    new_markers = outline_heading_markers({"headings": cleaned})
+    # 能按 task_id/标题匹配的正文迁回新节；删掉的标题若已有实质正文，结构化保留为
+    # orphaned_content，用户重建同名标题时自动回迁，绝不用空骨架冲掉原始 chapter.content。
+    # technical_outline.text 保持纯目录骨架；chapter.content 才承载迁移后的正文。
+    # 两者混写会让后续重建把「正文等于目录文本」误判成未编辑骨架并再次覆盖正文。
     previous_outline = workflow.get("technical_outline") or {}
-    old_content = chapter.content or ""
-    old_headings = {
-        str(item.get("task_id") or ""): item
-        for item in (previous_outline.get("headings") or [])
-        if item.get("task_id")
-    }
-    old_by_title = {
-        str(item.get("title") or ""): item
-        for item in (previous_outline.get("headings") or [])
-    }
-    preserved: dict[str, str] = {}
-    for item in cleaned:
-        source = old_headings.get(str(item.get("task_id") or "")) or old_by_title.get(str(item.get("title") or ""))
-        if not source:
-            continue
-        body = section_body_for(old_content, previous_outline, source)
-        if body and body.strip() and body.strip() != "待补":
-            body = demote_colliding_body_lines(body, new_markers)
-            preserved[str(item.get("number") or "") + " " + str(item.get("title") or "")] = body
-    if preserved:
-        lines = text.splitlines()
-        merged: list[str] = []
-        for line in lines:
-            merged.append(line)
-            body = preserved.get(line.strip())
-            if body:
-                merged.append(body)
-                merged.append("")
-        text = "\n".join(merged).strip() + "\n"
-    chapter.content = text
+    migration = migrate_outline_content(
+        chapter.content or "",
+        previous_outline,
+        cleaned,
+        skeleton_text,
+        carried_orphans=list(previous_outline.get("orphaned_content") or []),
+    )
+    orphaned_content = migration["orphaned_content"]
+    chapter.content = migration["text"]
     workflow["plan_confirmed"] = False
     previous = workflow.get("technical_outline") or {}
     # plan_validation 必须对最终合并树重算（ISSUE-061）：人工重排/重挂后旧校验快照
@@ -574,10 +694,11 @@ def replace_outline(state: Any, project_id: str, workflow: dict, headings: list[
     workflow["technical_outline"] = {
         "title": chapter.title,
         "chapter_id": chapter.id,
-        "text": text,
+        "text": skeleton_text,
         "outline_mode": previous.get("outline_mode") or workflow.get("outline_mode") or "topic",
         "outline_mode_reason": previous.get("outline_mode_reason") or workflow.get("outline_mode_reason") or "",
         "headings": cleaned,
+        "orphaned_content": orphaned_content,
         "plan_validation": validation,
         "outline_source": previous.get("outline_source") or workflow.get("outline_source") or "",
         "tree_model_failed": bool(previous.get("tree_model_failed") or workflow.get("tree_model_failed")),
@@ -782,6 +903,7 @@ def workspace_fields(state: Any, project_id: str, workflow: dict) -> dict[str, A
             "title": stored.get("title") or "",
             "chapter_id": stored.get("chapter_id") or "",
             "headings": list(stored.get("headings") or []),
+            "orphaned_content": list(stored.get("orphaned_content") or []),
             "missing": missing,
             "unassigned_requirements": pool,
             "outline_mode": stored.get("outline_mode") or workflow.get("outline_mode") or "topic",

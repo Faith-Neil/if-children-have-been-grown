@@ -63,6 +63,19 @@ def test_model_rejected_objective_item_is_not_restored_by_rule_side():
     assert [row.text for row in kept] == ["服务方案"]
 
 
+def test_model_objective_rejection_does_not_delete_business_or_price_index_rows():
+    clauses = [
+        TechnicalClause(text="企业业绩", page=1, quote="企业业绩（6分）", kind="scoring", extract_source="scoring_table", extra={"score_item": "企业业绩", "score": 6, "criteria": "每提供一个类似合同得2分", "volume": "business"}),
+        TechnicalClause(text="投标报价", page=1, quote="投标报价（30分）", kind="scoring", extract_source="scoring_table", extra={"score_item": "投标报价", "score": 30, "criteria": "价格评审按公式计算", "volume": "price"}),
+    ]
+    payload = {"scoring_rejected": [
+        {"item": "企业业绩", "page": 1, "reason": "objective_or_price_item"},
+        {"item": "投标报价", "page": 1, "reason": "objective_or_price_item"},
+    ]}
+    kept = _filter_model_rejected_objective(clauses, payload)
+    assert [row.text for row in kept] == ["企业业绩", "投标报价"]
+
+
 def test_superseded_user_removed_restored_only_for_old_file_context():
     workflow = {"files": {"new": {"id": "new", "supersedes_id": "old"}, "old": {"id": "old"}}, "supersede_mount_audit": []}
     row = {"id": "r1", "pool_origin": "user_removed", "source": {"file_id": "old"}}

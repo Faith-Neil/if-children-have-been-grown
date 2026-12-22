@@ -16,9 +16,11 @@ _CITATION_LABELED = re.compile(r"\[(?:标|片|证)[:：]([^\]\n]{0,80})\]")
 _RISK_TAG = re.compile(r"\[(?:high|medium|low)\]", re.IGNORECASE)
 # 32 位十六进制文档/chunk ID
 _HEX_ID = re.compile(r"(?<![0-9a-fA-F])[0-9a-f]{32}(?![0-9a-fA-F])")
+# 跨章动态锚点：导出期必须保留给 docx 超链接渲染，不能被通用 hex ID 清理截断。
+_SECTION_REF_ANCHOR = re.compile(r"\[\[ref:[^\[\]\n]{1,160}\]\]")
 # 核验标记行
 _REVIEW_MARK = re.compile(r"^\s*需要核对\s*$")
-_REVIEW_INLINE = re.compile(r"[（(]?需要核对[）)]?")
+_REVIEW_INLINE = re.compile(r"[（(【\[]\s*需要核对\s*[）)】\]]")
 # Prompt 内部标签括注与中文匿名句柄：导出前必须完全清除
 _INTERNAL_LABEL_PAREN = re.compile(r"[（(]\s*(?:本标切片|本标项目事实|企业资料|企业权威资料|检索切片|参考实践|同类服务参考|故障处置参考)\s*\d*\s*[:：]?[^）)]{0,80}[）)]")
 _CN_HANDLE = re.compile(r"【(?:参考实践|故障处置参考|同类服务参考)\s*\d+】")
@@ -117,6 +119,13 @@ _CN_PLACEHOLDER = re.compile(r"【\s*待人工补充\s*[：:]\s*([^】\n]{0,80}?
 def strip_internal_markers(text: str) -> str:
     """清除引用、风险标签、hex ID、核验标记。保留占位符【待确认】/[待人工补充]（那是给用户看的）。"""
     out = _PREP_CITATION.sub(_strip_citation_phrases, str(text or ""))
+    protected_refs: list[str] = []
+
+    def stash_ref(match: re.Match) -> str:
+        protected_refs.append(match.group(0))
+        return f"\x00ICGREF{len(protected_refs) - 1}\x00"
+
+    out = _SECTION_REF_ANCHOR.sub(stash_ref, out)
     out = _CN_PLACEHOLDER.sub(lambda m: "[待人工补充：" + m.group(1).strip() + "]", out)
     out = _MACHINE_KEY.sub("", out)
     out = _INTERNAL_LABEL_PAREN.sub("", out)
@@ -124,6 +133,8 @@ def strip_internal_markers(text: str) -> str:
     out = _CITATION.sub("", out)
     out = _RISK_TAG.sub("", out)
     out = _HEX_ID.sub("", out)
+    for index, value in enumerate(protected_refs):
+        out = out.replace(f"\x00ICGREF{index}\x00", value)
     out = _REVIEW_INLINE.sub("", out)
     out = re.sub(r"[ 	]+([，。；：、])", lambda m: m.group(1), out)
     out = re.sub(r"([，。；：、])[ 	]*", lambda m: m.group(1), out)
@@ -634,8 +645,11 @@ def strip_template_meta_and_placeholders(text: str) -> str:
     return out
 
 
-def normalize_inner_markdown_headings(text: str) -> str:
-    """叶子节正文内的裸 `###`/`####` 剥井号并转加粗独立行；合法卷标题保留。"""
+def normalize_inner_markdown_headings(text: str, *, preserve_unnumbered: bool = False) -> str:
+    """叶子节正文内的裸 `###`/`####` 剥井号并转加粗独立行；合法卷标题保留。
+
+    商务卷允许用户显式编排无编号 `##`/`###` 节（如企业资质、授权文件）；这些短标题
+    是交付结构而不是模型伪标题，导出时必须保留给 docx 渲染为原生 Heading2/3。"""
     out: list[str] = []
     for line in str(text or "").splitlines():
         match = _MD_INNER_HEADING.match(line.strip())
@@ -644,6 +658,9 @@ def normalize_inner_markdown_headings(text: str) -> str:
             continue
         title = match.group(2).strip()
         if re.match(r"^\d+(?:\.\d+)+\s+\S", title) or (len(match.group(1)) == 1 and re.match(r"^\d+\s+\S", title)):
+            out.append(line.rstrip())
+            continue
+        if preserve_unnumbered and len(match.group(1)) in (2, 3):
             out.append(line.rstrip())
             continue
         out.append(("**" + title.strip("# ") + "**") if title else "")
@@ -881,14 +898,15 @@ def find_format_defects(body: str) -> list[str]:
     return list(dict.fromkeys(defects))
 
 
-def normalize_written_markdown(text: str, *, chapter_number: str | int = "", protected_headings: set[str] | frozenset[str] | None = None) -> str:
+def normalize_written_markdown(text: str, *, chapter_number: str | int = "", protected_headings: set[str] | frozenset[str] | None = None,
+                               preserve_unnumbered_headings: bool = False) -> str:
     """逐节落库与导出共用的确定性正文规范化入口。"""
     out = unwrap_quoted_tables(str(text or ""))
     out = strip_model_meta_commentary(out)
     out = strip_template_meta_and_placeholders(out)
     out = strip_polluted_number_prefixes(out)
     out = dedupe_tender_quote_blocks(out)
-    out = normalize_inner_markdown_headings(out)
+    out = normalize_inner_markdown_headings(out, preserve_unnumbered=preserve_unnumbered_headings)
     out = normalize_list_structure(out)
     out = repair_broken_markdown_tables(out)
     out = normalize_table_cell_breaks(out)
@@ -1047,10 +1065,10 @@ def deformalize_section_openings(markdown: str) -> str:
     return "\n".join(lines)
 
 
-def sanitize_markdown(markdown: str) -> str:
+def sanitize_markdown(markdown: str, *, preserve_unnumbered_headings: bool = False) -> str:
     """整册 markdown 出口净化（标题行/表格行结构保留，只处理正文行内的内部标记与噪声）。"""
     markdown = unwrap_quoted_tables(markdown)
-    markdown = normalize_written_markdown(markdown)
+    markdown = normalize_written_markdown(markdown, preserve_unnumbered_headings=preserve_unnumbered_headings)
     markdown = preserve_table_citation_labels(markdown)
     out = strip_internal_markers(markdown)
     out = clean_internal_scars_and_ai_noise(out)

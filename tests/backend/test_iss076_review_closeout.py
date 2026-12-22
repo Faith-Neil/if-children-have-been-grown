@@ -114,7 +114,10 @@ def test_part_context_resets_before_independent_technical_scoring_table():
 | 运维方案 | 方案内容详尽合理，能够覆盖应用系统巡检、故障处理、性能优化和应急保障要求 | 20 |
 """]
     rows, audit = parse_scoring_tables(pages)
-    assert [(row.item, row.score) for row in rows] == [("运维方案", 20.0)]
+    assert [(row.item, row.score) for row in rows] == [("企业业绩", 6.0), ("运维方案", 20.0)]
+    volumes = {row.item: row.volume for row in rows}
+    assert volumes["企业业绩"] == "business"
+    assert volumes["运维方案"] == "technical"
     assert audit["skipped_business"] == 1
 
 
@@ -185,8 +188,9 @@ def test_structural_pending_part_is_inherited_by_new_independent_table_header():
     rows, audit = parse_scoring_tables(pages)
     # ISSUE-084 §3.2：商务评分行不再解析即丢，携带 volume 完整保留（卷首评标索引表可见全量评分），
     # 分区继承的正确性改由 volume 分流断言——商务评审/详细商务评审分区行 100% 锁定 business。
-    assert [(row.item, row.score) for row in rows] == [("人员配置", 4.0), ("运维方案", 20.0)]
+    assert [(row.item, row.score) for row in rows] == [("企业业绩", 6.0), ("人员配置", 4.0), ("运维方案", 20.0)]
     volumes = {row.item: row.volume for row in rows}
+    assert volumes["企业业绩"] == "business"
     assert volumes["人员配置"] == "business"
     assert volumes["运维方案"] == "technical"
     assert audit["skipped_business"] == 2

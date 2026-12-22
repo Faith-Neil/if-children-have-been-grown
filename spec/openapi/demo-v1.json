@@ -53234,8 +53234,16 @@
             "default": ""
           },
           "paragraph_index": {
-            "type": "integer",
-            "title": "Paragraph Index"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paragraph Index",
+            "description": "问题所在段落序号；null 表示整卷/跨段范围，不绑定单段"
           },
           "quote": {
             "type": "string",
@@ -53283,7 +53291,6 @@
           "severity",
           "status",
           "route",
-          "paragraph_index",
           "quote",
           "message",
           "suggestion",
@@ -56846,6 +56853,45 @@
           "title"
         ],
         "title": "OutlineHeadingInput"
+      },
+      "OutlineOrphanedContent": {
+        "properties": {
+          "number": {
+            "type": "string",
+            "title": "Number",
+            "description": "旧目录编号；卷首内容为空",
+            "default": ""
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "未能匹配到新目录的旧标题"
+          },
+          "task_id": {
+            "type": "string",
+            "title": "Task Id",
+            "description": "旧目录任务 ID（如有）",
+            "default": ""
+          },
+          "body": {
+            "type": "string",
+            "title": "Body",
+            "description": "已保留的原始正文，绝不静默丢弃"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "description": "未匹配原因",
+            "default": "heading_not_in_new_outline"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "title",
+          "body"
+        ],
+        "title": "OutlineOrphanedContent"
       },
       "ParagraphDetail": {
         "properties": {
@@ -64997,6 +65043,14 @@
             },
             "type": "array",
             "title": "Headings"
+          },
+          "orphaned_content": {
+            "items": {
+              "$ref": "#/components/schemas/OutlineOrphanedContent"
+            },
+            "type": "array",
+            "title": "Orphaned Content",
+            "description": "目录重排/模式切换后未匹配但已保留的原始正文；重建同名标题可回迁"
           },
           "missing": {
             "items": {

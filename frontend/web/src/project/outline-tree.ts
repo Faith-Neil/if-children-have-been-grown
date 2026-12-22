@@ -353,3 +353,48 @@ export function unmountRequirementFromHeading(
 }
 
 
+
+export type OutlineHeadingPayload = {
+  level: number;
+  title: string;
+  requirement_id: string | null;
+  task_id?: string | null;
+  requirement_ids: string[];
+  rendering_genre?: TechnicalHeading['rendering_genre'];
+  form_template_id?: string | null;
+  scoring_item_id?: string | null;
+  score_weight?: number | null;
+  word_budget?: TechnicalHeading['word_budget'];
+};
+
+/** 保存目录时显式回传体裁与评分锚点，避免编排动作洗掉镜像元数据。 */
+export function outlineHeadingPayload(item: TechnicalHeading): OutlineHeadingPayload {
+  const payload: OutlineHeadingPayload = {
+    level: [1, 2, 3, 4].includes(item.level) ? item.level : 2,
+    title: item.title.trim(),
+    requirement_id: item.requirement_id ?? null,
+    task_id: item.task_id ?? null,
+    requirement_ids: item.requirement_ids ?? (item.requirement_id ? [item.requirement_id] : []),
+  };
+  if (item.rendering_genre !== undefined) payload.rendering_genre = item.rendering_genre;
+  if (item.form_template_id !== undefined) payload.form_template_id = item.form_template_id;
+  if (item.scoring_item_id !== undefined) payload.scoring_item_id = item.scoring_item_id;
+  if (item.score_weight !== undefined) payload.score_weight = item.score_weight;
+  if (item.word_budget !== undefined) payload.word_budget = item.word_budget;
+  return payload;
+}
+
+export function outlineGenreBadge(item: TechnicalHeading): { label: string; color: string } | null {
+  if (item.rendering_genre === 'commitment_letter') return { label: '承诺函', color: 'purple' };
+  if (item.rendering_genre === 'deviation_table' || item.rendering_genre === 'structured_table') {
+    return { label: '应答表', color: 'geekblue' };
+  }
+  return null;
+}
+
+export function outlineScoreBadge(item: TechnicalHeading): string | null {
+  const value = item.score_weight;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return null;
+  const rounded = Math.round(value * 10) / 10;
+  return `${Number.isInteger(rounded) ? rounded.toFixed(0) : rounded.toFixed(1)}%`;
+}

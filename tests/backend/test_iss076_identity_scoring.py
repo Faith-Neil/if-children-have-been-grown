@@ -92,8 +92,10 @@ def test_scenario_a_bare_score_column_cross_page():
     # 跨页合并单元格：第5页首行缺序号格，应急保障方案仍须抽出。
     assert items.get("应急保障方案") == 8.0, items
     assert items.get("服务承诺") == 5.0, items
-    # 商务部分行不进技术评分。
-    assert not any("企业业绩" in row.item for row in rows)
+    # 商务部分行不进技术挂载，但携带 volume 保留给评标索引。
+    business_rows = [row for row in rows if row.item == "企业业绩"]
+    assert len(business_rows) == 1
+    assert business_rows[0].volume == "business"
     assert audit["skipped_business"] >= 1
 
 

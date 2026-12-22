@@ -51,7 +51,11 @@ def _rows(workflow: dict) -> list[dict]:
 
     rows = []
     intercepted = []
+    files = workflow.get("files") if isinstance(workflow.get("files"), dict) else {}
     for row in (workflow.get("requirements") or {}).values():
+        source_file = str((row.get("source") or {}).get("file_id") or row.get("file_id") or "")
+        if source_file and isinstance(files.get(source_file), dict) and files[source_file].get("superseded_by"):
+            continue  # 旧版废止文件抽出的评分/条款不得重新进入新 digest 与大纲。
         # merged_into 短条款按统一合并契约排除（与 technical_matrix / 目录校验 / 未挂载池同口径）：
         # 被并入的条款由保留它的完整句代表，不再作为独立的目录输入或评分点出现。
         if (not row.get("technical_clause") or row.get("status") == "rejected"
@@ -215,6 +219,8 @@ def recover_scoring_table_rows(workflow: dict) -> list[dict]:
     from icg.domain.scoring_table import SCORING_SECTION_HINT, parse_scoring_tables
     all_pages: list[str] = []
     for file in (workflow.get("files") or {}).values():
+        if isinstance(file, dict) and file.get("superseded_by"):
+            continue  # 已废止旧版招标文件不得把旧评分项重新灌入新大纲。
         pages = file.get("pages") or []
         for page in pages:
             text = (page.get("text") or "") if isinstance(page, dict) else str(page)

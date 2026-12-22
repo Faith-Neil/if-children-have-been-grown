@@ -7,8 +7,8 @@ from typing import Any
 
 # 锚点模式：[[ref:task_123]] 或 [[ref:任何不含方括号字符的ID]]
 _REF_PATTERN = re.compile(r"\[\[ref:([^\[\]]+?)\]\]")
-# 章节号引用模式：第 1.2.3 节 / 第1.2节 / X.Y 节（行首或非中文前缀）
-_SECTION_REF_PATTERN = re.compile(r"第\s*(\d+(?:\.\d+)+)\s*节")
+# 章节号引用模式：第 4 节 / 第 1.2.3 节 / 第1.2节 / X.Y 节（含无点号一级章）
+_SECTION_REF_PATTERN = re.compile(r"第\s*(\d+(?:\.\d+)*)\s*节")
 # 外部文献前置词白名单（关键词须与引用紧邻且同属一句才豁免，详见 _EXEMPT_MAX_GAP）
 _EXEMPT_PREFIXES = (
     "招标文件", "采购文件", "磋商文件", "询价文件", "比选文件", "谈判文件",
@@ -77,7 +77,7 @@ def resolve_section_refs(
     # 折叠因替换产生的重复量词：第 第 / 节 节 / 第 X 节 节 -> 第 X 节
     resolved = re.sub(r"第\s*第\s*", "第", resolved)
     resolved = re.sub(r"节\s*节\s*", "节", resolved)
-    resolved = re.sub(r"第\s*(\d+(?:\.\d+)+)\s*节\s*节", r"第 \1 节", resolved)
+    resolved = re.sub(r"第\s*(\d+(?:\.\d+)*)\s*节\s*节", r"第 \1 节", resolved)
     return resolved, audit
 
 
@@ -87,7 +87,7 @@ def scan_internal_section_refs(
 ) -> list[dict[str, Any]]:
     """扫描自由正文中的内部节号引用断链。
 
-    - 匹配 "第 X.Y 节" / "第X.Y节" 模式（含三级 "X.Y.Z"）。
+    - 匹配 "第 X 节" / "第 X.Y 节" / "第X.Y节" 模式（含一级章与三级 "X.Y.Z"）。
     - 命中前视 20 字白名单（招标文件/合同/标准等）时标记 exempt，不计断链。
     - 目标节号不在当前 outline 正式标题集合中时记为 broken。
     - 返回审计条目列表，每项含 kind / section_ref / position / context / exempt_prefix。

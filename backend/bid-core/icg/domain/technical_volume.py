@@ -2840,11 +2840,12 @@ def _content_heading_level(line: str) -> int:
     return 0
 
 
-def _inline_table_already_rendered(sample: dict, content: str) -> bool:
+def _inline_table_already_rendered(sample: dict, content: str, outline: dict | None = None) -> bool:
     """正文对应节内已渲染完整同构表格时才跳过文末重复追加。
 
     核验必须命中「该表标题节 + 完整解析表头」：仅凭正文任意位置命中前两个列子串，
-    会把共享「序号/招标要求」通用列名的无关表格误判为偏离表已渲染，导致必交偏离表丢失。"""
+    会把共享「序号/招标要求」通用列名的无关表格误判为偏离表已渲染，导致必交偏离表丢失。
+    节边界以已确认目录为准；节内模型写出的 `## 技术偏离表` 等未入目录小标题不得截断扫描。"""
     headers = [str(header or "").strip() for header in (sample.get("headers") or []) if str(header or "").strip()]
     if len(headers) < 2:
         return False
@@ -2852,6 +2853,7 @@ def _inline_table_already_rendered(sample: dict, content: str) -> bool:
     if not title:
         return False
     lines = (content or "").splitlines()
+    markers = outline_heading_markers(outline or {})
     section_start = -1
     section_level = 0
     for index, line in enumerate(lines):
@@ -2866,9 +2868,14 @@ def _inline_table_already_rendered(sample: dict, content: str) -> bool:
     if section_start < 0:
         return False
     for line in lines[section_start:]:
-        level = _content_heading_level(line)
-        if level and level <= section_level:
-            break
+        normalized = normalize_heading_line(line)
+        if markers:
+            if normalized in markers:
+                break
+        else:
+            level = _content_heading_level(line)
+            if level and level <= section_level:
+                break
         stripped = line.strip()
         if stripped.startswith("|") and all(header in stripped for header in headers):
             return True
@@ -2884,7 +2891,9 @@ def export_parts(workflow: dict, title: str, content: str, *, model: Any = None)
     samples = find_samples(workflow)
     inline = [
         sample for sample in samples
-        if not sample["attachment"] and not _inline_table_already_rendered(sample, content)
+        if not sample["attachment"] and not _inline_table_already_rendered(
+            sample, content, workflow.get("technical_outline") or {}
+        )
     ]
     attached = [sample for sample in samples if sample["attachment"]]
     if not attached:

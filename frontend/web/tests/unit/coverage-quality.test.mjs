@@ -49,6 +49,10 @@ test('空红线台是成功态；无数据时不误导为已清零', () => {
 test('根因标签、章节截断与批量流式请求保持稳定', () => {
   assert.equal(redlineRootCauseLabel('commitment_t2_pending'), '商务拍板');
   assert.equal(redlineRootCauseLabel('evidence_gate.certification'), '证据门禁');
+  assert.equal(redlineRootCauseLabel('scoring_phrase_missing'), '评分要素缺失');
+  assert.equal(redlineRootCauseLabel('scoring_visual_buried'), '评分要素埋没');
+  assert.equal(redlineRootCauseLabel('form_compliance_invalid'), '形式合规缺口');
+  assert.equal(redlineRootCauseLabel('form_seal_packaging'), '签章与封装提醒');
   const sections = redlineGroupSections(group('g2', { sections: [
     { key: 'a', number: '1', title: '一' }, { key: 'b', number: '2', title: '二' }, { key: 'c', number: '3', title: '三' }, { key: 'd', number: '4', title: '四' },
   ] }));

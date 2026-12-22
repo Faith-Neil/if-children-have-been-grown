@@ -1097,12 +1097,21 @@ class GlobalFactSheet(ResponseBody):
     fact_sources: dict[str, FactValueObject] | None = Field(default=None, description="事实条目来源元数据（只读派生，值域见 FactValueObject）")
 
 
+class OutlineOrphanedContent(ResponseBody):
+    number: str = Field(default="", description="旧目录编号；卷首内容为空")
+    title: str = Field(description="未能匹配到新目录的旧标题")
+    task_id: str = Field(default="", description="旧目录任务 ID（如有）")
+    body: str = Field(description="已保留的原始正文，绝不静默丢弃")
+    reason: str = Field(default="heading_not_in_new_outline", description="未匹配原因")
+
+
 class TechnicalOutline(ResponseBody):
     title: str
     chapter_id: str
     outline_mode: OutlineMode = Field(default="topic", description="目录生成模式：scoring_mirror=评分镜像 / topic=主题模式；读时兼容旧快照")
     outline_mode_reason: str = Field(default="", description="选用该模式的透明原因（如回退主题模式的具体条件）")
     headings: list[TechnicalHeading]
+    orphaned_content: list[OutlineOrphanedContent] = Field(default_factory=list, description="目录重排/模式切换后未匹配但已保留的原始正文；重建同名标题可回迁")
     missing: list[str] = Field(default_factory=list, description="还没有挂进目录的条款")
     unassigned_requirements: list[UnassignedRequirementItem] = Field(default_factory=list, description="未挂载池：删除或未分配到章节的评分点与技术要求")
     plan_validation: dict[str, Any] | None = None

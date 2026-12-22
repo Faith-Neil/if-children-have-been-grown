@@ -9,7 +9,7 @@ import { editorChapterPath } from '../app/app-route.ts';
 import type { HumanIssue, HumanQueue, HumanQueueChapter, Volume } from '../shared/types.ts';
 import {
   RESOLVE_METHODS, daysUntil, defaultResolveMethod, fetchHumanQueue, loopLine, needsMaterial, paragraphEditPayload,
-  paragraphEditProblem, queuePaths, sameParagraphIssues, severityTag,
+  paragraphEditProblem, paragraphScopeLabel, queuePaths, sameParagraphIssues, severityTag,
 } from './main-path-core.ts';
 import { ChapterLoopPage } from './ChapterLoopPage.tsx';
 import { projectVolumes, technicalOnly, volumeOptions } from './project-volumes.ts';
@@ -149,13 +149,13 @@ function HumanQueueView() {
                       <Space>
                         {needsMaterial(issue) && <Button type="link" size="small" onClick={() => navigate('analyze')}>去补资料</Button>}
                         <Button type="link" size="small" onClick={() => navigate(editorChapterPath(projectId, group.chapter_id))}>在编辑台修改</Button>
-                        {issue.permissions.edit && <Button size="small" disabled={busy} data-testid="queue-edit-paragraph" onClick={() => open('edit', group, issue)}>改写本段</Button>}
+                        {issue.permissions.edit && issue.paragraph_index != null && <Button size="small" disabled={busy} data-testid="queue-edit-paragraph" onClick={() => open('edit', group, issue)}>改写本段</Button>}
                         {issue.permissions.resolve && <Button size="small" type="primary" ghost disabled={busy} onClick={() => open('resolve', group, issue)}>标为已处理</Button>}
                         {issue.permissions.reject && <Button size="small" disabled={busy} onClick={() => open('reject', group, issue)}>驳回</Button>}
                       </Space>
                     </div>
                     <p className="requirement-text">{issue.message}</p>
-                    <blockquote>第 {issue.paragraph_index + 1} 段：{issue.quote}</blockquote>
+                    <blockquote>{paragraphScopeLabel(issue.paragraph_index)}：{issue.quote}</blockquote>
                     <p className="muted">{issue.suggestion}</p>
                   </div>
                 );
@@ -175,7 +175,7 @@ function HumanQueueView() {
       >
         {pending?.kind === 'edit' ? (
           <Form form={form} layout="vertical">
-            <Alert type="info" showIcon style={{ marginBottom: 12 }} message={`第 ${pending.issue.paragraph_index + 1} 段：${pending.issue.message}`}
+            <Alert type="info" showIcon style={{ marginBottom: 12 }} message={`${paragraphScopeLabel(pending.issue.paragraph_index)}：${pending.issue.message}`}
               description="只改写这一段，其余段落不变；保存后生成新的章节版本，本节需重新检查确认。" />
             <Form.Item name="text" label="本段内容" rules={[{ required: true, whitespace: true, message: '请填写改写后的段落' },
               { validator: async (_, value) => { const problem = paragraphEditProblem(pending.issue.paragraph_text ?? '', value ?? ''); if (problem) throw new Error(problem); } }]}>

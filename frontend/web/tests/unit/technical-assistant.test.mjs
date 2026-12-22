@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { coverageInstruction, numberIssues, sectionRewritePath, sectionsOf, sessionsForSection, storePrefill, takePrefill, TECH_CHIPS } from '../../src/editor/technical-assistant.ts';
+import { assistantSectionForPrefill, coverageInstruction, numberIssues, sectionRewritePath, sectionsOf, sessionsForSection, storePrefill, takePrefill, TECH_CHIPS } from '../../src/editor/technical-assistant.ts';
 
 function memory() {
   const data = new Map();
@@ -26,10 +26,28 @@ test('prefill is read once per project', () => {
   const store = memory();
   storePrefill('p1', { section: '健康检查', instruction: '补齐' }, store);
   assert.deepEqual(takePrefill('p2', store), null);
-  assert.deepEqual(takePrefill('p1', store), { section: '健康检查', instruction: '补齐', source: undefined, ruleId: undefined, outlineNumber: undefined, outlineTitle: undefined });
+  assert.deepEqual(takePrefill('p1', store), { section: '健康检查', instruction: '补齐', source: undefined, ruleId: undefined, outlineNumber: undefined, outlineTitle: undefined, locate: undefined });
   assert.equal(takePrefill('p1', store), null);
   store.setItem('icg.assistant.prefill.p3', '{bad');
   assert.equal(takePrefill('p3', store), null);
+});
+
+test('redline prefill preserves the document preamble locate hint', () => {
+  const store = memory();
+  storePrefill('p1', {
+    section: 'document:preamble',
+    instruction: '处理导语断链',
+    source: 'redline',
+    locate: 'preamble',
+  }, store);
+  assert.equal(takePrefill('p1', store)?.locate, 'preamble');
+  assert.equal(assistantSectionForPrefill({ section: 'document:preamble', locate: 'preamble' }), '');
+  assert.equal(assistantSectionForPrefill({ section: 'document:preamble' }), '');
+  assert.equal(assistantSectionForPrefill({ section: 'TASK-1' }), 'TASK-1');
+  storePrefill('p1', { section: 'TASK-1', instruction: '处理本节', locate: 'unexpected' }, store);
+  assert.equal(takePrefill('p1', store)?.locate, undefined);
+  storePrefill('p1', { section: 'TASK-1', instruction: '处理本节', locate: 'preamble' }, store);
+  assert.equal(takePrefill('p1', store)?.locate, undefined);
 });
 
 test('coverage instruction and quick commands', () => {

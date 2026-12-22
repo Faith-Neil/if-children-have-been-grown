@@ -36,6 +36,7 @@ import { technicalOnly } from './project-volumes.ts';
 import type { Requirement, Source } from '../shared/types.ts';
 import { request } from '../shared/api.ts';
 import { batchCandidates, confidenceLabel, gateCount, gateSummary, lowConfidence, needsReentry, nodeCategory, nodeRows, nodeTitle, technicalDegradedParse, threshold, unmetGates, type ParseReview, type TreeNode } from './parse-review-core.ts';
+import { formRequirementSummaries } from './form-requirements-core.ts';
 
 const statusName = (value: string) =>
   value === 'confirmed' ? '已确认' : value === 'needs_review' ? '需重新核对' : value === 'rejected' ? '已排除' : '待确认';
@@ -78,6 +79,7 @@ export function ParsePage() {
   const batch = batchCandidates(workspace.requirements, review, node);
   const lead = projectCan(workspace, 'prepare_sources');
   const canConfirm = review ? review.can_confirm : !(pending > 0 || conflicts > 0 || omissions > 0 || pendingFacts > 0);
+  const formRequirements = formRequirementSummaries(workspace.form_requirements);
 
   async function batchConfirm() {
     try {
@@ -285,6 +287,53 @@ export function ParsePage() {
               低置信度 <Badge count={low} size="small" color="orange" />
             </button>
           </div>
+          {formRequirements.length > 0 && (
+            <details open className="form-requirements" data-testid="form-requirements-group">
+              <summary>
+                <span>形式与格式要求</span>
+                <span>{formRequirements.length}</span>
+              </summary>
+              <div className="form-requirement-list">
+                {formRequirements.map(item => (
+                  <section key={item.id} className="form-requirement-item" data-testid="form-requirement-item">
+                    <div className="form-requirement-heading">
+                      <strong>{item.title}</strong>
+                      <Tag color={item.genre === 'commitment_letter' ? 'purple' : 'geekblue'}>{item.genreLabel}</Tag>
+                    </div>
+                    {item.columns.length > 0 && (
+                      <div className="form-requirement-row">
+                        <span>列结构</span>
+                        <div>
+                          {item.columns.map(column => (
+                            <Tooltip key={`${item.id}-${column.rawHeader}`} title={`${column.roleLabel} · ${column.required ? '必填' : '选填'}`}>
+                              <Tag>{column.rawHeader}</Tag>
+                            </Tooltip>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {(item.salutation || item.bodyMandates.length > 0 || item.closingPhrase || item.signatureBlock.length > 0) && (
+                      <div className="form-requirement-row">
+                        <span>承诺要素</span>
+                        <div>
+                          {item.salutation && <p>{item.salutation}</p>}
+                          {item.bodyMandates.map((mandate, mandateIndex) => <p key={`${item.id}-mandate-${mandateIndex}`}>{mandate}</p>)}
+                          {item.closingPhrase && <p>{item.closingPhrase}</p>}
+                          {item.signatureBlock.length > 0 && <p>落款：{item.signatureBlock.join('；')}</p>}
+                        </div>
+                      </div>
+                    )}
+                    {item.sealPackaging.length > 0 && (
+                      <div className="form-requirement-row">
+                        <span>签章/封装</span>
+                        <div>{item.sealPackaging.join('、')}</div>
+                      </div>
+                    )}
+                  </section>
+                ))}
+              </div>
+            </details>
+          )}
         </aside>
         <section className="parse-cards">
           <div className="panel-title parse-cards-title">

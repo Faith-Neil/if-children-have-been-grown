@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  daysUntil, defaultHitCategory, defaultResolveMethod, loopLine, needsMaterial, paragraphEditPayload, paragraphEditProblem, queuePaths, reviewTag,
+  daysUntil, defaultHitCategory, defaultResolveMethod, loopLine, needsMaterial, paragraphEditPayload, paragraphEditProblem, paragraphScopeLabel, queuePaths, reviewTag,
   reviewerCandidates, sameParagraphIssues, severityTag, volumeActions,
 } from '../../src/project/main-path-core.ts';
 
@@ -27,6 +27,17 @@ test('same paragraph issues can be merged only when resolvable', () => {
   const group = { issues: [issue(), issue({ id: 'i2', number: '1-002' }), issue({ id: 'i3', paragraph_index: 5 }),
     issue({ id: 'i4', permissions: { resolve: false, reject: false } })] };
   assert.deepEqual(sameParagraphIssues(group, group.issues[0]).map(item => item.id), ['i2']);
+});
+
+test('volume scoped null paragraph is labeled as whole volume and never merged as one paragraph', () => {
+  assert.equal(paragraphScopeLabel(null), '整卷范围');
+  assert.equal(paragraphScopeLabel(undefined), '整卷范围');
+  assert.equal(paragraphScopeLabel(0), '第 1 段');
+  const group = { issues: [
+    issue({ id: 'volume-tech', paragraph_index: null }),
+    issue({ id: 'volume-business', paragraph_index: null, volume: 'business' }),
+  ] };
+  assert.deepEqual(sameParagraphIssues(group, group.issues[0]), []);
 });
 
 test('loop line shows loop count, stop reason, rollback and stale content', () => {

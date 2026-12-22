@@ -345,7 +345,10 @@ class ExportServiceMixin(CheckOrchestratorMixin):
                 doc_content, line_ends = "", {}
                 from icg.domain.export_sanitizer import sanitize_markdown
                 for c in selected:
-                    chapter_body = sanitize_markdown(self._mask(resolve_fact_variables(state, project_id, c.content)))
+                    chapter_body = sanitize_markdown(
+                        self._mask(resolve_fact_variables(state, project_id, c.content)),
+                        preserve_unnumbered_headings=(volume == "business"),
+                    )
                     block = chapter_export_block(self._mask(c.title), chapter_body)
                     doc_content += ("\n\n" if doc_content else "") + block
                     line_ends[c.id] = len(doc_content.splitlines()) - 1  # 本章最后一行，附件插在它后面

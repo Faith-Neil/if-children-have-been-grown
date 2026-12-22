@@ -299,6 +299,7 @@ class TenderOrchestratorMixin:
             # 无本地模型同样显式记录 error="no local model"，绝不静默退化。
             from icg.domain.scoring_table import (
                 extract_scoring_with_model,
+                has_verified_technical_scoring,
                 parse_scoring_tables,
                 scoring_signal,
             )
@@ -310,8 +311,7 @@ class TenderOrchestratorMixin:
                 payload = model_payloads.get(identity)
                 # ISSUE-084 封板：兜底跳过判定只统计技术评分行——商务/价格评分表存在
                 # 绝不能顶替技术评分兜底（模型 scoring 提示词本就只收技术评分，口径一致）。
-                technical_table_rows = [row for row in table_rows if row.volume == "technical"]
-                if technical_table_rows or int((payload or {}).get("scoring_count") or 0) > 0:
+                if has_verified_technical_scoring(table_rows, payload):
                     continue
                 scoring_fallbacks[identity] = extract_scoring_with_model(
                     result.pages, list(signal["pages"]), provider,
@@ -600,15 +600,19 @@ class TenderOrchestratorMixin:
             lambda state: self._apply_matrix_patch(state, principal, project_id, write_index)
         )
 
-    def _refresh_technical_outline_unlocked(self, principal: Principal, project_id: str, provider) -> None:
+    def _refresh_technical_outline_unlocked(
+        self, principal: Principal, project_id: str, provider, *, allow_deterministic: bool = False,
+    ) -> None:
         """目录模型编排在锁外跑；成功则短事务覆盖规则替身目录。"""
         from icg.domain.technical_model_extract import usable_local_model
-        if not usable_local_model(provider):
+        model = provider if usable_local_model(provider) else None
+        if model is None and not allow_deterministic:
             return
         state = self.repository.read()
         workflow = state.workflows.get(project_id) or {}
         if not any(row.get("technical_clause") for row in (workflow.get("requirements") or {}).values()):
             return
+        import copy
         draft = {
             "requirements": dict(workflow.get("requirements") or {}),
             # 残句补全必须能看到招标原文页；否则重跑存量目录时只能凭碎片猜，甚至把可补全条款永久过滤。
@@ -617,7 +621,12 @@ class TenderOrchestratorMixin:
             "response_tasks": {key: dict(value) for key, value in (workflow.get("response_tasks") or {}).items()},
             "technical_facts": dict(workflow.get("technical_facts") or {}),
             "technical_promises": dict(workflow.get("technical_promises") or {}),
-            "tree_model": provider,
+            # 锁外草稿必须携带形式库与人工目录模式偏好：评分镜像刷新依赖它们保留
+            # 承诺函/应答表体裁节；缺省时生产模型路径会把镜像目录退化冲掉。
+            "form_requirements": copy.deepcopy(workflow.get("form_requirements") or []),
+            "outline_mode_preference": workflow.get("outline_mode_preference") or workflow.get("requested_outline_mode"),
+            "requested_outline_mode": workflow.get("requested_outline_mode"),
+            "tree_model": model,
         }
         plan_error: Exception | None = None
         try:
@@ -641,6 +650,8 @@ class TenderOrchestratorMixin:
         source = draft.get("outline_source") or ""
         failed = bool(draft.get("tree_model_failed"))
         reason = draft.get("outline_reason") or ""
+        outline_mode = str(draft.get("outline_mode") or workflow.get("outline_mode") or "topic")
+        outline_mode_reason = str(draft.get("outline_mode_reason") or workflow.get("outline_mode_reason") or "")
         from icg.domain.technical_outline import detect_title, render
 
         title = detect_title(draft)
@@ -649,6 +660,7 @@ class TenderOrchestratorMixin:
         def write_outline(state, project, actual):
             from icg.domain.technical_outline import _chapter
             from icg.domain.technical_clause_cleaning import clear_stale_judgment_fields
+            actual.pop("outline_mode_refresh_token", None)
             actual["tree_model_failed"] = failed
             # 覆盖解析时写下的「正在编排」草稿说明。
             actual["outline_reason"] = reason
@@ -683,20 +695,30 @@ class TenderOrchestratorMixin:
                     outline["outline_source"] = kept
                     outline["tree_model_failed"] = failed
                     outline["outline_reason"] = reason
+                    outline["outline_mode"] = outline_mode
+                    outline["outline_mode_reason"] = outline_mode_reason
                 if draft.get("outline_model_error"):
                     actual["outline_model_error"] = draft["outline_model_error"]
                 return {"ok": True}
             actual["outline_source"] = source or actual.get("outline_source") or "rule"
             actual.pop("outline_model_error", None)  # 规划成功即清掉上一次失败的错误记录。
+            actual["plan_confirmed"] = False
             actual["response_tasks"] = {task["task_id"]: task for task in tasks}
             actual["plan_validation"] = plan.get("validation")
             if draft.get("tender_digest"):
                 actual["tender_digest"] = draft["tender_digest"]
             chapter = _chapter(state, project_id, title)
-            previous = (actual.get("technical_outline") or {}).get("text") or ""
-            current = chapter.content or ""
-            if not (current.strip() and current != previous):
-                chapter.content = text
+            from icg.domain.technical_outline import migrate_outline_content
+            previous_outline = actual.get("technical_outline") or {}
+            migration = migrate_outline_content(
+                chapter.content or "",
+                previous_outline,
+                headings,
+                text,
+                carried_orphans=list(previous_outline.get("orphaned_content") or []),
+            )
+            chapter.content = migration["text"]
+            orphaned_content = migration["orphaned_content"]
             chapter.title = title
             for row in (actual.get("requirements") or {}).values():
                 if row.get("technical_clause"):
@@ -709,11 +731,16 @@ class TenderOrchestratorMixin:
                 "chapter_id": chapter.id,
                 "text": text,
                 "headings": headings,
+                "orphaned_content": orphaned_content,
                 "plan_validation": plan.get("validation"),
                 "outline_source": actual["outline_source"],
                 "tree_model_failed": failed,
                 "outline_reason": reason,
+                "outline_mode": outline_mode,
+                "outline_mode_reason": outline_mode_reason,
             }
+            actual["outline_mode"] = outline_mode
+            actual["outline_mode_reason"] = outline_mode_reason
             return {"ok": True}
 
         try:

@@ -46,7 +46,9 @@ def test_export_sanitizer_compound_suffixes_leave_grammatical_text():
     assert "如中" not in strip_internal_markers("如[片:kb-1]中SQL执行效率问题")
     assert strip_internal_markers("根据[标:p1]中的要求开展巡检") == "招标文件要求开展巡检"
     assert strip_internal_markers("（本标切片：数据库巡检）按月执行") == "按月执行"
-    assert "需要核对" not in strip_internal_markers("本行需要核对后继续")
+    assert strip_internal_markers("本行需要核对后继续") == "本行需要核对后继续"
+    assert strip_internal_markers("[需要核对]") == ""
+    assert strip_internal_markers("（需要核对）") == ""
 
 
 def test_cross_domain_strip_applies_to_history_and_materials():

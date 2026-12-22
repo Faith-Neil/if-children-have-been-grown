@@ -405,3 +405,27 @@ def test_single_remaining_clause_model_mount_accepted_without_fallback():
     assert "scoring_mirror_mount_fallback" not in workflow
     leaf = next(item for item in plan["headings"] if item.get("number") == "2.1")
     assert "rT" in (leaf.get("requirement_ids") or [])
+
+
+def test_replace_outline_restores_newest_orphan_for_same_title():
+    chapter = SimpleNamespace(id="chapter-orphan", title="服务方案", content="")
+    state = SimpleNamespace(chapters={"chapter-orphan": chapter})
+    workflow = {
+        "requirements": {},
+        "response_tasks": {},
+        "technical_outline": {
+            "chapter_id": "chapter-orphan",
+            "headings": [],
+            "orphaned_content": [
+                {"number": "1", "title": "巡检安排", "task_id": "", "body": "旧版巡检正文", "reason": "heading_not_in_new_outline"},
+                {"number": "2", "title": "巡检安排", "task_id": "", "body": "最新巡检正文", "reason": "heading_not_in_new_outline"},
+            ],
+        },
+    }
+
+    replace_outline(state, "p", workflow, [{"level": 1, "title": "巡检安排"}])
+
+    assert "最新巡检正文" in chapter.content
+    assert "旧版巡检正文" not in chapter.content
+    remaining = workflow["technical_outline"].get("orphaned_content") or []
+    assert [item.get("body") for item in remaining] == ["旧版巡检正文"]
