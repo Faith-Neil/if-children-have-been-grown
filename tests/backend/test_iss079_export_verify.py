@@ -9,8 +9,8 @@ from icg.domain.technical_verifier import verify_sections
 
 def test_strip_literal_stars_spans():
     out = strip_literal_stars("本节按*服务方案*执行，参考**系统覆盖与技术匹配：**要求。")
-    assert "*" not in out
-    assert "服务方案" in out
+    assert "*服务方案*" not in out
+    assert "**系统覆盖与技术匹配：**" in out
 
 
 def test_strip_literal_stars_heading_lines():
@@ -25,9 +25,12 @@ def test_strip_literal_stars_preserves_multiplication():
     assert "5*8" in out
 
 
-def test_sanitize_body_star_free():
-    out = sanitize_body("**加粗小标题：**" + chr(10) + "正文*强调*内容。", title="x")
-    assert "*" not in out.replace("7*24", "").replace("5*8", "")
+def test_sanitize_body_preserves_inline_legal_bold_and_strips_pseudo_heading():
+    out = sanitize_body("**加粗小标题：**" + chr(10) + "正文*强调*并保留**核心短语**。", title="x")
+    assert "**加粗小标题：**" not in out
+    assert "加粗小标题：" in out
+    assert "*强调*" not in out
+    assert "**核心短语**" in out
 
 
 def test_cross_metrics_exclude_slot_covered():

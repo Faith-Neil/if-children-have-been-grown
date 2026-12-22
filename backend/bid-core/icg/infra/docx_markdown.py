@@ -28,6 +28,8 @@ class Block:
     runs: list[tuple[str, bool]] = field(default_factory=list)
     rows: list[list[str]] = field(default_factory=list)
     number: str = ""
+    bookmark_id: str = ""          # 正式章节稳定书签（_Sec_*），由 docx_style 写双书签
+    cell_xml_runs: dict[tuple[int, int], list[tuple[str, bool]]] = field(default_factory=dict)  # 表格单元格富文本 runs
 
     @property
     def text(self) -> str:
@@ -173,7 +175,14 @@ def blocks(content: str) -> list[Block]:
                 rows.append(_cells(lines[index]))
                 index += 1
             width = max(len(r) for r in rows)
-            result.append(Block("table", (start, index - 1), rows=[r + [""] * (width - len(r)) for r in rows]))
+            padded = [r + [""] * (width - len(r)) for r in rows]
+            cell_runs = {
+                (row_index, cell_index): runs(cell)
+                for row_index, row in enumerate(padded)
+                for cell_index, cell in enumerate(row)
+                if "**" in cell or "__" in cell
+            }
+            result.append(Block("table", (start, index - 1), rows=padded, cell_xml_runs=cell_runs))
             continue
         bullet, ordered = _BULLET.match(line), _ORDERED.match(line)
         if bullet:

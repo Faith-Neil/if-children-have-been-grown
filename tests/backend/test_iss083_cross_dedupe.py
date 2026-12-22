@@ -28,7 +28,7 @@ def test_threshold_and_length_guards():
 def test_duplicate_paragraph_replaced_with_reference_and_audit():
     out, audits = dedupe_cross_sections(_content(), _outline(), workflow={})
     assert audits, "相似度 ≥0.78 且 ≥120 字的重复段必须替换并记审计"
-    assert "相关机制见" in out
+    assert "相关机制详见第 [[ref:t1]] 节。" in out
     audit = audits[0]
     assert audit["similarity"] >= SIMILARITY_THRESHOLD
     assert audit["fingerprint"] and audit["replacement"] and audit["from_section"] != audit["to_section"]
@@ -92,7 +92,7 @@ def test_section_boundary_precise_replacement():
     sec2 = new_content.split("2 保障措施", 1)[1]
     assert para in sec1, "归属节（第 1 节）必须完整保留原段"
     assert para not in sec2, "非归属节（第 2 节）原段必须被替换"
-    assert "相关机制见 1 节。" in sec2
+    assert "相关机制详见第 [[ref:t1]] 节。" in sec2
     assert "本节其余特有内容保留。" in sec2
     # 除替换区间外其余字节不动：第 1 节切片与原文完全一致。
     original_sec1 = content.split("1 服务机制", 1)[1].split("2 保障措施", 1)[0]

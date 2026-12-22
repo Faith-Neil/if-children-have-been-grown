@@ -11,7 +11,8 @@ from typing import Any
 
 SIMILARITY_THRESHOLD = 0.78
 MIN_PARAGRAPH_CHARS = 120
-_REFERENCE_TEMPLATE = "相关机制见 {section} 节。"
+_REFERENCE_TEMPLATE = "相关机制详见第 {section} 节。"
+_LEGACY_REFERENCE_TEMPLATE = "相关机制见 {section} 节。"
 
 _SENTENCE_END = re.compile(r"[。！？!?]")
 _TABLE_LINE = re.compile(r"^\s*\|.*\|\s*$", re.M)
@@ -161,6 +162,7 @@ def dedupe_cross_sections(content: str, outline: dict, *, workflow: dict | None 
             theme_hits = sum(1 for word in theme_words if word and word in text)
             paragraphs.append({
                 "section": number, "title": title, "order": order, "key": key,
+                "task_id": str(leaf.get("task_id") or "").strip(),
                 "start": s, "end": e, "text": text, "theme_hits": theme_hits,
                 "hash": _simhash(text),
                 "protected": _protected(text, product_terms=product_terms, scoring_point=scoring_point),
@@ -198,7 +200,12 @@ def dedupe_cross_sections(content: str, outline: dict, *, workflow: dict | None 
             if editable_sections is not None and str(item["section"]).strip() not in editable_sections:
                 # 只读参考节参与归属与相似判定，但绝不替换其正文。
                 continue
-            reference = _REFERENCE_TEMPLATE.format(section=owner["section"] or owner["title"])
+            owner_task_id = str(owner.get("task_id") or "").strip()
+            if owner_task_id:
+                from icg.domain.section_refs import format_section_ref
+                reference = _REFERENCE_TEMPLATE.format(section=format_section_ref(owner_task_id))
+            else:
+                reference = _LEGACY_REFERENCE_TEMPLATE.format(section=owner["section"] or owner["title"])
             fingerprint = hashlib.sha256(_norm(item["text"]).encode("utf-8")).hexdigest()[:16]
             similarity = _similarity(item["hash"], owner["hash"])
             audits.append({

@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import re
 from dataclasses import dataclass, field
 from io import BytesIO
 from xml.sax.saxutils import escape
@@ -124,8 +126,66 @@ def _runs(parts: list[tuple[str, bool]], item: FontFace, pt: float, *, bold: boo
     return "".join(_run(text, item, pt, bold=bold or strong) for text, strong in parts)
 
 
-def _styled(style_id: str, parts: list[tuple[str, bool]], item: FontFace, pt: float, *, bold: bool = False) -> str:
-    return f'<w:p><w:pPr><w:pStyle w:val="{style_id}"/></w:pPr>{_runs(parts, item, pt, bold=bold)}</w:p>'
+_SECTION_REF_TOKEN = re.compile(r"\[\[ref:([^\[\]]+?)\]\]")
+_SECTION_REF_CELL = re.compile(r"^详见第\s*\[\[ref:[^\[\]]+?\]\]\s*节[。.]?$")
+
+
+def _section_ref_number(section_refs: dict | None, task_id: str) -> str:
+    if not section_refs:
+        return ""
+    value = section_refs.get(task_id)
+    if isinstance(value, dict):
+        return str(value.get("number") or "").strip()
+    return str(value or "").strip()
+
+
+def _pageref_field(anchor: str) -> str:
+    """引用书签物理页码的复合域；Word/WPS 因 settings.xml updateFields 打开时自动填值。"""
+    return ('<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+            f'<w:r><w:instrText xml:space="preserve"> PAGEREF {escape(anchor)} \\h </w:instrText></w:r>'
+            '<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
+            '<w:r><w:t></w:t></w:r>'
+            '<w:r><w:fldChar w:fldCharType="end"/></w:r>')
+
+
+def _linked_runs(parts: list[tuple[str, bool]], item: FontFace, pt: float, *, bold: bool = False,
+                 section_refs: dict | None = None, include_pageref: bool = False,
+                 available_anchors: set[str] | None = None) -> str:
+    """正文/表格里的 [[ref:task_id]] 转 Word 原生章节超链接；未知锚点安全降级为“相关章节”。"""
+    xml: list[str] = []
+    anchors: list[str] = []
+    for text, emphasized in parts:
+        cursor = 0
+        for match in _SECTION_REF_TOKEN.finditer(text):
+            if match.start() > cursor:
+                xml.append(_run(text[cursor:match.start()], item, pt, bold=bold or emphasized))
+            number = _section_ref_number(section_refs, match.group(1).strip())
+            anchor = section_bookmark_name(number) if number else ""
+            linkable = bool(number and anchor and (available_anchors is None or anchor in available_anchors))
+            if linkable:
+                anchors.append(anchor)
+                xml.append(f'<w:hyperlink w:anchor="{escape(anchor)}" w:history="1">'
+                           + _run(number, item, pt, bold=bold or emphasized) + '</w:hyperlink>')
+            elif number:
+                # 独立附件没有正文书签时保留实时章号纯文本，绝不写悬空 hyperlink/PAGEREF。
+                xml.append(_run(number, item, pt, bold=bold or emphasized))
+            else:
+                xml.append(_run("相关章节", item, pt, bold=bold or emphasized))
+            cursor = match.end()
+        if cursor < len(text):
+            xml.append(_run(text[cursor:], item, pt, bold=bold or emphasized))
+    if include_pageref and anchors:
+        xml.append(_run("（页码：", item, pt, bold=bold))
+        xml.append(_pageref_field(anchors[0]))
+        xml.append(_run("）", item, pt, bold=bold))
+    return "".join(xml) or _run("", item, pt, bold=bold)
+
+
+def _styled(style_id: str, parts: list[tuple[str, bool]], item: FontFace, pt: float, *, bold: bool = False,
+            section_refs: dict | None = None, available_anchors: set[str] | None = None) -> str:
+    rendered = (_linked_runs(parts, item, pt, bold=bold, section_refs=section_refs, available_anchors=available_anchors)
+                if section_refs is not None else _runs(parts, item, pt, bold=bold))
+    return f'<w:p><w:pPr><w:pStyle w:val="{style_id}"/></w:pPr>{rendered}</w:p>'
 
 
 def _style_xml(style: DocxStyle) -> str:
@@ -302,7 +362,23 @@ def _plain(cell: str) -> str:
     return "".join(text for text, _ in runs(cell))
 
 
-def _table(rows: list[list[str]], style: DocxStyle) -> str:
+def section_bookmark_name(value: str) -> str:
+    """正式章节稳定书签名：1.2 -> _Sec_1_2；非法字符折成下划线并守 Word 40 字符上限。"""
+    text = str(value or "").strip()
+    match = re.match(r"^(\d+(?:\.\d+)*)\b", text)
+    raw = match.group(1) if match else text
+    parts = re.sub(r"[^0-9A-Za-z_]+", "_", raw.replace(".", "_")).strip("_")
+    if not parts:
+        return ""
+    name = "_Sec_" + parts
+    if len(name) <= 40:
+        return name
+    digest = hashlib.sha1(parts.encode("utf-8")).hexdigest()[:8]
+    return ("_Sec_" + parts[:26].rstrip("_") + "_" + digest)[:40]
+
+
+def _table(rows: list[list[str]], style: DocxStyle, cell_runs: dict[tuple[int, int], list[tuple[str, bool]]] | None = None,
+           section_refs: dict | None = None, available_anchors: set[str] | None = None) -> str:
     borders = "".join(f'<w:{edge} w:val="single" w:sz="4" w:color="777777"/>'
                       for edge in ("top", "left", "bottom", "right", "insideH", "insideV"))
     column_count = max((len(row) for row in rows), default=1)
@@ -311,9 +387,18 @@ def _table(rows: list[list[str]], style: DocxStyle) -> str:
     for index, row in enumerate(rows):
         body += "<w:tr>" + ('<w:trPr><w:tblHeader/></w:trPr>' if index == 0 else "")
         padded = list(row) + [""] * max(0, column_count - len(row))
-        for cell in padded[:column_count]:
+        for column_index, cell in enumerate(padded[:column_count]):
+            rich = (cell_runs or {}).get((index, column_index))
+            source_runs = rich if rich is not None else [(cell, False)]
+            plain_source = "".join(text for text, _strong in source_runs).strip()
+            rendered = _linked_runs(
+                source_runs, style.table_font, style.table_pt, bold=index == 0,
+                section_refs=section_refs or {},
+                include_pageref=bool(_SECTION_REF_CELL.fullmatch(plain_source)),
+                available_anchors=available_anchors,
+            )
             body += ('<w:tc><w:tcPr><w:tcW w:w="1800" w:type="dxa"/></w:tcPr><w:p>'
-                     + _run(cell, style.table_font, style.table_pt, bold=index == 0) + "</w:p></w:tc>")
+                     + rendered + "</w:p></w:tc>")
         body += "</w:tr>"
     return body + "</w:tbl>"
 
@@ -347,7 +432,8 @@ def _heading_face(style: DocxStyle, level: int) -> tuple[FontFace, float, bool]:
 def build_docx(record: Export, table_rows: list[list[str]] | None = None, *,
                style: DocxStyle | None = None, project_name: str | None = None,
                meta: DocxMeta | None = None, inserts: dict[int, str] | None = None,
-               media: list[tuple[str, str, bytes]] | None = None) -> bytes:
+               media: list[tuple[str, str, bytes]] | None = None,
+               scoring_index_xml: str = "", section_refs: dict | None = None) -> bytes:
     """inserts：正文第 n 行之后追加的段落 XML（附件扫描件，n 为 -1 表示正文最前）；media：(关系 ID, 文件名, 字节)。"""
     chosen = style or DEFAULT_DOCX_STYLE
     inserts = inserts or {}
@@ -356,29 +442,53 @@ def build_docx(record: Export, table_rows: list[list[str]] | None = None, *,
     cover += f'<w:p><w:pPr>{_section(chosen, "rId5", start=None, next_page=True, header_id="rId7")}</w:pPr></w:p>'
     from .docx_markdown import blocks as markdown_blocks
     entries: list[tuple[int, str, str]] = []
+    used_section_bookmarks: set[str] = set()
     body = inserts.get(-1, "")
-    for block in markdown_blocks(record.content):
+    block_list = list(markdown_blocks(record.content))
+    available_section_bookmarks = {
+        section_bookmark_name(block.text)
+        for block in block_list
+        if block.kind == "heading" and block.level <= 3 and section_bookmark_name(block.text)
+    }
+    for block in block_list:
         first, last = block.lines
         if block.kind == "heading":
             face_, pt, bold = _heading_face(chosen, block.level)
             bookmark = f"_Toc{first + 1:06d}"
+            section_bookmark = ""
+            if block.level <= 3:
+                section_bookmark = block.bookmark_id or section_bookmark_name(block.text)
+                if section_bookmark in used_section_bookmarks:
+                    section_bookmark = ""
+                elif section_bookmark:
+                    used_section_bookmarks.add(section_bookmark)
             if block.level <= 3:  # 目录列一至三级
                 entries.append((block.level, block.text, bookmark))
+            bookmarks = f'<w:bookmarkStart w:id="{first + 1}" w:name="{bookmark}"/>'
+            if section_bookmark:
+                bookmarks += f'<w:bookmarkStart w:id="{100000 + first + 1}" w:name="{section_bookmark}"/>'
+            endings = ""
+            if section_bookmark:
+                endings += f'<w:bookmarkEnd w:id="{100000 + first + 1}"/>'
+            endings += f'<w:bookmarkEnd w:id="{first + 1}"/>'
             body += (f'<w:p><w:pPr><w:pStyle w:val="Heading{block.level}"/></w:pPr>'
-                     f'<w:bookmarkStart w:id="{first + 1}" w:name="{bookmark}"/>{_runs(block.runs, face_, pt, bold=bold)}'
-                     f'<w:bookmarkEnd w:id="{first + 1}"/></w:p>')
+                     f'{bookmarks}{_runs(block.runs, face_, pt, bold=bold)}{endings}</w:p>')
         elif block.kind == "table":
-            body += _table([[_plain(cell) for cell in row] for row in block.rows], chosen)
+            body += _table([[_plain(cell) for cell in row] for row in block.rows], chosen, block.cell_xml_runs,
+                           section_refs or {}, available_section_bookmarks)
         elif block.kind == "bullet":
-            body += _styled("ListBullet", [("• ", False), *block.runs], chosen.body_font, chosen.body_pt)
+            body += _styled("ListBullet", [("• ", False), *block.runs], chosen.body_font, chosen.body_pt,
+                            section_refs=section_refs or {}, available_anchors=available_section_bookmarks)
         elif block.kind == "ordered":
-            body += _styled("ListNumber", [(f"{block.number}. ", False), *block.runs], chosen.body_font, chosen.body_pt)
+            body += _styled("ListNumber", [(f"{block.number}. ", False), *block.runs], chosen.body_font, chosen.body_pt,
+                            section_refs=section_refs or {}, available_anchors=available_section_bookmarks)
         else:
-            body += _styled("BodyText", block.runs, chosen.body_font, chosen.body_pt)
+            body += _styled("BodyText", block.runs, chosen.body_font, chosen.body_pt,
+                            section_refs=section_refs or {}, available_anchors=available_section_bookmarks)
         for line in range(first, last + 1):  # 附件插在覆盖这些行的块之后（表格中间的行号排到表格之后）
             body += inserts.get(line, "")
     if table_rows:
-        body += _table(table_rows, chosen)
+        body += _table(table_rows, chosen, section_refs=section_refs or {}, available_anchors=available_section_bookmarks)
     toc = ""
     if entries:
         toc = _toc(chosen, entries) + (f'<w:p><w:pPr>{_section(chosen, "rId4", start="1", next_page=True, fmt="lowerRoman")}'
@@ -389,7 +499,7 @@ def build_docx(record: Export, table_rows: list[list[str]] | None = None, *,
                 'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" '
                 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
                 'xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">'
-                f'<w:body>{cover}{toc}{body}{_section(chosen, "rId4", start="1", fmt="decimal")}</w:body></w:document>')
+                f'<w:body>{cover}{toc}{scoring_index_xml or ""}{body}{_section(chosen, "rId4", start="1", fmt="decimal")}</w:body></w:document>')
     contents = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
 <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>

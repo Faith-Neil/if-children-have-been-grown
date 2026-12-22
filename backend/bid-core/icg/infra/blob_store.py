@@ -9,6 +9,7 @@ import hashlib
 import os
 import tempfile
 from pathlib import Path
+from typing import Callable
 
 _DEFAULT = Path(__file__).resolve().parents[2] / "data" / "blobs"
 
@@ -23,17 +24,27 @@ def _path(digest: str) -> Path:
     return blob_dir() / digest[:2] / digest
 
 
-def put_blob(data: bytes) -> str:
+def put_blob(data: bytes, *, validator: Callable[[Path], None] | None = None) -> str:
+    """内容寻址落盘：同目录 .tmp 写入 + fsync，可选 validator 复检临时文件，最后 os.replace 原子转正。"""
     digest = hashlib.sha256(data).hexdigest()
     target = _path(digest)
-    if target.exists() and target.stat().st_size == len(data):
-        return digest
+    if target.exists():
+        try:
+            if hashlib.sha256(target.read_bytes()).hexdigest() == digest:
+                if validator is not None:
+                    validator(target)
+                return digest
+        except OSError:
+            pass
     target.parent.mkdir(parents=True, exist_ok=True)
-    # 先写临时文件再改名，进程中断不会留下半个文件
     fd, temp = tempfile.mkstemp(dir=target.parent, prefix=".tmp-")
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if validator is not None:
+            validator(Path(temp))
         os.replace(temp, target)
     finally:
         if os.path.exists(temp):
