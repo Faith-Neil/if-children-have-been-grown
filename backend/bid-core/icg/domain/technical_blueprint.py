@@ -308,10 +308,37 @@ def assign_word_budgets(
         d_i = density_weights[index] / density_total
         combined.append(0.65 * s_i + 0.35 * d_i)
     combined_total = sum(combined) or 1.0
+    targets: list[int] = []
     for index, info in enumerate(narrative):
         weight = combined[index] / combined_total
         target = int(round((remaining * weight) / 50.0)) * 50
-        target = max(800, min(3200, target))
+        targets.append(max(800, min(3200, target)))
+    # 容量硬约束：800 字保底在页数硬上限过紧时会让总目标静默突破可用总量。
+    # 超量时按比例下调并以 50 步进确定性微调，保证全部叙述节目标之和严格不超出
+    # remaining；压缩/冲突事实显式落审计，绝不静默下发超出页数上限的预算。
+    compressed = False
+    conflict = False
+    raw_total = sum(targets)
+    if targets and raw_total > remaining:
+        compressed = True
+        if remaining >= len(targets) * 50:
+            scale = remaining / raw_total
+            targets = [max(50, int(round((target * scale) / 50.0)) * 50) for target in targets]
+            guard = len(targets) * 64 + 8
+            while sum(targets) > remaining and guard > 0:
+                guard -= 1
+                position = max(range(len(targets)), key=lambda i: (targets[i], -i))
+                if targets[position] <= 50:
+                    break
+                targets[position] -= 50
+            if sum(targets) > remaining:
+                conflict = True
+        else:
+            # 每节 50 字下限都装不下的极端硬上限：保留下限但显式标冲突，绝不假装可行。
+            conflict = True
+            targets = [50 for _ in targets]
+    for index, info in enumerate(narrative):
+        target = targets[index]
         budgets[info["key"]] = {
             "min_words": int(round(target * 0.8)),
             "target_words": target,
@@ -326,6 +353,15 @@ def assign_word_budgets(
         "narrative_words": remaining,
         "commitment_words": fixed,
     }
+    if compressed:
+        audit["budget_constrained"] = True
+        audit["compression"] = {
+            "before_words": raw_total,
+            "after_words": sum(targets),
+            "capacity_words": remaining,
+        }
+    if conflict:
+        audit["budget_conflict"] = True
     return budgets, audit
 
 

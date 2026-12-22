@@ -74,3 +74,42 @@
 3. **页数上限识别**：仅覆盖「技术标/技术分册…不超过/不得超过/控制在 N 页」双向语序通用句型；其他表述形式不识别时按基准容量兜底（宁可宽松不可误伤）。
 4. **`generation_orchestrator.py` 零改动说明**：`document_blueprint`（含 budget 审计）已在 `VOLUME_DRAFT_KEYS` 持久化白名单，蓝图随草稿天然落盘，无需新增键。
 5. 本地门禁合计实跑约 2.5 分钟（pytest 定向 89s + 公共门禁约 40s），满足 < 5 分钟目标；全量 1000+ 用例回归交 GitHub CI。
+
+## 六、Devin Review 封板修复轮（PR #84 终审清零，实跑证据）
+
+### 修复清单（5 项全部落地，全部有回归测试锁定）
+
+| 级别 | 位置 | 缺陷 | 修复 |
+|---|---|---|---|
+| P0 | `scoring_mirror_outline.py` `normalize_scoring_title` | 无分隔符业务数字词（`三级故障响应方案`/`7×24小时响应服务`）被误剥离首部，破坏标题语义 | 仅剥离完整序数标记（`第三章`/`第1部分`）或带明确分隔符的枚举前缀（`三、`/`3.`/`(3)`/`（三）`）；无分隔符数字词原样保留 |
+| P0 | `technical_volume.py` `_inline_table_already_rendered` | 正文任意位置命中表头前两列通用名（`序号`+`招标要求`）即误判偏离表「已渲染」而跳过必交表追加 | 优先在偏离表标题节内核验完整解析表头；无标题节时核验全文是否存在含全部列的完整同构表头行；缺列/无标题节均照常追加 |
+| P0 | `scoring_mirror_outline.py` `select_outline_mode` | `技术部分：70%/价格部分：30%` 百分比总述启发式压盖已成功解析的多条技术评分明细行，误回退 topic | 百分比总述仅在未解析出有效技术明细行时才构成回退信号；明确勾选标注的最低价法/单一来源否决权完整保留 |
+| P1 | `technical_blueprint.py` `assign_word_budgets` | 页数硬上限过紧时 800 字单节保底合计静默突破招标容量 | 目标总和超出可用容量时按比例压缩至容量内（保底让位硬约束），审计落 `budget.budget_constrained`+`compression{before,after,capacity}`；数学上不可行时显式 `budget_conflict`，绝不静默超发 |
+| P1 | `scoring_mirror_outline.py` `_model_tech_mounts`（经 `technical_digest_outline._stage_mount`/`_select_merged_mounts`） | 镜像增量挂载仅剩 1~2 条待挂条款时，任何分配必然 100% 触发 50% 集中度上限，连拒 3 次无谓回退 | 镜像增量场景按离散可行上限 `max(1, ceil(total×cap))` 判定（仅剩 1 条时 1 条合法）；`topic` 模式全量挂载维持原比例上限不变（调用点默认 False） |
+
+### 新增回归测试（5 例，本轮实跑全绿）
+
+1. `test_normalize_scoring_title_strips_only_delimited_enumeration_prefixes`——9 组断言：`三、三级故障响应方案`→`三级故障响应方案`；`三级故障响应方案`/`7×24小时响应服务`/`3.5倍性能保障` 原样保留。
+2. `test_percentage_summary_does_not_veto_detailed_scoring_rows`——分行百分比总述 + 两条裸数字分值技术评分行仍启用 `scoring_mirror`；`最低评标价法（√）` 显式勾选仍否决定回退 topic（否决权保留对照）。
+3. `test_unrelated_table_with_shared_generic_columns_does_not_suppress_mandatory_deviation_table`——响应节含 `序号|招标要求|落实措施` 无关表格时导出仍保留完整偏离表；同构完整表格在偏离表标题节内时不重复追加（正对照）；标题节内表头缺列时仍追加（缺列对照）。
+4. `test_budget_compression_stays_within_tight_page_cap`——10 页硬上限（usable=5950）配 10 个叙述节：总目标 ≤5950、逐节为正、`budget_constrained=True`、`compression{before:8000, after≤5950, capacity:5950}`。
+5. `test_single_remaining_clause_model_mount_accepted_without_fallback`——3 评分章各 1 叶、仅剩 1 条巡检条款模型挂载：首次合法分配即通过（模型恰好调用 1 次）、零 `scoring_mirror_mount_fallback` 回退审计、条款落模型指定叶。
+
+### 本轮门禁实跑结果（全部通过）
+
+| 命令 | 结果 |
+|---|---|
+| 定向四套件（同第一节命令） | **52 passed / 0 failed**（1.85s，干净 PR-2 提交树） |
+| 受影响回归抽查（`test_ai_outline_auto_tree_build`/`auto_remediation`/`score_weight`/`generation_expand`/`batch_pipeline` + `test_evidence_mount`/`evidence_mount_contract` + `test_iss076_clause_mount`） | **77 passed / 0 failed**（31.14s）——`_stage_mount`/`_select_merged_mounts` 签名扩展对 topic 主路径零回归 |
+| `python backend/bid-core/export_openapi.py --check` | exit 0，100% consistent 零漂移 |
+| `node scripts/check-project-governance.cjs` | exit 0（1096 份 Markdown / 582 任务 / 84 Issue） |
+| `node --test tests/governance/*.test.cjs` | exit 0 |
+| `git diff --check` | exit 0，无空白错误 |
+
+### 关于定向套件例数的如实修正
+
+第一节记录的「210 passed」取自并行共享工作区——当时该工作树混有其他智能体**未提交**的存量套件扩张（`test_iss068`/`test_iss083` 在途版本），非 PR-2 分支真实内容。本轮在干净隔离 worktree（`if-children-pr2-wt`，纯 PR-2 提交树）复跑：存量两套件在 `origin/main` 与 PR-2 分支均为 19+13=32 例，加本卡 20 例合计 **52 例**，全部通过、0 failed。无论何种树态，本卡文件行为零失败结论一致；全量 1000+ 用例回归仍以 GitHub CI 干净合并树为准。
+
+### 封板轮工作区说明
+
+本轮修复在隔离 worktree 完成，因共享工作区被并行智能体频繁切换分支（PR-1/PR-3/PR-4 交替），存在写串分支风险；PR-2 分支基线 `5c8c616` 在本地与远端始终完好，本轮在其上单独追加一笔封板提交。

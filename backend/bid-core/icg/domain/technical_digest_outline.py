@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from typing import Any
 
@@ -550,8 +551,15 @@ def _max_leaf_share(mounts: dict[str, list[str]], expected_count: int) -> float:
     return max((len(refs) for refs in mounts.values()), default=0) / max(1, expected_count)
 
 
+def _discrete_share_limit(expected_count: int, cap: float) -> int:
+    """离散可行单叶上限：少量编号的合法分配不可能满足比例上限时（如 1 条编号
+    必然 100% 集中于某一叶），按 ceil 换算为可数上限且至少允许 1 条。"""
+    return max(1, math.ceil(max(0, expected_count) * cap))
+
+
 def _select_merged_mounts(
     candidates: list[dict[str, list[str]]], expected: list[str], weights: dict[str, float], leaf_count: int,
+    *, discrete_share_cap: bool = False,
 ) -> dict[str, list[str]] | None:
     """重试耗尽后在多次模型输出间仲裁。合并只在集中度门槛内接受；
     合并会把某叶推回倾倒状态时，宁可换平衡候选或显式失败，也不产出失真目录。"""
@@ -560,12 +568,19 @@ def _select_merged_mounts(
     best_key: tuple[float, int, float] | None = None
     cap = leaf_share_cap(leaf_count)
     enforce_share = cap < 1.0
-    max_leaf_count = max(1, int(len(expected) * cap)) if enforce_share else None
+    if enforce_share and discrete_share_cap:
+        max_leaf_count = _discrete_share_limit(len(expected), cap)
+    else:
+        max_leaf_count = max(1, int(len(expected) * cap)) if enforce_share else None
     min_mounted = len(expected) * MIN_MOUNT_RATIO
     for base in ordered:
         merged = _merge_missing_mounts(base, ordered, expected, weights, max_leaf_count)
-        if enforce_share and _max_leaf_share(merged, len(expected)) > cap:
-            continue
+        if enforce_share:
+            if discrete_share_cap:
+                if max((len(refs) for refs in merged.values()), default=0) > _discrete_share_limit(len(expected), cap):
+                    continue
+            elif _max_leaf_share(merged, len(expected)) > cap:
+                continue
         key = _mount_quality(merged, weights)
         if key[1] < min_mounted:
             # 覆盖率硬门槛：淘汰超限基底后，宁可显式失败也绝不返回低覆盖目录。
@@ -748,6 +763,7 @@ def _mount_batches(expected: list[str]) -> list[list[str]]:
 
 def _stage_mount(
     workflow: dict, digest: dict, model: Any, skeleton: list[dict], index: dict[str, list[str]],
+    *, discrete_share_cap: bool = False,
 ) -> tuple[dict[str, list[str]], dict[str, Any] | None]:
     expected = _expected_refs(digest)
     feedback = ""
@@ -800,7 +816,15 @@ def _stage_mount(
         mounted = {ref for refs in mounts.values() for ref in refs}
         missing = [ref for ref in expected if ref not in mounted]
         leaf_count = sum(1 for node in skeleton if node.get("leaf"))
-        max_share = max((len(refs) for refs in mounts.values()), default=0) / max(1, len(expected))
+        max_count = max((len(refs) for refs in mounts.values()), default=0)
+        max_share = max_count / max(1, len(expected))
+        cap = leaf_share_cap(leaf_count)
+        if discrete_share_cap:
+            # 镜像增量挂载：编号量小（常仅剩 1～2 条），比例上限在数学上不可满足，
+            # 按 ceil 离散上限判定——1 条编号合法落进 3+ 叶子之一不再被误拒。
+            concentrated = max_count > _discrete_share_limit(len(expected), cap)
+        else:
+            concentrated = max_share > cap
         candidates.append(mounts)
         problems = sorted(set(batch_problems))
         problems_text = "；".join(
@@ -808,7 +832,7 @@ def _stage_mount(
                 f"未挂载编号 {len(missing)} 个：{'、'.join(missing[:30])}，必须全部挂到叶子节点" if missing else "",
                 "node 必须是叶子节点编号" if "non_leaf_node" in problems else "",
                 "同一编号重复挂载：" + next((item.split(":", 1)[1] for item in problems if item.startswith("duplicate_refs:")), "") if any(item.startswith("duplicate_refs:") for item in problems) else "",
-                f"挂载过度集中在同一节（占 {max_share:.0%}，上限 {leaf_share_cap(leaf_count):.0%}），请按语义均衡分散到各章节" if max_share > leaf_share_cap(leaf_count) else "",
+                f"挂载过度集中在同一节（占 {max_share:.0%}，上限 {leaf_share_cap(leaf_count):.0%}），请按语义均衡分散到各章节" if concentrated else "",
             ] if item
         )
         if not problems_text:
@@ -822,7 +846,7 @@ def _stage_mount(
         # 不再用单次最高挂载数作前置门禁——单次高权低覆盖候选不应阻断合并；
         # 最低覆盖率与单节上限由 _select_merged_mounts 作为双硬约束统一执行。
         leaf_count = sum(1 for node in skeleton if node.get("leaf"))
-        merged = _select_merged_mounts(candidates, expected, weights, leaf_count)
+        merged = _select_merged_mounts(candidates, expected, weights, leaf_count, discrete_share_cap=discrete_share_cap)
         if merged is not None:
             return merged, None
         invalid = True

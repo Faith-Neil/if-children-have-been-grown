@@ -313,3 +313,95 @@ def test_zero_signal_technical_clauses_form_front_understanding_and_trailing_gua
     assert by_title["项目背景与范围理解"]["requirement_ids"] == ["rb1", "rb2"]
     assert by_title["独立技术保障要求"]["requirement_ids"] == ["rg"]
     assert plan["validation"]["unmounted_digest_refs"] == []
+
+
+def test_normalize_scoring_title_strips_only_delimited_enumeration_prefixes():
+    from icg.domain.scoring_mirror_outline import normalize_scoring_title
+
+    # 带明确分隔符的枚举/序数前缀：剥离。
+    assert normalize_scoring_title("三、三级故障响应方案") == "三级故障响应方案"
+    assert normalize_scoring_title("1、运维服务方案（10分）") == "运维服务方案"
+    assert normalize_scoring_title("(3) 服务方案") == "服务方案"
+    assert normalize_scoring_title("（三）服务方案") == "服务方案"
+    assert normalize_scoring_title("第三章 项目实施") == "项目实施"
+    assert normalize_scoring_title("第1部分 服务内容") == "服务内容"
+    assert normalize_scoring_title("3.实施方案") == "实施方案"
+    # 无分隔符的业务数字词：原样保留，绝不误伤标题语义。
+    assert normalize_scoring_title("三级故障响应方案") == "三级故障响应方案"
+    assert normalize_scoring_title("7×24小时响应服务") == "7×24小时响应服务"
+    assert normalize_scoring_title("3.5倍性能保障") == "3.5倍性能保障"
+
+
+def test_percentage_summary_does_not_veto_detailed_scoring_rows():
+    # 「技术部分：70% / 价格部分：30%」百分比总述 + 裸数字分值表：
+    # 非细分启发式命中，但已解析出多条技术评分明细行时不得回退 topic。
+    workflow = {
+        "requirements": _requirements(),
+        "files": {"f1": {"pages": [{"text": "评标办法摘要：\n技术部分：70%\n价格部分：30%\n评分表：\n运维服务方案 10\n培训转移方案 8"}]}},
+        "tender_digest": _digest(),
+    }
+    selected = select_outline_mode(workflow)
+    assert selected["non_detailed_scoring_method"] is True  # 启发式确实命中（裸数字无（N分）形态）
+    assert selected["explicit_non_comprehensive_method"] is False
+    assert selected["outline_mode"] == "scoring_mirror"
+
+    # 明确勾选标注的最低价评审法：否决权保留，即使存在明细行也回退 topic。
+    veto = {
+        "requirements": _requirements(),
+        "files": {"f1": {"pages": [{"text": "评标方法：最低评标价法（√）　综合评分法（　）"}]}},
+        "tender_digest": _digest(),
+    }
+    vetoed = select_outline_mode(veto)
+    assert vetoed["explicit_non_comprehensive_method"] is True
+    assert vetoed["outline_mode"] == "topic"
+    assert vetoed["outline_mode_reason"] == TOPIC_FALLBACK_REASON
+
+
+def test_single_remaining_clause_model_mount_accepted_without_fallback():
+    import json as _json
+
+    requirements = {
+        "r1": {"id": "r1", "technical_clause": True, "section_kind": "scoring", "status": "pending", "text": "每月巡检并出具记录", "extracted_summary": "每月巡检并出具记录"},
+        "r2": {"id": "r2", "technical_clause": True, "section_kind": "scoring", "status": "pending", "text": "故障应急响应与恢复", "extracted_summary": "故障应急响应与恢复"},
+        "r3": {"id": "r3", "technical_clause": True, "section_kind": "scoring", "status": "pending", "text": "提供操作培训与知识转移", "extracted_summary": "提供操作培训与知识转移"},
+        "rT": {"id": "rT", "technical_clause": True, "section_kind": "tech", "status": "pending", "text": "每月例行巡检后留存巡检记录备查", "extracted_summary": "每月例行巡检后留存巡检记录备查"},
+    }
+    digest = {
+        "scoring": [
+            {
+                "id": "S-01", "item": "运维服务方案", "score": 10,
+                "volume": "technical", "response_mode": "narrative",
+                "points": [{"id": "S-01-1", "text": "每月巡检并出具记录", "requirement_id": "r1"}],
+            },
+            {
+                "id": "S-02", "item": "应急保障方案", "score": 8,
+                "volume": "technical", "response_mode": "narrative",
+                "points": [{"id": "S-02-1", "text": "故障应急响应与恢复", "requirement_id": "r2"}],
+            },
+            {
+                "id": "S-03", "item": "培训转移方案", "score": 6,
+                "volume": "technical", "response_mode": "narrative",
+                "points": [{"id": "S-03-1", "text": "提供操作培训与知识转移", "requirement_id": "r3"}],
+            },
+        ],
+        "tech": [{"id": "T-01", "text": "每月例行巡检后留存巡检记录备查", "requirement_id": "rT"}],
+        "rejection": [],
+    }
+
+    class MountModel:
+        def __init__(self):
+            self.calls = 0
+
+        def suggest(self, instruction, content):
+            self.calls += 1
+            return _json.dumps({"mounts": [{"node": "2.1", "refs": ["T-01"]}]}, ensure_ascii=False)
+
+    model = MountModel()
+    workflow = {"requirements": requirements, "files": {}}
+    plan = build_scoring_mirror_tree(workflow, digest, model=model)
+    # 仅剩 1 条技术条款分配到 3+ 叶子之一：离散可行上限下首次合法分配即通过，
+    # 不因 100% > 50% 比例上限连拒 3 次而无谓回退。
+    assert model.calls == 1
+    assert "scoring_mirror_mount_fallback" not in workflow
+    leaf = next(item for item in plan["headings"] if item.get("number") == "2.1")
+    assert "rT" in (leaf.get("requirement_ids") or [])

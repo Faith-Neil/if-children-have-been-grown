@@ -214,3 +214,88 @@ def test_deviation_renderer_import_error_falls_back_to_legacy_markdown_table(mon
     assert "| 序号 | 招标要求 | 投标响应 | 偏离 |" in body
     assert "每月巡检" in body
     assert any(item.get("deviation_renderer") == "legacy_markdown_table" for item in audits)
+
+
+def test_unrelated_table_with_shared_generic_columns_does_not_suppress_mandatory_deviation_table():
+    from icg.domain.technical_volume import _inline_table_already_rendered, export_parts
+
+    workflow = {
+        "files": {},
+        "requirements": {},
+        "response_tasks": {},
+        "form_requirements": [{
+            "template_id": "form-dev", "genre": "deviation_table", "title": "技术偏离表",
+            "target_volume": "technical", "placement": "inline_section",
+            "columns": [
+                {"raw_header": "序号"}, {"raw_header": "招标要求"},
+                {"raw_header": "投标响应"}, {"raw_header": "偏离情况"},
+            ],
+        }],
+    }
+    # 正文某响应节含「序号 | 招标要求 | 落实措施」无关表格：共享前两列通用名，
+    # 但既不是偏离表标题节、也没有完整偏离表头，必交偏离表必须照常导出。
+    content = (
+        "1.1 核心服务方案\n"
+        "本节以表格说明落实措施。\n"
+        "| 序号 | 招标要求 | 落实措施 |\n"
+        "| --- | --- | --- |\n"
+        "| 1 | 每月巡检 | 安排专人按月到岗 |\n"
+    )
+    sample = {
+        "title": "技术偏离表",
+        "headers": ["序号", "招标要求", "投标响应", "偏离情况"],
+    }
+    assert _inline_table_already_rendered(sample, content) is False
+    result = export_parts(workflow, "技术服务方案", content)
+    assert "投标响应" in result["markdown"]
+    assert "偏离情况" in result["markdown"]
+
+    # 正 control：偏离表标题节内已渲染完整同构表格时，文末不重复追加。
+    rendered = (
+        "1.1 核心服务方案\n每月巡检并保留记录。\n\n"
+        "2 《技术偏离表》\n"
+        "| 序号 | 招标要求 | 投标响应 | 偏离情况 |\n"
+        "| --- | --- | --- | --- |\n"
+        "| 1 | 每月巡检 | 每月巡检 | 无偏离 |\n"
+    )
+    assert _inline_table_already_rendered(sample, rendered) is True
+    controlled = export_parts(workflow, "技术服务方案", rendered)
+    assert controlled["markdown"].count("投标响应") == 1
+
+    # 标题节存在但表头缺列（缺「偏离情况」）：不算已渲染，仍须追加完整偏离表。
+    partial = (
+        "2 《技术偏离表》\n"
+        "| 序号 | 招标要求 | 投标响应 |\n"
+        "| --- | --- | --- |\n"
+        "| 1 | 每月巡检 | 每月巡检 |\n"
+    )
+    assert _inline_table_already_rendered(sample, partial) is False
+
+
+def test_budget_compression_stays_within_tight_page_cap():
+    leaves = [
+        {
+            "task_id": f"task-{index}", "title": f"叙述节{index}", "number": f"1.{index}",
+            "requirement_ids": [f"r{index}"], "rendering_genre": "narrative",
+        }
+        for index in range(1, 11)
+    ]
+    rows = {f"r{index}": {"id": f"r{index}", "score": 5} for index in range(1, 11)}
+    tasks = {f"task-{index}": {"requirement_ids": [f"r{index}"]} for index in range(1, 11)}
+    # 10 页硬上限：cap = 7000，usable = 5950；10 个叙述节 800 字保底（合计 8000）装不下，
+    # 必须按比例压缩进总容量并显式标记，绝不静默超发。
+    document = build_document_blueprint(leaves, rows, tasks, page_cap=10, workflow={})
+    budget = document["budget"]
+    assert budget["usable_words"] == 5950
+    targets = [
+        section["word_budget"]["target_words"]
+        for section in document["sections"].values()
+        if section["rendering_genre"] == "narrative"
+    ]
+    assert len(targets) == 10
+    assert sum(targets) <= 5950
+    assert all(target > 0 for target in targets)
+    assert budget["budget_constrained"] is True
+    assert budget["compression"]["before_words"] == 8000
+    assert budget["compression"]["after_words"] <= 5950
+    assert "budget_conflict" not in budget

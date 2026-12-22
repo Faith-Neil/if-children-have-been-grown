@@ -2826,13 +2826,51 @@ def _deviation_table_markdown(sample: dict, workflow: dict, *, content: str = ""
     return render_deviation_table(workflow, content, template, model=model)
 
 
+def _content_heading_level(line: str) -> int:
+    """正文行视为节标题时的层级（数字编号或 markdown #）；非标题行为 0。"""
+    stripped = line.strip()
+    if not stripped:
+        return 0
+    matched = re.match(r"^(#{1,6})\s+\S", stripped)
+    if matched:
+        return len(matched.group(1))
+    matched = HEADING.match(stripped)
+    if matched:
+        return str(matched.group(1)).count(".") + 1
+    return 0
+
+
 def _inline_table_already_rendered(sample: dict, content: str) -> bool:
+    """正文对应节内已渲染完整同构表格时才跳过文末重复追加。
+
+    核验必须命中「该表标题节 + 完整解析表头」：仅凭正文任意位置命中前两个列子串，
+    会把共享「序号/招标要求」通用列名的无关表格误判为偏离表已渲染，导致必交偏离表丢失。"""
     headers = [str(header or "").strip() for header in (sample.get("headers") or []) if str(header or "").strip()]
     if len(headers) < 2:
         return False
-    for line in (content or "").splitlines():
+    title = re.sub(r"[《》\s]", "", str(sample.get("title") or ""))
+    if not title:
+        return False
+    lines = (content or "").splitlines()
+    section_start = -1
+    section_level = 0
+    for index, line in enumerate(lines):
+        level = _content_heading_level(line)
+        if not level:
+            continue
+        heading_text = re.sub(r"[《》\s]", "", line)
+        if title in heading_text:
+            section_start = index + 1
+            section_level = level
+            break
+    if section_start < 0:
+        return False
+    for line in lines[section_start:]:
+        level = _content_heading_level(line)
+        if level and level <= section_level:
+            break
         stripped = line.strip()
-        if stripped.startswith("|") and all(header in stripped for header in headers[:2]):
+        if stripped.startswith("|") and all(header in stripped for header in headers):
             return True
     return False
 

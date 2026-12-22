@@ -30,12 +30,19 @@ def _clean_text(value: Any) -> str:
 
 
 def normalize_scoring_title(value: Any) -> str:
-    """评分项原标题只做确定性规范化：剥离分值括号与序号前缀，保留评委熟悉的原词。"""
+    """评分项原标题只做确定性规范化：剥离分值括号与带明确分隔符的枚举/序数前缀。
+
+    只剥离完整序数标记（第三章、第1部分）或带分隔符的枚举前缀（三、3.、(3)、（三））；
+    无分隔符的业务数字词（三级故障响应、7×24小时响应）原样保留，绝不误伤标题语义。"""
     text = _clean_text(value)
     text = re.sub(r"[（(]\s*(?:满分?\s*)?\d+(?:\.\d+)?\s*分\s*[)）]", "", text)
     text = re.sub(r"\b\d+(?:\.\d+)?\s*分\b", "", text)
-    text = re.sub(r"^\s*(?:第\s*)?[0-9一二三四五六七八九十百]+[、.．\)）]?\s*", "", text)
-    text = re.sub(r"^第[0-9一二三四五六七八九十百]+[章节篇项][、.．\s]*", "", text)
+    text = re.sub(r"^\s*[(（][0-9一二三四五六七八九十百]+[)）]\s*", "", text)
+    text = re.sub(r"^第[0-9一二三四五六七八九十百]+(?:[章节篇项]|部分)[、.．\s]*", "", text)
+    text = re.sub(r"^\s*\d+\.(?!\d)\s*", "", text)
+    text = re.sub(r"^\s*\d+．(?!\d)\s*", "", text)
+    text = re.sub(r"^\s*\d+[、\)）]\s*", "", text)
+    text = re.sub(r"^\s*[一二三四五六七八九十百]+[、.．\)）]\s*", "", text)
     text = re.sub(r"\s+", " ", text).strip(" ，,；;：:。")
     return text or _clean_text(value) or "评分响应"
 
@@ -84,23 +91,34 @@ def _sub_items(group: dict) -> list[dict]:
 
 
 def select_outline_mode(workflow: dict, requested_mode: str | None = None) -> dict[str, Any]:
-    """选择评分镜像或主题目录模式。无细分技术评分表时优雅回退并给出用户可读原因。"""
+    """选择评分镜像或主题目录模式。无细分技术评分表时优雅回退并给出用户可读原因。
+
+    否决权只交给「明确标注」的单一来源/最低价评审法（勾选标记形态）；「技术部分：70%
+    价格部分：30%」类百分比总述启发式不得压盖已成功解析的多条技术评分明细行——
+    裸数字分值表同样是有细分评分表，镜像照常启用。"""
     from icg.domain.scoring_table import non_detailed_scoring_method
     from icg.domain.technical_digest import build_digest
 
     digest = (workflow or {}).get("tender_digest") or build_digest(workflow)
     scoring = technical_scoring_items(digest)
+    pages = _pages(workflow)
     try:
-        non_detailed = bool(non_detailed_scoring_method(_pages(workflow)))
+        non_detailed = bool(non_detailed_scoring_method(pages))
     except Exception:
         non_detailed = False
+    try:
+        from icg.domain.scoring_table import _NON_COMPREHENSIVE_METHOD
+        corpus = "\n".join(str(page or "") for page in pages)
+        explicit_non_comprehensive = bool(_NON_COMPREHENSIVE_METHOD.search(corpus))
+    except Exception:
+        explicit_non_comprehensive = non_detailed
     detailed = len(scoring) >= 2 or bool(
         len(scoring) == 1 and len(_sub_items(scoring[0])) >= 2
     )
     requested = str(requested_mode or "").strip() or None
     if requested == "topic":
         mode, reason = "topic", MANUAL_TOPIC_REASON
-    elif requested in (None, "scoring_mirror") and detailed and not non_detailed:
+    elif requested in (None, "scoring_mirror") and detailed and not explicit_non_comprehensive:
         mode, reason = "scoring_mirror", ""
     else:
         mode, reason = "topic", TOPIC_FALLBACK_REASON
@@ -111,6 +129,7 @@ def select_outline_mode(workflow: dict, requested_mode: str | None = None) -> di
         "tech_scoring_count": len(scoring),
         "detailed_scoring": detailed,
         "non_detailed_scoring_method": non_detailed,
+        "explicit_non_comprehensive_method": explicit_non_comprehensive,
     }
 
 
@@ -306,7 +325,7 @@ def _model_tech_mounts(workflow: dict, digest: dict, skeleton: list[dict], model
         from icg.domain.technical_digest import digest_index
         from icg.domain.technical_digest_outline import _stage_mount
         tech_digest = {**digest, "scoring": [], "tech": tech_items}
-        return _stage_mount(workflow, tech_digest, model, skeleton, digest_index(tech_digest))
+        return _stage_mount(workflow, tech_digest, model, skeleton, digest_index(tech_digest), discrete_share_cap=True)
     except Exception as exc:
         return {}, {"stage": "mount", "type": type(exc).__name__, "message": str(exc)[:160]}
 
