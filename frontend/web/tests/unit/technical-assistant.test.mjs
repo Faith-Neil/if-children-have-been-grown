@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { coverageInstruction, numberIssues, sectionRewritePath, sectionsOf, sessionsForSection, storePrefill, takePrefill, TECH_CHIPS } from '../../src/editor/technical-assistant.ts';
+import { assistantSectionForPrefill, coverageInstruction, numberIssues, sectionRewritePath, sectionsOf, sessionsForSection, storePrefill, takePrefill, TECH_CHIPS } from '../../src/editor/technical-assistant.ts';
 
 function memory() {
   const data = new Map();
@@ -41,7 +41,12 @@ test('redline prefill preserves the document preamble locate hint', () => {
     locate: 'preamble',
   }, store);
   assert.equal(takePrefill('p1', store)?.locate, 'preamble');
+  assert.equal(assistantSectionForPrefill({ section: 'document:preamble', locate: 'preamble' }), '');
+  assert.equal(assistantSectionForPrefill({ section: 'document:preamble' }), '');
+  assert.equal(assistantSectionForPrefill({ section: 'TASK-1' }), 'TASK-1');
   storePrefill('p1', { section: 'TASK-1', instruction: '处理本节', locate: 'unexpected' }, store);
+  assert.equal(takePrefill('p1', store)?.locate, undefined);
+  storePrefill('p1', { section: 'TASK-1', instruction: '处理本节', locate: 'preamble' }, store);
   assert.equal(takePrefill('p1', store)?.locate, undefined);
 });
 

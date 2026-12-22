@@ -112,9 +112,11 @@ def detect_letter_structure(block_text: str) -> dict:
         if sentence and sentence not in mandates:
             mandates.append(sentence)
     first_line = next((line.strip() for line in text.splitlines() if line.strip()), "")
-    delegation_title = bool(re.search(r"^(?:法定代表人|法人)?授权(?:委托)?书\s*$|^授权委托书", first_line))
+    delegation_title = bool(re.fullmatch(r"(?:(?:法定代表人|法人)授权(?:委托)?书|授权(?:委托)?书|委托代理书)", first_line))
     delegation_body = bool(re.search(
-        r"本授权委托书|兹委托|现委托|特委托|委托.{0,10}作为.{0,10}授权代表|授权代表.{0,16}(?:签署|办理|参加|澄清)",
+        r"本授权委托书|"
+        r"(?:兹|现|特)?(?:委托|授权)[^。；;\n]{1,24}(?:代理|代表)[^。；;\n]{0,24}(?:投标|开标|澄清|响应文件)|"
+        r"(?:作为|为)[^。；;\n]{0,18}(?:全权)?(?:代表|代理人)[^。；;\n]{0,24}(?:投标|开标|澄清|响应文件)",
         text,
     ))
     return {
@@ -399,6 +401,55 @@ def _form_item(genre: str, title: str, origin: str, file_id: str, page: int, quo
     return item
 
 
+def _letter_title_start(chunk: str) -> bool:
+    first = next((line.strip().strip("：:") for line in str(chunk or "").splitlines() if line.strip()), "")
+    return bool(len(first) <= 40 and re.search(r"(?:承诺|声明|保证|授权)(?:函|书)\s*$|委托代理书\s*$", first))
+
+
+def _group_letter_chunks(text_units: list[str]) -> list[str]:
+    """把空行切碎的信函碎片按结构边界重新分组。
+
+    空行只是排版，不是信件边界：标题/称呼开启一封，结语或签章标记其完成；
+    完成后再遇到新标题/称呼才切分下一封。非信函文字仍按原碎片透传给识别器过滤。"""
+    groups: list[str] = []
+    current: list[str] = []
+    current_letter = False
+    complete = False
+
+    def flush() -> None:
+        nonlocal current, current_letter, complete
+        if current:
+            groups.append("\n".join(current))
+        current = []
+        current_letter = False
+        complete = False
+
+    for raw in text_units:
+        chunk = str(raw or "").strip()
+        if not chunk:
+            continue
+        title_start = _letter_title_start(chunk)
+        salutation = bool(_SALUTATION.search(chunk))
+        starts_letter = title_start or salutation
+        closing_or_signature = bool(_CLOSING.search(chunk) or _SIGNATURE_LINE.search(chunk))
+        if starts_letter:
+            if current and (not current_letter or complete or ((title_start or salutation) and _SALUTATION.search("\n".join(current)))):
+                flush()
+            if not current:
+                current_letter = True
+                complete = closing_or_signature
+            current.append(chunk)
+            complete = complete or closing_or_signature
+            continue
+        if current:
+            current.append(chunk)
+            complete = complete or closing_or_signature
+        else:
+            groups.append(chunk)
+    flush()
+    return groups
+
+
 def _forms_from_zone_block(block: dict, file_id: str) -> tuple[list[dict], dict]:
     """格式区单块 → deviation_table / structured_form / commitment_letter / signature_seal / electronic_file。"""
     items: list[dict] = []
@@ -445,7 +496,6 @@ def _forms_from_zone_block(block: dict, file_id: str) -> tuple[list[dict], dict]
         return re.sub(r"\s+", "", "|".join(parts))
 
     text_units = ["\n".join(unit["lines"]) for unit in units if unit["kind"] == "text"]
-    letter_text = "\n".join(line.strip() for line in str(whole_text or "").splitlines())
     registered_keys: set[str] = set()
 
     def register_letter(chunk: str) -> bool:
@@ -473,19 +523,10 @@ def _forms_from_zone_block(block: dict, file_id: str) -> tuple[list[dict], dict]
             registered_keys.add(key)
         return True
 
-    claimed: list[str] = []
-    for chunk in text_units:
-        if register_letter(chunk):
-            claimed.append(chunk)
-    # 整块回退只扫描未被独立信函认领的残留碎片。直接把整块再跑一遍会把
-    # 第一封的称呼/正文与第二封的结语/签署拼成「第三封」幽灵模板。
-    residual = letter_text
-    for chunk in claimed:
-        residual = residual.replace(chunk, "\n", 1)
-    for fragment in re.split(r"\n\s*\n+", residual):
-        fragment = fragment.strip()
-        if fragment and fragment not in text_units:
-            register_letter(fragment)
+    # 空行只代表排版分段，不代表信件边界。先按「标题/称呼 → 结语/签章」
+    # 重新分组，再逐封识别；既不一信碎成多份，也不把相邻两封拼成第三份。
+    for chunk in _group_letter_chunks(text_units):
+        register_letter(chunk)
     # 格式区内的签署/电子版指令一并提取（常作为格式说明附在样表区）。
     seal = extract_seal_rule(whole_text)
     if seal:
@@ -829,6 +870,19 @@ def sync_scoring_remark_forms(workflow: dict, scoring_rows: list, file_id: str) 
         if not remarks:
             continue
         score_item = str(extra.get("score_item") or getattr(clause, "text", "") or "")[:60]
+        volume = str(extra.get("volume") or getattr(clause, "volume", "") or "")
+        if volume not in {"technical", "business", "price"}:
+            from icg.domain.scoring_table import scoring_volume
+            volume = scoring_volume(
+                score_item,
+                str(extra.get("criteria") or ""),
+                str(extra.get("category") or ""),
+                str(extra.get("quote") or getattr(clause, "quote", "") or ""),
+                str(extra.get("part_name") or ""),
+            )
+        business_side = volume in {"business", "price"}
+        target_volume = "business" if business_side else "technical"
+        placement = "business_volume" if business_side else "inline_section"
         page = int(getattr(clause, "page", 0) or 1)
         for constraint in remarks:
             kind = str((constraint or {}).get("kind") or "")
@@ -839,13 +893,13 @@ def sync_scoring_remark_forms(workflow: dict, scoring_rows: list, file_id: str) 
             if kind == "commitment_letter":
                 item = _form_item(
                     "commitment_letter", obj, "scoring_remark", file_id, page, text,
-                    target_volume="technical", placement="inline_section",
+                    target_volume=target_volume, placement=placement,
                     body_mandates=[text], closing_phrase="特此承诺。",
                 )
             elif kind == "formal_deliverable":
                 item = _form_item(
                     "formal_deliverable", obj, "scoring_remark", file_id, page, text,
-                    target_volume="technical", placement="inline_section",
+                    target_volume=target_volume, placement=placement,
                     fill_rules={"deliverable_object": obj, "instruction": text},
                 )
             elif kind == "seal":
@@ -856,7 +910,7 @@ def sync_scoring_remark_forms(workflow: dict, scoring_rows: list, file_id: str) 
                 )
             else:
                 continue
-            if score_item:
+            if score_item and not business_side:
                 item["_linked_scoring_keys"] = [score_item]
             items.append(item)
     # 源 C 条目并入本文件桶（重解析整桶替换后随本文件重新生成），再按有效文件重建活跃库；
@@ -874,6 +928,11 @@ def link_scoring_form_ids(workflow: dict) -> int:
     digest = workflow.get("tender_digest") or {}
     group_ids: dict[str, str] = {}
     for group in digest.get("scoring") or []:
+        # `_linked_scoring_keys` 只由技术评分行派生；回填 S 编号时也必须只看技术卷。
+        # 否则技术/商务同名评分行会让技术承诺函错链到先出现的商务 S 编号。
+        volume = str(group.get("volume") or "")
+        if volume not in {"", "technical"}:
+            continue
         name = re.sub(r"[\s，,、；;。()（）:：|]+", "", str(group.get("item") or ""))
         if name and group.get("id"):
             group_ids.setdefault(name, str(group["id"]))

@@ -100,6 +100,9 @@ test('simulated SSE renders stage capsule, safe markdown, smart scroll and final
   await expect(page.locator('.paper-wait')).toHaveCount(0);
 
   await expect(page.getByTestId('stream-cursor')).toBeVisible();
+  // 表格占位只在表头与分隔行尚未接上的短暂窗口出现。让等待器与滚动断言并行，
+  // 否则慢速 CI 做完整串行滚动验证后，滴显早已越过占位窗口，形成时序假失败。
+  const tablePlaceholderVisible = expect(page.getByTestId('stream-table-placeholder')).toBeVisible({ timeout: 35_000 });
   // 滚动断言先行：滴显时长有限，趁正文仍在生长时完成跟随/暂停/定位验证。
   const scroller = page.locator('.editor-scroll');
   // 等跟随滚动真实发生（scrollTop 明显离开顶部），后面的手动上翻才能构成有效偏差。
@@ -130,7 +133,7 @@ test('simulated SSE renders stage capsule, safe markdown, smart scroll and final
     return ratio > 0.5 && ratio < 0.95 && notAtEnd;
   }), { timeout: 5_000 }).toBe(true);
 
-  await expect(page.getByTestId('stream-table-placeholder')).toBeVisible({ timeout: 15_000 });
+  await tablePlaceholderVisible;
   await expect(page.locator('.paper-streaming-view table')).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId('streaming-paper-view')).toContainText('重点加粗承诺');
 

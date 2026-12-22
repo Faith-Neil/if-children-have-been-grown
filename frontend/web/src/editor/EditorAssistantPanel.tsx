@@ -45,6 +45,8 @@ export interface EditorAssistantPanelProps {
   sections?: SectionOption[];
   section?: string;
   setSection?: (value: string) => void;
+  /** 卷首导语纯导航态：不写回第一章。 */
+  preambleNavigation?: boolean;
   onSuggestSection?: () => void;
   /** 当前节的挂载要求与质量警示；只展示少量，避免面板变成说明书。 */
   sectionDetails?: { tenderPoints: string[]; qualityWarnings: string[]; source?: 'coverage' | 'redline' } | null;
@@ -91,6 +93,7 @@ export function EditorAssistantPanel({
   sections = [],
   section = '',
   setSection,
+  preambleNavigation = false,
   onSuggestSection,
   sectionDetails = null,
   selectionAvailable = false,
@@ -160,6 +163,16 @@ export function EditorAssistantPanel({
                 style={{ marginBottom: 8 }}
                 message={generating ? '正文生成中' : '写作助手待启用'}
                 description={generating ? '正文生成完成后可使用写作助手。' : '请先「开始生成」完成初稿，再使用写作助手。'}
+              />
+            )}
+            {preambleNavigation && (
+              <Alert
+                type="info"
+                showIcon
+                data-testid="preamble-navigation-hint"
+                style={{ marginBottom: 8 }}
+                message="已定位到卷首导语"
+                description="导语在第一章之前，请直接在正文卷首编辑；写作助手未把第一章作为替换目标。"
               />
             )}
             {sectionMode && (
@@ -236,7 +249,7 @@ export function EditorAssistantPanel({
                 <Space wrap size={6}>
                   <Button size="small" type="link" onClick={onViewInput}>查看来源</Button>
                   {technicalAssistant && onPreviewApply ? (
-                    <Button size="small" type="primary" loading={applying} disabled={combinedBusy || !held || !chapter || !!candidateIssue || numbersPending} onClick={() => onPreviewApply(candidate)} data-testid="apply-candidate">
+                    <Button size="small" type="primary" loading={applying} disabled={preambleNavigation || combinedBusy || !held || !chapter || !!candidateIssue || numbersPending} onClick={() => onPreviewApply(candidate)} data-testid="apply-candidate">
                       {applyModeLabel(candidate.apply_mode ?? 'replace_section')}
                     </Button>
                   ) : (

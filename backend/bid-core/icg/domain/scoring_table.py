@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 FACTOR_HEADS = ("评分因素", "评审因素", "评分项目", "评审项目", "评分内容", "评审内容", "评价指标", "考核内容", "评分项", "指标名称", "评分细项")
-CRITERIA_HEADS = ("评分标准", "评审标准", "评分细则", "评审细则", "评分办法", "评分说明", "评分依据")
+CRITERIA_HEADS = ("评分标准", "评审标准", "评分细则", "评审细则", "评分办法", "评分方法", "评分说明", "评分依据")
 SCORE_HEADS = ("分值", "分数", "满分", "标准分", "权重", "分值范围", "得分范围", "最高得分")
 CATEGORY_HEADS = ("评分类别", "评审类别", "类别", "评分模块")
 NUMBER_HEADS = ("序号", "条款号", "编号")
@@ -169,6 +169,21 @@ def weight_only_header(cells: list[str], col_map: dict[str, int] | None = None) 
         return False
     score_idx = mapping["score"]
     return score_idx < len(cells) and "权重" in re.sub(r"\s+", "", str(cells[score_idx] or ""))
+
+
+def weight_only_row_has_detail(cells: list[str], col_map: dict[str, int]) -> bool:
+    """权重候选表的数据行带有未映射实质描述列时，它不是纯汇总表。
+
+    表头变体（如空白第三列）可能只映射出「因素 + 权重」；只要行内额外列出现
+    非数字、非序号的分档/方法描述，就恢复按明细评分表解析，绝不整表误杀。"""
+    mapped = set(col_map.values())
+    for index, cell in enumerate(cells):
+        if index in mapped:
+            continue
+        compact = re.sub(r"\s+", "", str(cell or ""))
+        if len(compact) >= 4 and parse_score(compact) is None and not re.fullmatch(r"[\d.\s、．()（）-]+", compact):
+            return True
+    return False
 
 
 def has_verified_technical_scoring(table_rows: list, model_payload: dict | None) -> bool:
@@ -960,7 +975,10 @@ def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
                 continue
             if active_weight_only:
                 prose_run = 0
-                continue  # 权重汇总行不是逐项评审细则，不参与评分明细与镜像触发。
+                if weight_only_row_has_detail(cells, active_map):
+                    active_weight_only = False
+                else:
+                    continue  # 权重汇总行不是逐项评审细则，不参与评分明细与镜像触发。
             if len(cells) != (max(active_map.values()) + 1) and len(cells) > (max(active_map.values()) + 1):
                 pass  # 多格并入 criteria，仍按本表解析
             prose_run = 0

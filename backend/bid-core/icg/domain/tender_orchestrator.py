@@ -708,10 +708,17 @@ class TenderOrchestratorMixin:
             if draft.get("tender_digest"):
                 actual["tender_digest"] = draft["tender_digest"]
             chapter = _chapter(state, project_id, title)
-            previous = (actual.get("technical_outline") or {}).get("text") or ""
-            current = chapter.content or ""
-            if not (current.strip() and current != previous):
-                chapter.content = text
+            from icg.domain.technical_outline import migrate_outline_content
+            previous_outline = actual.get("technical_outline") or {}
+            migration = migrate_outline_content(
+                chapter.content or "",
+                previous_outline,
+                headings,
+                text,
+                carried_orphans=list(previous_outline.get("orphaned_content") or []),
+            )
+            chapter.content = migration["text"]
+            orphaned_content = migration["orphaned_content"]
             chapter.title = title
             for row in (actual.get("requirements") or {}).values():
                 if row.get("technical_clause"):
@@ -724,6 +731,7 @@ class TenderOrchestratorMixin:
                 "chapter_id": chapter.id,
                 "text": text,
                 "headings": headings,
+                "orphaned_content": orphaned_content,
                 "plan_validation": plan.get("validation"),
                 "outline_source": actual["outline_source"],
                 "tree_model_failed": failed,

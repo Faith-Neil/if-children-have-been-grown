@@ -435,6 +435,14 @@ def _entity_alias_match(holder: str, aliases: list[str] | set[str]) -> bool:
     return False
 
 
+def _entity_alias_match_as_is_first(holder: str, aliases: list[str] | set[str]) -> bool:
+    """先按原样名称匹配；未命中时才把句首轻介词视作语法成分剥离。"""
+    if _entity_alias_match(holder, aliases):
+        return True
+    stripped = _strip_entity_preposition(str(holder or ""))
+    return stripped != str(holder or "").strip() and _entity_alias_match(stripped, aliases)
+
+
 def _external_org_holder(holder: str, company_aliases: list[str] | set[str]) -> bool:
     """own 层条目的显像持有人是外单位组织时才拦截；人员姓名不构成外单位。"""
     normalized = _norm_entity(holder)
@@ -486,7 +494,7 @@ def _claim_subject_text(statement: str, claim_offset: int | None = None) -> str:
         return ""
     candidates: list[tuple[int, int, str]] = []
     for match in _COMPANY_LIKE.finditer(clause):
-        name = _strip_entity_preposition(match.group(0))
+        name = str(match.group(0) or "").strip()
         if not name or re.search(r"(我公司|本公司|我司|伙伴公司|合作公司)$", name):
             continue
         candidates.append((match.end(), match.start(), name))
@@ -648,7 +656,7 @@ def certification_hits(body: str, *, workflow: dict | None = None, materials: st
         subject_scope = subject_text or statement
         normalized_subject_scope = _norm_entity(subject_scope)
         if subject_text:
-            named_own = _entity_alias_match(subject_text, own_aliases)
+            named_own = _entity_alias_match_as_is_first(subject_text, own_aliases)
             own_subject = bool(re.search(r"我公司|本公司|投标人|我司", subject_text)) or named_own
             partner_subject = bool(re.search(r"合作方|联合体|分包|伙伴单位|伙伴公司", subject_text))
             company_subject = bool(_company_like_names(subject_text))

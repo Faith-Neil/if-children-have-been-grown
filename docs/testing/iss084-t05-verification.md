@@ -25,13 +25,15 @@
 
 | 门禁 | 实际命令 | 真实结果 |
 |---|---|---|
-| ISSUE-084 后端套件 | `python -m pytest -q tests/backend/test_iss084_*.py` | **209 passed / 0 failed**，18.59s |
+| ISSUE-084 后端套件 | `python -m pytest -q tests/backend/test_iss084_*.py` | **215 passed / 0 failed**，13.70s |
+| 封板指定后端回归 | `python -m pytest -q tests/backend/test_iss084_*.py tests/backend/test_iss076_kb_anonymize.py tests/backend/test_iss083_pr80_seal.py` | **237 passed / 0 failed**，27.35s |
+| 封板邻近后端回归 | `python -m pytest -q tests/backend/test_iss083_*.py tests/backend/test_iss076_review_closeout.py tests/backend/test_iss068_format_and_continuation.py tests/backend/test_iss079_export_verify.py tests/backend/test_iss080_parse_unification.py tests/backend/test_iss076_identity_scoring.py tests/backend/test_iss069_scoring_extract.py tests/backend/test_iss078_parse_granularity.py tests/backend/test_iss079_parse_sanitization.py` | **341 passed / 0 failed**，28.12s |
 | 指定邻近后端回归 | `python -m pytest -q tests/backend/test_iss083_*.py tests/backend/test_iss076_review_closeout.py tests/backend/test_iss068_format_and_continuation.py tests/backend/test_iss079_export_verify.py` | **248 passed / 0 failed**，40.36s |
 | 评分分流补充回归 | `python -m pytest -q tests/backend/test_iss080_parse_unification.py tests/backend/test_iss084_e2e_pipeline.py tests/backend/test_iss076_identity_scoring.py tests/backend/test_iss069_scoring_extract.py tests/backend/test_iss076_review_closeout.py tests/backend/test_iss083_pr80_seal.py tests/backend/test_iss083_scoring_volume.py tests/backend/test_iss078_parse_granularity.py tests/backend/test_iss079_parse_sanitization.py` | **190 passed / 0 failed**，8.59s |
-| 前端权威测试 | `pnpm --dir frontend/web test` | **827 passed / 0 failed** |
+| 前端权威测试 | `pnpm --dir frontend/web test` | **828 passed / 0 failed** |
 | 前端 TypeScript lint | `pnpm --dir frontend/web lint` | exit 0 |
 | 前端生产构建 | `pnpm --dir frontend/web build` | exit 0；`vite v8.3.4` 构建成功，3624 modules |
-| 核心 Playwright | `pnpm exec playwright test --config e2e/playwright.config.ts e2e/iss064-workflow-qc.spec.ts`（工作目录 `frontend/web`） | **7 passed / 0 failed**，47.6s |
+| 核心 Playwright 与流式 E2E | `pnpm --dir frontend/web exec playwright test --config e2e/playwright.config.ts e2e/streaming-ux.spec.ts e2e/iss064-workflow-qc.spec.ts` | **9 passed / 0 failed**，1.2m |
 | 端到端冒烟 | `python backend/bid-core/smoke_t06.py` | exit 0；`passed=true`，E1～E7 全部通过 |
 | OpenAPI 契约 | `python backend/bid-core/export_openapi.py --check` | exit 0；`[OK] OpenAPI contract (demo-v1.json) is 100% consistent with running FastAPI application.` |
 | 行数硬门禁 | `wc -l backend/bid-core/icg/domain/workflow_orchestrator.py` | 349 行；未修改且满足 ≤350 行 |
@@ -64,7 +66,7 @@
 
 ## 前端测试覆盖
 
-前端权威测试 827/827 覆盖本卡新增或升级的用户面契约：
+前端权威测试 828/828 覆盖本卡新增或升级的用户面契约：
 
 - 目录模式 Segmented 切换、`/plan` 请求载荷与回退原因轻量提示；
 - `saveDirectory` 透传 `rendering_genre`、`form_template_id`、`scoring_item_id`；
@@ -72,9 +74,28 @@
 - 解析页「形式与格式要求」折叠组的列结构、承诺函要求和签章/封装规则视图模型；
 - 红线台四个新根因中文标签；
 - `paragraph_index=null` 显示「整卷范围」且不同卷级问题不错并同组；
-- 导语/卷首断链定位提示可被写作助手预填。
+- 导语/卷首断链定位只滚动到卷首并给出导语编辑提示，写作助手不再把第一章绑成替换写回目标；
+- 目录模式切换后未匹配的原正文以结构化孤本保留、可见可查，重建同名标题可自动回迁。
 
-核心 Playwright `iss064-workflow-qc.spec.ts` 7/7 通过，覆盖页签顺序、解析后下一步、确认目录进入覆盖视图、三栏红线台、写作助手三种写回入口、撤销和前往检查导出。未运行全部 Playwright spec。
+封板实跑 `streaming-ux.spec.ts` + `iss064-workflow-qc.spec.ts` 共 9/9 通过，覆盖页签顺序、解析后下一步、确认目录进入覆盖视图、三栏红线台、写作助手三种写回入口、撤销、前往检查导出，以及模拟 SSE 的阶段胶囊、安全 Markdown、表格中间态、智能滚动、最终交接和失败回滚。未运行全部 Playwright spec。
+
+## PR #86 封板追加验证（CI 与 Devin Review 清零）
+
+本轮只追加一笔封板提交，修复 CI 两处失败与 Devin Review 指出的 7 个真实缺陷，并为每项锁定配对回归；状态保持 `in-review`，未推进 `done`。
+
+| 封板项 | 修复后的契约 | 锁定回归 |
+|---|---|---|
+| `test_iss076_kb_anonymize.py` 旧断言过期 | 显式注记或独立标记中的「需要核对」仍清除；普通正文动词用法完整保留 | `test_iss076_kb_anonymize.py` 更新断言 |
+| `stream-table-placeholder` E2E 超时 | 慢速 Chromium 下等待正文逼近底部后再写表格行，并在最终交接后按原始滚动意图恢复；不再因用户向上查看历史而误判失败 | `streaming-ux.spec.ts` 2/2 通过 |
+| 切目录模式/确认新目录丢正文 | 后端按 `task_id` 与标题回迁正文；未匹配的实质正文以结构化 `orphaned_content` 保留并在目录页可见，重建同名标题自动回迁；`technical_outline.text` 保持纯骨架，后续重建不会把已迁移正文误判成可覆盖骨架 | `test_iss084_outline_mode_switch.py`、目录页 Vitest |
+| 明细权重评分表被误杀 | 只有真正只有「因素 + 权重」且行内无细则内容的汇总表被排除；`评审因素/权重/评分方法` 且行含实质评分方法的明细表完整保留 | `test_iss084_pr5_final_seal.py` 正反对照 |
+| 空行分隔多段承诺函不入库 | 未认领碎片按信函结构边界分组；空行拆开的称呼/正文/结语/签章合成一封，两封相邻独立信函（含仅靠称呼起头的信函）不拼出第三份 | `test_iss084_pr5_final_seal.py` 正反对照 |
+| 评分备注承诺函跨卷串链 | 商务/价格评分备注派生的承诺函归商务卷、不进入技术评分链；技术行仍进技术链，同名行回填 S 编号时只看技术卷，互不串链 | `test_iss084_pr5_final_seal.py` |
+| 持证人名称误剥首字 | 先用原样候选匹配已登记公司/合作方；仅原样未命中时才尝试剥离句首介词 | `test_iss084_pr5_final_seal.py` 正反对照 |
+| 行政授权书边界误伤业务承诺函 | 标题覆盖标准委托变体；正文只排除实质投标代理句式，「由授权代表签署验收记录」不再误杀交付承诺函 | `test_iss084_pr5_final_seal.py` 正反对照 |
+| 导语断链误绑第一章写回 | `document:preamble` 只滚动至卷首并提示编辑导语，写作助手不提供第一节替换应用按钮 | `technical-assistant` 与前端接线 Vitest |
+
+封板追加后的权威结果：指定后端组合 **237 passed / 0 failed**；前端 **828 passed / 0 failed**；前端 TypeScript lint exit 0；前端生产构建 exit 0；两份 Playwright spec 共 **9 passed / 0 failed**；`smoke_t06.py` 12/12 项检查通过；OpenAPI `--check` exit 0；治理检查与治理测试 exit 0；`workflow_orchestrator.py` 仍为 349 行且未修改。
 
 ## smoke 与契约观察
 

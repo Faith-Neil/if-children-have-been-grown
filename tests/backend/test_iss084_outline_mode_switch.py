@@ -91,3 +91,69 @@ def test_plan_outline_mode_manual_topic_switch_is_transparent(client):  # noqa: 
     assert outline["outline_mode_reason"] == MANUAL_TOPIC_REASON
     assert not any(item.get("scoring_item_id") for item in outline["headings"])
     assert workspace["plan_confirmed"] is False
+
+
+def test_outline_mode_switch_preserves_unmatched_written_body_through_confirm(client):  # noqa: F811
+    """封板回归：主题目录已写正文 → 切评分镜像 → 确认新目录，未匹配正文不得被静默冲掉。"""
+    flow = ProjectFlow(client).ready()
+    chapter = _seed_technical_scoring(client, flow)
+    repository = client.app.state.service.repository
+    written_sentence = "用户已经写好的巡检正文：夜班每次巡检后必须当场签字确认。"
+
+    def seed_written_body(state):
+        workflow = state.workflows[flow.id]
+        outline = workflow["technical_outline"]
+        outline["headings"] = [
+            {"level": 1, "number": "1", "title": "技术服务方案", "task_id": "task-root"},
+            {"level": 1, "number": "2", "title": "巡检安排", "task_id": "task-inspection"},
+        ]
+        outline["text"] = "1 技术服务方案\n2 巡检安排\n"
+        state.chapters[chapter["id"]].content = (
+            "1 技术服务方案\n\n"
+            "2 巡检安排\n"
+            f"{written_sentence}\n"
+        )
+
+    repository.transaction(seed_written_body)
+    flow.write("/plan", _mode_payload(flow, chapter, "scoring_mirror"))
+    switched = flow.state()["technical_outline"]
+    orphans = switched.get("orphaned_content") or []
+    assert any(written_sentence in str(item.get("body") or "") for item in orphans)
+
+    confirm_payload = {
+        "scope": "technical",
+        "chapters": [{"id": chapter["id"], "title": chapter["title"], "volume": "technical"}],
+        "outline_title": switched["title"],
+        "outline_headings": [
+            {
+                "level": item.get("level"),
+                "title": item.get("title"),
+                "requirement_id": item.get("requirement_id"),
+                "task_id": item.get("task_id"),
+                "requirement_ids": item.get("requirement_ids") or [],
+                **{key: item[key] for key in ("rendering_genre", "form_template_id", "scoring_item_id", "score_weight", "word_budget") if key in item},
+            }
+            for item in switched["headings"]
+        ],
+        "confirm_outline": True,
+        "allow_unassigned": True,
+    }
+    flow.write("/plan", confirm_payload)
+    confirmed = flow.state()["technical_outline"]
+    confirmed_orphans = confirmed.get("orphaned_content") or []
+    assert any(written_sentence in str(item.get("body") or "") for item in confirmed_orphans)
+
+    restore_payload = dict(confirm_payload)
+    restore_payload["confirm_outline"] = False
+    restore_payload["outline_headings"] = [
+        *confirm_payload["outline_headings"],
+        {"level": 1, "title": "巡检安排", "requirement_id": None, "task_id": None, "requirement_ids": []},
+    ]
+    flow.write("/plan", restore_payload)
+    stored_state = repository.read()
+    stored_chapter = stored_state.chapters[chapter["id"]]
+    stored_outline = stored_state.workflows[flow.id]["technical_outline"]
+    restored_outline = flow.state()["technical_outline"]
+    assert written_sentence in stored_chapter.content
+    assert written_sentence not in stored_outline["text"]  # outline.text 保持纯骨架，后续重建才不会把正文误判成可覆盖骨架
+    assert not any(written_sentence in str(item.get("body") or "") for item in restored_outline.get("orphaned_content") or [])

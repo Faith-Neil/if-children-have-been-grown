@@ -398,12 +398,20 @@ export type TechnicalHeading = {
   score_weight?: number | null;
   word_budget?: { min_words?: number; target_words?: number; max_words?: number } | null;
 };
+export type OutlineOrphanedContent = {
+  number?: string;
+  title: string;
+  task_id?: string;
+  body: string;
+  reason?: string;
+};
 export type TechnicalOutline = {
   title: string;
   chapter_id: string;
   outline_mode?: OutlineMode;
   outline_mode_reason?: string;
   headings: TechnicalHeading[];
+  orphaned_content?: OutlineOrphanedContent[];
   missing?: string[];
   unassigned_requirements?: UnassignedRequirementItem[];
   plan_validation?: PlanValidation | null;

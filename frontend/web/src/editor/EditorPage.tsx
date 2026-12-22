@@ -45,7 +45,7 @@ import {
 import { CiteCapsule, RichParagraphWithCites } from './CiteCapsule';
 import { SelectionBubble } from './SelectionBubble';
 import { EditorAssistantPanel } from './EditorAssistantPanel.tsx';
-import { sectionApplyPath, sectionsOf, takePrefill, type AssistantPrefill } from './technical-assistant.ts';
+import { assistantSectionForPrefill, sectionApplyPath, sectionsOf, takePrefill, type AssistantPrefill } from './technical-assistant.ts';
 import { SelectionRewritePanel, type RewriteSelection } from './SelectionRewritePanel.tsx';
 import { pasteNotice, type PastedParagraph } from './paste-notice.ts';
 import { paragraphAtOffset, paragraphsMatch } from './paragraph-keys.ts';
@@ -92,6 +92,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
   const [directoryCollapsed, setDirectoryCollapsed] = useState(false);
   const [unassignedModalOpen, setUnassignedModalOpen] = useState(false);
   const [outlineModeNotice, setOutlineModeNotice] = useState('');
+  const [orphanViewerOpen, setOrphanViewerOpen] = useState(false);
   const [factSheetOpen, setFactSheetOpen] = useState(false);
   const [commitmentOpen, setCommitmentOpen] = useState(false);
   const [removedRequirementIds, setRemovedRequirementIds] = useState<string[]>([]);
@@ -100,6 +101,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
   const [assistantDrawerOpen, setAssistantDrawerOpen] = useState(false);
   const [outlineDrawerOpen, setOutlineDrawerOpen] = useState(false);
   const [techSection, setTechSection] = useState('');
+  const [preambleNavigation, setPreambleNavigation] = useState(false);
   const [assistantPrefill, setAssistantPrefill] = useState<AssistantPrefill | null>(null);
   const [paperSelection, setPaperSelection] = useState<{ start: number; end: number; text: string } | null>(null);
   const [applyPreview, setApplyPreview] = useState<{
@@ -737,6 +739,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
   }
 
   const technicalOutline = workspace.technical_outline ?? null;
+  const orphanedOutlineContent = technicalOutline?.orphaned_content ?? [];
   // 目录模型失败时由专用告警（含「重新生成目录」）承担失败原因，parse-honesty 不再重复同一句话。
   const outlineFailure = outlineFailureState(workspace);
   const honesty = parseHonesty(workspace, { includeOutline: !outlineFailure.failed });
@@ -768,8 +771,14 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
     const prefill = takePrefill(workspace.project.id);
     if (!prefill) return;
     setAssistantPrefill(prefill);
-    const preamble = prefill.locate === 'preamble';
-    setTechSection(preamble ? (sectionsOf(technicalOutline)[0]?.key ?? prefill.section) : prefill.section);
+    const preamble = prefill.locate === 'preamble' || prefill.section === 'document:preamble';
+    setPreambleNavigation(preamble);
+    setTechSection(assistantSectionForPrefill(prefill));
+    if (preamble) {
+      ops.setSuggestion(null);
+      setSuggestionBinding(null);
+      setApplyPreview(null);
+    }
     ops.setInstruction(prefill.instruction);
     setRightTab('assistant');
     setAssistantCollapsed(false);
@@ -1095,6 +1104,10 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
   }
 
   function suggestCurrentSection() {
+    if (preambleNavigation || !techSection) {
+      setNotice('已定位到卷首导语；导语不属于第一章，请直接在正文卷首编辑，写作助手不会把第一章作为替换目标。');
+      return;
+    }
     const range = currentSectionRange;
     const selected = range ? selectionWithinSection(range, paperSelection) : null;
     if (applyMode === 'replace_selection' && !selected) {
@@ -1132,6 +1145,10 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
   }, [applyMode, techSection, paperSelection, candidate, suggestionBinding, currentSectionRange]);
 
   function openApplyPreview(value: Candidate) {
+    if (preambleNavigation) {
+      setNotice('卷首导语只做定位核对；请直接编辑导语，不能把建议写回第一章。');
+      return;
+    }
     if (!candidateMatchesBinding(value, suggestionBinding)) {
       setNotice('这份候选与当前写入模式、小节或选区不一致，请重新生成。');
       return;
@@ -1237,13 +1254,19 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
     });
   }
 
+  function chooseTechSection(value: string) {
+    setPreambleNavigation(false);
+    setTechSection(value);
+  }
+
   const renderAssistantPanel = (inDrawer = false) => (
     <EditorAssistantPanel
       rightTab={rightTab} setRightTab={setRightTab} candidate={candidate} candidateIssue={candidateIssue} instruction={ops.instruction} setInstruction={ops.setInstruction}
       combinedBusy={combinedBusy} held={held} canEdit={canEdit} canGenerate={canGenerate} chapter={chapter} planCurrent={planCurrent} modified={modified} workspace={workspace}
       chapterId={chapterId} onViewInput={() => ops.setInputOpen(true)} onShowDiff={ops.showDiff} onSuggest={ops.suggest}
       technicalAssistant
-      sections={assistantSections} section={techSection} setSection={setTechSection}
+      sections={assistantSections} section={techSection} setSection={chooseTechSection}
+      preambleNavigation={preambleNavigation}
       onSuggestSection={suggestCurrentSection}
       sectionDetails={assistantSectionDetails}
       selectionAvailable={Boolean(currentSectionRange && selectionWithinSection(currentSectionRange, paperSelection))}
@@ -1439,6 +1462,21 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
             )}
           </div>
         )}
+        {orphanedOutlineContent.length > 0 && (
+          <Alert
+            className="editor-notice"
+            type="warning"
+            showIcon
+            data-testid="outline-orphaned-content"
+            message={`有 ${orphanedOutlineContent.length} 段原正文未匹配到新目录`}
+            description={(
+              <Space size={6} wrap>
+                <span>正文已保留，不会静默丢失；重建同名标题可自动回迁。</span>
+                <Button size="small" type="link" onClick={() => setOrphanViewerOpen(true)} data-testid="view-outline-orphans">查看保留正文</Button>
+              </Space>
+            )}
+          />
+        )}
 
         <div className="editor-toolbar" data-testid="technical-editor-toolbar">
           <Space size={6} wrap>
@@ -1572,7 +1610,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
                 onActivity={() => lock.markActivity()}
                 sectionHeadings={chapterId === technicalOutline?.chapter_id ? technicalOutline.headings : []}
                 onSectionChange={section => {
-                  if (section && section.key !== techSection) setTechSection(section.key);
+                  if (section && section.key !== techSection) chooseTechSection(section.key);
                 }}
                 onSelection={range => {
                   selection.current = range ? { start: range.start, end: range.end } : null;
@@ -1740,6 +1778,23 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
           </div>
         </div>
       )}
+    </Modal>
+
+    <Modal
+      title="未匹配到新目录的原正文"
+      open={orphanViewerOpen}
+      onCancel={() => setOrphanViewerOpen(false)}
+      footer={<Button type="primary" onClick={() => setOrphanViewerOpen(false)}>知道了</Button>}
+      width="min(760px, 94vw)"
+      data-testid="outline-orphans-modal"
+    >
+      <p className="muted">这些内容已从旧目录保留。需要迁回时，在目录中重建同名标题并保存，系统会按标题自动回迁。</p>
+      {orphanedOutlineContent.map((item, index) => (
+        <div key={`${item.number}-${item.title}-${index}`} data-testid="outline-orphan-item" style={{ marginBottom: 14 }}>
+          <h4>{[item.number, item.title].filter(Boolean).join(' ')}</h4>
+          <pre className="section-apply-preview-text" style={{ maxHeight: 220, overflow: 'auto' }}>{item.body}</pre>
+        </div>
+      ))}
     </Modal>
 
     {/* 8. 正文版本冲突检测与合并弹窗 */}

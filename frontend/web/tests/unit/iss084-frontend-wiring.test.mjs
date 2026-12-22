@@ -38,9 +38,23 @@ test('preamble redline jumps carry locate hint and editor scrolls to document st
   const coverage = read('../../src/project/CoverageView.tsx');
   const editor = read('../../src/editor/EditorPage.tsx');
   const paper = read('../../src/editor/PaperEditor.tsx');
+  const panel = read('../../src/editor/EditorAssistantPanel.tsx');
   assert.ok(coverage.includes("locate: sectionKey === 'document:preamble' ? 'preamble' : undefined"));
   assert.ok(editor.includes('paperRef.current?.scrollToDocumentStart()'));
+  assert.ok(editor.includes('setTechSection(assistantSectionForPrefill(prefill))'));
+  assert.ok(!editor.includes("preamble ? (sectionsOf(technicalOutline)[0]?.key ?? prefill.section)"));
+  assert.ok(editor.includes('preambleNavigation={preambleNavigation}'));
+  assert.ok(panel.includes('data-testid="preamble-navigation-hint"'));
+  assert.ok(panel.includes('disabled={preambleNavigation || combinedBusy'));
   assert.ok(paper.includes('scrollToDocumentStart: () =>'));
+});
+
+test('editor surfaces preserved unmatched outline body instead of hiding data loss', () => {
+  const editor = read('../../src/editor/EditorPage.tsx');
+  assert.ok(editor.includes('data-testid="outline-orphaned-content"'));
+  assert.ok(editor.includes('data-testid="view-outline-orphans"'));
+  assert.ok(editor.includes('data-testid="outline-orphans-modal"'));
+  assert.ok(editor.includes('orphanedOutlineContent.map'));
 });
 
 test('manual queue uses whole-volume label instead of paragraph arithmetic for null scope', () => {
