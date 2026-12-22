@@ -19,10 +19,10 @@
 命令：
 
 ```bash
-python -m pytest -q tests/backend/test_iss084_deviation_and_index_docx.py tests/backend/test_iss084_export_qa_atomic.py tests/backend/test_iss083_cross_dedupe.py tests/backend/test_iss065_writing_quality_and_sanitizer.py
+python -m pytest -q tests/backend/test_iss084_deviation_and_index_docx.py tests/backend/test_iss084_export_qa_atomic.py tests/backend/test_iss068_format_and_continuation.py tests/backend/test_iss083_cross_dedupe.py tests/backend/test_iss065_writing_quality_and_sanitizer.py tests/backend/test_iss079_export_verify.py
 ```
 
-结果：`53 passed in 7.94s`，exit 0。
+结果：`76 passed in 9.40s`，exit 0。
 
 覆盖要点：
 
@@ -37,7 +37,14 @@ python -m pytest -q tests/backend/test_iss084_deviation_and_index_docx.py tests/
 - QA 连续编号通过、跳号/悬空/缺标题硬阻断、内部标记与超长占位符硬阻断；
 - 拉丁四层白名单（含 `MON_GET_DATABASE`、`SQL0964C`、`APT_CONFIG_FILE`、`RTO/RPO` 等）零误报，普通英文残留只提示；
 - blob `.tmp` validator 成功/失败路径、fsync、原子转正与失败清理；
-- `render_batch` validator 集成与自定义 render 兼容。
+- `render_batch` validator 集成与自定义 render 兼容；
+- 通用导出路径在装配和附件偏移计算前净化 `[证:...]`，带附件导出后 Word 无证据内部标记残留；
+- 已确认目录中的带标点标题（如 `1.1 巡检，安全与应急措施`）保留为正式 Heading，未被伪标题启发式降级；
+- 已确认四级标题生成 `_Sec_1_1_1_1` 书签，卷首索引超链接与 `PAGEREF` 闭环；
+- `SELECT * FROM ...`、`select count(*)`、`*.log`、`/var/log/*` 等 SQL/命令行通配符在导出 Word 中完整保留；
+- 无独立子项分值的多叶映射只打印一次父分值，并汇总多个章节/页码；
+- 无 `remark` 列的五列旧表把正/负偏离状态与 `deviation_reason` 合并进“偏离说明”列；显式纯状态枚举列不混入说明；
+- `deviations_only` 在 `effective_response_type` 投影后过滤，矩阵空值但正文已正偏离的非核心条款正确入表。
 
 ### 1.2 补充导出回归
 
@@ -101,7 +108,37 @@ git diff --check
 
 结果：exit 0（仅 Git 输出既有 LF/CRLF 提示，无 whitespace error）。
 
-## 2. 结构级实跑证据摘要
+## 2. PR #85 封板复核（追加最终提交前）
+
+本轮针对 CI `backend` 失败与评审指出的 7 个真实缺陷做了最终止损复核，最终指定的 6 个 pytest 文件合并执行为 `76 passed in 9.40s`，exit 0。除上表覆盖点外，另执行以下补充兼容回归：
+
+```bash
+python -m pytest -q tests/backend/test_tv_m0_t28_export_deviation.py tests/backend/test_tv_m0_t29_precision_export.py tests/backend/test_technical_only.py::test_technical_only_checks_finalizes_and_exports_one_word_without_merge_checklist
+```
+
+结果：`38 passed in 3.78s`，exit 0。
+
+本轮另完成过的定向/集成核验包括：
+
+- `test_iss066_sanitizer_and_fact_guard.py`：`11 passed`，确认净化器事实保护兼容；
+- `test_docx_markdown.py`、`test_export_batch.py`、`test_reference_flow.py` 与两份精度/偏离导出回归的组合：`66 passed`；
+- `test_export_template_attachments.py` 与 technical-only 导出兼容组合：`12 passed`；
+- 批次导出集成用例直接提交含合法 `[证:ev-iso9001]` 的章节并插入 PNG 附件，导出 Word 可打开、附件图像存在，XML 中无 `[证:` 残留。
+
+封板项逐项结论：
+
+| 封板项 | 回归结论 |
+|---|---|
+| 行首闭合粗体引导词 | `test_iss068_format_and_continuation.py` 全文件通过，`**7×24小时远程支持：**` 保留为 Word 原生粗体 |
+| 通用导出证据引用净化 | 含 `[证:ev-iso9001]` 且带附件的批次导出成功，Word XML 无 `[证:` 残留 |
+| 带标点确认标题 | 两级标题保留，QA 通过，`render_batch` 端到端线程化传递已确认标题身份 |
+| 四级标题书签 | `_Sec_1_1_1_1`、索引 hyperlink 与 `PAGEREF` 同时存在，TOC 深度仍是 1～3 |
+| SQL/命令行通配符 | `SELECT * FROM inspection_results` 在导出 Word XML 中完整保留，孤立/单星强调仍剥离 |
+| 多叶无子分分值 | 20 分只出现一次，两个章节/页码汇总在同一行 |
+| 五列偏离说明合并 | “偏离说明”列输出 `正偏离：15分钟响应优于30分钟`；纯状态枚举列仍只输出状态 |
+| deviations_only 有效状态过滤 | 矩阵空值、正文 15 分钟优于招标 30 分钟的非核心条款正确入表；核心条款必入表规则保留 |
+
+## 3. 结构级实跑证据摘要
 
 单元与集成测试直接解开 docx XML 核验了以下结构：
 
@@ -113,7 +150,7 @@ git diff --check
 - `settings.xml` 已保持 `<w:updateFields w:val="true"/>`；
 - validator 在 `.tmp` 文件上重开 Zip，失败时不存在目标快照且 `.tmp-*` 清空。
 
-## 3. 探索性全量后端回归记录（非本卡极速门禁）
+## 4. 探索性全量后端回归记录（非本卡极速门禁）
 
 曾执行：
 
@@ -129,7 +166,7 @@ python -m pytest tests/backend -q
 
 由于该全量轮次发生在上述修正与授权测试更新之前，且共享工作区混入其他并行未提交实现，它不作为本 PR 的干净全量结论；全量回归以 GitHub CI 对本 PR 实际 diff 的结果为准。
 
-## 4. 覆盖范围与局限
+## 5. 覆盖范围与局限
 
 已覆盖：
 

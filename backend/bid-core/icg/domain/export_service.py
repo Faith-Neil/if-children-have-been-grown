@@ -40,6 +40,18 @@ def section_ref_numbers(outline: dict | None) -> dict[str, str]:
     return out
 
 
+def confirmed_heading_identities(outline: dict | None) -> list[str]:
+    """已确认目录标题的显示身份（编号+标题）；标点是标题本体，导出层不得按伪标题启发式误降级。"""
+    identities: list[str] = []
+    for heading in ((outline or {}).get("headings") or []):
+        number = str(heading.get("number") or "").strip()
+        title = str(heading.get("title") or "").strip()
+        text = (number + " " + title).strip() if number else title
+        if text and text not in identities:
+            identities.append(text)
+    return identities
+
+
 def _obj_get(value: Any, key: str, default: Any = None) -> Any:
     if isinstance(value, dict):
         return value.get(key, default)
@@ -155,9 +167,13 @@ def technical_export_parts(workflow: dict, title: str, content: str, *, model: A
 
 
 def docx_render_options(workflow: dict, volume: str, *, style: Any = None) -> dict:
-    """导出渲染期上下文（不入库）：动态锚点映射与技术分册卷首《评标索引表》 XML。"""
+    """导出渲染期上下文（不入库）：动态锚点映射、已确认标题身份与技术分册卷首《评标索引表》 XML。"""
     outline = workflow.get("technical_outline") or {}
-    options = {"section_refs": section_ref_numbers(outline), "scoring_index_xml": ""}
+    options = {
+        "section_refs": section_ref_numbers(outline),
+        "confirmed_headings": confirmed_heading_identities(outline),
+        "scoring_index_xml": "",
+    }
     if volume == "technical":
         from icg.domain.scoring_index_docx import build_scoring_index_xml
         options["scoring_index_xml"] = build_scoring_index_xml(workflow, outline, style=style)
@@ -327,9 +343,10 @@ class ExportServiceMixin(CheckOrchestratorMixin):
                 filename = names[volume]
                 doc_title = self._mask(project.name) + " — " + name
                 doc_content, line_ends = "", {}
+                from icg.domain.export_sanitizer import sanitize_markdown
                 for c in selected:
-                    block = chapter_export_block(self._mask(c.title),
-                                                 self._mask(resolve_fact_variables(state, project_id, c.content)))
+                    chapter_body = sanitize_markdown(self._mask(resolve_fact_variables(state, project_id, c.content)))
+                    block = chapter_export_block(self._mask(c.title), chapter_body)
                     doc_content += ("\n\n" if doc_content else "") + block
                     line_ends[c.id] = len(doc_content.splitlines()) - 1  # 本章最后一行，附件插在它后面
                 plan, skipped = ([], []) if payload.get("insert_attachments") is False else export_plan(

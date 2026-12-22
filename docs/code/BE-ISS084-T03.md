@@ -21,6 +21,8 @@
 - `deviation_table_rows`：逐条取 `technical_volume._deviation_entries` 的确认目录叶子和条款 SSOT，按列角色装配 `seq / clause_no / tender_req / bid_response / deviation_status / section_page_ref / remark`。
 - `_effective_status`：调用 `technical_response_distill.effective_response_type`。人工矩阵值仍优先，但核心实质性条款即使人工/矩阵为 `deviate`，也因资料缺口不允许系统直接填负偏离，导出为 `无偏离（资料缺口，须人工确认）` 并在备注列提示人工确认；非核心条款的人工负偏离不被抹掉。
 - `_ledger_commitments` + `_merge_commitments`：把 `commitment_ledger` 中未拒绝、未越权、非缺证据的冻结值单向并入本标响应简述；不拿历史标书或外部项目事实填表。
+- `deviations_only` 不再用旧矩阵空值提前过滤候选行；先计算 `effective_response_type`，再排除非核心且非正/负偏离的条款，核心实质性条款必入表规则不变。
+- 无独立 `remark` 列且状态列表头为“偏离说明”的五列旧表，只在显示状态为正/负偏离时把 `deviation_reason`（兼容旧 `reason`）合并进该列；表头不含“说明”的显式纯状态枚举列保持只写状态。
 - 只有正文命中不足的兜底池才调用既有 `technical_deviation_llm.refine_deviation_fallbacks`，并保留其门禁、缓存与审计；模型不可用仍保持确定性导出主干。
 
 `render_deviation_table` 用于独立附件，带表题；`render_deviation_section_markdown` 用于目录中已挂载的偏离表节，返回节正文表格、不重复携带节标题。二者共享同一实现，避免第二轨。
@@ -43,12 +45,13 @@
 
 - 评分项来源为 `workflow.tender_digest.scoring`（兼容少数旧字段入口）。
 - 技术叙述型项映射到确认目录叶子章节；多子项按叶子小节逐行展开，分值优先取子项分值。
+- 同一评分项映射到多个叶子且没有任何独立子项分值时，行计划只生成一行：父分值出现一次，多个章节超链接和 `PAGEREF` 在同一行汇总，避免评委误读为重复计分。
 - 章节映射优先使用 `scoring_item_id` / 子项 ID / 评分点 ID；父章归属用于避免不同评分组的局部子号误配；需求 ID 交集作为兼容回退。
 - 叙述型：对应章节列是 `第 X.Y 节 标题` 的内部超链接，页码列为 `PAGEREF _Sec_X_Y \h`。
 - 混合型：同一行同时指向本册技术小节和商务分册证明材料，页码列为本册 `PAGEREF` + `/ 商务分册`。
 - 纯举证 / 商务项、价格项不强行指向技术正文，分别指引商务分册和报价文件 / 开标一览表。
 
-`infra/docx_style.py` 在每个 `level <= 3` 的编号标题写入两套书签：原目录 `_Toc000xxx` 不变，新增 `_Sec_*`（如 `1.2 -> _Sec_1_2`）。书签名只保留字母、数字、下划线并守 40 字符上限；重复书签自动忽略后者，避免坏 XML。
+`infra/docx_style.py` 在每个 `level <= 3` 的编号标题写入两套书签；已确认的四级标题也生成 `_Sec_*`（不改变 TOC 仍只列一至三级）：原目录 `_Toc000xxx` 不变，新增 `_Sec_*`（如 `1.2 -> _Sec_1_2`）。书签名只保留字母、数字、下划线并守 40 字符上限；重复书签自动忽略后者，避免坏 XML。
 
 正文、列表和表格单元格里的 `[[ref:task_id]]` 由 `_linked_runs` 拆成普通 run + `<w:hyperlink w:anchor="_Sec_...">`。偏离表专用的整格 `详见第 [[ref:task_id]] 节` 还会追加 `PAGEREF` 复合域；目录页之后的卷首索引也自带 `PAGEREF`。独立附件正文没有对应 `_Sec_*` 书签时保留实时章号纯文本，不写悬空 hyperlink/PAGEREF。`settings.xml` 原有 `<w:updateFields w:val="true"/>` 保持不变，Word / WPS 打开时刷新真实页码。
 
@@ -56,12 +59,15 @@
 
 `export_sanitizer.strip_literal_stars` 原先把闭合 `**短语**` 也剥成纯文本，导致评分目视锚点在 Word 里失去加粗。现在：
 
-1. 合法闭合、长度 2～45、无换行/管道符的 `**核心短语**` 先占位保护；
+1. 合法闭合、长度 2～45、无换行/管道符的 `**核心短语**` 先占位保护，行首闭合引导词也不例外；
 2. 单星号强调、孤立未闭合星号与行首伪标题星号仍剥离；
 3. 数字间乘号如 `7*24` / `5*8` 不动；
-4. 占位再恢复给 `docx_markdown.runs()`。
+4. SQL / 命令行通配符先按上下文占位保护，包括 `SELECT * FROM`、`count(*)`、`ls *`、`cat *.log` 与路径通配符；
+5. 占位再恢复给 `docx_markdown.runs()`。
 
 `docx_markdown.Block` 新增 `cell_xml_runs`，表格单元格不再只剩纯文本；`docx_style._table` 用这些 runs 输出原生 `<w:b/>`。因此导出 XML 里没有 markdown 双星号源码，但视觉粗体保留。
+
+导出渲染还会把确认目录的“编号 + 标题”身份传入 `docx_markdown.blocks`。命中确认身份的标题即使带逗号、顿号或较长专名，也直接保留为正式 Heading，不参与伪标题降级和内部编号重排；该启发式只继续作用于未确认的模型生成标题。
 
 启用卷首索引时，`technical_export_parts` 调用 `inject_scoring_scorecard(..., scoring_index_enabled=True)`，旧“评分对照节局部补丁”自动旁路，避免同一评分导航信息出现两套。
 
@@ -98,13 +104,13 @@
    - 独立附件始终用同一渲染轨生成；
    - 整册 sanitize 并扫描 dangling anchor。
 3. `render_batch` 调 `_render`。
-4. `_render` 调 `build_docx(..., scoring_index_xml, section_refs)`。
+4. `_render` 调 `build_docx(..., scoring_index_xml, section_refs, confirmed_headings)`。
 5. `put_blob(..., validator=docx_validator(...))` 原子落盘。
 6. 独立偏离表 docx 也走同一 validator（不强制技术正文目录对照）。
 
 ### 双卷导出
 
-1. 组装技术 / 商务 documents。
+1. 组装技术 / 商务 documents；每章正文先做 `sanitize_markdown`，再装配章节块并计算附件插入行号，因此合法 `[证:...]` 等内部引用不会进入通用导出 Word，`export_qa` 仍是畸形残留的硬门禁。
 2. 扫描跨章锚点审计。
 3. `render_batch(..., validators=docx_validators(...), render_options={volume: docx_render_options(...)})`。
 4. 技术分册额外插入卷首《评标索引表》XML；商务分册不插入但仍做 docx 结构与原子落盘 QA。

@@ -168,6 +168,27 @@ def _row_score(item: dict, heading: dict) -> str:
     return _score_text(item.get("score"))
 
 
+def _has_explicit_sub_score(item: dict, heading: dict) -> bool:
+    sub = _matching_sub_item(item, heading)
+    return sub is not None and sub.get("score") not in (None, "")
+
+
+def outline_available_anchors(outline: dict | None) -> set[str]:
+    """已确认目录在正文中可稳定生成的 `_Sec_*` 书签集合；四级标题可引用但不进 TOC。"""
+    anchors: set[str] = set()
+    for heading in ((outline or {}).get("headings") or []):
+        number = str(heading.get("number") or "").strip()
+        try:
+            level = int(heading.get("level") or 1)
+        except (TypeError, ValueError):
+            level = 1
+        if number and level <= 4:
+            anchor = section_bookmark_name(number)
+            if anchor:
+                anchors.add(anchor)
+    return anchors
+
+
 def index_row_plan(workflow: dict, outline: dict) -> list[dict[str, Any]]:
     """把评分清单展开为卷首索引行；测试与 XML 渲染共用同一确定性映射。"""
     plan: list[dict[str, Any]] = []
@@ -176,6 +197,16 @@ def index_row_plan(workflow: dict, outline: dict) -> list[dict[str, Any]]:
         item_name = str(item.get("item") or item.get("score_item") or "评分项").strip() or "评分项"
         matches = _heading_matches(item, outline or {}) if volume == "technical" else []
         if volume == "technical" and mode in {"narrative", "hybrid"} and matches:
+            explicitly_scored = [heading for heading in matches if _has_explicit_sub_score(item, heading)]
+            if len(matches) > 1 and not explicitly_scored:
+                first = matches[0]
+                plan.append({
+                    "item": item_name, "score": _score_text(item.get("score")), "volume": volume,
+                    "response_mode": mode, "heading": first, "headings": matches,
+                    "number": str(first.get("number") or "").strip(),
+                    "title": str(first.get("title") or "").strip(),
+                })
+                continue
             for heading in matches:
                 extra = _sub_title(item, heading)
                 label = item_name + (f"／{extra}" if extra and extra not in item_name else "")
@@ -221,25 +252,55 @@ def _text_cell(text: str, style: DocxStyle, *, bold: bool = False, width: int = 
     return _cell(_run(text, font, pt, bold=bold), width)
 
 
-def _location_xml(row: dict, style: DocxStyle) -> tuple[str, str]:
-    """返回（对应章节列 XML、页码列 XML）。"""
+def _row_headings(row: dict) -> list[dict]:
+    headings = [heading for heading in (row.get("headings") or []) if isinstance(heading, dict)]
+    if headings:
+        return headings
+    if row.get("number"):
+        return [{"number": row.get("number"), "title": row.get("title") or ""}]
+    return []
+
+
+def _join_xml(parts: list[str], separator: str) -> str:
+    return separator.join(part for part in parts if part)
+
+
+def _location_xml(row: dict, style: DocxStyle, available_anchors: set[str] | None = None) -> tuple[str, str]:
+    """返回（对应章节列 XML、页码列 XML）；只为实际会写出的 `_Sec_*` 书签生成链接与 PAGEREF。"""
     font, pt = _fonts(style)
     volume, mode = row["volume"], row["response_mode"]
-    number, title = row.get("number") or "", row.get("title") or ""
-    anchor = section_bookmark_name(number) if number else ""
     if volume == "price":
         return _run("详见《报价文件 / 开标一览表》", font, pt), _run("详见报价文件", font, pt)
     if volume == "business" or mode == "evidentiary":
         return _run("详见《商务分册》资信及证明材料相关章节", font, pt), _run("详见商务分册", font, pt)
-    if not anchor:
+    headings = _row_headings(row)
+    if not headings:
         return _run("详见本册相关章节", font, pt), _run("待排版更新", font, pt)
-    chapter_text = f"第 {number} 节 {title}".strip()
+
+    location_parts: list[str] = []
+    page_parts: list[str] = []
+    for index, heading in enumerate(headings):
+        number = str(heading.get("number") or "").strip()
+        title = str(heading.get("title") or "").strip()
+        anchor = section_bookmark_name(number) if number else ""
+        chapter_text = f"第 {number} 节 {title}".strip()
+        linkable = bool(anchor and (available_anchors is None or anchor in available_anchors))
+        if mode == "hybrid" and index == 0:
+            chapter_text = "技术方案详见本册" + chapter_text
+        if linkable:
+            location_parts.append(_hyperlink(anchor, chapter_text, style))
+            page_parts.append(_pageref(anchor, style))
+        else:
+            location_parts.append(_run(chapter_text, font, pt))
+            page_parts.append(_run("待排版更新", font, pt))
+    separator = _run("；", font, pt)
+    page_separator = _run(" / ", font, pt)
+    location = _join_xml(location_parts, separator)
+    page = _join_xml(page_parts, page_separator)
     if mode == "hybrid":
-        location = (_hyperlink(anchor, f"技术方案详见本册{chapter_text}", style)
-                    + _run("；客观业绩/证书原件详见《商务分册》对应证明材料节", font, pt))
-        page = _pageref(anchor, style) + _run(" / 商务分册", font, pt)
-        return location, page
-    return _hyperlink(anchor, chapter_text, style), _pageref(anchor, style)
+        location += _run("；客观业绩/证书原件详见《商务分册》对应证明材料节", font, pt)
+        page += _run(" / 商务分册", font, pt)
+    return location, page
 
 
 def _resolve_style(style: DocxStyle | dict | None) -> DocxStyle:
@@ -251,11 +312,14 @@ def _resolve_style(style: DocxStyle | dict | None) -> DocxStyle:
     return DEFAULT_DOCX_STYLE
 
 
-def build_scoring_index_xml(workflow: dict, outline: dict | None, *, style: DocxStyle | dict | None = None) -> str:
+def build_scoring_index_xml(workflow: dict, outline: dict | None, *, style: DocxStyle | dict | None = None,
+                            available_anchors: set[str] | None = None) -> str:
     """生成插入目录后、正文第一章前的卷首《评标索引表》XML；无评分清单时返回空串。"""
     rows = index_row_plan(workflow, outline or {})
     if not rows:
         return ""
+    if available_anchors is None:
+        available_anchors = outline_available_anchors(outline)
     chosen = _resolve_style(style)
     font, pt = chosen.table_font, chosen.table_pt
     borders = "".join(f'<w:{edge} w:val="single" w:sz="4" w:color="777777"/>'
@@ -271,7 +335,7 @@ def build_scoring_index_xml(workflow: dict, outline: dict | None, *, style: Docx
     xml += '<w:tr><w:trPr><w:tblHeader/></w:trPr>' + "".join(
         _text_cell(text, chosen, bold=True, width=width) for text, width in zip(headers, widths)) + '</w:tr>'
     for row in rows:
-        location, page = _location_xml(row, chosen)
+        location, page = _location_xml(row, chosen, available_anchors)
         xml += '<w:tr>'
         xml += _text_cell(str(row.get("item") or ""), chosen, width=2300)
         xml += _text_cell(str(row.get("score") or ""), chosen, width=800)

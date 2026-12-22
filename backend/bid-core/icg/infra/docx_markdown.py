@@ -58,6 +58,19 @@ _SENTENCE_PUNCT = re.compile(r"[。！？；;，,]")
 _NUM_PREFIX = re.compile(r"^\d+(?:\.\d+)*[.、]?\s+")
 
 
+def heading_identity(text: str) -> str:
+    """目录身份比较键：忽略 Markdown/空白差异，但完整保留标题自带逗号等标点。"""
+    return re.sub(r"[\s#*`_]+", "", str(text or "")).strip()
+
+
+def _confirmed_keys(confirmed_headings=None) -> set[str]:
+    if not confirmed_headings:
+        return set()
+    if isinstance(confirmed_headings, str):
+        confirmed_headings = [confirmed_headings]
+    return {key for key in (heading_identity(item) for item in confirmed_headings) if key}
+
+
 def _demote_to_para(result: list[Block], clean_text: str, line_index: int) -> None:
     """整句式伪标题降级为正文；剥掉其携带的编号前缀，避免正文出现游离编号。"""
     body = _NUM_PREFIX.sub("", clean_text).strip() or clean_text
@@ -76,10 +89,14 @@ def _official_heading(numbered_match: re.Match | None, level: int) -> bool:
     return token[:1].isdigit() and token.count(".") <= 1
 
 
-def _append_heading_blocks(result: list[Block], level: int, text: str, line_index: int) -> None:
+def _append_heading_blocks(result: list[Block], level: int, text: str, line_index: int,
+                           confirmed: set[str] | None = None) -> None:
     """标题进入 Word 前做确定性防污染：无编号一级标题降级加粗正文；整句式/超长/引导语伪标题降级正文。"""
     clean_text = str(text or "").strip()
     if not clean_text:
+        return
+    if heading_identity(clean_text) in (confirmed or set()):
+        result.append(Block("heading", (line_index, line_index), level=level, runs=runs(clean_text)))
         return
     numbered_match = re.match(r"^(?:第?[一二三四五六七八九十百]+[章节部分篇]|\d+(?:\.\d+)*)[、.\s]", clean_text)
     numbered = bool(numbered_match)
@@ -113,7 +130,7 @@ def _cells(line: str) -> list[str]:
     return [cell.strip() for cell in inner.split("|")]
 
 
-def _renumber_headings(result: list[Block]) -> None:
+def _renumber_headings(result: list[Block], confirmed: set[str] | None = None) -> None:
     """正文内部编号子标题按同一父级出现顺序连续重排，消灭伪标题降级后的跳号。
 
     只处理内部子标题（`###` 及以下层级，或 ≥3 段编号）；`#`/`##` 且 ≤2 段的
@@ -130,6 +147,14 @@ def _renumber_headings(result: list[Block]) -> None:
             continue
         old_number = match.group(1)
         parts = old_number.split(".")
+        if heading_identity(block.text) in (confirmed or set()):
+            if block.level <= 2 and len(parts) <= 2:
+                counters.clear()
+                prefix_map.clear()
+            elif len(parts) >= 2:
+                parent = ".".join(parts[:-1])
+                counters[parent] = max(counters.get(parent, 0), int(parts[-1]))
+            continue
         official = block.level <= 2 and len(parts) <= 2
         # 先按已生效的父级重排映射级联迁移（孙级随父级改号换前缀）
         for old_prefix in sorted(prefix_map, key=len, reverse=True):
@@ -157,7 +182,8 @@ def _renumber_headings(result: list[Block]) -> None:
                 block.runs = [(new_number + block.text[len(literal):], False)]
 
 
-def blocks(content: str) -> list[Block]:
+def blocks(content: str, confirmed_headings=None) -> list[Block]:
+    confirmed = _confirmed_keys(confirmed_headings)
     lines = [] if content == "" else content.splitlines()
     result: list[Block] = []
     index = 0
@@ -165,7 +191,7 @@ def blocks(content: str) -> list[Block]:
         line = lines[index]
         heading = _HEADING.match(line)
         if heading:
-            _append_heading_blocks(result, len(heading.group(1)), heading.group(2), index)
+            _append_heading_blocks(result, len(heading.group(1)), heading.group(2), index, confirmed)
             index += 1
             continue
         if _TABLE_ROW.match(line) and index + 1 < len(lines) and _TABLE_RULE.match(lines[index + 1]):
@@ -192,5 +218,5 @@ def blocks(content: str) -> list[Block]:
         else:
             result.append(Block("para", (index, index), runs=runs(line)))
         index += 1
-    _renumber_headings(result)
+    _renumber_headings(result, confirmed)
     return result

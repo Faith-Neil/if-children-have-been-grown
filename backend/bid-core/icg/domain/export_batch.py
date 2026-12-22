@@ -78,7 +78,8 @@ def _render(volume: str, document: dict, filename: str, *, options: dict | None 
     data = build_docx(record, project_name=document.get("project_name"), meta=docx_meta(document), style=style,
                       inserts=inserts, media=media,
                       scoring_index_xml=str(options.get("scoring_index_xml") or ""),
-                      section_refs=options.get("section_refs") or {})
+                      section_refs=options.get("section_refs") or {},
+                      confirmed_headings=options.get("confirmed_headings") or [])
     if not data or data[:2] != b"PK":
         raise ExportRenderError(volume, "生成的 Word 文件不完整")
     return data

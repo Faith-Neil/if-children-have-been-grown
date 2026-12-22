@@ -25,10 +25,9 @@ def test_strip_literal_stars_preserves_multiplication():
     assert "5*8" in out
 
 
-def test_sanitize_body_preserves_inline_legal_bold_and_strips_pseudo_heading():
+def test_sanitize_body_preserves_legal_bold_and_strips_single_star_emphasis():
     out = sanitize_body("**加粗小标题：**" + chr(10) + "正文*强调*并保留**核心短语**。", title="x")
-    assert "**加粗小标题：**" not in out
-    assert "加粗小标题：" in out
+    assert "**加粗小标题：**" in out
     assert "*强调*" not in out
     assert "**核心短语**" in out
 

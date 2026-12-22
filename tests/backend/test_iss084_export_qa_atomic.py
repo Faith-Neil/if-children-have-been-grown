@@ -7,16 +7,25 @@ from io import BytesIO
 from zipfile import ZipFile
 
 import pytest
+from cryptography.fernet import Fernet
+
+from test_reference_flow import ProjectFlow, client  # noqa: F401
 
 from icg.domain.domain import Export
 from icg.domain.export_batch import ExportRenderError, render_batch
 from icg.domain.export_qa import docx_validator, isolated_latin_warnings, validate_docx_file, verify_docx_structure
+from icg.domain.export_service import docx_render_options, docx_validators
 from icg.infra.blob_store import blob_dir, get_blob, put_blob
 from icg.infra.docx_style import build_docx
 
 
 def _docx(content: str) -> bytes:
     return build_docx(Export("", "", 1, "", "", "qa.docx", "合成项目", content))
+
+
+def _document_xml(data: bytes) -> str:
+    with ZipFile(BytesIO(data)) as archive:
+        return archive.read("word/document.xml").decode("utf-8")
 
 
 def _valid_outline() -> dict:
@@ -163,3 +172,111 @@ def test_render_batch_passes_docx_validator_into_atomic_blob_write(tmp_path, mon
     assert validated
     assert entry["blob"] and entry["docx_sha256"]
     assert not list(blob_dir().glob("**/.tmp-*"))
+
+
+def test_confirmed_heading_with_punctuation_stays_formal_heading_and_passes_structure_qa():
+    content = "\n".join([
+        "# 1 总体方案",
+        "正文。",
+        "## 1.1 巡检，安全与应急措施",
+        "正文。",
+        "## 1.2 生成式，伪标题",
+        "正文。",
+    ])
+    outline = {"headings": [
+        {"number": "1", "title": "总体方案"},
+        {"number": "1.1", "title": "巡检，安全与应急措施"},
+    ]}
+    confirmed = ["1 总体方案", "1.1 巡检，安全与应急措施"]
+    data = build_docx(
+        Export("", "", 1, "", "", "qa.docx", "合成项目", content),
+        confirmed_headings=confirmed,
+    )
+    result = verify_docx_structure(data, outline, {})
+    assert result["ok"] is True
+    assert result["heading_count"] == 2
+    xml = _document_xml(data)
+    assert xml.count('<w:pStyle w:val="Heading2"/>') == 1
+    assert "巡检，安全与应急措施" in xml
+
+    with pytest.raises(ExportRenderError, match="章节标题缺失"):
+        verify_docx_structure(_docx(content), outline, {})
+
+
+def _scan_png(size=(480, 320)) -> bytes:
+    from PIL import Image
+    buffer = BytesIO()
+    Image.new("RGB", size, (240, 240, 240)).save(buffer, "PNG")
+    return buffer.getvalue()
+
+
+def test_generic_batch_export_sanitizes_legal_evidence_citation_before_attachment_offsets(client, monkeypatch, tmp_path):
+    monkeypatch.setenv("ICG_SECRET_KEY", Fernet.generate_key().decode())
+    monkeypatch.setenv("ICG_BLOB_DIR", str(tmp_path))
+    flow = ProjectFlow(client).ready()
+    business_chapter = next(chapter for chapter in flow.state()["chapters"] if chapter["volume"] == "business")
+    evidence_id = next(
+        evidence
+        for row in flow.state()["requirements"]
+        if row["volume"] == "business"
+        for evidence in (row.get("evidence_ids") or [])
+    )
+    citation = f"[证:{evidence_id}]"
+    flow.commit(business_chapter["id"], f"商务正文：企业资质经核对{citation}，附件对应原件。")
+
+    upload = client.post(
+        f"/api/v1/library/{evidence_id}/attachments/raw",
+        params={"filename": "授权书.png"},
+        content=_scan_png(),
+        headers={**flow.headers, "Content-Type": "application/octet-stream"},
+    )
+    assert upload.status_code == 200, upload.text
+    attachment = upload.json()["attachment"]
+    patch = client.patch(
+        f"/api/v1/library/attachments/{attachment['id']}",
+        json={"is_sensitive": False},
+        headers=flow.headers,
+    )
+    assert patch.status_code == 200, patch.text
+
+    check = flow.check_all_volumes()
+    export = flow.write("/exports", {"check_id": check["id"], "kind": "internal", "volume": "all"})["export"]
+    business = next(volume for volume in export["volumes"] if volume["volume"] == "business")
+    assert len(business["attachments"]) == 1
+    response = client.get(business["download_url"], headers=flow.headers)
+    assert response.status_code == 200, response.text
+    xml = _document_xml(response.content)
+    assert "企业资质经核对" in xml
+    assert citation not in xml
+    assert "[证:" not in xml
+    assert evidence_id not in xml
+    assert "<w:drawing>" in xml
+
+
+def test_render_batch_threads_confirmed_heading_identity_and_structure_qa(tmp_path, monkeypatch):
+    monkeypatch.setenv("ICG_BLOB_DIR", str(tmp_path))
+    content = "\n".join([
+        "# 1 总体方案",
+        "正文。",
+        "## 1.1 巡检，安全与应急措施",
+        "正文。",
+    ])
+    outline = {"headings": [
+        {"number": "1", "title": "总体方案"},
+        {"number": "1.1", "title": "巡检，安全与应急措施"},
+    ]}
+    workflow = {"technical_outline": outline}
+    document = {"title": "合成项目", "content": content, "attachments": []}
+    entry = {"volume": "technical", "filename": "技术分册.docx"}
+
+    render_batch(
+        {"technical": document},
+        [entry],
+        validators=docx_validators(workflow, ["technical"]),
+        render_options={"technical": docx_render_options(workflow, "technical")},
+    )
+
+    xml = _document_xml(get_blob(entry["blob"]))
+    assert xml.count('<w:pStyle w:val="Heading2"/>') == 1
+    assert "巡检，安全与应急措施" in xml
+    assert 'w:name="_Sec_1_1"' in xml

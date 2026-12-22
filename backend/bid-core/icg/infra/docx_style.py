@@ -433,22 +433,32 @@ def build_docx(record: Export, table_rows: list[list[str]] | None = None, *,
                style: DocxStyle | None = None, project_name: str | None = None,
                meta: DocxMeta | None = None, inserts: dict[int, str] | None = None,
                media: list[tuple[str, str, bytes]] | None = None,
-               scoring_index_xml: str = "", section_refs: dict | None = None) -> bytes:
+               scoring_index_xml: str = "", section_refs: dict | None = None,
+               confirmed_headings=None) -> bytes:
     """inserts：正文第 n 行之后追加的段落 XML（附件扫描件，n 为 -1 表示正文最前）；media：(关系 ID, 文件名, 字节)。"""
     chosen = style or DEFAULT_DOCX_STYLE
     inserts = inserts or {}
     # 节：封面（无页眉页码）→ 目录（罗马数字页码，有标题时才有）→ 正文（页码从 1 起）
     cover = _cover(record, chosen, project_name, meta)
     cover += f'<w:p><w:pPr>{_section(chosen, "rId5", start=None, next_page=True, header_id="rId7")}</w:pPr></w:p>'
-    from .docx_markdown import blocks as markdown_blocks
+    from .docx_markdown import blocks as markdown_blocks, heading_identity
+    confirmed_items = [confirmed_headings] if isinstance(confirmed_headings, str) else (confirmed_headings or [])
+    confirmed_keys = {key for key in (heading_identity(item) for item in confirmed_items) if key}
     entries: list[tuple[int, str, str]] = []
     used_section_bookmarks: set[str] = set()
     body = inserts.get(-1, "")
-    block_list = list(markdown_blocks(record.content))
+    block_list = list(markdown_blocks(record.content, confirmed_headings=confirmed_keys))
+
+    def bookmark_eligible(block) -> bool:
+        return block.kind == "heading" and (
+            block.level <= 3
+            or (block.level == 4 and heading_identity(block.text) in confirmed_keys)
+        )
+
     available_section_bookmarks = {
         section_bookmark_name(block.text)
         for block in block_list
-        if block.kind == "heading" and block.level <= 3 and section_bookmark_name(block.text)
+        if bookmark_eligible(block) and section_bookmark_name(block.text)
     }
     for block in block_list:
         first, last = block.lines
@@ -456,7 +466,7 @@ def build_docx(record: Export, table_rows: list[list[str]] | None = None, *,
             face_, pt, bold = _heading_face(chosen, block.level)
             bookmark = f"_Toc{first + 1:06d}"
             section_bookmark = ""
-            if block.level <= 3:
+            if bookmark_eligible(block):
                 section_bookmark = block.bookmark_id or section_bookmark_name(block.text)
                 if section_bookmark in used_section_bookmarks:
                     section_bookmark = ""

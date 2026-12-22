@@ -136,7 +136,7 @@ def _scope_mode(form_template: Any) -> str:
 def _entries(form_template: Any, workflow: dict) -> list[tuple[dict, dict, str]]:
     from icg.domain.technical_volume import _deviation_entries
     sample = {
-        "mode": "deviations" if _scope_mode(form_template) == "deviations_only" else "all",
+        "mode": "all",
         "scope": "technical" if str(_get(form_template, "target_volume", "technical") or "technical") != "business" else "business",
     }
     return _deviation_entries(sample, workflow)
@@ -251,21 +251,30 @@ def _effective_template(form_template: Any) -> Any:
 def deviation_table_rows(workflow: dict, content: str, form_template: Any, *, model: Any = None) -> list[list[str]]:
     """按列语义角色输出数据行（不含表头）。只有未命中正文的兜底子集调用既有 LLM 缓存保护链。"""
     from icg.domain.knowledge_anonymize import scrub_names
-    from icg.domain.technical_volume import _content_response_detail, complete_clause_text, outline_heading_markers
+    from icg.domain.technical_response_distill import effective_response_type
+    from icg.domain.technical_volume import _content_response_detail, complete_clause_text, critical, outline_heading_markers
 
     form_template = _effective_template(form_template)
     columns = template_columns(form_template)
     if not columns:
         return []
     labels = _fill_labels(form_template)
+    merge_status_notes = (
+        not any(column["semantic_role"] == "remark" for column in columns)
+        and any(column["semantic_role"] == "deviation_status" and "偏离说明" in column["raw_header"] for column in columns)
+    )
     outline = workflow.get("technical_outline") or {}
     markers = outline_heading_markers(outline)
     entries = _entries(form_template, workflow)
+    deviations_only = _scope_mode(form_template) == "deviations_only"
     prepared: list[dict[str, Any]] = []
     fallback_pool: list[dict[str, Any]] = []
     for ordinal, (heading, row, clause_text) in enumerate(entries, start=1):
         task = _task_for_heading(workflow, heading)
         body = _body_for(content or "", outline, heading)
+        effective_type = effective_response_type(row, task, body, workflow)
+        if deviations_only and not critical(row) and effective_type not in {"exceed", "deviate"}:
+            continue
         response, source = _content_response_detail(content or "", heading, row, markers)
         commitments = _ledger_commitments(workflow, row)
         response = _merge_commitments(response, commitments)
@@ -286,6 +295,9 @@ def deviation_table_rows(workflow: dict, content: str, form_template: Any, *, mo
                 "body": body,
             })
 
+    for ordinal, item in enumerate(prepared, start=1):
+        item["ordinal"] = ordinal
+
     llm_responses: dict[str, str] = {}
     if fallback_pool and model is not None:
         from icg.domain.technical_deviation_llm import refine_deviation_fallbacks
@@ -305,7 +317,7 @@ def deviation_table_rows(workflow: dict, content: str, form_template: Any, *, mo
         response = _merge_commitments(response, item["commitments"])
         row = item["row"]
         heading = item["heading"]
-        reason = str(row.get("deviation_reason") or "").strip()
+        reason = str(row.get("deviation_reason") or row.get("reason") or "").strip()
         notes = list(item["notes"])
         if reason and reason not in notes and item["status"] != labels["comply"]:
             notes.append(reason)
@@ -322,6 +334,10 @@ def deviation_table_rows(workflow: dict, content: str, form_template: Any, *, mo
                 value = response
             elif role == "deviation_status":
                 value = item["status"]
+                if merge_status_notes and "偏离说明" in column["raw_header"]:
+                    detail = str(row.get("deviation_reason") or row.get("reason") or "").strip()
+                    if detail and item["status"] in {labels["exceed"], labels["deviate"]}:
+                        value = f"{value}：{detail}"
             elif role == "section_page_ref":
                 value = _section_ref(heading)
             elif role == "remark":
