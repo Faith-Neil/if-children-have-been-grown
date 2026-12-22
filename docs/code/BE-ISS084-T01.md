@@ -98,9 +98,43 @@
 ## 5. `domain/tender_orchestrator.py`（+18 行）
 
 - 事务外（`usable_local_model` 块外、scoring 兜底循环后）：逐文件 `extract_form_requirements(result.pages, identity, model=provider)`——provider 为 None 时纯确定性兜底，不占事务时长。
-- 事务内（`apply_technical_extract` 后）：`merge_form_requirements(actual, items)` 幂等落库；逐文件审计入 `form_extract_files`，汇总入 `form_extract_audit`（files/items 计数）。
+- 事务内：首轮为 `apply_technical_extract` 后 `merge_form_requirements` 幂等落库；**封板轮更正为 `store_file_form_items` 先于 `apply_technical_extract`**（整桶替换时序约束，见 §6.4）；逐文件审计入 `form_extract_files`，汇总入 `form_extract_audit`（files/items 计数）。
 
 ## 反过拟合自查
 
 - 生产代码零样本专名（`test_no_synthetic_proper_nouns_in_production_code` 通过）；零固定表名匹配（deviation 判定只看列拓扑）；零行业分支。
 - 测试样本全合成虚构（医疗/工程/制造形态对照只取结构特征：汉字序号族/扣分制/逐项赋分）。
+
+## 6. 封板轮代码变更（2026-12-22，PR #83 审查闭环）
+
+### 6.1 `domain/scoring_table.py`：备注列角色 + 分区预绑定
+
+- `REMARK_HEADS`（备注/评审备注/评分备注/备注说明）与 `_head_role` 的 `remark` 角色：表头无论 `评审因素|评分标准|备注|分值` 还是 `…|分值|备注` 形态都显式映射备注列；复合词优先级不变（评分说明仍归 criteria）。
+- `ScoringRow.remarks` 独立字段：`_row_from_cells` 只读本行显式格（rowspan 左缺对齐后仍属本行），**不进 `values` 跨行继承缓存**——空白备注即无备注，绝不沿用上一行；备注不再经 `extra_cells` 并入 criteria，分值解析语料彻底无备注污染。
+- `build_scoring_five_pack` 提取语料 = `criteria`（空则 `quote`）+ `；` + 备注原文：承诺函/第三方报告/否则不得分等硬约束照常进 `remarks_constraints`/`grading_rubric` 提取。
+- `_row_from_cells` 新增 `part_context` 参数：行构造时先落 `part_name` 再首次 `annotate_scoring_row`——`scoring_volume` 分区锁定先于公式语义生效，商务部分下提及基准价/偏差率的行（如「价格评估」）直接锁定 `business`，不再被首次推断粘成 `price` 后无法纠正。
+
+### 6.2 `domain/parse_postprocess.py`：分卷分组（授权文件）
+
+- `plan_merges` 候选对循环前置拦截：两条均带 `scoring_volume` ∈ {technical,business,price} 且不同 → 跳过（不 union、不出建议）；任一方缺省（非评分行或存量行）不拦截，同卷重复去重语义零变化。评分行 `scoring_volume` 字段由 `technical_clause_extract` 落库时写入（PR-1 首轮已有），本修复补齐后处理消费端。
+
+### 6.3 `domain/technical_clause_extract.py`：技术/全量计数拆分 + 重建挂钩
+
+- 文件审计新增 `technical_scoring_rows`：逐子句按 `extra.volume`（缺省按 `scoring_volume()` 规则推断，与落库推断链同源）裁决后计数。
+- `refresh_scoring_extract_gate`：聚合 `technical_scoring_rows`（存量审计缺键回退 `scoring_rows`——彼时商务行未入库，口径等价），`scoring_extract_missing` 改用技术计数判定；全量 `scoring_rows` 保留审计可见性。
+- 同函数末尾挂钩 `rebuild_form_requirements`：文件替代/删除刷新门禁的同一时机活跃形式库重建；异常显式落 `form_extract_audit.rebuild_error`，不阻断门禁刷新、绝不静默吞错。
+
+### 6.4 `domain/tender_orchestrator.py`：兜底口径 + 落库时序
+
+- 技术评分兜底跳过判定：`technical_table_rows = [r for r in table_rows if r.volume == "technical"]`——商务/价格评分表存在不再顶替技术兜底（模型 `scoring` 提示词本就只收技术评分，两处口径一致）。
+- 形式库落库时序：`store_file_form_items`（整桶替换）**先于** `apply_technical_extract` 执行——后者内部的 `sync_scoring_remark_forms`（源 C）并入同一文件桶；若顺序颠倒，整桶替换会冲掉刚生成的备注条目。
+
+### 6.5 `domain/form_template_extract.py`：逐文件存储、交付物身份、多信函扫描
+
+- **逐文件存储层**：`form_requirement_files[file_id] = [items]`；`store_file_form_items` 整桶替换（重解析语义）、`add_file_form_items` 追加并入（template_id 去重）、`rebuild_form_requirements` 修剪 superseded/已删除文件桶后重建活跃 `form_requirements`——按 `tender_files.order` 倒序（补遗/新版先合并）配合 `_merge_one` 空缺互补语义，同模板新版显式规则自然优先。`merge_form_requirements` 收编为按 `source_ref.file_id` 路由的兼容包装并如实汇总 added/merged 计数。
+- **交付物身份**：`_deliverable_subject` 取类型词前 ≤10 字名词段，从左起连续剥除主语/动作词（投标人/供应商/须/提供/出具/复印件……）得归一化限定语——「性能测试报告」「可靠性测试报告」身份各异；同主题不同措辞因 `template_id` 只含主题不含整句而自然去重。
+- **多信函扫描**：遍历全部文本单元 + 整块回退，无提前 break；授权书类（词族补「法定代表人授权/授权书」）仅 `continue`；`_letter_key`（称呼+首条义务+结语归一化）登记已识别信函，整块回退命中同键即跳过，不重复合并。
+
+### 6.6 `tests/backend/test_iss076_review_closeout.py`：5 例断言 volume 语义升级（授权文件）
+
+- 分区继承行为本身不变，断言表示层从「行被丢弃」升级为「行保留且 `volume` 归属正确」；新增离开分区后恢复内容推断（`质量保障方案` 回到 `technical`）的补强断言。

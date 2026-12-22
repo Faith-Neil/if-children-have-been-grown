@@ -118,7 +118,7 @@ def detect_letter_structure(block_text: str) -> dict:
         "body_mandates": mandates[:6],
         "closing_phrase": (closing_match.group(0) + "。") if closing_match else "",
         "signature_block": signature_lines[:6],
-        "delegation_letter": bool(re.search(r"授权委托书|委托代理书", text)),
+        "delegation_letter": bool(re.search(r"授权委托书|委托代理书|法定代表人授权|授权书", text)),
         "bid_letter": bool(re.search(r"投标函|报价函|开标一览", text)),
     }
 
@@ -175,6 +175,29 @@ def extract_electronic_spec(text: str) -> dict:
     return {"media": media, "formats": formats, "consistency": consistency}
 
 
+_DELIVERABLE_LEADING = re.compile(
+    r"必须|须|需|应|要求|提供|出具|提交|附上|附加|附|复印件|扫描件|原件|加盖|盖章|的|和|及|与|或|投标人|供应商|我方|本公司"
+)
+
+
+def _deliverable_subject(piece: str, doc_start: int, doc_text: str) -> str:
+    """交付物具体主题：文件类型词前的归一化限定语（性能/可靠性/出厂……）。
+
+    身份键只看主题不看整句——同一报告两处不同措辞提及自然去重为一条，
+    性能测试报告与可靠性测试报告等同类型不同报告各自独立成项。
+    限定语取紧跟类型词的名词段：句首主语（投标人）与动作词（提供/出具）一律剥掉。"""
+    prefix_run = re.search(r"([一-鿿A-Za-z0-9]{1,10})$", piece[:doc_start])
+    subject = prefix_run.group(1) if prefix_run else ""
+    cut = 0
+    for matched in _DELIVERABLE_LEADING.finditer(subject):
+        if matched.start() == cut:
+            cut = matched.end()
+        else:
+            break
+    subject = subject[cut:]
+    return (subject + doc_text) if subject else doc_text
+
+
 def extract_formal_deliverables(text: str) -> list[dict]:
     """第三方检测报告/公证书/原厂授权交付指令。"""
     found: list[dict] = []
@@ -184,7 +207,7 @@ def extract_formal_deliverables(text: str) -> list[dict]:
             continue
         doc = _FORMAL_DOC.search(piece)
         if doc is not None:
-            entry = {"object": doc.group(0), "text": piece[:200]}
+            entry = {"object": _deliverable_subject(piece, doc.start(), doc.group(0)), "text": piece[:200]}
             if entry not in found:
                 found.append(entry)
     return found[:6]
@@ -403,18 +426,30 @@ def _forms_from_zone_block(block: dict, file_id: str) -> tuple[list[dict], dict]
                 columns=columns, fill_rules=extract_fill_rules(notes),
             ))
     # 信函识别以文本单元为主，整块兜底（防止表间穿插文字被切散漏检）。
+    # 遍历全部独立文本候选：命中排除项（授权委托书等行政文书）仅 continue 跳过，
+    # 绝不 break 终止扫描——同一块内空行分隔的多封信函各自独立登记；
+    # 整块回退只补充未被单元解析命中的碎片信函，已识别信函按身份键去重不重复合并。
+    def _letter_key(structure: dict) -> str:
+        parts = [
+            str(structure.get("salutation") or ""),
+            str((structure.get("body_mandates") or [""])[0]),
+            str(structure.get("closing_phrase") or ""),
+        ]
+        return re.sub(r"\s+", "", "|".join(parts))
+
     text_units = ["\n".join(unit["lines"]) for unit in units if unit["kind"] == "text"]
-    letter_seen = False
-    for chunk in text_units + ([whole_text] if text_units else []):
-        if letter_seen:
-            break
+    registered_keys: set[str] = set()
+    candidates = list(text_units) + [whole_text]
+    for chunk in candidates:
         structure = detect_letter_structure(chunk)
         if not structure["is_letter"]:
             continue
-        letter_seen = True
         stats["letters"] += 1
         if structure["delegation_letter"]:
             continue  # 授权委托书是固定行政文书，不作为承诺函模板重复登记
+        key = _letter_key(structure)
+        if key and key in registered_keys:
+            continue  # 整块回退命中已识别信函：去重跳过，不重复合并
         first_line = next((line.strip() for line in chunk.splitlines() if line.strip()), "")
         title = first_line.strip("：:")[:40] if len(first_line) <= 40 else ""
         volume = "business" if structure["bid_letter"] else infer_target_volume(chunk)
@@ -425,6 +460,8 @@ def _forms_from_zone_block(block: dict, file_id: str) -> tuple[list[dict], dict]
             closing_phrase=structure["closing_phrase"] or "特此承诺。",
             signature_block=structure["signature_block"],
         ))
+        if key:
+            registered_keys.add(key)
     # 格式区内的签署/电子版指令一并提取（常作为格式说明附在样表区）。
     seal = extract_seal_rule(whole_text)
     if seal:
@@ -642,12 +679,71 @@ def _merge_one(target: dict, source: dict) -> None:
             target.setdefault("columns", []).append(column)
 
 
-def merge_form_requirements(workflow: dict, items: list[dict]) -> dict:
-    """形式要求幂等并入 workflow["form_requirements"]（跨文件、跨重解析不重复）。"""
-    bucket = workflow.setdefault("form_requirements", [])
-    if not isinstance(bucket, list):
-        bucket = []
-        workflow["form_requirements"] = bucket
+def rebuild_form_requirements(workflow: dict) -> dict:
+    """活跃形式库重建：workflow["form_requirements"] 仅由当前未废止有效文件的逐文件结果合并而成。
+
+    - 被新版替代（superseded_by）或已删除文件的桶整体退出，旧版独有模板同步从活跃库消失；
+    - 同 template_id 跨文件命中时按文件先后倒序合并——补遗/新版排序在后、先合并入，
+      其显式填写规则优先（旧文件结果只补空缺），同模板被新版更新规则时自然以新版为准；
+    - 文件缺失记录（单元测试裸 workflow）不修剪，保证逐文件桶读时兼容。
+    """
+    per_file = workflow.get("form_requirement_files")
+    if not isinstance(per_file, dict):
+        per_file = {}
+        workflow["form_requirement_files"] = per_file
+    files = workflow.get("files") if isinstance(workflow.get("files"), dict) else {}
+    try:
+        from icg.domain.tender_files import order as file_order, superseded
+    except Exception:  # pragma: no cover - 防御性兜底，tender_files 始终可用
+        file_order, superseded = None, None
+    if files:
+        for stale_id in list(per_file):
+            record = files.get(stale_id)
+            if record is None or (superseded is not None and superseded(record)):
+                del per_file[stale_id]
+    ordering = file_order(workflow) if file_order is not None else {}
+    # 倒序遍历（补遗/新版在前）：先出现的显式值经 _merge_one 空缺互补语义自然优先。
+    ordered_ids = sorted(per_file, key=lambda fid: ordering.get(fid, (0, 0)), reverse=True)
+    merged: dict[str, dict] = {}
+    sequence: list[str] = []
+    for file_id in ordered_ids:
+        for item in per_file.get(file_id) or []:
+            if not isinstance(item, dict) or not item.get("template_id"):
+                continue
+            key = str(item["template_id"])
+            existing = merged.get(key)
+            if existing is None:
+                merged[key] = item
+                sequence.append(key)
+            else:
+                _merge_one(existing, item)
+    active = [merged[key] for key in sequence]
+    workflow["form_requirements"] = active
+    return {"files": len(ordered_ids), "items": len(active)}
+
+
+def store_file_form_items(workflow: dict, file_id: str, items: list[dict]) -> dict:
+    """重解析单文件时整桶替换该文件的形式提取结果（源 A/B），随后按有效文件重建活跃形式库。
+
+    必须在同次解析的评分备注合并（add_file_form_items）之前执行，
+    否则整桶替换会冲掉刚刚并入的源 C 条目。"""
+    per_file = workflow.setdefault("form_requirement_files", {})
+    if not isinstance(per_file, dict):
+        per_file = {}
+        workflow["form_requirement_files"] = per_file
+    per_file[str(file_id)] = [
+        item for item in items or [] if isinstance(item, dict) and item.get("template_id")
+    ]
+    return rebuild_form_requirements(workflow)
+
+
+def add_file_form_items(workflow: dict, file_id: str, items: list[dict]) -> dict:
+    """同次解析的追加来源（源 C 评分备注）按 template_id 并入该文件桶，随后重建活跃形式库。"""
+    per_file = workflow.setdefault("form_requirement_files", {})
+    if not isinstance(per_file, dict):
+        per_file = {}
+        workflow["form_requirement_files"] = per_file
+    bucket = per_file.setdefault(str(file_id), [])
     by_id = {str(item.get("template_id") or ""): item for item in bucket if isinstance(item, dict)}
     added = 0
     merged = 0
@@ -662,7 +758,31 @@ def merge_form_requirements(workflow: dict, items: list[dict]) -> dict:
         else:
             _merge_one(existing, item)
             merged += 1
-    return {"added": added, "merged": merged, "total": len(bucket)}
+    stats = rebuild_form_requirements(workflow)
+    stats["added"] = added
+    stats["merged"] = merged
+    stats["total"] = len(workflow.get("form_requirements") or [])
+    return stats
+
+
+def merge_form_requirements(workflow: dict, items: list[dict]) -> dict:
+    """兼容包装：按条目的 source_ref.file_id 路由进逐文件桶后重建活跃库。
+
+    跨文件、跨重解析不重复（template_id 内容寻址）；重解析请改用 store_file_form_items
+    以获得整桶替换语义。"""
+    grouped: dict[str, list[dict]] = {}
+    for item in items or []:
+        if not isinstance(item, dict) or not item.get("template_id"):
+            continue
+        file_id = str((item.get("source_ref") or {}).get("file_id") or "")
+        grouped.setdefault(file_id, []).append(item)
+    added = 0
+    merged = 0
+    for file_id, group in grouped.items():
+        stats = add_file_form_items(workflow, file_id, group)
+        added += int(stats.get("added") or 0)
+        merged += int(stats.get("merged") or 0)
+    return {"added": added, "merged": merged, "total": len(workflow.get("form_requirements") or [])}
 
 
 def sync_scoring_remark_forms(workflow: dict, scoring_rows: list, file_id: str) -> dict:
@@ -712,7 +832,8 @@ def sync_scoring_remark_forms(workflow: dict, scoring_rows: list, file_id: str) 
                 if score_item not in keys:
                     keys.append(score_item)
             items.append(item)
-    stats = merge_form_requirements(workflow, items)
+    # 源 C 条目并入本文件桶（重解析整桶替换后随本文件重新生成），再按有效文件重建活跃库。
+    stats = dict(add_file_form_items(workflow, str(file_id), items))
     by_id = {str(item.get("template_id") or ""): item for item in workflow.get("form_requirements") or [] if isinstance(item, dict)}
     for template_id, keys in linked_keys.items():
         target = by_id.get(template_id)

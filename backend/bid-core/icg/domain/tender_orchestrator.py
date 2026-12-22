@@ -308,7 +308,10 @@ class TenderOrchestratorMixin:
                     continue
                 table_rows, _audit = parse_scoring_tables(result.pages)
                 payload = model_payloads.get(identity)
-                if table_rows or int((payload or {}).get("scoring_count") or 0) > 0:
+                # ISSUE-084 封板：兜底跳过判定只统计技术评分行——商务/价格评分表存在
+                # 绝不能顶替技术评分兜底（模型 scoring 提示词本就只收技术评分，口径一致）。
+                technical_table_rows = [row for row in table_rows if row.volume == "technical"]
+                if technical_table_rows or int((payload or {}).get("scoring_count") or 0) > 0:
                     continue
                 scoring_fallbacks[identity] = extract_scoring_with_model(
                     result.pages, list(signal["pages"]), provider,
@@ -401,17 +404,18 @@ class TenderOrchestratorMixin:
                 }
                 from icg.domain.technical_sources import technical_only
                 if technical_only(state, project_id):
+                    # ISSUE-084 §3.3 封板：形式提取结果按 file_id 整桶替换落盘（重解析替换旧结果），
+                    # 必须先于 apply_technical_extract 执行——其内部评分备注（源 C）并入同一文件桶，
+                    # 整桶替换晚于它会冲掉刚生成的备注条目；活跃库仅由未废止有效文件重建。
+                    form_result = form_extracts.get(identity) or {}
+                    from icg.domain.form_template_extract import store_file_form_items
+                    store_file_form_items(actual, identity, form_result.get("items") or [])
                     from icg.domain.technical_clause_extract import apply_technical_extract
                     record["extraction"] = apply_technical_extract(
                         actual, identity, result.pages, new_requirements,
                         model_payload=model_payloads.get(identity),
                         scoring_fallback=scoring_fallbacks.get(identity),
                     )
-                    # ISSUE-084 §3.3：形式模板提取结果幂等并入 workflow["form_requirements"]
-                    # （template_id 内容寻址，跨文件/跨重解析不重复），逐文件审计显式落盘。
-                    form_result = form_extracts.get(identity) or {}
-                    from icg.domain.form_template_extract import merge_form_requirements
-                    merge_form_requirements(actual, form_result.get("items") or [])
                     if form_result.get("audit"):
                         actual.setdefault("form_extract_files", {})[str(identity)] = form_result["audit"]
                         merged_audit = actual.setdefault("form_extract_audit", {})

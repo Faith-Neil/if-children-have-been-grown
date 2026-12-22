@@ -1089,6 +1089,12 @@ def refresh_scoring_extract_gate(workflow: dict) -> None:
             del per_file[stale_id]
     aggregate_signal_pages = sorted({page for item in per_file.values() for page in (item.get("signal_pages") or [])})
     aggregate_rows = sum(int(item.get("scoring_rows") or 0) for item in per_file.values())
+    # ISSUE-084 封板：缺失门禁只统计技术评分行——商务/价格行保留在库但绝不掩盖
+    # 技术评分缺失告警；存量无技术计数的文件审计回退全量计数（彼时商务行未入库，口径等价）。
+    aggregate_technical_rows = sum(
+        int(item.get("technical_scoring_rows", item.get("scoring_rows") or 0) or 0)
+        for item in per_file.values()
+    )
     latest_fallback = {"attempted": False, "accepted": 0, "rejected": 0, "error": ""}
     if per_file:
         latest = per_file[sorted(per_file)[-1]] if sorted(per_file) else {}
@@ -1101,12 +1107,26 @@ def refresh_scoring_extract_gate(workflow: dict) -> None:
         "signal_pages": aggregate_signal_pages,
         "table_rows": sum(int(item.get("table_rows") or 0) for item in per_file.values()),
         "scoring_rows": aggregate_rows,
+        "technical_scoring_rows": aggregate_technical_rows,
         "files": per_file,
         "llm_fallback": latest_fallback,
         "scoring_fallback_truncated": aggregate_fallback_truncated,
     }
-    workflow["scoring_extract_missing"] = bool(aggregate_signal_pages and aggregate_rows == 0)
+    workflow["scoring_extract_missing"] = bool(aggregate_signal_pages and aggregate_technical_rows == 0)
     workflow["scoring_fallback_truncated"] = aggregate_fallback_truncated
+    # ISSUE-084 封板：文件替代/删除刷新门禁的同一时机，活跃形式库同步按有效文件重建——
+    # 旧版独有的偏离表/承诺函模板随文件废止退出，新版规则自然顶替同模板旧规则。
+    audit = workflow.get("form_extract_audit")
+    try:
+        from icg.domain.form_template_extract import rebuild_form_requirements
+        rebuild_form_requirements(workflow)
+        if isinstance(audit, dict):
+            audit.pop("rebuild_error", None)
+    except Exception as exc:
+        # 重建失败不阻断评分门禁刷新，但必须显式落审计，杜绝静默降级。
+        if not isinstance(audit, dict):
+            audit = workflow.setdefault("form_extract_audit", {})
+        audit["rebuild_error"] = f"{type(exc).__name__}: {str(exc).strip()[:160]}"
 
 
 def _prune_sidecars_to_effective_files(workflow: dict) -> None:
@@ -1536,12 +1556,30 @@ def apply_technical_extract(
             remark_form_stats.get("scoring_remark_items") or 0)
     from icg.domain.scoring_table import parse_scoring_tables as _parse_scoring_tables
     table_row_count = len(_parse_scoring_tables(pages)[0])
+    # ISSUE-084 封板：技术评分行数与全量评分行数拆分统计——缺失门禁与兜底只看技术卷，
+    # 商务/价格评分表的存在绝不顶替技术评分抽取、也不掩盖技术评分缺失告警。
+    from icg.domain.scoring_table import scoring_volume as _resolve_volume_rule
+
+    def _clause_volume(clause) -> str:
+        volume = str(clause.extra.get("volume") or "")
+        if volume in {"technical", "business", "price"}:
+            return volume
+        return _resolve_volume_rule(
+            str(clause.extra.get("score_item") or clause.text or ""),
+            str(clause.extra.get("criteria") or ""),
+            str(clause.extra.get("category") or ""),
+            str(clause.quote or clause.text or ""),
+            str(clause.extra.get("part_name") or ""),
+        )
+
+    technical_row_count = sum(1 for clause in final_scoring_rows if _clause_volume(clause) == "technical")
     # 多文件聚合：每个文件独立保存信号页与评分行审计，项目级缺失门禁按全部有效文件合并。
     # 后续上传无评分信号的技术规范书，绝不能把主文件已有的评分缺失门禁覆盖掉。
     file_audit = {
         "signal_pages": signal_pages,
         "table_rows": table_row_count,
         "scoring_rows": len(final_scoring_rows),
+        "technical_scoring_rows": technical_row_count,
         "heuristic_rows": len(scoring_clauses) - table_row_count if len(scoring_clauses) >= table_row_count else 0,
         "model_rows": int((payload or {}).get("scoring_count") or 0) if isinstance(payload, dict) else 0,
         "llm_fallback": {

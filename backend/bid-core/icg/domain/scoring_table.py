@@ -14,6 +14,7 @@ CRITERIA_HEADS = ("评分标准", "评审标准", "评分细则", "评审细则"
 SCORE_HEADS = ("分值", "分数", "满分", "标准分", "权重", "分值范围", "得分范围", "最高得分")
 CATEGORY_HEADS = ("评分类别", "评审类别", "类别", "评分模块")
 NUMBER_HEADS = ("序号", "条款号", "编号")
+REMARK_HEADS = ("备注", "评审备注", "评分备注", "备注说明")
 SCORING_SECTION_HINT = re.compile(r"评标办法|评分标准|评审标准|综合评分|详细评审|评分细则|评审因素|评分因素|评分表|评审表")
 
 _SCORE_PAREN = re.compile(r"[（(]\s*(\d+(?:\.\d+)?)\s*分(?!贝)\s*[）)]")
@@ -60,6 +61,7 @@ class ScoringRow:
     volume: str = "technical"  # technical / business / price（ISSUE-083 PR-3）
     response_mode: str = "narrative"  # narrative / evidentiary / hybrid（ISSUE-084 前向兼容）
     part_name: str = ""  # 评分表分区上下文（技术部分/商务部分/价格部分，ISSUE-084 §3.2）
+    remarks: str = ""  # 备注列原文（独立成字段，绝不混入分值/criteria 解析、不继承上一行空白备注）
     # ---- 五件套层级树（ISSUE-084 §3.1，读时派生、跨行业通用） ----
     parent_summary: str = ""
     sub_items: list[dict] = field(default_factory=list)
@@ -132,6 +134,11 @@ def _head_role(cell: str) -> str:
     for head in CATEGORY_HEADS:
         if compact == head or compact.startswith(head):
             return "category"
+    # 备注列显式归角色：承诺函/否则不得分等硬约束必须进五件套备注提取，
+    # 绝不并入评分标准文本污染分值解析。
+    for head in REMARK_HEADS:
+        if compact == head or compact.startswith(head):
+            return "remark"
     return ""
 
 
@@ -563,6 +570,11 @@ def build_scoring_five_pack(row: ScoringRow) -> ScoringRow:
     幂等：显式已置的非空值保留，空缺部分按 criteria/quote 确定性补齐。
     """
     evidence_text = str(row.criteria or "") or str(row.quote or "")
+    # 备注列原文并入提取语料：承诺函/第三方报告/否则不得分等硬约束常独立写在备注列，
+    # 不并入评分标准正文但必须是备注约束与赋分归零红线的提取输入。
+    remark_text = str(row.remarks or "").strip()
+    if remark_text:
+        evidence_text = f"{evidence_text}；{remark_text}" if evidence_text else remark_text
     hierarchy = parse_criteria_hierarchy(evidence_text, row.score)
     if not row.parent_summary and hierarchy["parent_summary"]:
         row.parent_summary = hierarchy["parent_summary"]
@@ -637,8 +649,12 @@ def annotate_scoring_row(row: ScoringRow) -> ScoringRow:
 
 def _row_from_cells(
     cells: list[str], col_map: dict[str, int], prev: dict[str, str], page_no: int, line: str,
+    part_context: str = "",
 ) -> tuple[ScoringRow | None, dict[str, str]]:
-    """按列映射解析数据行。左缺格（合并单元格/rowspan）继承上一行；多出的格并入 criteria。"""
+    """按列映射解析数据行。左缺格（合并单元格/rowspan）继承上一行；多出的格并入 criteria。
+
+    part_context 在首次 annotate 前绑定：商务/价格分区标签置顶锁定 volume，
+    分区下行（如商务部分的价格评估）绝不被公式语义提前定性后粘住。"""
     ncols = max(col_map.values()) + 1
     values: dict[str, str] = dict(prev)
     row_cells = list(cells)
@@ -650,6 +666,8 @@ def _row_from_cells(
         aligned = row_cells[:ncols]
     extra_cells = row_cells[ncols:] if len(row_cells) > ncols else []
     for role, idx in col_map.items():
+        if role == "remark":
+            continue  # 备注列不进跨行继承缓存：空白备注就是无备注，绝不沿用上一行
         if idx < len(aligned) and aligned[idx]:
             values[role] = aligned[idx]
     number = values.get("number", "")
@@ -667,6 +685,12 @@ def _row_from_cells(
                 criteria = aligned[idx]
             elif role == "category":
                 category = aligned[idx]
+    # 备注列只读本行显式格（rowspan 左缺对齐后仍为本行内容），空白即无备注；
+    # 独立传给五件套备注/证据提取器，绝不并入 criteria 污染分值解析。
+    remark = ""
+    remark_idx = col_map.get("remark")
+    if remark_idx is not None and remark_idx < len(aligned) and aligned[remark_idx]:
+        remark = re.sub(r"\s+", " ", aligned[remark_idx]).strip()[:240]
     # 行尾多出的格：末格为裸数字时按位置分值列对待（表头分值格缺失/合并的变体），
     # 否则并入 criteria。
     positional_score: float | None = None
@@ -726,6 +750,7 @@ def _row_from_cells(
     row = ScoringRow(
         item=item, score=score, criteria=clean_criteria, category=category.strip(),
         page=page_no, quote=line.strip()[:400], source="table",
+        part_name=str(part_context or ""), remarks=remark,
     )
     return annotate_scoring_row(row), values
 
@@ -919,7 +944,7 @@ def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
                 # 表内分区单元格明确切换后，后续换表头也应继承“当前实际分区”；
                 # 普通同表头数据行不消费这个跨表头状态。
                 pending_part = part_context
-            row, prev_values = _row_from_cells(cells, active_map, prev_values, page_no, line)
+            row, prev_values = _row_from_cells(cells, active_map, prev_values, page_no, line, part_context)
             if row is None:
                 continue
             # ISSUE-084 §3.2 尾项 #2：分区标签显式落行并拼入类别，part_name 置顶锁定商务/价格分流，

@@ -373,3 +373,82 @@ class TestFormatZoneIsolation:
         assert "服务器配置要求" not in masked[1], "格式区样表值仍被屏蔽，形式提取不污染技术矩阵"
         result = extract_form_requirements(ZONE_PAGES, "file-x")
         assert any(item["genre"] == "deviation_table" for item in result["items"])
+
+
+# ---------------------------------------------------------------- PR-1 封板回归（Devin Review 缺陷 4/6/7）
+class TestBoardingRegressions:
+    # ---- 封板 4：形式库按来源文件存储，随有效文件重建
+    def test_per_file_store_rebuilds_active_library_on_supersession(self):
+        from icg.domain.form_template_extract import rebuild_form_requirements, store_file_form_items
+        workflow = {"files": {"old": {"id": "old"}, "new": {"id": "new"}}}
+        old_deviation = {
+            "template_id": "form-devshare", "genre": "deviation_table", "title": "技术偏离表",
+            "fill_rules": {"scope_mode": "deviations_only"}, "columns": [],
+            "source_ref": {"file_id": "old", "page": 1, "quote": ""},
+        }
+        old_only = {
+            "template_id": "form-oldonly", "genre": "structured_form", "title": "旧版独有样表",
+            "fill_rules": {}, "columns": [],
+            "source_ref": {"file_id": "old", "page": 2, "quote": ""},
+        }
+        store_file_form_items(workflow, "old", [dict(old_deviation), dict(old_only)])
+        assert sorted(item["template_id"] for item in workflow["form_requirements"]) == ["form-devshare", "form-oldonly"]
+        # 新版替代：同模板填写规则升级为全量必答，且不再包含旧版独有模板
+        new_deviation = dict(old_deviation)
+        new_deviation["fill_rules"] = {"scope_mode": "all"}
+        new_deviation["source_ref"] = {"file_id": "new", "page": 1, "quote": ""}
+        store_file_form_items(workflow, "new", [new_deviation])
+        workflow["files"]["old"]["superseded_by"] = "new"
+        rebuild_form_requirements(workflow)
+        active = workflow["form_requirements"]
+        assert sorted(item["template_id"] for item in active) == ["form-devshare"], \
+            "旧版废止后其独有模板必须同步退出活跃形式库"
+        shared = next(item for item in active if item["template_id"] == "form-devshare")
+        assert shared["fill_rules"].get("scope_mode") == "all", "同模板被新版更新规则时以新版为准"
+
+    def test_reparse_replaces_file_bucket(self):
+        from icg.domain.form_template_extract import store_file_form_items
+        workflow = {"files": {"main": {"id": "main"}}}
+        first = {"template_id": "form-aaa001", "genre": "structured_form", "title": "样表甲",
+                 "fill_rules": {}, "columns": [], "source_ref": {"file_id": "main", "page": 1, "quote": ""}}
+        store_file_form_items(workflow, "main", [dict(first)])
+        assert any(item["template_id"] == "form-aaa001" for item in workflow["form_requirements"])
+        # 重解析同一文件：旧桶整桶替换，不再出现的模板不残留
+        second = {"template_id": "form-bbb002", "genre": "structured_form", "title": "样表乙",
+                  "fill_rules": {}, "columns": [], "source_ref": {"file_id": "main", "page": 1, "quote": ""}}
+        store_file_form_items(workflow, "main", [dict(second)])
+        active_ids = sorted(item["template_id"] for item in workflow["form_requirements"])
+        assert active_ids == ["form-bbb002"]
+
+    # ---- 封板 6：同类型不同报告独立成项，同一报告重复提及去重
+    def test_distinct_report_subjects_stay_separate_same_report_dedupes(self):
+        pages = ["投标人须提供性能测试报告作为技术佐证。\n投标人应出具可靠性测试报告。\n需提供性能测试报告，否则扣分。"]
+        result = extract_form_requirements(pages, "f-d6")
+        deliverables = [item for item in result["items"] if item["genre"] == "formal_deliverable"]
+        subjects = sorted(str(item.get("title") or "") for item in deliverables)
+        assert "性能测试报告" in subjects
+        assert "可靠性测试报告" in subjects
+        performance = [item for item in deliverables if item.get("title") == "性能测试报告"]
+        assert len(performance) == 1, "同一报告两处不同措辞提及必须去重为一条"
+
+    # ---- 封板 7：多封信函连续扫描不提前终止
+    def test_multi_letter_scan_skips_delegation_and_registers_commitment(self):
+        page = """投标文件格式
+
+法定代表人授权书
+致：采购人
+我方授权张三代表本公司签署投标文件。特此委托。
+投标人盖章：日期
+
+交付承诺函
+致：采购人
+我方承诺中标后三十日内完成交付并验收合格。
+特此承诺。
+投标人（盖章）：法定代表人签字：日期
+"""
+        result = extract_form_requirements([page], "f-d7")
+        letters = [item for item in result["items"] if item["genre"] == "commitment_letter"]
+        titles = [str(item.get("title") or "") for item in letters]
+        assert any("交付承诺函" in title for title in titles), \
+            "授权书命中排除项后扫描不得终止，后续交付承诺函必须登记"
+        assert not any("授权" in title for title in titles), "授权委托书类行政文书不作为承诺函模板登记"

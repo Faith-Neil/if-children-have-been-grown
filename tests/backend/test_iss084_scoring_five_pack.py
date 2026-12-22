@@ -263,3 +263,132 @@ class TestCrossIndustryShapes:
         hierarchy = parse_criteria_hierarchy(criteria, 10.0)
         assert hierarchy["family"] == "B"
         assert [sub.get("score") for sub in hierarchy["sub_items"]] == [3.0, 3.0, 4.0]
+
+
+# ---------------------------------------------------------------- PR-1 封板回归（Devin Review 7 缺陷 + CI 断言升级）
+class TestBoardingRegressions:
+    def _workflow(self, pages):
+        from icg.domain.technical_clause_extract import apply_technical_extract
+        workflow = {"requirements": {}, "files": {"main": {}}, "facts": {}, "conflicts": {}}
+        apply_technical_extract(workflow, "main", pages, set(), model=None)
+        return workflow
+
+    # ---- 封板 5：备注列显式映射，独立传给备注/证据提取器并注册进 form_requirements
+    def test_remarks_column_extracted_and_bridged_to_form_requirements(self):
+        pages = ["""第六章 技术评审
+| 评审因素 | 评分标准 | 备注 | 分值 |
+| 运维服务方案 | 覆盖巡检与应急保障 | 须提供承诺函，否则不得分 | 20 |
+| 实施方案 | 实施步骤完整可执行 |  | 10 |
+"""]
+        rows, _audit = parse_scoring_tables(pages)
+        by_item = {row.item: row for row in rows}
+        assert "运维服务方案" in by_item and "实施方案" in by_item
+        letter_row = by_item["运维服务方案"]
+        assert letter_row.remarks == "须提供承诺函，否则不得分"
+        assert any(c["kind"] == "commitment_letter" and c["zero_score_if_missing"] for c in letter_row.remarks_constraints), \
+            "备注列硬约束必须进五件套 remarks_constraints"
+        # 空白备注不继承上一行：实施方案行备注为空、无约束
+        assert by_item["实施方案"].remarks == ""
+        assert not by_item["实施方案"].remarks_constraints
+        # 备注绝不混入分值解析：两行分值仍各为 20/10，不被「不得分」等文本干扰
+        assert letter_row.score == 20.0
+        assert by_item["实施方案"].score == 10.0
+        # 集成闭环：提取后备注约束自动注册进 form_requirements
+        workflow = self._workflow(pages)
+        letters = [item for item in (workflow.get("form_requirements") or []) if item.get("genre") == "commitment_letter"]
+        assert letters, "评分备注承诺函约束必须注册进 form_requirements"
+        assert any("承诺函" in str(item.get("title") or "") or any("承诺函" in m for m in item.get("body_mandates") or []) for item in letters)
+
+    def test_remarks_column_after_score_column_never_pollutes_score(self):
+        # 备注列在分值列之后的变体：备注不进 extra_cells、不并入 criteria、不触发误析分值。
+        pages = ["""第六章 技术评审
+| 评审因素 | 评分标准 | 分值 | 备注 |
+| 运维服务方案 | 覆盖巡检与应急保障 | 20 | 须提供检测报告，否则不得分 |
+"""]
+        rows, _audit = parse_scoring_tables(pages)
+        assert len(rows) == 1
+        row = rows[0]
+        assert row.score == 20.0
+        assert row.remarks == "须提供检测报告，否则不得分"
+        assert "检测报告" not in row.criteria
+        assert any(c["kind"] == "formal_deliverable" for c in row.remarks_constraints)
+
+    # ---- 封板 8：part_context 先于首次 annotate 绑定
+    def test_business_part_price_formula_item_stays_business(self):
+        pages = ["""第六章 评分办法
+商务部分（30分）
+| 评审因素 | 评分标准 | 分值 |
+| 价格评估 | 按评标基准价偏差率计算得分 | 30 |
+"""]
+        rows, _audit = parse_scoring_tables(pages)
+        assert len(rows) == 1
+        assert rows[0].volume == "business", \
+            "商务部分分区标签必须先于首次 annotate 绑定，公式语义不得抢先把行粘成 price"
+        assert rows[0].part_name == "商务部分"
+
+    # ---- 封板 2：plan_merges 分组纳入 scoring_volume
+    def test_after_extraction_never_rejects_cross_volume_same_name_rows(self):
+        pages = ["""第六章 评分办法
+| 评审因素 | 评分标准 | 分值 |
+| 团队配置 | 团队结构完整、职责分工明确，综合评审 | 4 |
+商务部分（20分）
+| 评审因素 | 评分标准 | 分值 |
+| 团队配置 | 团队结构完整、职责分工明确，综合评审 | 4 |
+"""]
+        workflow = self._workflow(pages)
+        scoring = [row for row in workflow["requirements"].values()
+                   if str(row.get("score_item") or "") == "团队配置"]
+        assert len(scoring) == 2, "提取侧同名同分双卷行应各自独立成行"
+        assert {str(row.get("scoring_volume")) for row in scoring} == {"technical", "business"}
+        from icg.domain.parse_decisions import after_extraction
+        after_extraction(workflow, set(workflow["requirements"]), set(), "2026-12-22T00:00:00+08:00")
+        alive = [row for row in scoring
+                 if row.get("status") != "rejected" and not row.get("merged_into")]
+        assert len(alive) == 2, "不同 scoring_volume 的同名评分行绝不合并拒收"
+
+    def test_after_extraction_still_merges_same_volume_duplicates(self):
+        # 同卷重复抽取仍正常合并（分卷分组不破坏既有去重语义）。
+        pages = ["""第六章 技术评审
+| 评审因素 | 评分标准 | 分值 |
+| 团队配置 | 团队结构完整、职责分工明确，综合评审 | 4 |
+第七章 技术评分细则
+| 评审因素 | 评分标准 | 分值 |
+| 团队配置 | 团队结构完整、职责分工明确，综合评审 | 4 |
+"""]
+        workflow = self._workflow(pages)
+        scoring = [row for row in workflow["requirements"].values()
+                   if str(row.get("score_item") or "") == "团队配置"]
+        from icg.domain.parse_decisions import after_extraction
+        after_extraction(workflow, set(workflow["requirements"]), set(), "2026-12-22T00:00:00+08:00")
+        alive = [row for row in scoring
+                 if row.get("status") != "rejected" and not row.get("merged_into")]
+        assert len(alive) <= max(1, len(scoring) - 1) or len(scoring) == 1, \
+            "同卷重复评分行仍应合并去重"
+
+    # ---- 封板 3：缺失门禁只统计技术评分行
+    def test_business_scoring_table_does_not_mask_technical_missing_gate(self):
+        pages = ["""第六章 商务评审
+| 评审因素 | 评分标准 | 分值 |
+| 交付计划 | 交付计划完整可执行 | 10 |
+"""]
+        workflow = self._workflow(pages)
+        assert workflow.get("scoring_extract_missing") is True, \
+            "只有商务评分行、零技术评分行时缺失门禁必须仍然触发"
+        audit = workflow.get("scoring_extract_audit") or {}
+        assert audit.get("technical_scoring_rows") == 0
+        assert audit.get("scoring_rows") >= 1, "全量计数仍可见商务行（审计口径不丢行）"
+        # 商务行本身仍保留在库
+        assert any(row.get("scoring_volume") == "business" for row in workflow["requirements"].values())
+
+    def test_technical_scoring_rows_relax_missing_gate(self):
+        pages = ["""第六章 技术评审
+| 评审因素 | 评分标准 | 分值 |
+| 运维服务方案 | 覆盖巡检与应急保障 | 20 |
+商务部分（10分）
+| 评审因素 | 评分标准 | 分值 |
+| 交付计划 | 交付计划完整可执行 | 10 |
+"""]
+        workflow = self._workflow(pages)
+        assert workflow.get("scoring_extract_missing") is False
+        audit = workflow.get("scoring_extract_audit") or {}
+        assert audit.get("technical_scoring_rows") >= 1
