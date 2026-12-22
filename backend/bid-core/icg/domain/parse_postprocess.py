@@ -189,6 +189,16 @@ def plan_merges(rows: list[dict], category_of: Callable[[dict], str]) -> dict:
     suggestions: list[tuple[str, str, float]] = []
     for bucket in buckets.values():
         for a, b in _candidate_pairs(bucket, norms):
+            # ISSUE-084 §3.2：评分行分组必须纳入 scoring_volume——技术部分与商务/价格部分
+            # 同名同分的评分行（如两侧各一条 4 分团队配置）是独立评标对象，
+            # 绝不合并拒收、也不互给合并建议；任一方缺省（非评分行）不拦截。
+            volume_a = str(a.get("scoring_volume") or "")
+            volume_b = str(b.get("scoring_volume") or "")
+            if (volume_a and volume_b
+                    and volume_a in {"technical", "business", "price"}
+                    and volume_b in {"technical", "business", "price"}
+                    and volume_a != volume_b):
+                continue
             score = same_requirement(a.get("text"), b.get("text"), norms[a["id"]], norms[b["id"]], True)
             if not score or frozenset((a["id"], b["id"])) in blocked:
                 continue

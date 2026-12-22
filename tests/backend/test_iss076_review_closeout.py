@@ -183,7 +183,12 @@ def test_structural_pending_part_is_inherited_by_new_independent_table_header():
 | 运维方案 | 方案内容详尽合理，能够覆盖巡检、故障处理和应急保障要求 | 20 |
 """]
     rows, audit = parse_scoring_tables(pages)
-    assert [(row.item, row.score) for row in rows] == [("运维方案", 20.0)]
+    # ISSUE-084 §3.2：商务评分行不再解析即丢，携带 volume 完整保留（卷首评标索引表可见全量评分），
+    # 分区继承的正确性改由 volume 分流断言——商务评审/详细商务评审分区行 100% 锁定 business。
+    assert [(row.item, row.score) for row in rows] == [("人员配置", 4.0), ("运维方案", 20.0)]
+    volumes = {row.item: row.volume for row in rows}
+    assert volumes["人员配置"] == "business"
+    assert volumes["运维方案"] == "technical"
     assert audit["skipped_business"] == 2
 
 
@@ -232,7 +237,12 @@ def test_standalone_part_label_switches_active_table_and_repeated_header_does_no
 | 交付计划 | 交付计划完整可执行 | 10 |
 """]
     rows, audit = parse_scoring_tables(pages)
-    assert [(row.item, row.score) for row in rows] == [("运维方案", 20.0)]
+    # ISSUE-084 §3.2：独立分区标签切换的正确性由 volume 断言——标签后重复表头的评分行
+    # 继承商务分区锁定 business 且不跨分区串扰；两行均保留不互吞。
+    assert [(row.item, row.score) for row in rows] == [("运维方案", 20.0), ("交付计划", 10.0)]
+    volumes = {row.item: row.volume for row in rows}
+    assert volumes["运维方案"] == "technical"
+    assert volumes["交付计划"] == "business"
     assert audit["skipped_business"] == 1
 
 
@@ -268,7 +278,10 @@ def test_business_title_parenthetical_technical_modifier_stays_business():
 | 项目团队配置 | 人员配置完整、职责清晰 | 10 |
 """]
     rows, audit = parse_scoring_tables(pages)
-    assert rows == []
+    # ISSUE-084 §3.2：括号内「技术」只是标题修饰语，商务评分标题分区锁定不变——
+    # 行保留且 volume 100% 锁定 business，绝不漂入技术卷（下游挂载由 volume 拦截）。
+    assert [(row.item, row.score) for row in rows] == [("项目团队配置", 10.0)]
+    assert rows[0].volume == "business"
     assert audit["skipped_business"] == 1
 
 
@@ -281,7 +294,12 @@ def test_part_label_inherited_by_different_layout_header_and_cleared_after_leavi
 | 1 | 交付计划 | 交付计划完整可执行 | 10 |
 """]
     rows, audit = parse_scoring_tables(pages)
-    assert [(row.item, row.score) for row in rows] == [("运维方案", 20.0)]
+    # ISSUE-084 §3.2：列结构不同的新表头仍继承独立分区标签——交付计划锁定 business，
+    # 技术行保持 technical；行不再按分区丢弃而是携带 volume 全量保留。
+    assert [(row.item, row.score) for row in rows] == [("运维方案", 20.0), ("交付计划", 10.0)]
+    volumes = {row.item: row.volume for row in rows}
+    assert volumes["运维方案"] == "technical"
+    assert volumes["交付计划"] == "business"
     assert audit["skipped_business"] == 1
 
     left_part = ["""第六章 技术评审
@@ -295,6 +313,8 @@ def test_part_label_inherited_by_different_layout_header_and_cleared_after_leavi
 """]
     rows, audit = parse_scoring_tables(left_part)
     assert ("质量保障方案", 10.0) in [(row.item, row.score) for row in rows]
+    # 离开分区后继承缓存清空：后续评分行恢复按内容推断，不再误锁商务卷。
+    assert {row.item: row.volume for row in rows}["质量保障方案"] == "technical"
 
 
 def test_llm_fallback_accepts_wrapped_decimal_score_and_generic_criteria_continuation():
@@ -432,7 +452,10 @@ def test_same_partition_is_inherited_across_new_header_until_explicitly_changed(
 | 1 | 项目团队配置 | 团队配置完整 | 10 |
 """]
     rows, audit = parse_scoring_tables(pages)
-    assert not rows
+    # ISSUE-084 §3.2：同一分区跨新表头继承语义不变，但行保留——两条均锁定 business，
+    # 评标索引表可见商务全量评分，技术挂载仍由下游 volume 门禁拦截。
+    assert [(row.item, row.score) for row in rows] == [("交付计划", 10.0), ("项目团队配置", 10.0)]
+    assert all(row.volume == "business" for row in rows)
     assert audit["skipped_business"] == 2
 
 

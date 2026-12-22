@@ -579,6 +579,16 @@ def extract_scoring_rows(pages: list[str]) -> list[TechnicalClause]:
             extra={
                 "score_item": scoring_row.item, "score": scoring_row.score, "criteria": scoring_row.criteria,
                 "category": scoring_row.category, "volume": scoring_row.volume, "response_mode": scoring_row.response_mode,
+                # ISSUE-084 §3.1：评分五件套与分区标签随行入矩阵——镜像大纲排节、目视锚定
+                # 与评分备注形式约束闭环（form_requirements）都直接消费这些字段。
+                "part_name": scoring_row.part_name,
+                "parent_summary": scoring_row.parent_summary,
+                "sub_items": scoring_row.sub_items,
+                "required_phrases": scoring_row.required_phrases,
+                "remarks_constraints": scoring_row.remarks_constraints,
+                "cross_references": scoring_row.cross_references,
+                "evidence_format": scoring_row.evidence_format,
+                "grading_rubric": scoring_row.grading_rubric,
             },
         ))
     machine_rows = _extract_scoring_rows_state_machine(pages)
@@ -587,23 +597,33 @@ def extract_scoring_rows(pages: list[str]) -> list[TechnicalClause]:
             scoring_identity(clause.extra.get("score_item") or ""),
             scoring_identity(clause.text),
         } - {""}
+        def volume_conflicts(existing: TechnicalClause) -> bool:
+            # ISSUE-084 §3.2 尾项 #1：scoring_volume 不同的同名评分行（技术部分 团队配置(4分)
+            # 与商务部分 团队配置(4分)）绝不合并互吞；任一方缺省不拦截（存量状态机行无 volume）。
+            left = str(clause.extra.get("volume") or "")
+            right = str(existing.extra.get("volume") or "")
+            return bool(left and right and left in {"technical", "business", "price"}
+                        and right in {"technical", "business", "price"} and left != right)
+
         if clause.extra.get("scoring_group"):
             # 父项分组行必须保留独立承载总分；不能用“服务方案”短名前缀并入首个子项。
             hit = next(
                 (existing for existing in found
-                 if any(key == scoring_identity(existing.extra.get("score_item") or "")
-                        or key == scoring_identity(existing.text)
-                        for key in keys)),
+                 if not volume_conflicts(existing)
+                 and any(key == scoring_identity(existing.extra.get("score_item") or "")
+                         or key == scoring_identity(existing.text)
+                         for key in keys)),
                 None,
             )
         else:
             hit = next(
                 (existing for existing in found
-                 if any(same_scoring_item(key, scoring_identity(existing.extra.get("score_item") or ""))
-                        or same_scoring_item(key, scoring_identity(existing.text))
-                        or mergeable_loose(clause, existing, key, scoring_identity(existing.extra.get("score_item") or ""))
-                        or mergeable_loose(clause, existing, key, scoring_identity(existing.text))
-                        for key in keys)),
+                 if not volume_conflicts(existing)
+                 and any(same_scoring_item(key, scoring_identity(existing.extra.get("score_item") or ""))
+                         or same_scoring_item(key, scoring_identity(existing.text))
+                         or mergeable_loose(clause, existing, key, scoring_identity(existing.extra.get("score_item") or ""))
+                         or mergeable_loose(clause, existing, key, scoring_identity(existing.text))
+                         for key in keys)),
                 None,
             )
         if hit is None:
@@ -1018,10 +1038,16 @@ def _cross_score_item_conflict(row: dict, clause: TechnicalClause) -> bool:
 
 def _remember_scoring(row: dict, clause: TechnicalClause) -> None:
     """模型三张清单里的评分项、分值、评分标准与★标记，挂到要求行上供清单与目录使用。"""
-    for key in ("score_item", "criteria", "star", "score_point", "response_mode"):
+    for key in ("score_item", "criteria", "star", "score_point", "response_mode", "part_name"):
         value = clause.extra.get(key)
         if value not in (None, "") and not row.get(key):
             row[key] = value
+    # ISSUE-084 §3.1：评分五件套空缺互补上行——digest S 组、镜像大纲与红线台目视核验直接消费。
+    for pack_key in ("parent_summary", "sub_items", "required_phrases", "remarks_constraints",
+                     "cross_references", "evidence_format", "grading_rubric"):
+        value = clause.extra.get(pack_key)
+        if value not in (None, "", [], {}) and row.get(pack_key) in (None, "", [], {}):
+            row[pack_key] = value
     if clause.extra.get("score") is not None and row.get("score") is None:
         row["score"] = clause.extra["score"]
     if row.get("section_kind") == "scoring" or row.get("score_item"):
@@ -1031,6 +1057,7 @@ def _remember_scoring(row: dict, clause: TechnicalClause) -> None:
             volume = scoring_volume(
                 str(row.get("score_item") or row.get("text") or ""), str(row.get("criteria") or ""),
                 str(clause.extra.get("category") or row.get("category") or ""), str((row.get("source") or {}).get("quote") or row.get("text") or ""),
+                str(clause.extra.get("part_name") or row.get("part_name") or ""),
             )
         if volume in {"business", "price"}:
             # requirements.volume 只表示投标分册路由（technical/business）；price 是评分来源分类，
@@ -1062,6 +1089,12 @@ def refresh_scoring_extract_gate(workflow: dict) -> None:
             del per_file[stale_id]
     aggregate_signal_pages = sorted({page for item in per_file.values() for page in (item.get("signal_pages") or [])})
     aggregate_rows = sum(int(item.get("scoring_rows") or 0) for item in per_file.values())
+    # ISSUE-084 封板：缺失门禁只统计技术评分行——商务/价格行保留在库但绝不掩盖
+    # 技术评分缺失告警；存量无技术计数的文件审计回退全量计数（彼时商务行未入库，口径等价）。
+    aggregate_technical_rows = sum(
+        int(item.get("technical_scoring_rows", item.get("scoring_rows") or 0) or 0)
+        for item in per_file.values()
+    )
     latest_fallback = {"attempted": False, "accepted": 0, "rejected": 0, "error": ""}
     if per_file:
         latest = per_file[sorted(per_file)[-1]] if sorted(per_file) else {}
@@ -1074,12 +1107,26 @@ def refresh_scoring_extract_gate(workflow: dict) -> None:
         "signal_pages": aggregate_signal_pages,
         "table_rows": sum(int(item.get("table_rows") or 0) for item in per_file.values()),
         "scoring_rows": aggregate_rows,
+        "technical_scoring_rows": aggregate_technical_rows,
         "files": per_file,
         "llm_fallback": latest_fallback,
         "scoring_fallback_truncated": aggregate_fallback_truncated,
     }
-    workflow["scoring_extract_missing"] = bool(aggregate_signal_pages and aggregate_rows == 0)
+    workflow["scoring_extract_missing"] = bool(aggregate_signal_pages and aggregate_technical_rows == 0)
     workflow["scoring_fallback_truncated"] = aggregate_fallback_truncated
+    # ISSUE-084 封板：文件替代/删除刷新门禁的同一时机，活跃形式库同步按有效文件重建——
+    # 旧版独有的偏离表/承诺函模板随文件废止退出，新版规则自然顶替同模板旧规则。
+    audit = workflow.get("form_extract_audit")
+    try:
+        from icg.domain.form_template_extract import rebuild_form_requirements
+        rebuild_form_requirements(workflow)
+        if isinstance(audit, dict):
+            audit.pop("rebuild_error", None)
+    except Exception as exc:
+        # 重建失败不阻断评分门禁刷新，但必须显式落审计，杜绝静默降级。
+        if not isinstance(audit, dict):
+            audit = workflow.setdefault("form_extract_audit", {})
+        audit["rebuild_error"] = f"{type(exc).__name__}: {str(exc).strip()[:160]}"
 
 
 def _prune_sidecars_to_effective_files(workflow: dict) -> None:
@@ -1405,10 +1452,16 @@ def apply_technical_extract(
     def _merge_scoring_metadata(target: TechnicalClause, source: TechnicalClause) -> None:
         if source.kind == "scoring":
             target.kind = "scoring"
-        for meta_key in ("score_item", "criteria", "star", "score_point", "category", "volume", "response_mode"):
+        for meta_key in ("score_item", "criteria", "star", "score_point", "category", "volume", "response_mode", "part_name"):
             value = source.extra.get(meta_key)
             if value not in (None, "") and target.extra.get(meta_key) in (None, ""):
                 target.extra[meta_key] = value
+        # ISSUE-084 §3.1：五件套容器字段空缺互补——空列表/空 dict 不算有效值，绝不反向覆盖。
+        for pack_key in ("parent_summary", "sub_items", "required_phrases", "remarks_constraints",
+                         "cross_references", "evidence_format", "grading_rubric"):
+            value = source.extra.get(pack_key)
+            if value not in (None, "", [], {}) and target.extra.get(pack_key) in (None, "", [], {}):
+                target.extra[pack_key] = value
         if source.extra.get("score") is not None and target.extra.get("score") is None:
             target.extra["score"] = source.extra["score"]
         if _valid_score_value(target.extra.get("score")):
@@ -1425,7 +1478,14 @@ def apply_technical_extract(
 
         # Devin Review 二轮修复3：两阶段匹配——先遍历全集找精确身份匹配
         # （优先已标 scoring 或 score_item 精确一致的行），防止宽松匹配抢先劫持他页普通条款。
-        exact_candidates = [c for c in clauses if _exact_hit(c)]
+        # ISSUE-084 §3.2 尾项 #1：scoring_volume 不同的同名评分行绝不合并互吞。
+        def _volume_conflicts(candidate) -> bool:
+            left = str(clause.extra.get("volume") or "")
+            right = str(candidate.extra.get("volume") or "")
+            return bool(left and right and left in {"technical", "business", "price"}
+                        and right in {"technical", "business", "price"} and left != right)
+
+        exact_candidates = [c for c in clauses if _exact_hit(c) and not _volume_conflicts(c)]
         target = None
         if exact_candidates:
             target = next(
@@ -1479,14 +1539,47 @@ def apply_technical_extract(
             fallback_accepted.append(name)
     # 最终评分审计与缺失判定：列解析行 + 状态机行 + 模型兜底行合并后的技术评分行数为准。
     final_scoring_rows = [c for c in clauses if c.kind == "scoring"]
+    # ISSUE-084 §3.1：状态机/模型兜底来源的评分行同样补齐五件套——列解析行已带显式值不受影响，
+    # 缺失来源按 criteria/quote 确定性补齐，镜像大纲与红线台对全部评分行口径一致。
+    from icg.domain.scoring_table import ensure_five_pack_extra
+    for scoring_clause in final_scoring_rows:
+        scoring_clause.extra["quote"] = scoring_clause.quote or ""
+        ensure_five_pack_extra(scoring_clause.extra)
+    # ISSUE-084 §3.1/§3.3 源 C：评分备注识别出的承诺函/盖章/第三方报告形式约束
+    # 自动注册进 workflow["form_requirements"]（origin="scoring_remark"），
+    # 形成「评分备注 → 形式库 → 蓝图排节 → 红线台核验」闭环；digest 建成后回填 S 编号。
+    from icg.domain.form_template_extract import sync_scoring_remark_forms
+    remark_form_stats = sync_scoring_remark_forms(workflow, final_scoring_rows, file_id)
+    if remark_form_stats.get("scoring_remark_items"):
+        form_audit = workflow.setdefault("form_extract_audit", {})
+        form_audit["scoring_remark_forms"] = int(form_audit.get("scoring_remark_forms") or 0) + int(
+            remark_form_stats.get("scoring_remark_items") or 0)
     from icg.domain.scoring_table import parse_scoring_tables as _parse_scoring_tables
     table_row_count = len(_parse_scoring_tables(pages)[0])
+    # ISSUE-084 封板：技术评分行数与全量评分行数拆分统计——缺失门禁与兜底只看技术卷，
+    # 商务/价格评分表的存在绝不顶替技术评分抽取、也不掩盖技术评分缺失告警。
+    from icg.domain.scoring_table import scoring_volume as _resolve_volume_rule
+
+    def _clause_volume(clause) -> str:
+        volume = str(clause.extra.get("volume") or "")
+        if volume in {"technical", "business", "price"}:
+            return volume
+        return _resolve_volume_rule(
+            str(clause.extra.get("score_item") or clause.text or ""),
+            str(clause.extra.get("criteria") or ""),
+            str(clause.extra.get("category") or ""),
+            str(clause.quote or clause.text or ""),
+            str(clause.extra.get("part_name") or ""),
+        )
+
+    technical_row_count = sum(1 for clause in final_scoring_rows if _clause_volume(clause) == "technical")
     # 多文件聚合：每个文件独立保存信号页与评分行审计，项目级缺失门禁按全部有效文件合并。
     # 后续上传无评分信号的技术规范书，绝不能把主文件已有的评分缺失门禁覆盖掉。
     file_audit = {
         "signal_pages": signal_pages,
         "table_rows": table_row_count,
         "scoring_rows": len(final_scoring_rows),
+        "technical_scoring_rows": technical_row_count,
         "heuristic_rows": len(scoring_clauses) - table_row_count if len(scoring_clauses) >= table_row_count else 0,
         "model_rows": int((payload or {}).get("scoring_count") or 0) if isinstance(payload, dict) else 0,
         "llm_fallback": {
@@ -1507,11 +1600,12 @@ def apply_technical_extract(
     # 活跃去重索引绝不收录 superseded/rejected 历史行：否则新版同 matter_key 会追加到
     # 旧行 sources 后静默消失，无法进入新版目录挂载池。人工 rejected 但未因文件替代失效的行
     # 仍保留原去重保护。
-    index = {
-        row.get("matter_key"): row
-        for row in workflow["requirements"].values()
-        if row.get("technical_clause") and not _is_superseded_history_row(workflow, row)
-    }
+    # ISSUE-084 §3.2 尾项 #1：同一 matter_key 允许技术/商务/价格评分行各自独立成行
+    # （卷首《评标索引表》可见全量评分），去重索引升级为一键多行。
+    index: dict[str, list[dict]] = {}
+    for existing_row in workflow["requirements"].values():
+        if existing_row.get("technical_clause") and not _is_superseded_history_row(workflow, existing_row):
+            index.setdefault(existing_row.get("matter_key"), []).append(existing_row)
     for clause in clauses:
         key = _matter_key(clause.text)
         chunk_id = resolve_chunk_id(workflow, file_id, pages, clause.page, clause.quote)
@@ -1525,21 +1619,34 @@ def apply_technical_extract(
         # 宽松包含去重仅限同文件同页且双方均不涉及评分身份的行（正则/模型重复抽取同一条款的
         # 截断差异场景），严禁跨页或用包含关系把评分行折叠进普通技术条款。
         def _dedupe_hit() -> dict | None:
-            for matter, row in index.items():
+            clause_volume = str(clause.extra.get("volume") or "")
+
+            def _volume_conflicts(row: dict) -> bool:
+                # ISSUE-084 §3.2 尾项 #1：技术部分与商务/价格部分同名评分行各自独立成行；
+                # 存量无 scoring_volume 的行与无 volume 的条款不拦截（读时兼容）。
+                row_volume = str(row.get("scoring_volume") or "")
+                scoring_pair = clause.kind == "scoring" and (row.get("section_kind") == "scoring" or row.get("score_item"))
+                return bool(scoring_pair and clause_volume and row_volume
+                            and clause_volume in {"technical", "business", "price"}
+                            and row_volume in {"technical", "business", "price"}
+                            and clause_volume != row_volume)
+
+            for matter, rows in index.items():
                 if not matter or not key:
                     continue
-                if str(matter) == key:
-                    if _cross_score_item_conflict(row, clause):
-                        continue
-                    return row
-                row_source = row.get("source") or {}
-                scoring_involved = (
-                    clause.kind == "scoring" or row.get("section_kind") == "scoring"
-                    or row.get("score") is not None or bool(row.get("score_item"))
-                )
-                same_context = row_source.get("file_id") == file_id and row_source.get("page") == clause.page
-                if not scoring_involved and same_context and _same(str(matter), key):
-                    return row
+                for row in rows:
+                    if str(matter) == key:
+                        if _cross_score_item_conflict(row, clause) or _volume_conflicts(row):
+                            continue
+                        return row
+                    row_source = row.get("source") or {}
+                    scoring_involved = (
+                        clause.kind == "scoring" or row.get("section_kind") == "scoring"
+                        or row.get("score") is not None or bool(row.get("score_item"))
+                    )
+                    same_context = row_source.get("file_id") == file_id and row_source.get("page") == clause.page
+                    if not scoring_involved and same_context and _same(str(matter), key):
+                        return row
             return None
         superseded_history = _inactive_superseded_hit(workflow, key, file_id)
         hit = _dedupe_hit()
@@ -1599,7 +1706,7 @@ def apply_technical_extract(
         if clause.extra.get("list_point") and not row.get("list_point"):
             row["list_point"] = True
         workflow["requirements"][row["id"]] = row
-        index[key] = row
+        index.setdefault(key, []).append(row)
         new_ids.add(row["id"])
         if superseded_history is not None and _restore_superseded_user_removed(workflow, superseded_history, file_id):
             for entry in reversed(workflow.get("supersede_mount_audit") or []):

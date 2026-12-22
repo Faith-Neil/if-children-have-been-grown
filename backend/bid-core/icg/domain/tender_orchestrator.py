@@ -262,6 +262,7 @@ class TenderOrchestratorMixin:
         from icg.domain.technical_sources import technical_only as _technical_only
         model_payloads: dict[str, dict] = {}
         scoring_fallbacks: dict[str, dict] = {}
+        form_extracts: dict[str, dict] = {}
         provider = None
         model_resolution_error = ""
         if _technical_only(initial, project_id) and parsed:
@@ -307,11 +308,21 @@ class TenderOrchestratorMixin:
                     continue
                 table_rows, _audit = parse_scoring_tables(result.pages)
                 payload = model_payloads.get(identity)
-                if table_rows or int((payload or {}).get("scoring_count") or 0) > 0:
+                # ISSUE-084 封板：兜底跳过判定只统计技术评分行——商务/价格评分表存在
+                # 绝不能顶替技术评分兜底（模型 scoring 提示词本就只收技术评分，口径一致）。
+                technical_table_rows = [row for row in table_rows if row.volume == "technical"]
+                if technical_table_rows or int((payload or {}).get("scoring_count") or 0) > 0:
                     continue
                 scoring_fallbacks[identity] = extract_scoring_with_model(
                     result.pages, list(signal["pages"]), provider,
                 )
+
+            # ISSUE-084 §3.3：形式要求与格式模板语义提取（事务外，与 extract_with_model 同级）。
+            # 格式区只做形式要求分流提取，技术矩阵/事实表仍由 mask_format_zones 隔离互不污染；
+            # 有本地模型时单次轻量 JSON 精修列角色与分卷，无模型时确定性结构分类兜底。
+            from icg.domain.form_template_extract import extract_form_requirements
+            for identity, result in parsed.items():
+                form_extracts[identity] = extract_form_requirements(result.pages, identity, model=provider)
 
         fill_matrix_after = [False]
         index_tender_after = [False]
@@ -393,12 +404,23 @@ class TenderOrchestratorMixin:
                 }
                 from icg.domain.technical_sources import technical_only
                 if technical_only(state, project_id):
+                    # ISSUE-084 §3.3 封板：形式提取结果按 file_id 整桶替换落盘（重解析替换旧结果），
+                    # 必须先于 apply_technical_extract 执行——其内部评分备注（源 C）并入同一文件桶，
+                    # 整桶替换晚于它会冲掉刚生成的备注条目；活跃库仅由未废止有效文件重建。
+                    form_result = form_extracts.get(identity) or {}
+                    from icg.domain.form_template_extract import store_file_form_items
+                    store_file_form_items(actual, identity, form_result.get("items") or [])
                     from icg.domain.technical_clause_extract import apply_technical_extract
                     record["extraction"] = apply_technical_extract(
                         actual, identity, result.pages, new_requirements,
                         model_payload=model_payloads.get(identity),
                         scoring_fallback=scoring_fallbacks.get(identity),
                     )
+                    if form_result.get("audit"):
+                        actual.setdefault("form_extract_files", {})[str(identity)] = form_result["audit"]
+                        merged_audit = actual.setdefault("form_extract_audit", {})
+                        merged_audit["files"] = len(actual.get("form_extract_files") or {})
+                        merged_audit["items"] = len(actual.get("form_requirements") or [])
                     continue
                 from icg.domain.tender_extraction import extract_facts, extract_requirements, is_fact_line
                 for item in extract_facts(result.pages):
