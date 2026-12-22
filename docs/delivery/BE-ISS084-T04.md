@@ -9,7 +9,7 @@
 |---|---|
 | 任务ID | BE-ISS084-T04 |
 | 代码解释 | [BE-ISS084-T04](../code/BE-ISS084-T04.md) |
-| 验收 | 定稿 §5.1、§5.3、§7.3 落地；新增 2 套 18 例合成测试；指定 5 个后端套件 75 passed / 0 failed；OpenAPI、治理检查、治理测试与 `git diff --check` 实跑通过；详见[验证记录](../testing/iss084-t04-verification.md) |
+| 验收 | 定稿 §5.1、§5.3、§7.3 落地；新增 2 套 21 例合成测试；指定 7 个后端套件 170 passed / 0 failed；OpenAPI、治理检查、治理测试与 `git diff --check` 实跑通过；详见[验证记录](../testing/iss084-t04-verification.md) |
 | 项目进度 | PR-4 本地实现与验证完成，最高 in-review；待 PR CI、QA/PD 复核，不建议当前标 done |
 <!-- task-delivery:end -->
 
@@ -18,8 +18,8 @@
 | Task ID | BE-ISS084-T04 |
 | 状态 | in-review |
 | 关联 Issue | [ISSUE-084](../../issues/ISSUE-084.md) |
-| 实际修改 | `domain/redline_board.py` 新增 `scoring_phrase_missing`、`scoring_visual_buried`、`form_compliance_invalid`、`form_seal_packaging` 聚合；`human_queue.py` 重检技术整卷时重跑 `evaluate_volume` 并保留未修复 R31 约束事实；`evidence_gate.py` 注入租户企业别名、拦截外单位 holder、按实体归并合作方材料；`technical_fact_sheet.py` 保存事实表后失效核验与偏离缓存；`technical_verifier.py` 核验缓存纳入事实表摘要并将跨节 SLA/频次改为 Slot 双向兼容判定 |
-| 验收证据 | `pytest` 指定 5 个后端文件：75 passed / 0 failed，62.47s；`export_openapi.py --check` exit 0；`check-project-governance.cjs` exit 0；治理测试 12/12 pass；`git diff --check` exit 0 |
+| 实际修改 | `domain/redline_board.py` 新增 `scoring_phrase_missing`、`scoring_visual_buried`、`form_compliance_invalid`、`form_seal_packaging` 聚合；`human_queue.py` 重检技术整卷时重跑 `evaluate_volume` 并保留未修复 R31 约束事实；`evidence_gate.py` 注入租户企业别名、拦截外单位 holder、按证书动词紧邻主体归属并精确分隔合作实体；`technical_fact_sheet.py` 保存事实表后失效核验与偏离缓存；`technical_verifier.py` 核验缓存纳入事实表摘要并将跨节 SLA/频次改为归一化 Slot 双向兼容判定 |
+| 验收证据 | `pytest` 指定 7 个后端文件：170 passed / 0 failed，73.60s；邻近核验器/证据门禁补充回归 38 passed / 0 failed；`export_openapi.py --check` exit 0；`check-project-governance.cjs` exit 0；治理测试 12/12 pass；`git diff --check` exit 0 |
 | 项目进度 | 本地实现与验证完成，最高 in-review；待 PR CI 与人工复核 |
 | 代码解释 | [BE-ISS084-T04](../code/BE-ISS084-T04.md) |
 | 验证记录 | [ISSUE-084 T04 验证记录](../testing/iss084-t04-verification.md) |
@@ -63,10 +63,17 @@
 - 跨节 SLA/cadence map 保留 `Slot` 代表对象，并改用 `metric_slots.compare` 双向判定，与红线台数值冲突逻辑同口径。
 - 等值表达不误报：「不超过 30 分钟」/「30 分钟」、「1 小时」/「60 分钟」、「每月 1 次」/「每年 12 次」；真实冲突如 30/60 分钟或季度 1 次/年度 12 次仍报警。
 
+### 5A. PR #82 最后封板（CI 与 Review 4 项）
+
+- 跨节 SLA 点值在比较前统一为截止时限上界：`30分钟`、`30分钟内`、`不超过30分钟` 同形；`30分钟内` 与 `不超过60分钟` 正确报冲突，`至少30分钟` 仍保留下界语义并参与无界区间告警。
+- 未传 `company_aliases` 的直接构造材料兼容使用 own 层 holder；已知租户别名时仍拦截外单位伪自有材料。
+- 证书持有人绑定紧邻支配动词的主体，前置「某公司的合作方…」定语不再覆盖显式合作方持有人。
+- 合作方材料按 `strip()` 后的精确 `partner_entity_id` 分组，`AB-1`/`AB1` 严格隔离；归一化名称只作正文匹配且要求无歧义。
+
 ### 6. 测试与文档
 
 - 新增 `tests/backend/test_iss084_redline_visual_and_form.py` 10 例。
-- 新增 `tests/backend/test_iss084_pr80_leftovers.py` 8 例。
+- 新增 `tests/backend/test_iss084_pr80_leftovers.py` 11 例。
 - 覆写本交付文档、`docs/code/BE-ISS084-T04.md` 与 `docs/testing/iss084-t04-verification.md`。
 
 ## 接口边界说明

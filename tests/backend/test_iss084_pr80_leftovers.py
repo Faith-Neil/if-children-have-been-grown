@@ -158,6 +158,58 @@ def test_single_partner_entity_with_multiple_certificates_supports_generic_partn
     assert certification_hits("联合伙伴有限公司持有ISO9001认证。", materials=materials) == []
 
 
+def test_own_holder_alias_is_compatible_when_company_aliases_are_not_supplied():
+    materials = EvidenceMaterials(
+        "甲辰科技有限公司 ISO27001认证证书",
+        [{
+            "id": "own-named", "source_tier": "own", "holder": "甲辰科技有限公司",
+            "text": "甲辰科技有限公司 ISO27001认证证书",
+        }],
+    )
+
+    assert certification_hits("甲辰科技有限公司持有ISO27001认证。", materials=materials) == []
+
+
+def test_possessive_company_name_does_not_override_explicit_partner_holder():
+    materials = EvidenceMaterials(
+        "",
+        [
+            {
+                "id": "own-cert", "source_tier": "own", "holder": "甲辰科技有限公司",
+                "text": "甲辰科技有限公司 ISO27001认证证书",
+            },
+            {
+                "id": "partner-cert", "source_tier": "partner", "partner_entity_id": "乙方有限公司",
+                "holder": "乙方有限公司", "text": "乙方有限公司 ISO9001认证证书",
+            },
+        ],
+        company_aliases=["甲辰科技有限公司"],
+    )
+
+    assert certification_hits("甲辰科技有限公司的合作方乙方有限公司持有ISO27001认证。", materials=materials)
+    assert certification_hits("甲辰科技有限公司持有ISO27001认证。", materials=materials) == []
+
+
+def test_partner_entity_id_exact_values_keep_punctuation_variants_isolated():
+    materials = EvidenceMaterials(
+        "",
+        [
+            {
+                "id": "partner-ab-dash", "source_tier": "partner", "partner_entity_id": "AB-1",
+                "holder": "北辰有限公司", "text": "北辰有限公司 ISO27001认证证书",
+            },
+            {
+                "id": "partner-ab-plain", "source_tier": "partner", "partner_entity_id": "AB1",
+                "holder": "明远有限公司", "text": "明远有限公司 ISO9001认证证书",
+            },
+        ],
+        company_aliases=["甲辰科技有限公司"],
+    )
+
+    assert certification_hits("北辰有限公司持有ISO27001认证。", materials=materials) == []
+    assert certification_hits("北辰有限公司持有ISO9001认证。", materials=materials)
+
+
 def test_update_global_fact_sheet_invalidates_verify_and_deviation_caches():
     state = SimpleNamespace(projects={})
     workflow = {
@@ -215,9 +267,22 @@ def test_cross_section_sla_and_cadence_use_metric_slot_compatibility():
     ])["sections"]
     assert not any("跨节口径冲突" in warning for warnings in equivalent.values() for warning in warnings)
 
-    conflict = verify_sections({}, [
+    plain_upper = verify_sections({}, [
         {"key": "sec-a", "title": "服务响应", "body": "一级故障响应时间不超过30分钟。", "rows": []},
+        {"key": "sec-b", "title": "应急机制", "body": "一级故障响应时间30分钟响应。", "rows": []},
+    ])["sections"]
+    assert not any("跨节口径冲突" in warning for warnings in plain_upper.values() for warning in warnings)
+
+    conflict = verify_sections({}, [
+        {"key": "sec-a", "title": "服务响应", "body": "一级故障响应时间30分钟内响应。", "rows": []},
         {"key": "sec-b", "title": "应急机制", "body": "一级故障响应时间不超过60分钟。", "rows": []},
     ])["sections"]
     assert any("跨节口径冲突" in warning for warning in conflict["sec-a"])
     assert any("跨节口径冲突" in warning for warning in conflict["sec-b"])
+
+    unbounded = verify_sections({}, [
+        {"key": "sec-a", "body": "一级故障至少30分钟响应。一级故障30分钟响应。"},
+        {"key": "sec-b", "body": "一级故障60分钟响应。"},
+    ])
+    warnings = [item for values in unbounded["sections"].values() for item in values]
+    assert any("不少于30minute" in item and "60minute" in item for item in warnings)

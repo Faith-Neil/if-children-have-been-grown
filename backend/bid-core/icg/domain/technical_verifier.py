@@ -811,10 +811,20 @@ def verify_sections(workflow: dict | None, sections: list[dict]) -> dict[str, An
     sla_map: dict[tuple[str, str], dict[str, dict[tuple[float | None, float | None, str], object]]] = {}
     cadence_map: dict[str, dict[str, dict[tuple[float | None, float | None, str], object]]] = {}
     headcount_map: dict[str, dict[str, set[int]]] = {}
+
+    def _cross_section_sla_slot(slot):
+        """SLA 点值在跨节口径中按截止时限上界比较；`30分钟`/`30分钟内`/`不超过30分钟` 同形。"""
+        value = slot.value
+        if value.low is not None and value.low == value.high and float(value.low) > 0:
+            from dataclasses import replace
+            return replace(slot, value=replace(value, low=0.0))
+        return slot
+
     for sec in sections:
         key = str(sec.get("key") or "")
         body = str(sec.get("body") or "")
-        for slot in memoized_sla_slots(body):
+        for raw_slot in memoized_sla_slots(body):
+            slot = _cross_section_sla_slot(raw_slot)
             group = (slot.dimension, slot.severity)
             sla_map.setdefault(group, {}).setdefault(key, {})[_slot_value(slot)] = slot
         for slot in cadence_slots(body):

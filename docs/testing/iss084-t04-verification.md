@@ -24,7 +24,8 @@
 
 | 门禁 | 实际命令 | 真实结果 |
 |---|---|---|
-| T04 定向 + 受影响后端套件 | `python -m pytest -q tests/backend/test_iss084_redline_visual_and_form.py tests/backend/test_iss084_pr80_leftovers.py tests/backend/test_iss083_redline_board.py tests/backend/test_iss083_evidence_gate.py tests/backend/test_human_queue.py` | **75 passed / 0 failed**，62.47s |
+| T04 定向 + 受影响后端套件 | `python -m pytest -q tests/backend/test_iss084_redline_visual_and_form.py tests/backend/test_iss084_pr80_leftovers.py tests/backend/test_iss076_review_closeout.py tests/backend/test_iss083_pr80_seal.py tests/backend/test_iss083_redline_board.py tests/backend/test_iss083_evidence_gate.py tests/backend/test_human_queue.py` | **170 passed / 0 failed**，73.60s |
+| 邻近核验器/证据门禁补充回归 | `python -m pytest -q tests/backend/test_iss076_metric_slots.py tests/backend/test_iss069_matrix_verifier.py tests/backend/test_iss082_verify_and_distill.py tests/backend/test_tv_m0_t26_verifier_schedule.py tests/backend/test_verify_warnings_dismiss.py` | **38 passed / 0 failed**，2.67s |
 | OpenAPI 契约 | `python backend/bid-core/export_openapi.py --check` | exit 0；`[OK] OpenAPI contract (demo-v1.json) is 100% consistent with running FastAPI application.` |
 | 治理检查 | `node scripts/check-project-governance.cjs` | exit 0；1107 份 Markdown、582 项任务、84 项 Issue |
 | 治理测试 | `node --test tests/governance/*.test.cjs` | exit 0；12/12 pass |
@@ -37,7 +38,7 @@
 | 文件 | 数量 | 覆盖点 |
 |---|---:|---|
 | `tests/backend/test_iss084_redline_visual_and_form.py` | 10 | 评分要素缺失与埋没按节聚合；标题/编号子标题/首段前 160 字/节首顶置表首列四类锚点；子项连字符 ID 与 digest 组匹配；标题元数据 `required_phrases`；旧 criteria 保守派生；承诺函四要素；偏离表语义列/枚举/负偏离；合法偏离表不误报；内部节号断链聚合与外部文献豁免；签章封装全书唯一卷级提醒 |
-| `tests/backend/test_iss084_pr80_leftovers.py` | 8 | HTTP 级 recheck 不洗白未修复整卷约束、重复 recheck 不重复造问题且修复后关闭；企业别名注入与完整企业名称持证放行；外单位 holder 不进 own 证据；别名 infix 不冒认外单位；唯一合作实体多证书支撑泛指声明；事实表保存失效核验/偏离缓存；事实表哈希写入与读侧双保险；跨节 SLA/频次兼容表达无假冲突、真冲突仍报警 |
+| `tests/backend/test_iss084_pr80_leftovers.py` | 11 | HTTP 级 recheck 不洗白未修复整卷约束、重复 recheck 不重复造问题且修复后关闭；企业别名注入与完整企业名称持证放行；外单位 holder 不进 own 证据；别名 infix 不冒认外单位；无租户别名时 own holder 兼容；前置定语不覆盖显式合作方持证主体；`partner_entity_id` 精确隔离；唯一合作实体多证书支撑泛指声明；事实表保存失效核验/偏离缓存；事实表哈希写入与读侧双保险；跨节 SLA/频次兼容表达无假冲突、真冲突仍报警 |
 
 ## 关键行为抽查
 
@@ -59,16 +60,29 @@
 
 ### 尾项 #4/#5：证据持有人
 
-- `holder_name` 等于租户 `company_display_name` 的 own 层材料可佐证「<企业全称>持有 ISO27001」。
-- `holder` 为「Beta 认证服务集团」等外单位组织时，own 层条目被过滤，不会放行本公司持证声明。
+- `holder_name` 等于租户 `company_display_name` 的 own 层材料可佐证「<企业全称>持有 ISO27001」；调用方直接构造 `EvidenceMaterials` 且未传租户别名时，own 层条目自身 holder 兼容纳入别名。
+- `holder` 为「Beta 认证服务集团」等外单位组织且已知租户别名时，own 层条目被过滤，不会放行本公司持证声明。
 - 「北京甲辰科技有限公司」不能仅因包含租户别名「甲辰科技」而被视作同一主体。
+- 证书声明按紧邻支配动词的主体归属：「甲辰科技有限公司的合作方乙方有限公司持有 ISO27001」不会被前置定语中的甲辰借用自有证书；「甲辰科技有限公司持有 ISO27001」仍正常放行。
+- `partner_entity_id` 只按 `strip()` 后的精确注册值分组，`AB-1` 与 `AB1` 不合并；归一化名称只用于正文匹配，多实体同归一化名时必须无歧义。
 - 同一合作实体同时登记 ISO27001 与 ISO20000 两张证书时，泛指「合作方持有信息安全与 IT 服务管理体系认证」可合并该实体证据；不同合作实体仍不能混用。
 
 ### 尾项 #6/#7：事实核验
 
 - 保存事实表后 `technical_verify`、任务 `verify_body_hash` 与 `technical_deviation_llm_cache` 均被清除。
 - 即使绕开保存钩子直接改事实表快照，读侧哈希也因事实表摘要变化触发懒重算。
-- 「不超过30分钟」/「30分钟内」、「1小时」/「60分钟」、「每月1次巡检」/「每年12次巡检」不再产生跨节假冲突；「30分钟」/「60分钟」、季度 1 次/年度 12 次仍产生冲突警示。
+- 「不超过30分钟」/「30分钟」/「30分钟内」、「1小时」/「60分钟」、「每月1次巡检」/「每年12次巡检」不产生跨节假冲突；「30分钟内」/「不超过60分钟」、「30分钟」/「60分钟」、季度 1 次/年度 12 次仍产生冲突警示。
+- 跨节 SLA 点值在比较前统一按截止时限上界表示；`至少30分钟` 保持下界语义，和 `60分钟` 对比时告警包含 `不少于30minute` 与 `60minute`，不再因无界区间排序/格式化丢失。
+
+## PR #82 封板追加验证（2026-12-21）
+
+| 封板项 | 精准回归结果 |
+|---|---|
+| CI `test_unbounded_sla_intervals_sort_and_format_without_typeerror` | 通过；`至少30分钟` 与 `60分钟` 的跨节告警同时包含 `不少于30minute` 与 `60minute` |
+| CI `test_certification_holder_is_clause_bound_and_partner_entity_specific` | 通过；未传 `company_aliases` 的直接构造材料按 own holder 兼容放行企业全称持证 |
+| Review：前置定语覆盖持证主体 | 通过；`甲辰科技有限公司的合作方乙方有限公司持有ISO27001认证。` 在乙方无 ISO27001 时报缺证，甲辰自有持证句仍放行 |
+| Review：`partner_entity_id` 标点归一并组 | 通过；`AB-1`（北辰）持 ISO27001、`AB1`（明远）持 ISO9001 时，`北辰有限公司持有ISO9001认证。` 必报缺证 |
+| 后缀/前缀截止时限配对 | 通过；`30分钟内` vs `不超过60分钟` 必报冲突，`不超过30分钟` vs `30分钟`、`1小时` vs `60分钟` 不报 |
 
 ## 接口与契约观察
 

@@ -41,9 +41,10 @@
 `EvidenceMaterials` 仍是 `str` 子类，新增两个不影响字符串拼接的元数据属性：`material_items` 与 `company_aliases`。
 
 - `enterprise_materials_view` 从 `company_display_name(state, company_id)` 注入租户工商/显示全称。资料条目继续输出 `source_tier/partner_entity_id/holder/text`。
-- `certification_hits` 合并 `company_aliases` 到 `own_aliases`，所以正文写「<租户全称>持有 ISO27001」时能被认定为本公司持证声明。
+- `certification_hits` 合并 `company_aliases` 到 `own_aliases`，所以正文写「<租户全称>持有 ISO27001」时能被认定为本公司持证声明。调用方直接构造 `EvidenceMaterials` 且未提供租户别名时，own 层条目自身 holder 作为兼容别名；一旦调用方提供租户别名，仍以租户别名为准。
 - `own` 层级条目若显式 `holder` 是外单位组织，不进入 `own_materials`。匹配只允许 exact 或前后缀式同一主体/分支关系；「北京甲辰科技有限公司」不能因为包含别名「甲辰科技」而冒充本租户。人员姓名不会因缺少组织后缀被误拦。
-- `_partner_materials_for` 先按归一化 `partner_entity_id or holder or item.id` 分组。指名合作方时合并该实体全部证书；泛指「合作方持有…」时按实体组数判断唯一合作方，唯一实体挂多张证书不再被误判为多合作方。多实体未指名仍不得混用证据。
+- 证书声明先定位当前命中动词，再取紧邻支配该动词的主体：前置「甲辰科技有限公司的合作方…」只是定语，不覆盖后面的显式合作方持有人；同句多个证书声称不会共用第一处主体。
+- `_partner_materials_for` 按 `strip()` 后的精确 `partner_entity_id` 分组，`AB-1` 与 `AB1` 不合并；无 entity id 时才回退到归一化 holder/item id。正文匹配可使用归一化名称，但同一归一化名称命中多个实体时视为歧义，不得合并证据。泛指「合作方持有…」仍只在唯一实体且无显式其他主体时回退。
 
 ## 4. 尾项 #6：事实表保存后的核验缓存失效
 
@@ -60,13 +61,14 @@
 `verify_sections` 的 SLA 与 cadence 跨节 map 现在保留 `Slot` 代表对象，而不是只比较 `(low, high, unit)` 裸元组。
 
 - 同维度、同严重度才比较；人数仍保留原有独立口径；
+- SLA 点值进入跨节 map 前统一按截止时限上界表示，因此 `30分钟`、`30分钟内`、`不超过30分钟` 同形；`至少30分钟` 等显式下界不改成上界，仍以 `不少于30minute` 参与告警；
 - 每个本地值与他节值执行 `compare(local, other)` 与 `compare(other, local)`，任一方向非 `ok` 才报警，与 `redline_board._collect_numeric_conflicts` 的判定口径一致；
-- 因此「不超过 30 分钟」与「30 分钟」可兼容、「1 小时」与「60 分钟」在 canonical minute 单位下等价、「每月 1 次」与「每年 12 次」等价；而「30 分钟」与「60 分钟」、季度 1 次与年度 12 次仍会双向告警。
+- 因此「不超过 30 分钟」与「30 分钟」可兼容、「1 小时」与「60 分钟」在 canonical minute 单位下等价、「每月 1 次」与「每年 12 次」等价；而「30 分钟内」与「不超过 60 分钟」、「30 分钟」与「60 分钟」、季度 1 次与年度 12 次仍会双向告警。
 
 ## 6. 测试入口
 
 - `tests/backend/test_iss084_redline_visual_and_form.py`：10 例，覆盖缺失/埋没聚合、四类目视锚点、旧 criteria 派生、子项/标题短语兼容、承诺函四要素、偏离表列/枚举/负偏离、内部断链外部豁免、全书唯一签章封装提醒。
-- `tests/backend/test_iss084_pr80_leftovers.py`：8 例，覆盖 recheck HTTP 级不洗白且修复后关闭、企业全称放行、外单位 holder 拦截、别名 infix 防冒认、单合作实体多证书、事实表缓存失效、读侧哈希双保险、跨节 SLA/频次兼容与真冲突。
+- `tests/backend/test_iss084_pr80_leftovers.py`：11 例，覆盖 recheck HTTP 级不洗白且修复后关闭、企业全称放行、外单位 holder 拦截、别名 infix 防冒认、无租户别名兼容、紧邻主体归属、精确合作实体隔离、单合作实体多证书、事实表缓存失效、读侧哈希双保险、跨节 SLA/频次兼容与真冲突。
 
 ## 数据与状态
 
