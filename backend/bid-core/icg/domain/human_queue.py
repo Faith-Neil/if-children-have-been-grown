@@ -103,8 +103,6 @@ class HumanQueueMixin(QueueParagraphEditMixin):
 
     def _public_issue(self, state, principal, project_id, chapter, issue, workflow) -> dict:
         public = {k: v for k, v in issue.items() if k != "fingerprint"}
-        if public.get("paragraph_index") is None:
-            public["paragraph_index"] = -1
         public["human_reason_label"] = HUMAN_REASONS.get(issue.get("human_reason") or "", "")
         public["permissions"] = self._issue_permissions(state, principal, project_id, chapter, issue, workflow)
         lines = (chapter.content or "").split("\n")
@@ -258,7 +256,8 @@ class HumanQueueMixin(QueueParagraphEditMixin):
             targets = [issue]
             for other_id in also:
                 _, other, other_chapter = self._issue_for_write(state, project_id, other_id)
-                if other_chapter.id != chapter.id or other.get("paragraph_index") != issue.get("paragraph_index"):
+                if (other_chapter.id != chapter.id or not isinstance(issue.get("paragraph_index"), int)
+                        or other.get("paragraph_index") != issue.get("paragraph_index")):
                     raise DomainError(422, "VALIDATION_ERROR", "只能合并处理同一段落的问题。")
                 targets.append(other)
             now = iso_time(self.demo._now())

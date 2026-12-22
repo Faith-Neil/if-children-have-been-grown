@@ -53234,8 +53234,16 @@
             "default": ""
           },
           "paragraph_index": {
-            "type": "integer",
-            "title": "Paragraph Index"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paragraph Index",
+            "description": "问题所在段落序号；null 表示整卷/跨段范围，不绑定单段"
           },
           "quote": {
             "type": "string",
@@ -53283,7 +53291,6 @@
           "severity",
           "status",
           "route",
-          "paragraph_index",
           "quote",
           "message",
           "suggestion",

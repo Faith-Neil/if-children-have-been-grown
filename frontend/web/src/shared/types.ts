@@ -36,7 +36,7 @@ export interface HumanIssue {
   id: string; number: string; chapter_id: string; volume: Volume; code: string; rule: string;
   source: 'rule' | 'model_review'; level: 'blocker' | 'warning' | 'hint'; severity: 'high' | 'medium' | 'low';
   status: HumanIssueStatus; route: 'auto_fix' | 'direct_human' | 'escalated_human';
-  human_reason?: string | null; human_reason_label: string; paragraph_index: number; quote: string;
+  human_reason?: string | null; human_reason_label: string; paragraph_index: number | null; quote: string;
   message: string; suggestion: string; fix_count: number; loop_no: number;
   paragraph_text?: string;
   permissions: { resolve: boolean; reject: boolean; edit?: boolean };

@@ -64,8 +64,14 @@ export function paragraphEditPayload(group: Pick<HumanQueueChapter, 'chapter_rev
   return { chapter_revision: group.chapter_revision ?? 0, new_text: next.trim(), note: note.trim() };
 }
 
-/** 同一段落的其他待处理问题，可以一次合并标为已处理（§5.7.7 异常与边界）。 */
+/** 人工队列段落范围：`null` 是卷级问题，不能显示成第 0/1 段。 */
+export function paragraphScopeLabel(index: number | null | undefined): string {
+  return typeof index === 'number' ? `第 ${index + 1} 段` : '整卷范围';
+}
+
+/** 同一段落的其他待处理问题，可以一次合并标为已处理（§5.7.7 异常与边界）。卷级问题不互相合并。 */
 export function sameParagraphIssues(group: HumanQueueChapter, issue: HumanIssue): HumanIssue[] {
+  if (issue.paragraph_index == null) return [];
   return group.issues.filter(item => item.id !== issue.id && item.paragraph_index === issue.paragraph_index && item.permissions.resolve);
 }
 

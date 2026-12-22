@@ -39,10 +39,14 @@ import {
   mountedCount,
   mountRequirementToHeading,
   normalizeChapterNumbers,
+  outlineGenreBadge,
+  outlineHeadingPayload,
+  outlineScoreBadge,
   reorderNodes,
   validateChapterTypeChange,
   type ChapterOutlineNode,
   type ChapterType,
+  type OutlineHeadingPayload,
 } from './outline-tree.ts';
 import { ChapterTypeBadge } from './ChapterTypeBadge.tsx';
 import { ValueAddedReasonModal } from './ValueAddedReasonModal.tsx';
@@ -66,13 +70,7 @@ export type GeneratedDirectory = {
   busy?: boolean;
   onSave: (payload: {
     title: string;
-    headings: Array<{
-      level: number;
-      title: string;
-      requirement_id: string | null;
-      task_id?: string | null;
-      requirement_ids?: string[];
-    }>;
+    headings: OutlineHeadingPayload[];
     confirm: boolean;
     allow_unassigned?: boolean;
     auto_mount_unassigned?: boolean;
@@ -147,13 +145,7 @@ function DirectoryList({ directory }: { directory: GeneratedDirectory }) {
   }, [directory.headings]);
 
   function payload(next: TechnicalHeading[]) {
-    return next.map(item => ({
-      level: [1, 2, 3, 4].includes(item.level) ? item.level : 2,
-      title: item.title.trim(),
-      requirement_id: item.requirement_id ?? null,
-      task_id: item.task_id ?? null,
-      requirement_ids: item.requirement_ids ?? (item.requirement_id ? [item.requirement_id] : []),
-    }));
+    return next.map(outlineHeadingPayload);
   }
 
   async function persist(next: TechnicalHeading[]) {
@@ -285,6 +277,8 @@ function DirectoryList({ directory }: { directory: GeneratedDirectory }) {
         const shownLevel = [1, 2, 3, 4].includes(item.level) ? item.level : 2;
         const children = index + 1 < numbered.length && numbered[index + 1].level > item.level;
         const label = outlineText(item.number, item.title);
+        const scoreBadge = outlineScoreBadge(item);
+        const genreBadge = outlineGenreBadge(item);
         return (
           <div
             key={`${item.requirement_id || 'h'}-${index}`}
@@ -338,6 +332,14 @@ function DirectoryList({ directory }: { directory: GeneratedDirectory }) {
                 )}
                 {(item.auto_mounted_ids?.length ?? 0) > 0 && (
                   <Tag color="geekblue" style={{ marginLeft: 4, fontSize: 11, lineHeight: '16px', padding: '0 4px' }}>自动挂载</Tag>
+                )}
+                {scoreBadge && (
+                  <Tooltip title={`本节占技术分 ${scoreBadge}`}>
+                    <Tag color="gold" data-testid="outline-score-badge" style={{ marginLeft: 4, fontSize: 11, lineHeight: '16px', padding: '0 4px' }}>{scoreBadge}</Tag>
+                  </Tooltip>
+                )}
+                {genreBadge && (
+                  <Tag color={genreBadge.color} data-testid="outline-genre-badge" style={{ marginLeft: 4, fontSize: 11, lineHeight: '16px', padding: '0 4px' }}>{genreBadge.label}</Tag>
                 )}
               </span>
             )}

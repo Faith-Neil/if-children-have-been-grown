@@ -600,10 +600,13 @@ class TenderOrchestratorMixin:
             lambda state: self._apply_matrix_patch(state, principal, project_id, write_index)
         )
 
-    def _refresh_technical_outline_unlocked(self, principal: Principal, project_id: str, provider) -> None:
+    def _refresh_technical_outline_unlocked(
+        self, principal: Principal, project_id: str, provider, *, allow_deterministic: bool = False,
+    ) -> None:
         """目录模型编排在锁外跑；成功则短事务覆盖规则替身目录。"""
         from icg.domain.technical_model_extract import usable_local_model
-        if not usable_local_model(provider):
+        model = provider if usable_local_model(provider) else None
+        if model is None and not allow_deterministic:
             return
         state = self.repository.read()
         workflow = state.workflows.get(project_id) or {}
@@ -623,7 +626,7 @@ class TenderOrchestratorMixin:
             "form_requirements": copy.deepcopy(workflow.get("form_requirements") or []),
             "outline_mode_preference": workflow.get("outline_mode_preference") or workflow.get("requested_outline_mode"),
             "requested_outline_mode": workflow.get("requested_outline_mode"),
-            "tree_model": provider,
+            "tree_model": model,
         }
         plan_error: Exception | None = None
         try:
@@ -657,6 +660,7 @@ class TenderOrchestratorMixin:
         def write_outline(state, project, actual):
             from icg.domain.technical_outline import _chapter
             from icg.domain.technical_clause_cleaning import clear_stale_judgment_fields
+            actual.pop("outline_mode_refresh_token", None)
             actual["tree_model_failed"] = failed
             # 覆盖解析时写下的「正在编排」草稿说明。
             actual["outline_reason"] = reason
@@ -698,6 +702,7 @@ class TenderOrchestratorMixin:
                 return {"ok": True}
             actual["outline_source"] = source or actual.get("outline_source") or "rule"
             actual.pop("outline_model_error", None)  # 规划成功即清掉上一次失败的错误记录。
+            actual["plan_confirmed"] = False
             actual["response_tasks"] = {task["task_id"]: task for task in tasks}
             actual["plan_validation"] = plan.get("validation")
             if draft.get("tender_digest"):

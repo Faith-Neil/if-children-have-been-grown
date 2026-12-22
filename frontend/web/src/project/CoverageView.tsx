@@ -286,6 +286,7 @@ export function CoverageView() {
       source: 'redline',
       outlineNumber: section?.number,
       outlineTitle: section?.title,
+      locate: sectionKey === 'document:preamble' ? 'preamble' : undefined,
     });
     navigate('editor');
   }

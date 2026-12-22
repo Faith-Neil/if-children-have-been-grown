@@ -1,7 +1,7 @@
 // 为什么有这个文件：保留示例的章节目录、正文和助手三栏编辑流程。
 // 它解决什么问题：编辑权、旧草稿、正式版本与建议确认都以后台实际校验为准。
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, App as AntApp, Button, Card, Drawer, Empty, Form, Input, Modal, Progress, Skeleton, Space, Tag, Tooltip } from 'antd';
+import { Alert, App as AntApp, Button, Card, Drawer, Empty, Form, Input, Modal, Progress, Segmented, Skeleton, Space, Tag, Tooltip } from 'antd';
 import {
   BoldOutlined,
   HistoryOutlined,
@@ -17,7 +17,7 @@ import {
 } from '@ant-design/icons';
 import { ApiError, newIdempotencyKey, request } from '../shared/api.ts';
 import { useProject, volumeName } from '../app/context.tsx';
-import type { Candidate, Chapter, CommitmentEntry, EvidenceGateHit, ResponseTask, SectionApplyMode, TechnicalSectionApplyResult, Volume, Workspace, WritingInputPreview } from '../shared/types.ts';
+import type { Candidate, Chapter, CommitmentEntry, EvidenceGateHit, OutlineMode, ResponseTask, SectionApplyMode, TechnicalSectionApplyResult, Volume, Workspace, WritingInputPreview } from '../shared/types.ts';
 import { factScalar } from '../shared/types.ts';
 import { candidateProblem } from './writing-input.ts';
 import { acquiredEditingFingerprint, editingContentWrite, loadedEditingFingerprint } from './editing-source.ts';
@@ -25,6 +25,7 @@ import { isInputFingerprintError, recoverFingerprintedWrite, type FingerprintRec
 import { chapterCan, projectCan } from '../project/project-team.ts';
 import { parseHonesty } from '../project/parse-honesty.ts';
 import { outlineFailureState } from '../project/outline-rebuild-core.ts';
+import { outlineModeFallbackNotice, outlineModeOf } from './outline-mode-core.ts';
 import { OutlineRebuildNotice } from '../project/OutlineRebuildNotice.tsx';
 import { AiTag } from '../library/BusinessTags.tsx';
 import { ReadonlyBanner } from '../status/StatusViews';
@@ -32,7 +33,7 @@ import { useDataPermission } from '../shell/useDataPermission';
 import { OutlineTreeView, type GeneratedDirectory } from '../project/OutlineTreeView';
 import { PaperEditor, type PaperEditorHandle } from './PaperEditor';
 import { ChapterTypeBadge } from '../project/ChapterTypeBadge';
-import { mapChaptersToOutlineNodes, type ChapterOutlineNode } from '../project/outline-tree';
+import { mapChaptersToOutlineNodes, outlineHeadingPayload, type ChapterOutlineNode, type OutlineHeadingPayload } from '../project/outline-tree';
 import { useBreakpoint } from '../shell/responsive';
 import {
   calculateWordCount,
@@ -90,6 +91,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
   const breakpoint = useBreakpoint();
   const [directoryCollapsed, setDirectoryCollapsed] = useState(false);
   const [unassignedModalOpen, setUnassignedModalOpen] = useState(false);
+  const [outlineModeNotice, setOutlineModeNotice] = useState('');
   const [factSheetOpen, setFactSheetOpen] = useState(false);
   const [commitmentOpen, setCommitmentOpen] = useState(false);
   const [removedRequirementIds, setRemovedRequirementIds] = useState<string[]>([]);
@@ -766,12 +768,17 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
     const prefill = takePrefill(workspace.project.id);
     if (!prefill) return;
     setAssistantPrefill(prefill);
-    setTechSection(prefill.section);
+    const preamble = prefill.locate === 'preamble';
+    setTechSection(preamble ? (sectionsOf(technicalOutline)[0]?.key ?? prefill.section) : prefill.section);
     ops.setInstruction(prefill.instruction);
     setRightTab('assistant');
     setAssistantCollapsed(false);
     if (breakpoint.isSubCompact) setAssistantDrawerOpen(true);
     window.setTimeout(() => {
+      if (preamble) {
+        paperRef.current?.scrollToDocumentStart();
+        return;
+      }
       const heading = technicalOutline.headings.find(item => (item.task_id || item.requirement_id || item.number) === prefill.section || item.title === prefill.section);
       if (heading) paperRef.current?.scrollToHeading(prefill.outlineNumber ?? heading.number, prefill.outlineTitle ?? heading.title);
     }, 120);
@@ -790,13 +797,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
 
   async function saveDirectory(payload: {
     title: string;
-    headings: Array<{
-      level: number;
-      title: string;
-      requirement_id: string | null;
-      task_id?: string | null;
-      requirement_ids?: string[];
-    }>;
+    headings: OutlineHeadingPayload[];
     confirm: boolean;
     allow_unassigned?: boolean;
     auto_mount_unassigned?: boolean;
@@ -808,6 +809,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
       chapters: [{ id: outlineChapter.id, title: payload.title.trim() || technicalOutline?.title || outlineChapter.title, volume: 'technical', fact_ids: [], writing_points: '' }],
       outline_title: payload.title.trim() || technicalOutline?.title,
       outline_headings: payload.headings.map(item => ({
+        ...item,
         level: [1, 2, 3, 4].includes(item.level) ? item.level : 2,
         title: item.title.trim(),
         requirement_id: item.requirement_id ?? null,
@@ -850,6 +852,19 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
       report(error);
       throw error;
     }
+  }
+
+  async function changeOutlineMode(nextMode: OutlineMode) {
+    if (!technicalOutline || !outlineChapter || outlineModeOf(technicalOutline) === nextMode || projectBusy || busy || streaming) return;
+    setOutlineModeNotice('');
+    await request(`/api/v1/projects/${workspace.project.id}/plan`, token, 'POST', {
+      scope: 'technical',
+      chapters: [{ id: outlineChapter.id, title: technicalOutline.title || outlineChapter.title, volume: 'technical', fact_ids: [], writing_points: '' }],
+      outline_mode: nextMode,
+    }, workspace.revision);
+    const fresh = await reload().catch(() => undefined);
+    await refreshOutlineChapter().catch(() => undefined);
+    setOutlineModeNotice(outlineModeFallbackNotice(nextMode, fresh?.technical_outline ?? technicalOutline));
   }
 
   async function saveFactSheet() {
@@ -1352,6 +1367,17 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
         )}
         {generatedDirectory && (
           <div className="editor-main-path" data-testid="technical-main-path" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+            <Segmented<OutlineMode>
+              data-testid="outline-mode-switch"
+              value={outlineModeOf(technicalOutline)}
+              disabled={!generatedDirectory.canPrepare || !!generatedDirectory.busy}
+              options={[
+                { value: 'scoring_mirror', label: '评分镜像' },
+                { value: 'topic', label: '主题编排' },
+              ]}
+              onChange={value => void run(() => changeOutlineMode(value))}
+            />
+            {outlineModeNotice && <span className="muted" data-testid="outline-mode-reason">{outlineModeNotice}</span>}
             <Button
               type={generatedDirectory.confirmed ? 'default' : 'primary'}
               disabled={generatedDirectory.confirmed || !generatedDirectory.canPrepare || !!generatedDirectory.busy}
@@ -1362,13 +1388,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
                 }
                 void generatedDirectory.onSave({
                   title: generatedDirectory.title,
-                  headings: generatedDirectory.headings.map(item => ({
-                    level: item.level,
-                    title: item.title,
-                    requirement_id: item.requirement_id ?? null,
-                    task_id: item.task_id ?? null,
-                    requirement_ids: item.requirement_ids ?? (item.requirement_id ? [item.requirement_id] : []),
-                  })),
+                  headings: generatedDirectory.headings.map(outlineHeadingPayload),
                   confirm: true,
                 });
               }}
@@ -1763,13 +1783,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
               setUnassignedModalOpen(false);
               void generatedDirectory.onSave({
                 title: generatedDirectory.title,
-                headings: generatedDirectory.headings.map(item => ({
-                  level: item.level,
-                  title: item.title,
-                  requirement_id: item.requirement_id ?? null,
-                  task_id: item.task_id ?? null,
-                  requirement_ids: item.requirement_ids ?? (item.requirement_id ? [item.requirement_id] : []),
-                })),
+                headings: generatedDirectory.headings.map(outlineHeadingPayload),
                 confirm: true,
                 allow_unassigned: true,
               });
@@ -1785,13 +1799,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
               setUnassignedModalOpen(false);
               void generatedDirectory.onSave({
                 title: generatedDirectory.title,
-                headings: generatedDirectory.headings.map(item => ({
-                  level: item.level,
-                  title: item.title,
-                  requirement_id: item.requirement_id ?? null,
-                  task_id: item.task_id ?? null,
-                  requirement_ids: item.requirement_ids ?? (item.requirement_id ? [item.requirement_id] : []),
-                })),
+                headings: generatedDirectory.headings.map(outlineHeadingPayload),
                 confirm: true,
                 auto_mount_unassigned: true,
               });

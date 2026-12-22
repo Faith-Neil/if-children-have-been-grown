@@ -34,7 +34,7 @@ class HumanIssue(ResponseBody):
     route: str
     human_reason: str | None = None
     human_reason_label: str = ""
-    paragraph_index: int
+    paragraph_index: int | None = Field(default=None, description="问题所在段落序号；null 表示整卷/跨段范围，不绑定单段")
     quote: str
     message: str
     suggestion: str

@@ -105,6 +105,8 @@ class OutlineOrchestratorMixin:
         def operation(state, project, workflow):
             if payload.get("outline_mode"):
                 workflow["outline_mode_preference"] = payload.get("outline_mode")
+                if workflow.get("technical_outline"):
+                    workflow["outline_mode_refresh_token"] = f"outline-mode:{key}"
             if workflow.get("technical_outline"):
                 from icg.domain.technical_outline import confirm_directory, plan_result, replace_outline
                 if isinstance(payload.get("global_fact_sheet"), dict):
@@ -115,7 +117,10 @@ class OutlineOrchestratorMixin:
                     chapter = replace_outline(
                         state, project_id, workflow, payload["outline_headings"], payload.get("outline_title"),
                     )
-                if payload.get("outline_headings") is None or payload.get("confirm_outline"):
+                should_confirm = payload.get("confirm_outline") or (
+                    payload.get("outline_headings") is None and not payload.get("outline_mode")
+                )
+                if should_confirm:
                     chapter = confirm_directory(
                         state,
                         principal,
@@ -220,7 +225,32 @@ class OutlineOrchestratorMixin:
                 require_ready(build_generation_context(state, project_id, chapter, self.demo._now()))
             return {"plan_confirmed": plan_is_current(state, project_id), "writing_plan": public_plan(workflow, state, project_id),
                     "chapters": [self._chapter_summary(state, workflow, c, principal.user.id) for c in retained]}
-        return self._write(principal, project_id, "plan.confirm", payload, expected, key, operation)
+        result = self._write(principal, project_id, "plan.confirm", payload, expected, key, operation)
+        requested_mode = str(payload.get("outline_mode") or "")
+        if not requested_mode:
+            return result
+        refresh_token = f"outline-mode:{key}"
+        state_after = self.repository.read()
+        workflow_after = state_after.workflows.get(project_id) or {}
+        if workflow_after.get("outline_mode_refresh_token") != refresh_token:
+            return result
+        provider = None
+        try:
+            provider = self.demo.resolve_model_provider(state_after, project_id, "technical_structure")
+        except Exception:
+            provider = None
+        self._refresh_technical_outline_unlocked(
+            principal, project_id, provider, allow_deterministic=True,
+        )
+        refreshed = self.repository.read()
+        refreshed_workflow = refreshed.workflows.get(project_id) or {}
+        refreshed_outline = refreshed_workflow.get("technical_outline") or {}
+        result = dict(result)
+        result["revision"] = refreshed.projects[project_id].revision
+        result["plan_confirmed"] = bool(refreshed_workflow.get("plan_confirmed"))
+        result["outline_mode"] = refreshed_outline.get("outline_mode") or refreshed_workflow.get("outline_mode") or ""
+        result["outline_mode_reason"] = refreshed_outline.get("outline_mode_reason") or refreshed_workflow.get("outline_mode_reason") or ""
+        return result
 
     def _confirm_chapter_plan(self, state, principal, project_id, chapter, workflow):
         if not writable(state, project_id, state.project_teams[project_id]["owners"].get(chapter.volume)):

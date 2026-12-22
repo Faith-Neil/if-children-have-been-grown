@@ -30,6 +30,7 @@ export interface PaperEditorHandle {
   caretOffset: () => number | null;
   selectedText: () => { start: number; end: number; text: string } | null;
   scrollToHeading: (number: string, title: string) => boolean;
+  scrollToDocumentStart: () => boolean;
   selectText: (phrase: string) => boolean;
 }
 
@@ -326,6 +327,14 @@ export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEd
       const target = blocks.find(node => (node.textContent ?? '').trim() === wanted);
       if (!(target instanceof HTMLElement)) return false;
       target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      return true;
+    },
+    scrollToDocumentStart: () => {
+      const surface = sheetRef.current?.querySelector('.paper-surface');
+      if (!(surface instanceof HTMLElement)) return false;
+      const target = surface.querySelector('h1,h2,h3,h4,h5,h6,p');
+      if (target instanceof HTMLElement) target.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      else surface.scrollIntoView({ block: 'start', behavior: 'smooth' });
       return true;
     },
     selectText: phrase => {

@@ -14,6 +14,9 @@ import {
   mountedCount,
   mountRequirementToHeading,
   unmountRequirementFromHeading,
+  outlineGenreBadge,
+  outlineHeadingPayload,
+  outlineScoreBadge,
   CHAPTER_TYPES_CONFIG,
 } from '../../src/project/outline-tree.ts';
 
@@ -175,5 +178,44 @@ test('8. 未挂载池评分点挂入与解挂纯逻辑 (mountRequirementToHeadin
   const unmounted = unmountRequirementFromHeading(mounted, 1, 'r1');
   assert.deepEqual(unmounted[1].requirement_ids, ['r2']);
   assert.equal(unmounted[1].requirement_id, 'r2');
+});
+
+test('9. 保存目录载荷保留镜像体裁、形式模板与评分锚点 (outlineHeadingPayload)', () => {
+  const heading = {
+    level: 2,
+    number: '1.1',
+    title: ' 规格点对点应答表 ',
+    requirement_id: 'req-1',
+    task_id: 'TASK-1',
+    requirement_ids: ['req-1', 'req-2'],
+    rendering_genre: 'deviation_table',
+    form_template_id: 'tpl-spec',
+    scoring_item_id: 'score-1',
+    score_weight: 12.5,
+    word_budget: { min_words: 200, target_words: 400, max_words: 600 },
+  };
+  assert.deepEqual(outlineHeadingPayload(heading), {
+    level: 2,
+    title: '规格点对点应答表',
+    requirement_id: 'req-1',
+    task_id: 'TASK-1',
+    requirement_ids: ['req-1', 'req-2'],
+    rendering_genre: 'deviation_table',
+    form_template_id: 'tpl-spec',
+    scoring_item_id: 'score-1',
+    score_weight: 12.5,
+    word_budget: { min_words: 200, target_words: 400, max_words: 600 },
+  });
+});
+
+test('10. 目录行轻量徽标只覆盖承诺函、应答表和有效分值', () => {
+  assert.deepEqual(outlineGenreBadge({ rendering_genre: 'commitment_letter' }), { label: '承诺函', color: 'purple' });
+  assert.deepEqual(outlineGenreBadge({ rendering_genre: 'deviation_table' }), { label: '应答表', color: 'geekblue' });
+  assert.deepEqual(outlineGenreBadge({ rendering_genre: 'structured_table' }), { label: '应答表', color: 'geekblue' });
+  assert.equal(outlineGenreBadge({ rendering_genre: 'narrative' }), null);
+  assert.equal(outlineScoreBadge({ score_weight: 12.5 }), '12.5%');
+  assert.equal(outlineScoreBadge({ score_weight: 10 }), '10%');
+  assert.equal(outlineScoreBadge({ score_weight: 0 }), null);
+  assert.equal(outlineScoreBadge({}), null);
 });
 

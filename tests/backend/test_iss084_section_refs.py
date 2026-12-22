@@ -175,6 +175,32 @@ class TestScanInternalSectionRefs:
         assert results[0]["section_ref"] == "2.2.1"
         assert results[0]["valid"] is True
 
+    def test_scan_single_number_top_level_section_ref(self):
+        outline = _outline_v1()
+        content = "详细流程见第 4 节。"
+        results = scan_internal_section_refs(content, outline)
+        assert len(results) == 1
+        assert results[0]["section_ref"] == "4"
+        assert results[0]["valid"] is False
+        assert results[0].get("broken") is True
+
+    def test_scan_single_number_top_level_valid_ref(self):
+        outline = _outline_v1()
+        content = "详细流程见第 2 节。"
+        results = scan_internal_section_refs(content, outline)
+        assert len(results) == 1
+        assert results[0]["section_ref"] == "2"
+        assert results[0]["valid"] is True
+        assert "broken" not in results[0]
+
+    def test_scan_single_number_external_ref_still_exempted(self):
+        outline = _outline_v1()
+        content = "招标文件第 4 节另有规定。"
+        results = scan_internal_section_refs(content, outline)
+        assert len(results) == 1
+        assert results[0].get("exempt") is True
+        assert "broken" not in results[0]
+
     def test_scan_exempt_window_boundary(self):
         outline = _outline_v1()
         # 白名单词距引用超过 20 字，不应豁免

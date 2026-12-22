@@ -54,7 +54,7 @@ def test_recheck_chapter_preserves_unresolved_volume_constraint_findings(client)
     ]
     assert len(constraint_issues) == 1
     assert constraint_issues[0]["status"] == "pending_human"
-    assert constraint_issues[0]["paragraph_index"] == -1
+    assert constraint_issues[0]["paragraph_index"] is None
     assert constraint_issues[0]["permissions"]["edit"] is False
     first_number = constraint_issues[0]["number"]
     workflow = repository.read().workflows[flow.id]
@@ -65,6 +65,20 @@ def test_recheck_chapter_preserves_unresolved_volume_constraint_findings(client)
         if str(issue.get("code") or "").startswith("TECH_CONSTRAINT_")
     )
     assert stored_issue["paragraph_index"] is None
+
+    def seed_second_volume_issue(state):
+        issues = state.workflows[flow.id]["human_queue"]["issues"]
+        second_volume = dict(issues[stored_issue["id"]])
+        second_volume.update({"id": "issue-volume-second", "number": "1-002", "code": "VOLUME_SCOPE_TEST", "fingerprint": "volume-scope-test", "paragraph_index": None, "status": "pending_human"})
+        issues[second_volume["id"]] = second_volume
+
+    repository.transaction(seed_second_volume_issue)
+    merge_volume = client.post(
+        f"{flow.path}/human-queue/issues/{stored_issue['id']}/resolve",
+        json={"method": "edited", "note": "", "also_issue_ids": ["issue-volume-second"]},
+        headers=_headers(flow),
+    )
+    assert merge_volume.status_code == 422, merge_volume.text
 
     second = client.post(f"{flow.path}/chapters/{chapter_id}/loop/recheck", json={}, headers=_headers(flow))
     assert second.status_code == 200, second.text

@@ -15,6 +15,8 @@ CATEGORY_TITLES = {
     "manual_completion": "人工补录与商务拍板",
 }
 _VOLUME_SECTION = {"key": "", "number": "", "title": "全卷", "body": ""}
+PREAMBLE_SECTION_KEY = "document:preamble"
+_PREAMBLE_SECTION = {"key": PREAMBLE_SECTION_KEY, "number": "", "title": "卷首导语", "body": ""}
 
 
 def _sha(text: str, length: int = 10) -> str:
@@ -104,6 +106,27 @@ def _sections(outline: dict | None, content: str) -> list[dict]:
         found.append({**_VOLUME_SECTION, "key": "document", "title": "全文", "heading": {}, "body": content,
                       "char_start": 0, "char_end": len(content)})
     return found
+
+
+def _preamble_section(content: str, sections: list[dict], position: int) -> dict | None:
+    """识别首个已定位标题之前的导语区，给卷首断链提供可跳转目标。"""
+    content = str(content or "")
+    starts = []
+    for item in sections:
+        if str(item.get("key") or "") == "document":
+            continue
+        try:
+            start = int(item.get("char_start") or 0)
+        except (TypeError, ValueError):
+            continue
+        if 0 <= start < len(content):
+            starts.append(start)
+    if not starts:
+        return None
+    boundary = min(starts)
+    if position < boundary:
+        return {**_PREAMBLE_SECTION, "body": content[:position]}
+    return None
 
 
 def _slot_fact_key(slot: Any, *, include_severity: bool = False) -> str:
@@ -876,6 +899,9 @@ def _collect_form_compliance(workflow: dict, outline: dict, content: str, sectio
             ),
             _VOLUME_SECTION,
         )
+        preamble = _preamble_section(str(content or ""), sections, position)
+        if preamble is not None:
+            section = preamble
         section_ref = str(ref.get("section_ref") or "")
         line_start = str(content or "").rfind("\n", 0, position) + 1
         line_end = str(content or "").find("\n", position)
@@ -887,7 +913,11 @@ def _collect_form_compliance(workflow: dict, outline: dict, content: str, sectio
             category="technical_redline", root_cause="form_compliance_invalid", fact_key="form.internal_section_ref",
             section=section, quote=f"第 {section_ref} 节",
             detail=f"自由正文引用第 {section_ref} 节，但确认目录中不存在该节号；上下文：{line_context[:120]}",
-            action=_action("jump_section", "跳到断链引用所在章节", str(section.get("key") or "")),
+            action=_action(
+                "jump_section",
+                "跳到卷首导语处理" if section.get("key") == PREAMBLE_SECTION_KEY else "跳到断链引用所在章节",
+                str(section.get("key") or ""),
+            ),
             identity=f"form-ref|{section.get('key')}|{section_ref}|{position}",
             item_section=str(section.get("title") or ""),
         )

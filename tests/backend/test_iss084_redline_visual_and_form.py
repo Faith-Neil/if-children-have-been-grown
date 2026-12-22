@@ -215,6 +215,23 @@ def test_broken_internal_section_ref_is_grouped_and_external_ref_is_exempt():
     assert "8.8" not in groups[0]["items"][0]["detail"]
 
 
+def test_preamble_broken_internal_ref_has_actionable_preamble_target():
+    workflow = {"requirements": {}, "response_tasks": {}}
+    outline = {"chapter_id": "ch-tech", "headings": [
+        {"level": 1, "number": "1", "title": "实施方案", "task_id": "task-impl"},
+    ]}
+    content = "本卷导语说明总体响应路径，详细流程见第 4 节。\n\n1 实施方案\n本节说明实施安排。\n"
+
+    board = build_redline_board(workflow, outline, content)
+
+    groups = _groups(board, "technical_redline", "form_compliance_invalid")
+    assert len(groups) == 1
+    assert groups[0]["action"]["target"] == "document:preamble"
+    assert groups[0]["action"]["label"] == "跳到卷首导语处理"
+    assert groups[0]["sections"][0]["key"] == "document:preamble"
+    assert groups[0]["sections"][0]["title"] == "卷首导语"
+
+
 def test_form_seal_packaging_is_exactly_one_volume_level_reminder():
     workflow = {
         "requirements": {}, "response_tasks": {},
