@@ -29,6 +29,166 @@ def chapter_export_block(title: str, body: str) -> str:
     return f"# {title}\n{body}"
 
 
+def section_ref_numbers(outline: dict | None) -> dict[str, str]:
+    """task_id -> 实时章节号；docx 渲染层用它把 [[ref:task_id]] 转为 _Sec_* 超链接。"""
+    out: dict[str, str] = {}
+    for heading in ((outline or {}).get("headings") or []):
+        task_id = str(heading.get("task_id") or "").strip()
+        number = str(heading.get("number") or "").strip()
+        if task_id and number:
+            out[task_id] = number
+    return out
+
+
+def confirmed_heading_identities(outline: dict | None) -> list[str]:
+    """已确认目录标题的显示身份（编号+标题）；标点是标题本体，导出层不得按伪标题启发式误降级。"""
+    identities: list[str] = []
+    for heading in ((outline or {}).get("headings") or []):
+        number = str(heading.get("number") or "").strip()
+        title = str(heading.get("title") or "").strip()
+        text = (number + " " + title).strip() if number else title
+        if text and text not in identities:
+            identities.append(text)
+    return identities
+
+
+def _obj_get(value: Any, key: str, default: Any = None) -> Any:
+    if isinstance(value, dict):
+        return value.get(key, default)
+    return getattr(value, key, default)
+
+
+def _template_placement(form_template: Any) -> str:
+    placement = str(_obj_get(form_template, "placement", "") or "").strip()
+    if placement in {"inline_section", "standalone_attachment"}:
+        return placement
+    legacy = _obj_get(form_template, "_legacy_sample", {}) or {}
+    return "standalone_attachment" if legacy.get("attachment") else "inline_section"
+
+
+def _deviation_table_body(markdown: str) -> str:
+    """去掉 render_deviation_table 自带二级表题；原位嵌入已挂载节时保留节标题本身。"""
+    lines = str(markdown or "").splitlines()
+    if lines and lines[0].lstrip().startswith("##"):
+        lines = lines[1:]
+    while lines and not lines[0].strip():
+        lines = lines[1:]
+    return "\n".join(lines).strip()
+
+
+def technical_export_parts(workflow: dict, title: str, content: str, *, model: Any = None) -> dict:
+    """技术内部稿导出装配：偏离表单轨走 deviation_renderer，卷首索引启用时旁路旧评分补丁。"""
+    from icg.domain.deviation_renderer import (
+        deviation_templates_for_workflow,
+        render_deviation_table,
+        template_from_legacy_sample,
+    )
+    from icg.domain.export_sanitizer import inject_scoring_scorecard, sanitize_markdown
+    from icg.domain.scoring_index_docx import has_scoring_index_entries
+    from icg.domain.technical_fact_sheet import prompt_fact_sheet_json
+    from icg.domain.technical_volume import (
+        FALLBACK_DEVIATION_SAMPLE,
+        NO_SAMPLE,
+        chapter_markdown,
+        find_samples,
+        outline_heading_markers,
+        replace_section_body,
+    )
+
+    outline = workflow.get("technical_outline") or {}
+    samples = find_samples(workflow)
+    templates = deviation_templates_for_workflow(workflow)
+    extracted_template = bool(templates)
+    if not templates:
+        templates = [template_from_legacy_sample(dict(FALLBACK_DEVIATION_SAMPLE))]
+
+    rendered_cache: dict[str, str] = {}
+
+    def render_form(form_template: Any) -> str:
+        key = "|".join([
+            str(_obj_get(form_template, "template_id", "") or ""),
+            str(_obj_get(form_template, "title", "") or ""),
+            str(id(form_template)),
+        ])
+        if key not in rendered_cache:
+            rendered_cache[key] = render_deviation_table(workflow, content, form_template, model=model)
+        return rendered_cache[key]
+
+    headings = list(outline.get("headings") or [])
+    mounted = [heading for heading in headings if str(heading.get("rendering_genre") or "") == "deviation_table"]
+    forms_by_id = {
+        str(_obj_get(form, "template_id", "") or ""): form
+        for form in templates
+        if str(_obj_get(form, "template_id", "") or "")
+    }
+    working_content = str(content or "")
+    markers = outline_heading_markers(outline)
+    for heading in mounted:
+        form = forms_by_id.get(str(heading.get("form_template_id") or ""), templates[0])
+        table_markdown = render_form(form)
+        body = _deviation_table_body(table_markdown)
+        if body:
+            working_content = replace_section_body(
+                working_content,
+                str(heading.get("number") or ""),
+                str(heading.get("title") or ""),
+                body,
+                markers,
+            )
+
+    markdown = chapter_markdown(title, working_content)
+    fact_prompt = prompt_fact_sheet_json(workflow)
+    markdown = inject_scoring_scorecard(
+        markdown,
+        fact_prompt.get("scoring_rules"),
+        scoring_index_enabled=has_scoring_index_entries(workflow),
+    )
+
+    # 目录已挂载偏离表节时，正文内不再在卷末重复拼一份；独立附件仍稳定产出。
+    if not mounted:
+        inline = [form for form in templates if _template_placement(form) == "inline_section"]
+        if inline:
+            markdown += "\n\n" + "\n\n".join(render_form(form) for form in inline)
+    attached = [form for form in templates if _template_placement(form) == "standalone_attachment"] or templates[:1]
+    attachment = "\n\n".join(render_form(form) for form in attached)
+    markdown = sanitize_markdown(markdown)
+    attachment = sanitize_markdown(attachment)
+    from icg.domain.section_refs import resolve_section_refs
+    _resolved, anchor_audit = resolve_section_refs(markdown + "\n" + attachment, outline)
+    if anchor_audit:
+        workflow["section_ref_audit"] = anchor_audit
+    else:
+        workflow.pop("section_ref_audit", None)
+    return {
+        "markdown": markdown,
+        "attachment": attachment,
+        "note": "" if (samples or extracted_template) else NO_SAMPLE + "已按标准五列模板导出。",
+    }
+
+
+def docx_render_options(workflow: dict, volume: str, *, style: Any = None) -> dict:
+    """导出渲染期上下文（不入库）：动态锚点映射、已确认标题身份与技术分册卷首《评标索引表》 XML。"""
+    outline = workflow.get("technical_outline") or {}
+    options = {
+        "section_refs": section_ref_numbers(outline),
+        "confirmed_headings": confirmed_heading_identities(outline),
+        "scoring_index_xml": "",
+    }
+    if volume == "technical":
+        from icg.domain.scoring_index_docx import build_scoring_index_xml
+        options["scoring_index_xml"] = build_scoring_index_xml(workflow, outline, style=style)
+    return options
+
+
+def docx_validators(workflow: dict, volumes: list[str]) -> dict:
+    from icg.domain.export_qa import docx_validator
+    outline = workflow.get("technical_outline") or {}
+    return {
+        volume: docx_validator(outline=outline if volume == "technical" else None, workflow=workflow, volume=volume)
+        for volume in volumes
+    }
+
+
 WORD_DEFAULT_FORMAT_METADATA = {
     "page_size": "A4",
     "orientation": "portrait",
@@ -183,9 +343,10 @@ class ExportServiceMixin(CheckOrchestratorMixin):
                 filename = names[volume]
                 doc_title = self._mask(project.name) + " — " + name
                 doc_content, line_ends = "", {}
+                from icg.domain.export_sanitizer import sanitize_markdown
                 for c in selected:
-                    block = chapter_export_block(self._mask(c.title),
-                                                 self._mask(resolve_fact_variables(state, project_id, c.content)))
+                    chapter_body = sanitize_markdown(self._mask(resolve_fact_variables(state, project_id, c.content)))
+                    block = chapter_export_block(self._mask(c.title), chapter_body)
                     doc_content += ("\n\n" if doc_content else "") + block
                     line_ends[c.id] = len(doc_content.splitlines()) - 1  # 本章最后一行，附件插在它后面
                 plan, skipped = ([], []) if payload.get("insert_attachments") is False else export_plan(
@@ -220,9 +381,27 @@ class ExportServiceMixin(CheckOrchestratorMixin):
                                     | {"watermarked": a["watermark"] is not None} for a in plan],
                     "skipped_attachments": skipped,
                 })
+            from icg.domain.section_refs import resolve_section_refs
+            _resolved_refs, anchor_audit = resolve_section_refs(
+                "\n".join(str(document.get("content") or "") for document in documents.values()),
+                workflow.get("technical_outline") or {},
+            )
+            if anchor_audit:
+                workflow["section_ref_audit"] = anchor_audit
+            else:
+                workflow.pop("section_ref_audit", None)
             try:
                 # 原子批次（APP-M2-T202）：全部分册都生成成功才保存；一册失败整批记“失败”，不留可下载文件
-                render_batch(documents, volumes, **self._render_override())
+                render_batch(
+                    documents,
+                    volumes,
+                    validators=docx_validators(workflow, [entry["volume"] for entry in volumes]),
+                    render_options={
+                        entry["volume"]: docx_render_options(workflow, entry["volume"], style=style)
+                        for entry in volumes
+                    },
+                    **self._render_override(),
+                )
             except ExportRenderError as error:
                 failed = failed_record(identity, batch_no, payload["kind"], check, iso_time(now), error, scope)
                 failed["created_by"] = principal.user.id
@@ -294,7 +473,6 @@ class ExportServiceMixin(CheckOrchestratorMixin):
         from icg.domain.company_settings import company_display_name
         from icg.domain.export_batch import _render, next_batch_no, render_batch, volume_bindings
         from icg.domain.technical_constraint_check import completion_message
-        from icg.domain.technical_volume import export_parts
         from icg.infra.blob_store import put_blob
 
         outline = workflow["technical_outline"]
@@ -322,7 +500,7 @@ class ExportServiceMixin(CheckOrchestratorMixin):
             except Exception:
                 # 偏离表 LLM 兜底是增强项；模型路由不可用时仍保持确定性导出主干。
                 provider = None
-        parts = export_parts(workflow, chapter.title or outline.get("title") or "服务方案", chapter.content, model=provider)
+        parts = technical_export_parts(workflow, chapter.title or outline.get("title") or "服务方案", chapter.content, model=provider)
         now = self.demo._now()
         batch_no = next_batch_no(workflow, payload.get("kind") or "internal", datetime.fromtimestamp(now, SHANGHAI))
         identity = new_id("export")
@@ -348,13 +526,24 @@ class ExportServiceMixin(CheckOrchestratorMixin):
             "download_url": f"/api/v1/projects/{project_id}/exports/{identity}/technical",
             "batch_no": batch_no,
         }
-        render_batch({"technical": document}, [entry])
+        render_batch(
+            {"technical": document},
+            [entry],
+            validators=docx_validators(workflow, ["technical"]),
+            render_options={"technical": docx_render_options(workflow, "technical")},
+        )
         documents = {"technical": document}
         deviation_url = None
         if parts["attachment"]:
             attached = {**document, "title": "技术偏离表", "content": parts["attachment"]}
-            data = _render("deviation", attached, "技术偏离表.docx")
-            documents["deviation"] = {**attached, "filename": "技术偏离表.docx", "blob": put_blob(data)}
+            ref_options = {"section_refs": section_ref_numbers(outline)}
+            data = _render("deviation", attached, "技术偏离表.docx", options=ref_options)
+            from icg.domain.export_qa import docx_validator
+            documents["deviation"] = {
+                **attached,
+                "filename": "技术偏离表.docx",
+                "blob": put_blob(data, validator=docx_validator(outline=None, workflow=workflow, volume="deviation")),
+            }
             deviation_url = f"/api/v1/projects/{project_id}/exports/{identity}/deviation"
         content_sha = hashlib.sha256(parts["markdown"].encode("utf-8")).hexdigest()
         record = {

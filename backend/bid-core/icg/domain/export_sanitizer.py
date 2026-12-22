@@ -34,7 +34,7 @@ _DOLLAR = re.compile(r"(?<![A-Za-z0-9_])\${1,2}(?![A-Za-z0-9_])")
 # 水平分割线（单独一行 --- 或 ***，但表格分隔行 |---| 除外）
 _HR = re.compile(r"^\s*(?:-{3,}|_{3,}|\*{3,})\s*$")
 # Markdown 强调符号（导出 Word 不允许裸源码；只去符号，不删文字）
-_MD_STRONG = re.compile(r"\*\*([^*\n]+)\*\*")
+_MD_STRONG = re.compile(r"(?<!\*)\*\*([^*\n|]{2,45})\*\*(?!\*)")
 _MD_STRONG_TOKEN = re.compile(r"\*{2,}")
 _INTERNAL_SECTION_REF = re.compile(r"(?<![A-Z0-9])(?:[TSR]-\d+(?:-\d+)?)(?![A-Z0-9])")
 _QUOTE_PREFIX = re.compile(r"^>\s?")
@@ -70,9 +70,9 @@ def enforce_export_consistency(text: str) -> str:
     return text.replace("CVE-2025-XXXX", "最新披露的相关安全漏洞")
 
 
-def inject_scoring_scorecard(markdown: str, scoring_rules: list[dict] | None) -> str:
-    """在评分对照节开头补齐 30/30/20/20 四大评分项的显性小节标题与加分规则。"""
-    if not scoring_rules:
+def inject_scoring_scorecard(markdown: str, scoring_rules: list[dict] | None, *, scoring_index_enabled: bool = False) -> str:
+    """旧评分对照节局部补丁；启用卷首《评标索引表》后自动旁路，统一到 scoring_index_docx。"""
+    if scoring_index_enabled or not scoring_rules:
         return markdown
     lines = markdown.splitlines()
     for index, line in enumerate(lines):
@@ -178,24 +178,109 @@ def strip_duplicate_title(body: str, title: str) -> str:
     return body
 
 
-# ISSUE-079：导出层字面星号清零安全网。行内/行首的单双星号包裹一律去壳保留文字，
+# ISSUE-079/084：导出层 Markdown 星号噪声清理安全网。合法闭合的 **核心短语** 保留给
+# docx_markdown.runs 渲染为 Word 原生粗体；只剥孤立未闭合星号、单星号强调与行首伪标题星号，
 # 不触碰数字间乘号（7*24/5*8 形态：星号两侧均为数字）。
-_STAR_SPAN = re.compile(r"(?<![\d*])\*{1,2}([^*\n]{1,60})\*{1,2}(?![\d*])")
-_STAR_LINE_PREFIX = re.compile(r"(?m)^(\s*)\*{1,2}([^*\n]{2,60})\*{1,2}(\s*[:：]?\s*)$")
+_STAR_SPAN = re.compile(r"(?<![\d*])\*([^*\n]{1,60})\*(?![\d*])")
+_STAR_LINE_PREFIX = re.compile(r"(?m)^(\s*)\*([^*\n]{2,60})\*(\s*[:：]?\s*)$")
+_LEGAL_STRONG = re.compile(r"(?<!\*)\*\*([^*\n|]{2,45})\*\*(?!\*)")
+_STRONG_PLACEHOLDER = "\x00ICGSTRONG{}\x00"
+_TECH_TOKEN_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_./\\-?"
+_SQL_COUNT_FUNCTIONS = {"COUNT", "SUM", "AVG", "MIN", "MAX"}
+
+
+def _technical_wildcard(text: str, start: int, end: int) -> bool:
+    """判断单个 `*` 是否属于 SQL/命令行通配符，而不是 Markdown 强调残留。"""
+    before = text[start - 1] if start > 0 else ""
+    after = text[end] if end < len(text) else ""
+    if before.isdigit() and after.isdigit():
+        return True
+    if before.isspace() and (after.isspace() or not after):
+        line_start = text.rfind("\n", 0, start) + 1
+        line_end = text.find("\n", end)
+        if line_end < 0:
+            line_end = len(text)
+        prefix = text[line_start:start]
+        suffix = text[end:line_end]
+        if re.search(r"(?<![A-Za-z0-9_])(?:select|delete)\s+$", prefix, re.IGNORECASE) and re.match(r"\s*from\b", suffix, re.IGNORECASE):
+            return True
+        command = r"(?:rm|ls|dir|copy|xcopy|move|del|cat|type|scp|rsync|kubectl|docker|grep|findstr|find|curl|get-childitem|get-item|terraform|ansible)"
+        return bool(re.search(r"(?:sudo\s+)?\b" + command + r"(?:\s+[A-Za-z0-9_./\\:?%+=,-]+)*\s*$", prefix, re.IGNORECASE))
+    if before == "(" and after == ")":
+        cursor = start - 2
+        while cursor >= 0 and text[cursor].isalpha():
+            cursor -= 1
+        if text[cursor + 1:start - 1].upper() in _SQL_COUNT_FUNCTIONS:
+            return True
+    left = start
+    while left > 0 and text[left - 1] in _TECH_TOKEN_CHARS:
+        left -= 1
+    right = end
+    while right < len(text) and text[right] in _TECH_TOKEN_CHARS:
+        right += 1
+    token = text[left:start] + "*" + text[end:right]
+    if token.count("*") != 1:
+        return False
+    if re.fullmatch(r"\*\.[A-Za-z0-9]{1,12}", token):
+        return True
+    return bool(re.fullmatch(r"[A-Za-z0-9_./\\?-]*\*[A-Za-z0-9_./\\?-]*", token) and re.search(r"[./\\]", token))
+
+
+def _legal_strong_content(text: str) -> bool:
+    value = str(text or "").strip()
+    return bool(value) and value == str(text or "")
 
 
 def strip_literal_stars(text: str) -> str:
-    """清除字面星号包裹（保留内容文字），导出 .docx 星号残留的确定性安全网。"""
+    """剥孤立星号与伪标题星号；保留合法闭合粗体、数字乘号及受保护的技术通配符。"""
     value = str(text or "")
     if not value or ("*" not in value):
         return value
+
+    kept: list[str] = []
+
+    def stash(match: re.Match) -> str:
+        content = match.group(1)
+        if not _legal_strong_content(content):
+            return content
+        kept.append(match.group(0))
+        return _STRONG_PLACEHOLDER.format(len(kept) - 1)
+
     value = _STAR_LINE_PREFIX.sub(lambda m: m.group(1) + m.group(2) + m.group(3), value)
+    value = _LEGAL_STRONG.sub(stash, value)
+
+    wildcard_parts: list[str] = []
+    wildcard_cursor = 0
+    wildcard_count = 0
+    for match in re.finditer(r"\*", value):
+        if not _technical_wildcard(value, match.start(), match.end()):
+            continue
+        wildcard_parts.append(value[wildcard_cursor:match.start()])
+        wildcard_parts.append(f"\x00ICGWILD{wildcard_count}\x00")
+        wildcard_count += 1
+        wildcard_cursor = match.end()
+    if wildcard_count:
+        wildcard_parts.append(value[wildcard_cursor:])
+        value = "".join(wildcard_parts)
+
     previous = None
     for _ in range(3):
         if value == previous:
             break
         previous = value
         value = _STAR_SPAN.sub(lambda m: m.group(1), value)
+
+    def strip_group(match: re.Match) -> str:
+        token = match.group(0)
+        if token == "*" and _technical_wildcard(value, match.start(), match.end()):
+            return token
+        return ""
+
+    value = re.sub(r"\*+", strip_group, value)
+    for index, strong in enumerate(kept):
+        value = value.replace(_STRONG_PLACEHOLDER.format(index), strong)
+    for index in range(wildcard_count):
+        value = value.replace(f"\x00ICGWILD{index}\x00", "*")
     return value
 
 
@@ -985,4 +1070,5 @@ def sanitize_markdown(markdown: str) -> str:
     out = infer_table_basis_cells(out)
     out = deformalize_section_openings(out)
     out = clean_orphan_pipe_lines(out)
+    out = strip_literal_stars(out)
     return out

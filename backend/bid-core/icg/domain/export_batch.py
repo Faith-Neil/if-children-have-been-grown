@@ -61,7 +61,7 @@ def _attachment_parts(document: dict, style) -> tuple[dict[int, str], list[tuple
     return inserts, media
 
 
-def _render(volume: str, document: dict, filename: str) -> bytes:
+def _render(volume: str, document: dict, filename: str, *, options: dict | None = None) -> bytes:
     from icg.domain.domain import DomainError
     from icg.infra.docx_media import AttachmentRenderError
     from icg.infra.docx_style import DEFAULT_DOCX_STYLE, build_docx
@@ -74,28 +74,42 @@ def _render(volume: str, document: dict, filename: str) -> bytes:
         raise ExportRenderError(volume, str(error)) from error
     except DomainError as error:
         raise ExportRenderError(volume, error.message) from error
+    options = options or {}
     data = build_docx(record, project_name=document.get("project_name"), meta=docx_meta(document), style=style,
-                      inserts=inserts, media=media)
+                      inserts=inserts, media=media,
+                      scoring_index_xml=str(options.get("scoring_index_xml") or ""),
+                      section_refs=options.get("section_refs") or {},
+                      confirmed_headings=options.get("confirmed_headings") or [])
     if not data or data[:2] != b"PK":
         raise ExportRenderError(volume, "生成的 Word 文件不完整")
     return data
 
 
-def render_batch(documents: dict, volumes: list[dict], render=_render) -> None:
+def render_batch(documents: dict, volumes: list[dict], render=_render, *, validators: dict | None = None,
+                 render_options: dict | None = None) -> None:
     """先把全部分册都生成成功，再统一写入文件存储；有一册失败就抛出，不写任何快照。"""
     from icg.infra.blob_store import put_blob
     rendered: list[tuple[dict, bytes]] = []
     for entry in volumes:
         volume = entry["volume"]
         try:
-            data = render(volume, documents[volume], entry["filename"])
+            if render is _render:
+                data = render(volume, documents[volume], entry["filename"], options=(render_options or {}).get(volume) or {})
+            else:
+                data = render(volume, documents[volume], entry["filename"])
         except ExportRenderError:
             raise
         except Exception as error:  # 模板、附件或版式处理失败
             raise ExportRenderError(volume, f"{type(error).__name__}") from error
         rendered.append((entry, data))
     for entry, data in rendered:
-        entry.update(blob=put_blob(data), docx_sha256=hashlib.sha256(data).hexdigest(), size_bytes=len(data))
+        try:
+            digest = put_blob(data, validator=(validators or {}).get(entry["volume"]))
+        except ExportRenderError:
+            raise
+        except Exception as error:
+            raise ExportRenderError(entry["volume"], f"{type(error).__name__}") from error
+        entry.update(blob=digest, docx_sha256=hashlib.sha256(data).hexdigest(), size_bytes=len(data))
 
 
 def volume_bindings(workflow: dict, volumes: list[str]) -> dict:
