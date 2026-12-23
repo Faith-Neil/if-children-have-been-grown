@@ -199,10 +199,13 @@ def parse_score_table_row(row: dict) -> tuple[str, float | None, str]:
         matched = re.fullmatch(r"(\d+(?:\.\d+)?)\s*分?", cells[-2])
         if matched:
             score = float(matched.group(1))
-    import re
-    name_match = re.match(r"(.+?)[，,]?\s*合计\s*\d+(?:\.\d+)?\s*分", body)
-    name = name_match.group(1).strip(" ，,") if name_match else str(row.get("score_item") or "").strip()
-    criteria = re.sub(r"^.*?[，,]?\s*合计\s*\d+(?:\.\d+)?\s*分\s*", "", body).strip() if name_match else str(row.get("criteria") or "").strip()
+    # ISSUE-084 终验 P0-3：项名与「合计N分＋明细后缀」拆分统一走 scoring_table 规范器，
+    # 拼接格变体与干净标题行得到同一规范项名，双源去重才有共同身份。
+    from icg.domain.scoring_table import split_scoring_item_text
+    name, detail = split_scoring_item_text(body)
+    if not name:
+        name = str(row.get("score_item") or "").strip()
+    criteria = detail or str(row.get("criteria") or "").strip()
     return name, score if score is not None else row.get("score"), criteria
 
 
@@ -240,12 +243,15 @@ def recover_scoring_table_rows(workflow: dict) -> list[dict]:
                         fake["response_mode"] = scoring_response_mode(fake)
                         recovered.append(fake)
     # 列感知解析命中的行同样作为回补候选（表头变体/跨页续表形态）。
+    # 去重按规范项名键：拼接格变体与干净标题行是同一评分项，不重复回补。
+    from icg.domain.scoring_table import scoring_item_key
     table_rows, _audit = parse_scoring_tables(all_pages)
-    known = {str(row.get("score_item") or "") for row in recovered}
+    known = {scoring_item_key(str(row.get("score_item") or "")) for row in recovered}
     for scoring_row in table_rows:
-        if not scoring_row.item or scoring_row.item in known or scoring_row.volume != "technical":
+        row_key = scoring_item_key(scoring_row.item)
+        if not row_key or row_key in known or scoring_row.volume != "technical":
             continue
-        known.add(scoring_row.item)
+        known.add(row_key)
         recovered.append({
             "id": "", "text": scoring_row.item, "section_kind": "scoring",
             "score_item": scoring_row.item, "score": scoring_row.score, "criteria": scoring_row.criteria,
@@ -285,14 +291,52 @@ def _valid_score_value(value: Any) -> bool:
     return True
 
 
+def _merge_scoring_group(group: dict, source: dict, quote: str) -> None:
+    """同一评分项双源并存时并为一个规范项：空缺互补、细则取更完整者、五件套并集，
+    绝不整源丢弃 criteria/points/来源证据（ISSUE-084 终验 P0-3）。"""
+    if group.get("score") is None and source.get("score") is not None:
+        group["score"] = source.get("score")
+    new_criteria = str(source.get("criteria") or "")
+    old_criteria = str(group.get("criteria") or "")
+    if not old_criteria.strip() and new_criteria.strip():
+        group["criteria"] = new_criteria
+    elif len(new_criteria) > len(old_criteria) + 40:
+        group["criteria"] = new_criteria
+    if not str(group.get("quote") or "").strip() and quote.strip():
+        group["quote"] = quote
+    for pack_key in ("parent_summary", "sub_items", "required_phrases", "remarks_constraints",
+                     "cross_references", "evidence_format", "grading_rubric"):
+        value = source.get(pack_key)
+        if value in (None, "", [], {}):
+            continue
+        existing = group.get(pack_key)
+        if existing in (None, "", [], {}):
+            group[pack_key] = value
+        elif pack_key == "sub_items" and isinstance(existing, list) and len(value) > len(existing):
+            group[pack_key] = value
+        elif pack_key in ("required_phrases", "evidence_format") and isinstance(existing, list):
+            merged = list(existing)
+            for piece in value:
+                if piece not in merged:
+                    merged.append(piece)
+            group[pack_key] = merged
+        elif pack_key in ("remarks_constraints", "cross_references") and isinstance(existing, list):
+            merged = list(existing)
+            for piece in value:
+                if piece not in merged:
+                    merged.append(piece)
+            group[pack_key] = merged
+
+
 def build_digest(workflow: dict) -> dict[str, Any]:
     """三张清单。编号按出现顺序：T-01、S-01（得分要点 S-01-1）、R-01；要求行回写 digest_id。"""
     from icg.domain.technical_clause_cleaning import clean_technical_requirements
+    from icg.domain.scoring_table import canonical_scoring_item, scoring_item_key
 
     # 清洗分流幂等重跑：残句补全/过滤与非技术标记在进清单前落定（ISSUE-060）。
     clean_technical_requirements(workflow)
     tech: list[dict] = []
-    groups: dict[str, dict] = {}
+    groups: dict[tuple[str, str], dict] = {}
     for row in _rows(workflow):
         if row.get("section_kind") == "scoring" and is_score_table_row(row):
             if row.get("score_point") is True and _valid_score_value(row.get("score")):
@@ -310,20 +354,21 @@ def build_digest(workflow: dict) -> dict[str, Any]:
                 if parsed_criteria and not row.get("criteria"):
                     row["criteria"] = parsed_criteria
             name = str(row.get("score_item") or row.get("text") or "").strip()
-            group = groups.get(name)
+            volume = scoring_volume_for_row(row)
+            # ISSUE-084 终验 P0-3：分组键用 (volume, 规范项名键)——拼接格变体与干净标题行
+            # 归并同一规范项；volume 分卷隔离，技术/商务同名评分项绝不互吞。
+            group_key = (volume, scoring_item_key(name))
+            group = groups.get(group_key)
             if group is None:
                 group = {
-                    "id": f"S-{len(groups) + 1:02d}", "item": name, "score": row.get("score"),
+                    "id": f"S-{len(groups) + 1:02d}", "item": canonical_scoring_item(name) or name, "score": row.get("score"),
                     "criteria": str(row.get("criteria") or ""), "quote": _quote(row),
-                    "volume": scoring_volume_for_row(row), "response_mode": scoring_response_mode(row),
+                    "volume": volume, "response_mode": scoring_response_mode(row),
                     "page": _page(row), "file_id": _file_id(row), "chunk_id": _chunk_id(row), "points": [],
                 }
-                groups[name] = group
+                groups[group_key] = group
             else:
-                if group.get("score") is None and row.get("score") is not None:
-                    group["score"] = row.get("score")
-                if not str(group.get("criteria") or "").strip() and str(row.get("criteria") or "").strip():
-                    group["criteria"] = str(row.get("criteria") or "")
+                _merge_scoring_group(group, row, _quote(row))
             # ISSUE-084 §3.1/§7.1：评分五件套随组落清单——镜像大纲排节、目视锚定与
             # 红线台核验直接消费 tender_digest.scoring[*]；同组多行合并时空缺互补，绝不覆盖。
             for pack_key in ("parent_summary", "sub_items", "required_phrases", "remarks_constraints",
@@ -347,12 +392,19 @@ def build_digest(workflow: dict) -> dict[str, Any]:
         })
         row["digest_id"] = digest_id
     # 评分表整行回补：抽条器漏掉的评分项仍进入 scoring 清单，保证 30/30/20/20 不缺项。
+    # 双源同项（规范键相同）不再复制新组，而是把回补行的细则/五件套并进既有规范项。
+    from icg.domain.scoring_table import canonical_scoring_item, scoring_item_key
     for recovered in recover_scoring_table_rows(workflow):
         name = str(recovered.get("score_item") or "")
-        if not name or name in groups:
+        if not name:
+            continue
+        group_key = (scoring_volume_for_row(recovered), scoring_item_key(name))
+        existing = groups.get(group_key)
+        if existing is not None:
+            _merge_scoring_group(existing, recovered, _quote(recovered))
             continue
         group = {
-            "id": f"S-{len(groups) + 1:02d}", "item": name, "score": recovered.get("score"),
+            "id": f"S-{len(groups) + 1:02d}", "item": canonical_scoring_item(name) or name, "score": recovered.get("score"),
             "criteria": str(recovered.get("criteria") or ""), "quote": _quote(recovered),
             "volume": scoring_volume_for_row(recovered), "response_mode": scoring_response_mode(recovered),
             "page": _page(recovered), "file_id": _file_id(recovered), "chunk_id": _chunk_id(recovered), "points": [],
@@ -362,7 +414,7 @@ def build_digest(workflow: dict) -> dict[str, Any]:
             value = recovered.get(pack_key)
             if value not in (None, "", [], {}):
                 group[pack_key] = value
-        groups[name] = group
+        groups[group_key] = group
     rejection = [
         {
             "id": f"R-{index:02d}", "text": str(item.get("text") or item.get("quote") or "")[:80],

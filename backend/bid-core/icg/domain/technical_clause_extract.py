@@ -530,10 +530,12 @@ def extract_scoring_rows(pages: list[str]) -> list[TechnicalClause]:
     去重按评分项身份（_same 含前缀包含）：命中时状态机行的更长 score_item（带父项前缀）
     与空缺元数据并入列解析行，绝不重复计行。
     """
-    from icg.domain.scoring_table import parse_scoring_tables
+    from icg.domain.scoring_table import parse_scoring_tables, canonical_scoring_item
 
     def scoring_identity(text: str) -> str:
-        return _matter_key(text)
+        # ISSUE-084 终验 P0-3：跨源身份先看规范项名——拼接格变体（项名＋合计分值＋明细后缀）
+        # 与干净标题行归一身份，否则同一评分项在矩阵里双源并存、正文双倍重复写作。
+        return _matter_key(canonical_scoring_item(text))
 
     def same_scoring_item(left: str, right: str) -> bool:
         """评分项身份：精确相等，或父前缀变体（服务方案-日常巡检方案）尾段与对方相等。
@@ -659,7 +661,7 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
     parent_item = ""
     parent_score: float | None = None
     mixed_entries = _embedded_mixed_entries(pages)
-    mixed_lines = {(page, original) for page, original, _line, _hits in mixed_entries}
+    mixed_lines = {(page, original) for page, original, _line, _hits, _part in mixed_entries}
 
     def part_total_cell(cell: str):
         return _PART_TOTAL.match(re.sub(r"[\s|]+", "", cell))
@@ -670,6 +672,9 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
             line = raw.strip()
             if not line:
                 continue
+            # OCR 分值噪声（1OO分/3 0 分）只规范化检测与解析面；quote 始终保留原文供追溯。
+            original_line = line
+            line = _normalized_embedded_score_text(line)
             compact = re.sub(r"[\s|]+", "", line)
             if len(compact) < 2:
                 continue
@@ -709,14 +714,12 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
                     continue
             if not is_row:
                 continue
-            if _objective_row(line):
-                continue
             if _PART_TOTAL.match(compact):
                 continue
             normalized_line = _normalized_embedded_score_text(line)
             embedded_hits = _embedded_score_hits(normalized_line)
             if (len(line) >= 20 and len(embedded_hits) > 1
-                    and (page_no, line) in mixed_lines
+                    and (page_no, original_line) in mixed_lines
                     and not (len(line) <= 400 and "|" in line)):
                 continue
             cells = [cell.strip() for cell in line.strip().strip("|").split("|") if cell.strip()]
@@ -726,8 +729,16 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
             for cell in cells:
                 matched_part = part_total_cell(cell)
                 if matched_part:
+                    if matched_part.group(1) != part_context:
+                        # 跨分区父子层级绝不粘连：商务部分首项不得挂进技术部分父项。
+                        parent_item = ""
+                        parent_score = None
                     part_context = matched_part.group(1)
-            if part_context in ("商务部分", "价格部分"):
+            # ISSUE-084 终验 P0-2：商务/价格分区行不再解析即丢——无分值列评分表按分工红线
+            # 整体让位状态机，若此处再跳过，商务资质/业绩行将没有任何解析器覆盖（结构性漏行）。
+            # 行携带准确 volume 完整保留；技术挂载由下游 volume 门禁统一拦截。
+            part_volume = {"商务部分": "business", "价格部分": "price"}.get(part_context, "")
+            if _objective_row(line) and not part_volume:
                 continue
             # 单元格归类：跳过分值格/条款号格/部分总分格；首个分值承载格为评分项。
             score_cells: list[tuple[str, float, object]] = []
@@ -763,6 +774,27 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
                     if len(fallback) >= 2 and not fallback.startswith("的"):
                         label = fallback
                         compact_label = re.sub(r"\s+", "", label)
+                if not compact_label or len(compact_label) <= 2:
+                    # 合并行延续修复（ISSUE-084 终验 P0-2）：合并单元格纵向拆分会把分值独占一行
+                    # （标题行「服务承诺」与下一行「（5分）」），向上最多两行找无分值的短标题行。
+                    for back in range(line_index - 1, max(-1, line_index - 3), -1):
+                        previous = page_lines[back].strip().strip("|").strip()
+                        if not previous:
+                            continue
+                        prev_compact = re.sub(r"[\s|]+", "", previous)
+                        if not prev_compact or len(prev_compact) > 30:
+                            break
+                        if SCORE_VALUE.search(previous) or _SCORING_TABLE_HEAD.search(previous):
+                            break
+                        if _PART_TOTAL.match(prev_compact) or re.fullmatch(r"[\d.\s、．()（）]+", previous):
+                            break
+                        if _PART_CONTEXT.fullmatch(prev_compact) or prev_compact in ("技术部分", "商务部分", "价格部分"):
+                            break  # 分区标签行（技术部分）不是评分项标题，绝不借名造行。
+                        candidate = re.sub(r"^\d+(?:\.\d+)*[、.．\s]*", "", previous).strip(" ，,；;。")
+                        if len(candidate) >= 2 and re.search(r"[一-鿿A-Za-z]", candidate) and not candidate.startswith("的") and not _PART_CONTEXT.fullmatch(re.sub(r"[\s|]+", "", candidate)):
+                            label = candidate
+                            compact_label = re.sub(r"\s+", "", label)
+                        break
             if compact_label.startswith("的"):
                 # OCR/表格换行会把评分项主题切到上一行（如“……服务方案” + “的理解（4分）”）。
                 # 分值后同一物理行常还接评分细则；先只取断行标题碎片，细则回到 criteria。
@@ -816,16 +848,17 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
             if len(label) > 60:
                 label = label[:60]
             criteria = "；".join(piece for piece in rest if piece)[:400]
-            if _objective_row(label):
+            if _objective_row(label) and not part_volume:
                 continue
             is_sub = bool(_SCORE_RANGE.search(line)) and score <= 4
+            row_volume = part_volume or "technical"
             if score >= 3 and len(label) <= 24 and not is_sub:
                 parent_item = label
                 parent_score = score
                 found.append(TechnicalClause(
-                    text=label, page=page_no, quote=line.strip()[:400], kind="scoring",
+                    text=label, page=page_no, quote=original_line.strip()[:400], kind="scoring",
                     extract_source="scoring_rule",
-                    extra={"score_item": label, "score": score, "criteria": criteria, "scoring_group": True},
+                    extra={"score_item": label, "score": score, "criteria": criteria, "scoring_group": True, "volume": row_volume},
                 ))
                 continue
             if parent_item and (is_sub or score <= (parent_score or 0) / 2) and not label.startswith(parent_item):
@@ -836,9 +869,9 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
                     parent_item = ""
                     parent_score = None
             found.append(TechnicalClause(
-                text=label, page=page_no, quote=line.strip()[:400], kind="scoring",
+                text=label, page=page_no, quote=original_line.strip()[:400], kind="scoring",
                 extract_source="scoring_rule",
-                extra={"score_item": score_item, "score": score, "criteria": criteria},
+                extra={"score_item": score_item, "score": score, "criteria": criteria, "volume": row_volume},
             ))
 
     found.extend(_embedded_rows_from_entries(mixed_entries))
@@ -851,7 +884,9 @@ def _normalized_embedded_score_text(line: str) -> str:
         digits = re.sub(r"\s+", "", digits)
         return f"（{digits}分）"
     text = re.sub(r"[（(]\s*([0-9OＯ\s]{1,8})\s*分\s*[）)]", fix_paren, line)
-    return re.sub(r"(?<=\d)\s+(?=\d\s*分)", "", text)
+    text = re.sub(r"(?<=\d)\s+(?=\d\s*分)", "", text)
+    from icg.domain.scoring_table import normalize_score_ocr
+    return normalize_score_ocr(text)
 
 
 _SCORE_GRADE_WORDS = frozenset({
@@ -879,9 +914,9 @@ def _embedded_score_hits(line: str):
     return hits
 
 
-def _embedded_mixed_entries(pages: list[str]) -> list[tuple[int, str, str, list[dict]]]:
+def _embedded_mixed_entries(pages: list[str]) -> list[tuple[int, str, str, list[dict], str]]:
     """返回混排抽取实际接收的物理行，供状态机只在确认接收后让位。"""
-    entries: list[tuple[int, str, str, list[dict]]] = []
+    entries: list[tuple[int, str, str, list[dict], str]] = []
     in_scoring_area = False
     part_context = ""
     for page_no, raw_page in enumerate(pages, start=1):
@@ -899,20 +934,22 @@ def _embedded_mixed_entries(pages: list[str]) -> list[tuple[int, str, str, list[
                 in_scoring_area = False
                 part_context = ""
                 continue
-            if not in_scoring_area or len(original) < 20 or part_context in ("商务部分", "价格部分"):
+            # ISSUE-084 终验 P0-2：商务/价格分区行不再丢弃，携带分区上下文入行；
+            # 否则混排长行表中的商务资质/业绩评分项没有任何解析器覆盖（结构性漏行）。
+            if not in_scoring_area or len(original) < 20:
                 continue
             line = _normalized_embedded_score_text(original)
             hits = _embedded_score_hits(line)
             if len(hits) < 1 or (len(line) <= 400 and "|" in line):
                 continue
-            entries.append((page_no, original, line, hits))
+            entries.append((page_no, original, line, hits, part_context))
     return entries
 
 
-def _embedded_rows_from_entries(entries: list[tuple[int, str, str, list[dict]]]) -> list[TechnicalClause]:
+def _embedded_rows_from_entries(entries: list[tuple[int, str, str, list[dict], str]]) -> list[TechnicalClause]:
     """DeepDOC/OCR 混排长行表：仅评分区域内按分值边界拆分 `主题（N分）` 逻辑评分项。"""
     found: list[TechnicalClause] = []
-    for page_no, _original, line, hits in entries:
+    for page_no, _original, line, hits, part_context in entries:
         for index, hit in enumerate(hits):
             match = hit["match"]
             item = hit["item"]
@@ -928,7 +965,8 @@ def _embedded_rows_from_entries(entries: list[tuple[int, str, str, list[dict]]])
             criteria = line[match.end():criteria_end].strip(" ，,；;|：:")[:400]
             found.append(TechnicalClause(
                 text=item, page=page_no, quote=quote, kind="scoring", extract_source="scoring_rule",
-                extra={"score_item": item, "score": score, "criteria": criteria},
+                extra={"score_item": item, "score": score, "criteria": criteria,
+                       "volume": {"商务部分": "business", "价格部分": "price"}.get(part_context, "technical")},
             ))
     return found
 

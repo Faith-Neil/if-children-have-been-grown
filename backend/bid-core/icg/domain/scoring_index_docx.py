@@ -24,12 +24,13 @@ def scoring_items(workflow: dict) -> list[dict]:
     items = [item for item in (digest.get("scoring") or []) if isinstance(item, dict)]
     if not items:
         items = [item for item in ((workflow or {}).get("scoring_rows") or (workflow or {}).get("scoring") or []) if isinstance(item, dict)]
+    from icg.domain.scoring_table import scoring_item_key as _item_key
     seen = {
-        (str(item.get("volume") or item.get("scoring_volume") or ""), re.sub(r"\s+", "", str(item.get("item") or item.get("score_item") or "")), str(item.get("score") or ""))
+        (str(item.get("volume") or item.get("scoring_volume") or ""), _item_key(str(item.get("item") or item.get("score_item") or "")), str(item.get("score") or ""))
         for item in items
     }
     files = (workflow or {}).get("files") if isinstance((workflow or {}).get("files"), dict) else {}
-    from icg.domain.scoring_table import infer_response_mode
+    from icg.domain.scoring_table import infer_response_mode, scoring_item_key
     from icg.domain.technical_digest import scoring_volume_for_row
     supplemental: list[dict] = []
     for row in ((workflow or {}).get("requirements") or {}).values():
@@ -46,7 +47,8 @@ def scoring_items(workflow: dict) -> list[dict]:
         volume = scoring_volume_for_row(row)
         if volume == "technical":
             continue  # 技术项必须由 digest 提供 S 编号与子项映射，不能用矩阵行替代。
-        key = (volume, re.sub(r"\s+", "", name), str(row.get("score") or ""))
+        # 规范项名键去重：矩阵行的拼接格变体与 digest 干净项名归一键，索引表绝不重复出项。
+        key = (volume, scoring_item_key(name), str(row.get("score") or ""))
         if key in seen:
             continue
         seen.add(key)

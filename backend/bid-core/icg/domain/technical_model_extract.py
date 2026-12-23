@@ -77,6 +77,10 @@ def _payload_items(payload: dict) -> list[dict]:
         if not isinstance(rule, dict):
             continue
         name = str(rule.get("item") or "").strip()
+        if name:
+            # 模型项名同样可能粘连分值/明细后缀；规范名与规则侧同源，跨源去重身份一致。
+            from icg.domain.scoring_table import canonical_scoring_item
+            name = canonical_scoring_item(name) or name
         points = [str(point).strip() for point in rule.get("points") or [] if str(point or "").strip()]
         criteria = str(rule.get("criteria") or "").strip()
         meta = {
