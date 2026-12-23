@@ -84,6 +84,7 @@
 | Commit 4 后解析邻近补跑 | `python -m pytest -q tests/backend/test_parse_decisions.py tests/backend/test_parse_jobs.py tests/backend/test_parse_omissions.py tests/backend/test_parse_postprocess.py tests/backend/test_parse_quality.py tests/backend/test_parse_review.py tests/backend/test_iss082_*.py` | **84 passed / 0 failed**，146s |
 | 生成/导出邻近套件 | `python -m pytest -q tests/backend/test_export_snapshot.py tests/backend/test_section_pipeline_stages.py tests/backend/test_section_stream.py tests/backend/test_volume_cross_review.py tests/backend/test_volume_finalize_gate.py tests/backend/test_chapter_generation_rag_flow.py` | **37 passed / 0 failed**，181s |
 | hotfix 新增回归 | `python -m pytest -q tests/backend/test_iss084_live_parse_hotfix.py tests/backend/test_iss084_live_evidence_gate.py tests/backend/test_iss084_live_scoring.py tests/backend/test_iss084_live_finalize.py` | **60 passed / 0 failed**，12s |
+| 后端全量套件（CI 同口径） | `python -m pytest tests/backend -q` | **2634 passed / 0 failed** / 58 skipped，3007s（修复提交 `de40dc3` 后实跑） |
 | 端到端冒烟 | `python backend/bid-core/smoke_t06.py` | exit 0 |
 | OpenAPI 契约 | `python backend/bid-core/export_openapi.py --check` | exit 0；`[OK] OpenAPI contract (demo-v1.json) is 100% consistent`（零漂移——P1-2 为数据填充修复，schema 早已声明字段） |
 | 治理检查 | `node scripts/check-project-governance.cjs` | exit 0；治理检查通过：1111 份 Markdown、582 项任务、84 项 Issue |
@@ -117,6 +118,10 @@
 ### 未复演项（如实标注）
 
 - 未在 `.17` 用三份真实标书重新跑全链路；样本 3 的 `.doc` 本地无法还原 DeepDOC 解析输入（无 soffice/libreoffice），OCR 修复按文本形态特征验证而非原文件复跑；P1-5 模型错号的确切触发链未离线复现，纵深防御保证输出正确性但模型行为根因标注为残余未知。
+
+## CI 首轮失败如实记录与修复（2026-12-23）
+
+PR #87 首轮 CI（run `51314682426`）`backend` job 曾 **6 failed / 2628 passed**：`test_technical_rag`、`test_technical_sources`、`test_prerelease_hotfix`、`test_draft_one_section_stages` 中 stand-in/自定义 writer 生成路径全部报 `UnboundLocalError: blueprint_entry`。根因：P1-4 加粗兜底读取的 `blueprint_entry` 此前只在本地模型分支内赋值，走 stand-in 路径时变量未绑定，异常被生成捕获层吞成「自动生成失败」占位。该套件文件不在本任务指定回归矩阵内，本地首轮未覆盖，如实记录此遗漏。修复：`de40dc3` 将蓝图查询提升至分支链之前，三条生成路径共享；修复后本地 CI 同口径全量套件 **2634 passed / 0 failed**（含此前失败的全部 6 例）。
 
 ## 未验证项与风险
 
