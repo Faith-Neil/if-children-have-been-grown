@@ -324,13 +324,7 @@ def commitment_percent_hits(body: str, *, workflow: dict | None = None, material
     return hits
 
 
-def sla_baseline_corpus(workflow: dict | None) -> str:
-    """强约束 SLA 基准语料（拍板封板 #4）：仅纳入
-    ① 生效招标正文义务——招标/补遗/澄清/技术规格书文件页（辅助参考上传的合同模板、
-       附件等 role 一律不纳入，避免辅助文件里的增强表述误拦合规正文）；
-    ② 已生效/已批准账本承诺——tier 为 T0/T1 且未被拒绝（decision != reject），
-       待拍板/已拒绝的 T2 与全部 T3 一律排除。
-    比对时由 metric_slots.compare 按适用范围（dimension）与故障严重等级（severity）匹配。"""
+def _sla_file_corpus(workflow: dict | None) -> str:
     wf = workflow or {}
     parts: list[str] = []
     files = wf.get("files") or {}
@@ -351,7 +345,13 @@ def sla_baseline_corpus(workflow: dict | None) -> str:
             # 评分表行/评分加分条件不是强制义务，彻底退出 SLA 基准语料。
             kept = [line for line in text.splitlines() if line.strip() and not is_scoring_row_text(line)]
             parts.append("\n".join(kept))
+    return "\n".join(parts)
+
+
+def _active_ledger_entries(workflow: dict | None) -> list[dict]:
+    wf = workflow or {}
     ledger = (wf.get("technical_facts") or {}).get("commitment_ledger") or wf.get("commitment_ledger") or {}
+    out: list[dict] = []
     for entry in (ledger.get("entries") or ledger.get("ledger_entries") or []):
         if not isinstance(entry, dict):
             continue
@@ -360,6 +360,19 @@ def sla_baseline_corpus(workflow: dict | None) -> str:
             continue
         if str(entry.get("decision") or "") == "reject":
             continue
+        out.append(entry)
+    return out
+
+
+def sla_baseline_corpus(workflow: dict | None) -> str:
+    """强约束 SLA 基准语料（拍板封板 #4）：仅纳入
+    ① 生效招标正文义务——招标/补遗/澄清/技术规格书文件页（辅助参考上传的合同模板、
+       附件等 role 一律不纳入，避免辅助文件里的增强表述误拦合规正文）；
+    ② 已生效/已批准账本承诺——tier 为 T0/T1 且未被拒绝（decision != reject），
+       待拍板/已拒绝的 T2 与全部 T3 一律排除。
+    比对时由 metric_slots.compare 按适用范围（dimension）与故障严重等级（severity）匹配。"""
+    parts = [_sla_file_corpus(workflow)]
+    for entry in _active_ledger_entries(workflow):
         parts.extend(str(entry.get(k) or "") for k in ("frozen_value", "value", "text"))
         baseline = entry.get("tender_baseline") or {}
         if isinstance(baseline, dict):
@@ -367,14 +380,91 @@ def sla_baseline_corpus(workflow: dict | None) -> str:
     return "\n".join(parts)
 
 
+def _slot_from_payload(payload: dict):
+    try:
+        from icg.domain.metric_slots import Interval, Slot
+        value = payload.get("value") or {}
+        unit = str(value.get("unit") or "")
+        dimension = str(payload.get("dimension") or "")
+        if not unit or not dimension:
+            return None
+        interval = Interval(value.get("low"), value.get("high"), unit, str(value.get("raw") or ""))
+        return Slot(
+            str(payload.get("kind") or "sla"), dimension, str(payload.get("severity") or "general"),
+            interval, str(payload.get("raw") or ""), scope=str(payload.get("scope") or ""),
+            direction=str(payload.get("direction") or ""),
+        )
+    except Exception:
+        return None
+
+
+def sla_baseline_slots(workflow: dict | None) -> list:
+    """强约束基准的结构化槽位视图。
+
+    新冻结账本优先读取条目内的显式 `metric_slots`（冻结时从完整源句派生，含 severity），
+    不再把截断后的 baseline 重新当完整句猜测严重度；旧账本缺元数据时才回退文本解析。
+    """
+    from icg.domain.metric_slots import prefer_specific_severity, sla_slots
+
+    def source_slots(entry: dict) -> list:
+        requirements = ((workflow or {}).get("requirements") or {})
+        out = []
+        for rid in entry.get("source_requirement_ids") or []:
+            row = requirements.get(str(rid)) if isinstance(requirements, dict) else None
+            if not isinstance(row, dict) or row.get("superseded_by") or str(row.get("effective_status") or "") == "superseded":
+                continue
+            source = row.get("source") or {}
+            fragments = []
+            for value in (source.get("quote"), row.get("extracted_summary"), row.get("text")):
+                text = str(value or "")
+                if text and text not in fragments:
+                    fragments.append(text)
+            for text in fragments:
+                out.extend(sla_slots(text))
+        return prefer_specific_severity(out)
+
+    slots = list(sla_slots(_sla_file_corpus(workflow)))
+    for entry in _active_ledger_entries(workflow):
+        payloads = [item for item in (entry.get("metric_slots") or []) if isinstance(item, dict)]
+        explicit_slots = [item for item in (_slot_from_payload(payload) for payload in payloads) if item is not None]
+        explicit_slots.extend(source_slots(entry))
+        baseline = entry.get("tender_baseline") or {}
+        baseline_value = str(baseline.get("value") or "") if isinstance(baseline, dict) else ""
+        if explicit_slots:
+            slots.extend(explicit_slots)
+            # 显式槽位已经代表招标原义务；只有人工/历史冻结值改写了 baseline 时，
+            # 才追加解析冻结文本，避免截断片段把严重度重新退化成 general。
+            baseline_norm = re.sub(r"\s+", "", baseline_value)
+            for text in [str(entry.get(k) or "") for k in ("frozen_value", "value", "text")]:
+                if re.sub(r"\s+", "", text) != baseline_norm:
+                    slots.extend(sla_slots(text))
+            continue
+        texts = [str(entry.get(k) or "") for k in ("frozen_value", "value", "text")]
+        baseline_norm = re.sub(r"\s+", "", baseline_value)
+        quote = str(baseline.get("quote") or "") if isinstance(baseline, dict) else ""
+        for text in texts:
+            if quote and re.sub(r"\s+", "", text) == baseline_norm:
+                continue
+            slots.extend(sla_slots(text))
+        # 旧账本没有 metric_slots：baseline.value 往往只是截断片段，优先重读随账本
+        # 保存的 source.quote 完整上下文；只有无 quote 的旧数据才退回片段解析。
+        slots.extend(sla_slots(quote or baseline_value))
+    deduped = []
+    seen = set()
+    for slot in slots:
+        key = (slot.kind, slot.dimension, slot.severity, slot.scope, slot.value.low, slot.value.high, slot.value.unit)
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(slot)
+    return deduped
+
+
 def sla_deviation_hits(body: str, *, workflow: dict | None = None) -> list[dict]:
     """正文 SLA 与强约束基准（生效招标义务 + 已生效/已批准账本承诺）同维度槽位冲突
     （负偏离）——内部稿也硬阻断。辅助上传文件与未决/拒决承诺不参与基准。"""
-    from icg.domain.metric_slots import compare, memoized_sla_slots, sla_slots
-    corpus = sla_baseline_corpus(workflow)
-    if not corpus.strip():
-        return []
-    fact_slots = sla_slots(corpus)
+    from icg.domain.metric_slots import compare, memoized_sla_slots
+    fact_slots = sla_baseline_slots(workflow)
     if not fact_slots:
         return []
     hits: list[dict] = []

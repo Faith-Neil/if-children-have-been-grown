@@ -56,7 +56,7 @@ def _classification(text: str, row: dict) -> tuple[str, str]:
         return "sla", "sla.recovery.severe"
     if quantified and re.search(r"恢复|修复|排除故障", blob):
         return "sla", "sla.recovery.general"
-    if quantified and re.search(r"到场|现场到达|抵达现场", blob):
+    if quantified and re.search(r"到场|到达现场|现场到达|抵达现场", blob):
         return "sla", "sla.arrival"
     if quantified and re.search(r"响应|应答|受理", blob) and re.search(r"分钟|小时|7×24|24小时", blob):
         return "sla", "sla.response"
@@ -91,6 +91,29 @@ def _baseline(text: str) -> str:
         end = min(len(compact), match.end() + 8)
         return compact[start:end][:120]
     return compact[:120]
+
+
+def _sla_slot_payloads(*texts: str) -> list[dict[str, Any]]:
+    """冻结时从源句完整上下文派生 SLA 槽位；严重度不能只靠截断 baseline 重新猜。"""
+    try:
+        from icg.domain.metric_slots import prefer_specific_severity, sla_slots
+    except Exception:
+        return []
+    slots = []
+    for text in texts:
+        slots.extend(sla_slots(str(text or "")))
+    return [
+        {
+            "kind": slot.kind,
+            "dimension": slot.dimension,
+            "severity": slot.severity,
+            "scope": slot.scope,
+            "direction": slot.normalized_direction(),
+            "raw": slot.quote,
+            "value": {"low": slot.value.low, "high": slot.value.high, "unit": slot.value.unit, "raw": slot.value.raw},
+        }
+        for slot in prefer_specific_severity(slots)
+    ]
 
 
 def _manual_value(family: str, key: str, sheet: dict) -> str:
@@ -210,7 +233,7 @@ def entries_from_workflow(workflow: dict) -> list[dict[str, Any]]:
             frozen = baseline
             evidence_status = "tender_only"
             stance = "comply"
-        entries.append({
+        entry = {
             "commitment_key": key,
             "category": category,
             "tender_baseline": {"value": baseline, "page": source.get("page"), "quote": str(source.get("quote") or "")[:240]},
@@ -220,7 +243,14 @@ def entries_from_workflow(workflow: dict) -> list[dict[str, Any]]:
             "evidence_status": evidence_status,
             "owner_chapter_id": _owner_chapter(workflow, rid),
             "source_requirement_ids": [rid] if rid else [],
-        })
+        }
+        if category == "sla":
+            metric_slots = _sla_slot_payloads(
+                str(source.get("quote") or ""), str(row.get("extracted_summary") or ""), text
+            )
+            if metric_slots:
+                entry["metric_slots"] = metric_slots
+        entries.append(entry)
     # 已拍板决策跨重冻结保留（终修 #3）：approve 与 reject 连同审批记录一并续存，
     # 但严格绑定「稳定条款身份 + 归一化承诺值 + 有效依据」——承诺值或招标依据
     # 发生变化时绝不沿用旧批准/旧拒绝，重新判级并要求重新拍板。
