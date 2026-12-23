@@ -93,9 +93,30 @@
 
 ## 样本门禁复演对比（如实边界）
 
-- 样本 1/样本 2 的 Evidence Gate 阻塞槽位复演已收入 `tests/backend/test_iss084_live_evidence_gate.py` 的正负回归：合规严重度分级 SLA 正文放行，自相矛盾弱响应承诺与未引用原文的 T3 违约金改写仍正确阻断。
+### Evidence Gate 真实复演（2026-12-22 本机，证据取自 `live-runs/sample1-it/full-gate-rehearsal.txt` 的脱敏槽位）
+
+修复前证据中的基线槽位：`response/general 15`、`arrival/critical 40`、`recovery/critical 1440`、`arrival/major 120`，以及**严重度退化产物** `arrival/general 40` 与 `arrival/general 120`；由此产生 3 条误判阻塞（`arrival/major 120` vs general 40、`arrival/minor 240` vs general 40、跨管符误绑的 `response/critical 40` vs general 15）。
+
+修复后同一招标 SLA 句结构的本地复演结果（临时脚本，未入库）：
+
+| 复演项 | 修复前 | 修复后 |
+|---|---|---|
+| 基线槽位严重度 | `arrival/general 40/120` 退化覆盖 | `arrival/critical 40`、`arrival/major 120`、`arrival/minor 240` 分级保留，无 general 退化 |
+| 二级故障 2 小时到场正文 | 误判阻塞 | **放行（0 hits）** |
+| `1小时临时恢复/4小时根因/24小时修复` 正文 | 误判阻塞（recovery 30 分钟虚基线） | **放行（0 hits）** |
+| 表格 `\| 电话响应15分钟 \| 40分钟内到达现场 \|` | 误绑 `response/critical 40` | **仅 response/critical 15，无跨格误绑** |
+| 一级故障 2 小时到场正文（真弱承诺） | 阻塞 | **仍阻塞（1 hit）** |
+| `40分钟内电话响应`（响应 15 分钟基线） | 阻塞 | **仍阻塞（1 hit）** |
+
+结论：三类误判阻塞全部消除，真实弱承诺与 T3 违约金改写拦截能力保留（后者另有 `test_real_weak_response_and_t3_rewrite_still_blocked` 负例回归）。样本 1 终检中其余 EVIDENCE_GATE 条目（T3 越权改写、占位符残留等）属设计内真实拦截，不在本次修复范围。
+
+### 评分链路复演
+
 - 样本 1 评分表拼接形态与样本 3 合并单元格/OCR 噪声形态已按结构化特征复演进 `tests/backend/test_iss084_live_scoring.py`（合成内容）：双源重复合并、商务行 volume 保留不漏行、加分制流水句子项、`1OO` 归一均有直接覆盖。
-- **未复演项（如实标注）**：未在 `.17` 用三份真实标书重新跑全链路；样本 3 的 `.doc` 本地无法还原 DeepDOC 解析输入（无 soffice/libreoffice），OCR 修复按文本形态特征验证而非原文件复跑；P1-5 模型错号的确切触发链未离线复现，纵深防御保证输出正确性但模型行为根因标注为残余未知。
+
+### 未复演项（如实标注）
+
+- 未在 `.17` 用三份真实标书重新跑全链路；样本 3 的 `.doc` 本地无法还原 DeepDOC 解析输入（无 soffice/libreoffice），OCR 修复按文本形态特征验证而非原文件复跑；P1-5 模型错号的确切触发链未离线复现，纵深防御保证输出正确性但模型行为根因标注为残余未知。
 
 ## 未验证项与风险
 
