@@ -1056,6 +1056,11 @@ def produce_section(title: str, row: dict, model: Any, *, knowledge: str = "",
     rows = requirements or ([row] if row else [])
     primary = rows[0] if rows else (row or {})
     emitted = False
+    key = str((task or {}).get("task_id") or "")
+    document = (workflow or {}).get("document_blueprint") or {}
+    blueprint_entry: dict = ((document.get("sections") or {}).get(key) or {}) if isinstance(document, dict) else {}
+    if not blueprint_entry:
+        blueprint_entry = (((workflow or {}).get("writing_blueprints") or {}).get(key) or {})
     if _section_writer is not None:
         text = _section_writer(title, primary)
     elif _local_model(model):
@@ -1065,11 +1070,6 @@ def produce_section(title: str, row: dict, model: Any, *, knowledge: str = "",
             memory_block=memory_block, knowledge_blocks=knowledge_blocks,
         )
         weight = _section_weight(rows, task)
-        key = str((task or {}).get("task_id") or "")
-        document = (workflow or {}).get("document_blueprint") or {}
-        blueprint_entry = ((document.get("sections") or {}).get(key) or {}) if isinstance(document, dict) else {}
-        if not blueprint_entry:
-            blueprint_entry = (((workflow or {}).get("writing_blueprints") or {}).get(key) or {})
         target_words = blueprint_entry.get("target_words") or blueprint_entry.get("word_target")
         if not target_words and isinstance(blueprint_entry.get("word_budget"), dict):
             target_words = blueprint_entry["word_budget"].get("target_words")
