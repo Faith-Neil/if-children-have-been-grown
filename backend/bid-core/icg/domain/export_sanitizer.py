@@ -627,6 +627,51 @@ def normalize_section_subheadings(text: str, chapter_number: str | int, *, prote
         expected += 1
     return "\n".join(out)
 
+
+def renumber_embedded_subheadings(text: str, section_number: str | int) -> str:
+    """ISSUE-084 终验 P1-5 纵深防御：按所属节号对正文内嵌子标题做确定性归一化重编。
+
+    生成正文里的小节号是模型硬编码文本（非渲染自动编号），小模型在开头章节常把
+    `1.1.1` 错写成 `2.1.1` 甚至跨章倒挂；写回与大纲重排不会触达内嵌文本。
+    这里把「节号 + 一级」深度的编号标题行按出现顺序统一重编为 `节号.1、节号.2…`：
+    - 只处理带编号标题形态的行（短标题、无句读收尾、空行夹持或 # 前缀）；
+    - 有序列表上下文、表格行、围栏代码块、引用行一律不动；
+    - 其他深度（兄弟节号/更深层级/单层数字）保持原样，宁可不改也不错改。
+    """
+    section = str(section_number or "").strip().strip(".")
+    if not section or not all(piece.isdigit() for piece in section.split(".")):
+        return str(text or "")
+    depth = len(section.split(".")) + 1
+    lines = str(text or "").splitlines()
+    out = list(lines)
+    in_code = False
+    expected = 1
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            in_code = not in_code
+            continue
+        if in_code or not stripped or stripped.startswith(("|", "- ", "* ", ">")):
+            continue
+        match = re.match(r"^(#{1,6}\s*)?(\d+(?:\.\d+)+)\s+(\S.{0,48})$", stripped)
+        if not match:
+            continue
+        number, title = match.group(2), match.group(3).strip()
+        if re.search(r"[。；;，,：:]$", title):
+            continue
+        if re.match(r"^[节章节\s]", title):
+            continue  # 「2.1.3 节/章节所述…」是交叉引用句不是标题
+        if len(number.split(".")) != depth:
+            continue
+        # 两层及以上编号在自然段中几乎只以标题形态出现；有序列表项是单层数字天然排除。
+        hash_prefix = match.group(1) or ""
+        if number.startswith(section + ".") and number == f"{section}.{expected}":
+            expected += 1
+            continue
+        out[index] = f"{hash_prefix}{section}.{expected} {title}"
+        expected += 1
+    return "\n".join(out)
+
 _MD_INNER_HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
 _POLLUTED_NK_PREFIX = re.compile(r"^(\d+\.\d+)\s+(.+)$")
 

@@ -241,6 +241,66 @@ def infer_target_volume(text: str) -> str:
     return "technical"
 
 
+# 表格首格/签署位常见填充词（投 标 人、供应商、日期、盖章处等），绝不是模板名。
+_FILLER_TOKEN = re.compile(r"^(投\s*标\s*人|供\s*应\s*商|采\s*购\s*人|招\s*标\s*人|代\s*理\s*机\s*构|日\s*期|签\s*字|盖\s*章|备\s*注|法\s*定\s*代\s*表\s*人)\s*[:：]?\s*$")
+# 表单/章节标题形态：含表/函/书/格式/承诺/证明/一览等名词，或编号式小节标题（九、…/附件 N/（1）…）。
+_FORM_HEADING_HINT = re.compile(r"表|函|书|格式|承诺|证明|一览|声明|附件")
+_NUMBERED_HEADING = re.compile(r"^(?:第?\s*[一二三四五六七八九十\d]+\s*[、.．．]|\(?[一二三四五六七八九十\d]+\)|附件\s*[一二三四五六七八九十\dA-Za-z]*)")
+
+
+def _is_form_heading(line: str) -> bool:
+    """判断一行是否像表单/格式章节标题：短、无句读收尾、含表单名词或为编号式标题。"""
+    text = str(line or "").strip().strip("《》\"'“”")
+    if not text or len(text) > 40 or len(text) < 2:
+        return False
+    if re.search(r"[。；;，,]$", text):
+        return False
+    if _FILLER_TOKEN.match(re.sub(r"\s+", "", text)) or _FILLER_TOKEN.match(text):
+        return False
+    return bool(_FORM_HEADING_HINT.search(text) or _NUMBERED_HEADING.match(text))
+
+
+def _nearest_form_heading(units: list[dict], index: int) -> str:
+    """向上回溯最近的表单/章节标题：跨越夹在标题与表格之间的填写说明/注行，
+    绝不拿表格首格填充词（投 标 人 等）充当模板名。"""
+    scanned_units = 0
+    scanned_lines = 0
+    for back in range(index - 1, -1, -1):
+        unit = units[back]
+        if unit.get("kind") == "table":
+            break  # 已越过上一张表，再往上是别的模板
+        scanned_units += 1
+        if scanned_units > 4 or scanned_lines > 14:
+            break
+        for line in reversed(unit.get("lines") or []):
+            scanned_lines += 1
+            text = str(line or "").strip().strip("《\"'“”")
+            if not text:
+                continue
+            if _is_form_heading(text):
+                return text[:40]
+            if scanned_lines > 14:
+                break
+    return ""
+
+
+def _title_or_heading(units: list[dict], index: int) -> str:
+    """表格模板名兜底链：相邻短标题 → 上行回溯章节标题；填充词一律视为无效标题。"""
+    title = str((units[index] or {}).get("title") or "").strip()
+    if title and not _FILLER_TOKEN.match(re.sub(r"\s+", "", title)) and not _FILLER_TOKEN.match(title):
+        return title
+    return _nearest_form_heading(units, index)
+
+
+def _deviation_placement(volume: str) -> str:
+    """偏离表是应答内容而非封装件：技术卷内联成节，商务偏离表进商务分册。"""
+    if volume in ("technical", "both"):
+        return "inline_section"
+    if volume == "business":
+        return "business_volume"
+    return "standalone_attachment"
+
+
 def _stable_template_id(genre: str, title: str, columns: list[dict], extra: str = "") -> str:
     key = "|".join([
         str(genre or ""), re.sub(r"\s+", "", str(title or "")),
@@ -467,14 +527,19 @@ def _forms_from_zone_block(block: dict, file_id: str) -> tuple[list[dict], dict]
         columns = classify_table_columns(headers, rows[:3], notes)
         if not columns:
             continue
-        title = str(unit.get("title") or "")
+        # ISSUE-084 终验 P1-1：模板名不得拿表格首格填充词（投 标 人）充当；
+        # 相邻短行无效时向上回溯最近的表单/章节标题。
+        title = _title_or_heading(units, index)
         quote = (title + "\n" if title else "") + "\n".join(unit["lines"][:2])
         volume_text = title + "\n" + notes + "\n" + " ".join(headers)
         stats["tables"] += 1
         if table_is_deviation(columns, notes):
+            # ISSUE-084 终验 P1-1：偏离表是应答正文不是封装附件——技术偏离表内联成节
+            # 才能织入镜像大纲（原硬编码 standalone_attachment 导致 0 形式节织入）。
+            deviation_volume = infer_target_volume(volume_text)
             items.append(_form_item(
                 "deviation_table", title, "format_zone", file_id, page, quote,
-                target_volume=infer_target_volume(volume_text), placement="standalone_attachment",
+                target_volume=deviation_volume, placement=_deviation_placement(deviation_volume),
                 columns=columns, fill_rules=extract_fill_rules(notes),
             ))
         elif table_is_structured_form(columns):
@@ -511,10 +576,21 @@ def _forms_from_zone_block(block: dict, file_id: str) -> tuple[list[dict], dict]
             return True
         first_line = next((line.strip() for line in chunk.splitlines() if line.strip()), "")
         title = first_line.strip("：:")[:40] if len(first_line) <= 40 else ""
-        volume = "business" if structure["bid_letter"] else infer_target_volume(chunk)
+        # ISSUE-084 终验 P1-1：承诺函卷归属只看标题与承诺事项本身——格式区尾部的
+        # 封装/递交说明混入 chunk 会把技术卷内联承诺函误判为独立封装件。
+        volume_text = "\n".join(
+            [title] + [str(mandate) for mandate in (structure.get("body_mandates") or [])]
+            + [str(structure.get("closing_phrase") or "")]
+        )
+        volume = "business" if structure["bid_letter"] else infer_target_volume(volume_text)
+        # 卷归属与放置成对判定：技术卷承诺函内联成节，商务函件进商务分册，封装件保持独立附件。
+        letter_placement = (
+            "inline_section" if volume in ("technical", "both")
+            else "business_volume" if volume == "business" else "standalone_attachment"
+        )
         items.append(_form_item(
             "commitment_letter", title, "format_zone", file_id, page, chunk.strip()[:200],
-            target_volume=volume, placement="standalone_attachment",
+            target_volume=volume, placement=letter_placement,
             salutation=structure["salutation"], body_mandates=structure["body_mandates"],
             closing_phrase=structure["closing_phrase"] or "特此承诺。",
             signature_block=structure["signature_block"],
@@ -926,6 +1002,9 @@ def link_scoring_form_ids(workflow: dict) -> int:
     if not forms:
         return 0
     digest = workflow.get("tender_digest") or {}
+    # ISSUE-084 终验 P1-1：桥接键与 digest 规范项名同一把尺（scoring_item_key），
+    # 拼接格变体/空格噪声/父项前缀差异不再导致 _linked_scoring_keys 永远对不上 S 编号。
+    from icg.domain.scoring_table import scoring_item_key
     group_ids: dict[str, str] = {}
     for group in digest.get("scoring") or []:
         # `_linked_scoring_keys` 只由技术评分行派生；回填 S 编号时也必须只看技术卷。
@@ -933,7 +1012,7 @@ def link_scoring_form_ids(workflow: dict) -> int:
         volume = str(group.get("volume") or "")
         if volume not in {"", "technical"}:
             continue
-        name = re.sub(r"[\s，,、；;。()（）:：|]+", "", str(group.get("item") or ""))
+        name = scoring_item_key(str(group.get("item") or ""))
         if name and group.get("id"):
             group_ids.setdefault(name, str(group["id"]))
     linked = 0
@@ -943,8 +1022,11 @@ def link_scoring_form_ids(workflow: dict) -> int:
         keys = item.get("_linked_scoring_keys") or []
         ids: list[str] = []
         for key in keys:
-            normalized = re.sub(r"[\s，,、；;。()（）:：|]+", "", str(key or ""))
+            normalized = scoring_item_key(str(key or ""))
             group_id = group_ids.get(normalized)
+            if not group_id and "-" in normalized:
+                # 状态机父子复合键（父项-子项）按首段退化匹配父组，桥接不因层级后缀失效。
+                group_id = group_ids.get(normalized.split("-", 1)[0])
             if group_id and group_id not in ids:
                 ids.append(group_id)
         if ids:

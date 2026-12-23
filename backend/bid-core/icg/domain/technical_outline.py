@@ -107,6 +107,13 @@ def migrate_outline_content(
                     break
         if _substantive_outline_body(body):
             body = demote_colliding_body_lines(body, new_markers)
+            # ISSUE-084 终验 P1-5 纵深防御：重排/换模后节号可能变化，迁移正文内嵌的
+            # 模型硬编码子标题号必须按新节号同步重编，否则重排后倒挂告警永不消失。
+            # 只对写作叶节（带 task/requirement 挂载）重编；章容器正文含子节结构标题，
+            # 其编号由骨架行权威管理，绝不在此处改写。
+            if item.get("task_id") or item.get("requirement_id"):
+                from icg.domain.export_sanitizer import renumber_embedded_subheadings
+                body = renumber_embedded_subheadings(body, str(item.get("number") or ""))
             preserved[str(item.get("number") or "") + " " + str(item.get("title") or "")] = body
 
     text = str(skeleton_text or "")
@@ -164,13 +171,21 @@ def migrate_outline_content(
     )
     preamble = "\n".join(old_lines[:first_heading]).strip()
     if first_heading > 0 and _substantive_outline_body(preamble):
-        append_orphan({
-            "number": "",
-            "title": "卷首未匹配正文",
-            "task_id": "",
-            "body": preamble,
-            "reason": "preamble_not_in_new_outline",
-        })
+        # ISSUE-084 终验 P2-1：卷首导语（首个标题之前的正文）本来就属于卷首，
+        # 大纲模式切换/重排后必须保留在迁移正文顶部，而不是丢进 orphaned_content 恢复列表。
+        # 只有无法定位归属的正文段才进入孤池。导语前置于首个标题行之前，重复迁移幂等
+        # （下次迁移时它仍位于首个标题之前，随迁移继续前滚，不会翻倍）。
+        body_lines = text.splitlines()
+        insert_at = next(
+            (index for index, line in enumerate(body_lines) if normalize_heading_line(line) in new_markers),
+            len(body_lines),
+        )
+        head = "\n".join(body_lines[:insert_at]).strip()
+        tail = "\n".join(body_lines[insert_at:]).strip()
+        if head:
+            text = head + "\n\n" + preamble + "\n\n" + tail + ("\n" if tail else "")
+        else:
+            text = preamble + "\n\n" + tail + ("\n" if tail else "")
     return {"text": text, "orphaned_content": orphaned}
 
 
@@ -981,6 +996,16 @@ def workspace_fields(state: Any, project_id: str, workflow: dict) -> dict[str, A
         "outline_reason": str((stale_failed or {}).get("outline_reason") or (stored or {}).get("outline_reason") or workflow.get("outline_reason") or ""),
         # ISSUE-083 PR-2 §5.3：承诺账本（含 tier）进工作区载荷，供拍板抽屉展示。
         "commitment_ledger": ((workflow.get("technical_facts") or {}).get("commitment_ledger") or {}),
+        # ISSUE-084 终验 P1-2：形式与格式要求数据本就解析入库（form_requirements），
+        # 但 workspace_fields 从未序列化，前端「形式与格式要求」折叠组恒空。
+        # 剥离 `_` 前缀内部桥接键（_linked_scoring_keys），契约字段原样透出。
+        "form_requirements": [
+            {key: value for key, value in item.items() if not str(key).startswith("_")}
+            for item in (workflow.get("form_requirements") or []) if isinstance(item, dict)
+        ],
+        "form_compliance_checklist": [
+            dict(item) for item in (workflow.get("form_compliance_checklist") or []) if isinstance(item, dict)
+        ],
     }
 
 
