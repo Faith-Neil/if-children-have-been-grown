@@ -802,7 +802,11 @@ def _row_from_cells(
     # 拼接格拆分（ISSUE-084 终验 P0-3）：评审因素格常把「项名＋合计N分＋全部细则」一格装下。
     # 项名与细则必须确定性分离——项名进三分流与跨源去重身份，明细回 criteria 供五件套层级解析；
     # 部分总分格（技术部分（30分））不是评分项，绝不参与拆分。
+    # ISSUE-084 封板 P1：拆分前先留存标题/细则边界总分候选（如 （10分））——拆分会把该标注
+    # 剥入明细，空分值列行的分值取数将退化为细则里第一条加分/扣分条件分（得2分）。
+    boundary_total: float | None = None
     if factor and not bool(_PART_TOTAL.match(re.sub(r"[\s|]+", "", factor))):
+        boundary_total = title_boundary_score(factor)
         split_item, split_detail = split_scoring_item_text(factor)
         if split_item and split_detail:
             factor = split_item
@@ -836,6 +840,9 @@ def _row_from_cells(
     if score is None and positional_score is not None:
         score = positional_score
         score_from_column = True
+    # 标题边界总分候选：优先级位于显式分值列与位置分之后、细则内单条条件分之前。
+    if score is None and boundary_total is not None:
+        score = boundary_total
     if score is None:
         for text in ("" if factor_is_part_total else factor, criteria):
             if not text:
@@ -938,6 +945,29 @@ _ITEM_FULL_SCORE = re.compile(r"满分\s*\d+(?:\.\d+)?\s*分?")
 _ITEM_DIGIT_AMOUNT = re.compile(r"^([一-鿿][一-鿿A-Za-z]{1,13}?)(?=\d+(?:\.\d+)?\s*(?:万|元|年|人|名|个|项|次|分|%|％))")
 
 
+def title_boundary_score(text: str) -> float | None:
+    """标题/细则边界处的总分候选：项名之后、评分细则之前的第一个分值标注
+    （（N分）/满分N分/N-M分/合计N分）。空分值列行的行分值取数用它优先于细则内
+    单条加分/扣分条件分；无边界标注时返回 None，绝不从句中后段猜测。"""
+    raw = normalize_score_ocr(re.sub(r"\s+", " ", str(text or "")).strip())
+    if not raw:
+        return None
+    working = re.sub(r"^\d+(?:\.\d+)*[、.．]\s*", "", raw).strip()
+    candidates: list[tuple[int, str]] = []
+    for pattern in (_ITEM_TOTAL_CUT, _ITEM_PAREN_SCORE, _ITEM_FULL_SCORE, _ITEM_RANGE_SCORE):
+        for match in pattern.finditer(working):
+            if match.start() >= 2:
+                candidates.append((match.start(), match.group(0)))
+    if not candidates:
+        return None
+    _pos, token = min(candidates, key=lambda pair: pair[0])
+    parsed = parse_score(token)
+    if parsed is not None:
+        return parsed
+    digit = re.search(r"\d+(?:\.\d+)?", token)
+    return float(digit.group(0)) if digit else None
+
+
 def split_scoring_item_text(text: str) -> tuple[str, str]:
     """拼接格拆分：返回 (规范项名, 明细后缀)。无拼接痕迹时明细为空串、项名即原文清洗结果。"""
     raw = normalize_score_ocr(re.sub(r"\s+", " ", str(text or "")).strip())
@@ -974,9 +1004,16 @@ def split_scoring_item_text(text: str) -> tuple[str, str]:
     item = head
     punct = re.search(r"[，,：:；;。]", head)
     if punct is not None and punct.start() >= 2:
-        item = head[:punct.start()]
         punct_tail = head[punct.end():].strip(" ，,；;。：:")
-        remainder = (punct_tail + "；" + remainder).strip("；") if remainder else (punct_tail or remainder)
+        # ISSUE-084 封板 P0：冒号/分隔符后段只是简短子标题（接口规范/兼容要求，无评分细则
+        # 或分值描述证据）时，它是项名组成部分而非可剥离明细——`技术能力：接口规范` 与
+        # `技术能力：兼容要求` 是两个独立评分项，截成同一键 `技术能力` 会合并丢分。
+        tail_compact = re.sub(r"[\s，,、；;。()（）:：|]", "", punct_tail)
+        has_detail_evidence = bool(re.search(r"\d|得分|加分|扣分|满分|分值|评分|计分|打分|否则|不得分", punct_tail))
+        short_subtitle = bool(punct_tail) and not has_detail_evidence and len(tail_compact) <= 8
+        if not short_subtitle:
+            item = head[:punct.start()]
+            remainder = (punct_tail + "；" + remainder).strip("；") if remainder else (punct_tail or remainder)
     amount = _ITEM_DIGIT_AMOUNT.match(item)
     # 数字金额边界只在拼接长句上生效：短项名内含服务年限/人数（如「3年运维方案」）绝不误切。
     if amount is not None and len(item) >= 8 and len(item) - len(amount.group(1)) >= 3:
@@ -1059,6 +1096,36 @@ def normalize_scoring_rows(rows: list[ScoringRow]) -> list[ScoringRow]:
     return normalized
 
 
+def part_hint_from_heading(text: str) -> str:
+    """结构标题/评分表标题行声明的默认分区（技术部分/商务部分/价格部分）。
+
+    只有明确指向单一分区时才生效；「技术、商务及价格评分」这类综合标题保持中性，
+    交由表内分区列或独立分区标签决定。非标题行（句读长文、普通正文）一律返回空串。
+    状态机（technical_clause_extract）复用同一识别，保证跨解析器分区上下文一致。
+    """
+    line = str(text or "").strip()
+    if not line:
+        return ""
+    if not (_STRUCTURAL_HEAD.match(line) or _SCORING_TABLE_TITLE.match(line)):
+        return ""
+    value = re.sub(r"[\s|]+", "", line)
+    # 括号内只是标题修饰语（如「技术人员配置」），不参与分区并列判断；
+    # 「技术、商务及价格评分」这类括号外的明确并列仍保持中性。
+    structural = re.sub(r"（[^）]*）|\([^)]*\)", "", value)
+    broad = [bool(re.search(r"技术", structural)), bool(re.search(r"商务", structural)), bool(re.search(r"价格|报价", structural))]
+    if sum(broad) > 1:
+        return ""
+    parts: list[str] = []
+    # 中间夹词形态一并识别：商务资质评分表/商务及资质评分/资信评分/价格计算评分 等。
+    if re.search(r"技术部分|技术评审|技术评分|技术标|技术[^，、。；]{0,5}(?:评分|评审|评价)", structural):
+        parts.append("技术部分")
+    if re.search(r"商务部分|商务评审|商务评分|商务标|商务[^，、。；]{0,5}(?:评分|评审|评价)|资信[^，、。；]{0,4}(?:评分|评审)|资质评分", structural):
+        parts.append("商务部分")
+    if re.search(r"价格部分|价格评审|价格评分|报价部分|(?:价格|报价)[^，、。；]{0,5}(?:评分|评审|评价)", structural):
+        parts.append("价格部分")
+    return parts[0] if len(parts) == 1 else ""
+
+
 def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
     """列感知评分表解析主入口。跨页续表：活动表头在换页后同列数时保持；
     遇连续 ≥2 行长度 >30 的非表格正文、新表头或结构标题结束。返回 (rows, audit)。"""
@@ -1083,24 +1150,7 @@ def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
             pending_part = ""
 
     def title_part(text: str) -> str:
-        """结构标题声明的默认分区。只有明确指向单一分区时才生效；
-        「技术、商务及价格评分」这类综合标题保持中性，交由表内分区列或独立分区标签决定。"""
-        value = re.sub(r"[\s|]+", "", str(text or ""))
-        # 括号内只是标题修饰语（如「技术人员配置」），不参与分区并列判断；
-        # 「技术、商务及价格评分」这类括号外的明确并列仍保持中性。
-        structural = re.sub(r"（[^）]*）|\([^)]*\)", "", value)
-        broad = [bool(re.search(r"技术", structural)), bool(re.search(r"商务", structural)), bool(re.search(r"价格|报价", structural))]
-        if sum(broad) > 1:
-            return ""
-        parts: list[str] = []
-        # 中间夹词形态一并识别：商务资质评分表/商务及资质评分/资信评分/价格计算评分 等。
-        if re.search(r"技术部分|技术评审|技术评分|技术标|技术[^，、。；]{0,5}(?:评分|评审|评价)", structural):
-            parts.append("技术部分")
-        if re.search(r"商务部分|商务评审|商务评分|商务标|商务[^，、。；]{0,5}(?:评分|评审|评价)|资信[^，、。；]{0,4}(?:评分|评审)|资质评分", structural):
-            parts.append("商务部分")
-        if re.search(r"价格部分|价格评审|价格评分|报价部分|(?:价格|报价)[^，、。；]{0,5}(?:评分|评审|评价)", structural):
-            parts.append("价格部分")
-        return parts[0] if len(parts) == 1 else ""
+        return part_hint_from_heading(text)
 
     def standalone_part(text: str) -> str:
         """完整的独立分区标签；评分细则正文里偶然提到“商务部分”绝不切换分区。"""

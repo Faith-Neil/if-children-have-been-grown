@@ -646,6 +646,16 @@ def renumber_embedded_subheadings(text: str, section_number: str | int) -> str:
     out = list(lines)
     in_code = False
     expected = 1
+    dotted_line = re.compile(r"^\d+(?:\.\d+)+\s+\S")
+
+    def adjacent_dotted(idx: int) -> bool:
+        """紧邻上下行也是点号数字行：软件版本号/工具清单成簇出现（2.3.4 数据库客户端 /
+        5.6.1 备份工具），与孤立小节标题的结构形态完全不同，严禁按标题重编。"""
+        for neighbor in (idx - 1, idx + 1):
+            if 0 <= neighbor < len(lines) and dotted_line.match(lines[neighbor].strip()):
+                return True
+        return False
+
     for index, line in enumerate(lines):
         stripped = line.strip()
         if stripped.startswith("```"):
@@ -665,6 +675,8 @@ def renumber_embedded_subheadings(text: str, section_number: str | int) -> str:
             continue
         # 两层及以上编号在自然段中几乎只以标题形态出现；有序列表项是单层数字天然排除。
         hash_prefix = match.group(1) or ""
+        if not hash_prefix and adjacent_dotted(index):
+            continue  # 版本号/工具清单行：无 Markdown 标题标记且数字行成簇，保持原样不改写。
         if number.startswith(section + ".") and number == f"{section}.{expected}":
             expected += 1
             continue

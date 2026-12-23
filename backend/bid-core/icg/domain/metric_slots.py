@@ -197,6 +197,27 @@ def sla_slots(text: str) -> list[Slot]:
         # 表格管道符是硬单元格边界：纯时长单元格不得隔着 `|` 盲绑相邻单元格的动作词；
         # severity 仍按行内单元格顺序继承，保留「一级故障 | … | 40分钟到场」的等级上下文。
         parts = [part.strip() for part in re.split(r"，|,|、|\|", sentence) if part.strip()]
+        # ISSUE-084 封板 P1：严格的「单动作/指标标签列 + 单时长值列」键值双列行
+        # （如 `| 响应时限 | 30分钟 |`）按结构化语义提取——跨绑禁令针对的是多列矩阵里
+        # 纯时长格盲绑相邻动作词，而键值双列的动作-时长对应关系是表格本身的显式结构。
+        # 仅当恰好两格、动作格无任何时长且时长格无任何动作词时成立；三列及以上、
+        # 或两格各自已含动作+时长的行（电话响应15分钟 | 40分钟内到达现场）绝不跨绑。
+        if "|" in sentence:
+            cells = [cell.strip() for cell in sentence.strip().strip("|").split("|") if cell.strip()]
+            if len(cells) == 2:
+                all_words = [word for words in SLA_DIMENSIONS.values() for word in words]
+
+                def _has_action(cell: str) -> bool:
+                    return any(word in cell for word in all_words)
+
+                def _has_duration(cell: str) -> bool:
+                    return duration_re.search(cell) is not None
+
+                first, second = cells
+                if _has_action(first) and not _has_duration(first) and _has_duration(second) and not _has_action(second):
+                    parts.append(first + second)
+                elif _has_action(second) and not _has_duration(second) and _has_duration(first) and not _has_action(first):
+                    parts.append(second + first)
         for part in parts:
             detected = _severity(part)
             if detected != "general":

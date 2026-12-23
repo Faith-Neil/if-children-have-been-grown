@@ -602,10 +602,16 @@ def extract_scoring_rows(pages: list[str]) -> list[TechnicalClause]:
         def volume_conflicts(existing: TechnicalClause) -> bool:
             # ISSUE-084 §3.2 尾项 #1：scoring_volume 不同的同名评分行（技术部分 团队配置(4分)
             # 与商务部分 团队配置(4分)）绝不合并互吞；任一方缺省不拦截（存量状态机行无 volume）。
+            # ISSUE-084 封板 P0：无分区上下文时状态机把 volume 缺省为 technical——缺省值不算
+            # 已确认，不得与已确认的 business/price 行分裂为两份重复评分项。
             left = str(clause.extra.get("volume") or "")
             right = str(existing.extra.get("volume") or "")
-            return bool(left and right and left in {"technical", "business", "price"}
-                        and right in {"technical", "business", "price"} and left != right)
+            if not (left and right and left in {"technical", "business", "price"}
+                    and right in {"technical", "business", "price"} and left != right):
+                return False
+            if clause.extra.get("volume_defaulted") or existing.extra.get("volume_defaulted"):
+                return False
+            return True
 
         if clause.extra.get("scoring_group"):
             # 父项分组行必须保留独立承载总分；不能用“服务方案”短名前缀并入首个子项。
@@ -640,6 +646,11 @@ def extract_scoring_rows(pages: list[str]) -> list[TechnicalClause]:
             value = clause.extra.get(meta_key)
             if value not in (None, "") and hit.extra.get(meta_key) in (None, ""):
                 hit.extra[meta_key] = value
+        # 缺省 volume 让位已确认 volume：合并后保留的一行必须携带真实分区上下文，
+        # 避免商务分区行被缺省 technical 粘住而错误进入技术写作矩阵。
+        if hit.extra.get("volume_defaulted") and not clause.extra.get("volume_defaulted") and clause.extra.get("volume"):
+            hit.extra["volume"] = clause.extra["volume"]
+            hit.extra.pop("volume_defaulted", None)
         if clause.extra.get("score") is not None and hit.extra.get("score") is None:
             hit.extra["score"] = clause.extra["score"]
     return found
@@ -654,6 +665,7 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
     单元格语义：部分总分格（技术部分（30分））与条款号格（2.2.4(1)）不是评分项，
     评分项取该行第一个跳过分值格之后的分值承载格，其余长格并入评分标准。
     """
+    from icg.domain.scoring_table import part_hint_from_heading
     found: list[TechnicalClause] = []
     in_scoring = False
     part_context = ""
@@ -690,6 +702,14 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
                     in_scoring = True
                     idle = 0
                     continue
+            # ISSUE-084 封板 P0：与 scoring_table 复用同一套标题分卷识别——`一、商务评分表`、
+            # `商务及资质评分` 等结构/表题标题同样切换分区上下文，商务行不再被缺省成 technical。
+            heading_part = part_hint_from_heading(line)
+            if heading_part:
+                if heading_part != part_context:
+                    parent_item = ""
+                    parent_score = None
+                part_context = heading_part
             if _SCORING_TABLE_HEAD.search(line) and ("|" in line or len(compact) <= 30):
                 in_scoring = True
                 idle = 0
@@ -858,7 +878,8 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
                 found.append(TechnicalClause(
                     text=label, page=page_no, quote=original_line.strip()[:400], kind="scoring",
                     extract_source="scoring_rule",
-                    extra={"score_item": label, "score": score, "criteria": criteria, "scoring_group": True, "volume": row_volume},
+                    extra={"score_item": label, "score": score, "criteria": criteria, "scoring_group": True, "volume": row_volume,
+                       "volume_defaulted": not part_volume},
                 ))
                 continue
             if parent_item and (is_sub or score <= (parent_score or 0) / 2) and not label.startswith(parent_item):
@@ -871,7 +892,8 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
             found.append(TechnicalClause(
                 text=label, page=page_no, quote=original_line.strip()[:400], kind="scoring",
                 extract_source="scoring_rule",
-                extra={"score_item": score_item, "score": score, "criteria": criteria, "volume": row_volume},
+                extra={"score_item": score_item, "score": score, "criteria": criteria, "volume": row_volume,
+                       "volume_defaulted": not part_volume},
             ))
 
     found.extend(_embedded_rows_from_entries(mixed_entries))

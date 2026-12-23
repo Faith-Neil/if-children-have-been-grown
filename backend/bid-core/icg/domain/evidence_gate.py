@@ -403,8 +403,19 @@ def sla_baseline_slots(workflow: dict | None) -> list:
 
     新冻结账本优先读取条目内的显式 `metric_slots`（冻结时从完整源句派生，含 severity），
     不再把截断后的 baseline 重新当完整句猜测严重度；旧账本缺元数据时才回退文本解析。
+    账本回读（source 反查/quote/baseline/冻结文本）严格套用与 `_sla_file_corpus` 一致的
+    评分行/加分项排除：可选加分目标绝不是强制底线，否则合规正文被误阻断。
     """
     from icg.domain.metric_slots import prefer_specific_severity, sla_slots
+    try:
+        from icg.domain.technical_fact_sheet import is_scoring_row_text
+    except Exception:
+        def is_scoring_row_text(_text: str) -> bool:
+            return False
+
+    def mandatory_only(text: str) -> str:
+        kept = [line for line in str(text or "").splitlines() if line.strip() and not is_scoring_row_text(line)]
+        return "\n".join(kept)
 
     def source_slots(entry: dict) -> list:
         requirements = ((workflow or {}).get("requirements") or {})
@@ -420,7 +431,7 @@ def sla_baseline_slots(workflow: dict | None) -> list:
                 if text and text not in fragments:
                     fragments.append(text)
             for text in fragments:
-                out.extend(sla_slots(text))
+                out.extend(sla_slots(mandatory_only(text)))
         return prefer_specific_severity(out)
 
     slots = list(sla_slots(_sla_file_corpus(workflow)))
@@ -437,7 +448,7 @@ def sla_baseline_slots(workflow: dict | None) -> list:
             baseline_norm = re.sub(r"\s+", "", baseline_value)
             for text in [str(entry.get(k) or "") for k in ("frozen_value", "value", "text")]:
                 if re.sub(r"\s+", "", text) != baseline_norm:
-                    slots.extend(sla_slots(text))
+                    slots.extend(sla_slots(mandatory_only(text)))
             continue
         texts = [str(entry.get(k) or "") for k in ("frozen_value", "value", "text")]
         baseline_norm = re.sub(r"\s+", "", baseline_value)
@@ -445,10 +456,10 @@ def sla_baseline_slots(workflow: dict | None) -> list:
         for text in texts:
             if quote and re.sub(r"\s+", "", text) == baseline_norm:
                 continue
-            slots.extend(sla_slots(text))
+            slots.extend(sla_slots(mandatory_only(text)))
         # 旧账本没有 metric_slots：baseline.value 往往只是截断片段，优先重读随账本
         # 保存的 source.quote 完整上下文；只有无 quote 的旧数据才退回片段解析。
-        slots.extend(sla_slots(quote or baseline_value))
+        slots.extend(sla_slots(mandatory_only(quote or baseline_value)))
     deduped = []
     seen = set()
     for slot in slots:
