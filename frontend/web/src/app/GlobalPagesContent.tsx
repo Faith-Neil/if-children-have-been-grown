@@ -5,6 +5,7 @@ import { NotificationsPage } from '../notifications/NotificationsPage';
 import { PlatformSecurityPage } from '../admin/PlatformSecurityPage';
 import React, { Suspense } from 'react';
 import { Button, Spin, Tabs } from 'antd';
+import { SkeletonView } from '../status/StatusViews';
 import { PlusOutlined } from '@ant-design/icons';
 import { Can } from '../shell/Can';
 import { ProjectListPage } from '../project/ProjectListPage';
@@ -90,6 +91,14 @@ export function GlobalPagesContent({
   report,
 }: GlobalPagesContentProps) {
   const userRole = session?.user?.primary_role || session?.user?.role;
+  // 工作台首次加载时给骨架屏，避免整页空白只剩一个转圈图标。
+  if (loading && nav === 'workbench' && projects.length === 0) {
+    return (
+      <main className="workspace-content" data-testid="workbench-boot-skeleton">
+        <SkeletonView variant="page" rows={8} tip="正在加载项目列表…" timeoutSeconds={0} />
+      </main>
+    );
+  }
 
   return (
     <Spin spinning={loading}>
@@ -119,6 +128,7 @@ export function GlobalPagesContent({
               onQueryProjects={onQueryProjects}
               onOpenProject={onOpenProject}
               onDeleteProject={onDeleteProject}
+              onCreateProject={onOpenCreateProject}
               session={session}
               currentUser={currentUser}
               token={token}
@@ -126,7 +136,7 @@ export function GlobalPagesContent({
           </>
         )}
 
-        <Suspense fallback={<Spin spinning />}>
+        <Suspense fallback={<SkeletonView variant="page" rows={7} tip="正在加载页面…" timeoutSeconds={0} />}>
           {nav === 'library' && (
             <LibraryPage
               items={library}

@@ -14,6 +14,7 @@ import * as team from '../src/project/project-team.ts';
 import * as guards from '../src/shell/route-guard.ts';
 import * as conflicts from '../src/editor/editor-conflict.ts';
 import * as fingerprint from '../src/editor/fingerprint-recovery.ts';
+import * as tokens from '../src/shared/auth-token.ts';
 
 function sourceFunctions(filename, component) {
   const source = readFileSync(new URL(`../src/${filename}`, import.meta.url), 'utf8');
@@ -48,7 +49,7 @@ function runSource(context, source) {
 
 function contextFor(names) {
   const initialPath = '/projects/p-one/editor';
-  const context = { ...api, ...sessions, ...routes, ...leaves, ...reviews, ...team, ...guards, ...conflicts, ...fingerprint, Error, TypeError,
+  const context = { ...api, ...sessions, ...routes, ...leaves, ...reviews, ...team, ...guards, ...conflicts, ...fingerprint, ...tokens, Error, TypeError,
     user: account, token: 'token-A', epoch: { current: 1 }, sessionRequest: { current: 0 }, activeToken: { current: 'token-A' },
     currentSession: { current: { company_id: 'alpha', account_id: account.id } }, currentAuthorization: { current: session() },
     currentLibrary: { current: {} }, currentTemplates: { current: {} }, projectId: { current: 'p-one' },
@@ -60,7 +61,7 @@ function contextFor(names) {
   context.modal.confirm = options => { context.confirmations.push(options); };
   context.message.error = value => { context.errors.push(value); };
   context.sessionStorage = { getItem() { return null; }, setItem() {}, removeItem() {} };
-  for (const key of ['SessionBoot', 'LibrarySnapshot', 'CompanyDetailId', 'CompanyDisplayName', 'TemplatesSnapshot', 'Projects', 'Jobs', 'ApplicationSession', 'Token', 'User', 'Workspace', 'EditorDirty', 'CreateOpen', 'TaskDrawer', 'AccessLost', 'Denied', 'DeniedDetails', 'Loading', 'Missing', 'Nav', 'Tab', 'Busy', 'Notice', 'SourceAdvice', 'Lease', 'Versions', 'VersionsOpen']) {
+  for (const key of ['SessionBoot', 'LibrarySnapshot', 'CompanyDetailId', 'CompanyDisplayName', 'TemplatesSnapshot', 'Projects', 'Jobs', 'ApplicationSession', 'Token', 'User', 'Workspace', 'EditorDirty', 'CreateOpen', 'TaskDrawer', 'AccessLost', 'Denied', 'DeniedDetails', 'Loading', 'Missing', 'Nav', 'Tab', 'Busy', 'BootError', 'LoginNotice', 'Notice', 'SourceAdvice', 'Lease', 'Versions', 'VersionsOpen']) {
     context[`set${key}`] = value => {
       const name = key[0].toLowerCase() + key.slice(1);
       context[name] = typeof value === 'function' ? value(context[name]) : value;

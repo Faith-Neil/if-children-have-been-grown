@@ -14,8 +14,8 @@ import {
   Drawer,
   Empty,
   Progress,
+  Segmented,
   Space,
-  Tabs,
   Tag,
   Tooltip,
   Typography,
@@ -121,12 +121,7 @@ export function TaskCenterCard({
       data-task-status={task.status}
       data-is-ai={isAi ? 'true' : 'false'}
       data-is-masked={isMasked ? 'true' : 'false'}
-      style={{
-        marginBottom: 12,
-        borderRadius: 8,
-        borderColor: isAi ? '#d3adf7' : '#e8ebf0',
-        backgroundColor: isAi ? '#fdfaff' : '#ffffff',
-      }}
+      style={{ marginBottom: 12 }}
     >
       {/* 1. 卡片头部：标题、类型标签、状态、耗时与时间 */}
       <div
@@ -367,7 +362,7 @@ export function TaskCenterDrawer({
   onNavigateJob,
   onRetry,
   onCancel,
-  width = 460,
+  width = 480,
 }: TaskCenterDrawerProps) {
   const isPlatform = Boolean(masked);
   const scopeCompany = isPlatformAdminRole(role) ? undefined : companyId;
@@ -390,34 +385,34 @@ export function TaskCenterDrawer({
 
   const tabItems = [
     {
-      key: 'all',
+      value: 'all',
       label: (
         <span data-testid="tab-all">
-          全部 <Badge count={counts.all} overflowCount={99} size="small" style={{ backgroundColor: '#1e4db7' }} />
+          全部<span className="tc-count">{counts.all}</span>
         </span>
       ),
     },
     {
-      key: 'running',
+      value: 'running',
       label: (
         <span data-testid="tab-running">
-          进行中 <Badge count={counts.running} overflowCount={99} size="small" style={{ backgroundColor: '#faad14' }} />
+          进行中<span className="tc-count">{counts.running}</span>
         </span>
       ),
     },
     {
-      key: 'completed',
+      value: 'completed',
       label: (
         <span data-testid="tab-completed">
-          已完成 <Badge count={counts.completed} overflowCount={99} size="small" style={{ backgroundColor: '#52c41a' }} />
+          已完成<span className="tc-count">{counts.completed}</span>
         </span>
       ),
     },
     {
-      key: 'failed',
+      value: 'failed',
       label: (
         <span data-testid="tab-failed">
-          异常失败 <Badge count={counts.failed} overflowCount={99} size="small" style={{ backgroundColor: '#ff4d4f' }} />
+          异常失败<span className="tc-count">{counts.failed}</span>
         </span>
       ),
     },
@@ -456,15 +451,16 @@ export function TaskCenterDrawer({
         />
       )}
 
-      {/* 四分类筛选 Tabs */}
-      <Tabs
-        activeKey={filter}
-        onChange={key => setFilter(key as TaskFilterKey)}
-        items={tabItems}
-        size="small"
-        style={{ marginBottom: 16 }}
-        data-testid="task-filter-tabs"
-      />
+      {/* 四分类筛选：分段控件 + 实时计数 */}
+      <div className="tc-toolbar">
+        <Segmented
+          block
+          value={filter}
+          onChange={key => setFilter(key as TaskFilterKey)}
+          options={tabItems}
+          data-testid="task-filter-tabs"
+        />
+      </div>
 
       {/* 任务卡片列表 */}
       {displayTasks.length > 0 ? (

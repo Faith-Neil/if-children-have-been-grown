@@ -113,5 +113,5 @@ export function AppHeaderActions({
       <Button key="kb" type="text" icon={<DatabaseOutlined />} aria-label="知识库检索配置" onClick={onOpenRagflowConfig}>知识库配置</Button>,
     ] : []),
   );
-  return items;
+  return <div className="topbar-actions">{items}</div>;
 }

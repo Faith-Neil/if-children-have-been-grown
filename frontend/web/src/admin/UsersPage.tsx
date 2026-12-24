@@ -23,6 +23,7 @@ import {
 import type { Account, ApplicationSession } from '../shared/types.ts';
 import { getSystemRoleLabel, normalizeSystemRole, SYSTEM_ROLE_LABELS, type SystemRole } from '../shared/roles.ts';
 import { request } from '../shared/api.ts';
+import { readStoredToken } from '../shared/auth-token.ts';
 import {
   checkUserManagementPermission,
   DEFAULT_COMPANY_PASSWORD_POLICY,
@@ -69,8 +70,7 @@ export function UsersPage({ session, currentUser }: UsersPageProps) {
 
   useEffect(() => {
     if (!permission.canOperate) return;
-    let token: string | null = null;
-    try { token = sessionStorage.getItem('icg.access_token'); } catch { token = null; }
+    const token = readStoredToken();
     if (!token) return;
     let cancelled = false;
     request<{ items: Array<{ id: string; name: string; display_name?: string; company_id: string; role: string; status: string; created_at?: string | null }> }>('/api/v1/users', token)
@@ -180,8 +180,7 @@ export function UsersPage({ session, currentUser }: UsersPageProps) {
       }
 
       const role = assignableRoles.includes(values.role) ? values.role : 'member';
-      let token: string | null = null;
-      try { token = sessionStorage.getItem('icg.access_token'); } catch { token = null; }
+      const token = readStoredToken();
       if (!token) {
         message.error('登录已失效，请重新登录后再创建用户。');
         return;
@@ -333,8 +332,7 @@ export function UsersPage({ session, currentUser }: UsersPageProps) {
         return;
       }
 
-      let token: string | null = null;
-      try { token = sessionStorage.getItem('icg.access_token'); } catch { token = null; }
+      const token = readStoredToken();
       if (!token) {
         message.error('登录已失效，请重新登录后再调整角色。');
         return;
@@ -538,7 +536,7 @@ export function UsersPage({ session, currentUser }: UsersPageProps) {
                 <Button
                   type="link"
                   icon={<UnlockOutlined />}
-                  style={{ color: '#52c41a' }}
+                  style={{ color: 'var(--ui-pass)' }}
                   disabled={permission.isReadOnly}
                   data-testid={`user-unlock-btn-${record.id}`}
                 >
@@ -641,7 +639,7 @@ export function UsersPage({ session, currentUser }: UsersPageProps) {
   ];
 
   return (
-    <div className="users-management-page" style={{ padding: '0 4px' }}>
+    <div className="users-management-page admin-page">
       {/* 顶部概览卡片 (Layout First) */}
       <Card
         data-testid="user-management-overview"
@@ -677,7 +675,7 @@ export function UsersPage({ session, currentUser }: UsersPageProps) {
           </Space>
         }
       >
-        <Row gutter={[24, 16]}>
+        <Row gutter={[24, 16]} className="stat-strip-row">
           <Col xs={12} sm={6}>
             <Statistic title="总用户数" value={stats.total} suffix="人" />
           </Col>
@@ -685,7 +683,7 @@ export function UsersPage({ session, currentUser }: UsersPageProps) {
             <Statistic
               title="正常在职"
               value={stats.active}
-              valueStyle={{ color: '#3f8600' }}
+              valueStyle={{ color: 'var(--ui-pass)' }}
               suffix="人"
             />
           </Col>
@@ -693,7 +691,7 @@ export function UsersPage({ session, currentUser }: UsersPageProps) {
             <Statistic
               title="已停用"
               value={stats.disabled}
-              valueStyle={{ color: '#cf1322' }}
+              valueStyle={{ color: 'var(--ui-danger)' }}
               suffix="人"
             />
           </Col>
@@ -722,7 +720,7 @@ export function UsersPage({ session, currentUser }: UsersPageProps) {
       )}
 
       {/* 筛选与检索工具栏 (Layout First) */}
-      <Card data-testid="user-filter-bar" style={{ marginBottom: 16 }} styles={{ body: { padding: '12px 24px' } }}>
+      <Card data-testid="user-filter-bar" className="filter-card" style={{ marginBottom: 16 }}>
         <Row gutter={[16, 12]} align="middle">
           <Col xs={24} sm={8} md={6}>
             <Input
@@ -795,12 +793,13 @@ export function UsersPage({ session, currentUser }: UsersPageProps) {
       </Card>
 
       {/* 用户列表 Table */}
-      <Card styles={{ body: { padding: 0 } }}>
+      <Card className="data-card" styles={{ body: { padding: 0 } }}>
         <Table
           rowKey="id"
           dataSource={filteredUsers}
           columns={columns}
           pagination={{ pageSize: 8, showTotal: t => `共 ${t} 名用户` }}
+          scroll={{ x: 1180 }}
           data-testid="user-table"
         />
       </Card>

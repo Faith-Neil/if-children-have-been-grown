@@ -9,39 +9,39 @@ import { useBreakpoint, type BreadcrumbItemData } from './responsive.ts';
 import { BreadcrumbNav } from './BreadcrumbNav.tsx';
 
 const proLayoutToken = {
-  bgLayout: '#F5F7FA',
-  colorPrimary: '#1E4DB7',
+  bgLayout: '#F4F5F8',
+  colorPrimary: '#5B5BF5',
   header: {
-    colorBgHeader: '#FFFFFF',
-    colorHeaderTitle: '#1D2129',
-    heightLayoutHeader: 48,
-    colorTextRightActionsItem: '#4E5969',
-    colorBgRightActionsItemHover: '#F2F3F5',
-    colorTextMenu: '#4E5969',
-    colorTextMenuSelected: '#1E4DB7',
-    colorBgMenuItemSelected: '#EEF3FC',
+    colorBgHeader: 'rgba(255,255,255,0.72)',
+    colorHeaderTitle: '#18181B',
+    heightLayoutHeader: 56,
+    colorTextRightActionsItem: '#52525B',
+    colorBgRightActionsItemHover: '#EFF1F5',
+    colorTextMenu: '#52525B',
+    colorTextMenuSelected: '#4A4AE0',
+    colorBgMenuItemSelected: '#EEEEFF',
   },
   sider: {
-    colorMenuBackground: '#0F1C3F',
-    colorMenuItemDivider: 'rgba(255,255,255,0.08)',
-    colorTextMenu: 'rgba(255,255,255,0.72)',
-    colorTextMenuSecondary: 'rgba(255,255,255,0.56)',
-    colorTextMenuSelected: '#FFFFFF',
-    colorTextMenuActive: '#FFFFFF',
-    colorTextMenuItemHover: '#FFFFFF',
-    colorBgMenuItemSelected: '#1E4DB7',
-    colorBgMenuItemHover: 'rgba(255,255,255,0.06)',
-    colorBgMenuItemActive: 'rgba(255,255,255,0.10)',
-    colorTextMenuTitle: '#FFFFFF',
-    colorTextSubMenuSelected: '#FFFFFF',
+    colorMenuBackground: '#FFFFFF',
+    colorMenuItemDivider: '#E8EAEF',
+    colorTextMenu: '#52525B',
+    colorTextMenuSecondary: '#8A8F99',
+    colorTextMenuSelected: '#4A4AE0',
+    colorTextMenuActive: '#4A4AE0',
+    colorTextMenuItemHover: '#18181B',
+    colorBgMenuItemSelected: '#EEEEFF',
+    colorBgMenuItemHover: '#EFF1F5',
+    colorBgMenuItemActive: '#E6E6FF',
+    colorTextMenuTitle: '#18181B',
+    colorTextSubMenuSelected: '#4A4AE0',
     colorBgCollapsedButton: '#FFFFFF',
-    colorTextCollapsedButton: '#4E5969',
-    colorTextCollapsedButtonHover: '#1E4DB7',
+    colorTextCollapsedButton: '#52525B',
+    colorTextCollapsedButtonHover: '#5B5BF5',
     paddingInlineLayoutMenu: 8,
     paddingBlockLayoutMenu: 8,
   },
   pageContainer: {
-    colorBgPageContainer: '#F5F7FA',
+    colorBgPageContainer: '#F4F5F8',
     paddingInlinePageContainerContent: 0,
     paddingBlockPageContainerContent: 0,
     colorBgPageContainerFixed: '#FFFFFF',
@@ -72,8 +72,8 @@ export function AppShell({ collapsed, onCollapsed, menuPath, menu, onNavigate, b
     breadcrumb
   );
 
-  return <ProLayout className={shellClassName} data-breakpoint={breakpoint.tier} title="智能投标系统" logo={<BrandMark />} layout="mix" navTheme="light" locale="zh-CN" fixSiderbar fixedHeader siderWidth={216} breakpoint={false} disableMobile collapsed={collapsed} onCollapse={onCollapsed} collapsedButtonRender={false} contentStyle={{ padding: 0 }} token={proLayoutToken} location={{ pathname: menuPath }} route={{ path: '/', routes: menu }} menu={{ locale: false }} headerTitleRender={false} menuHeaderRender={(logo, title) => <a>{logo}{title}</a>} menuItemRender={(item, dom) => {
+  return <ProLayout className={shellClassName} data-breakpoint={breakpoint.tier} title="智能投标系统" logo={<BrandMark />} layout="mix" navTheme="light" locale="zh-CN" fixSiderbar fixedHeader siderWidth={216} breakpoint={false} disableMobile collapsed={collapsed} onCollapse={onCollapsed} contentStyle={{ padding: 0 }} token={proLayoutToken} location={{ pathname: menuPath }} route={{ path: '/', routes: menu }} menu={{ locale: false }} headerTitleRender={false} menuHeaderRender={(logo, title) => <a>{logo}{title}</a>} menuItemRender={(item, dom) => {
     const path = item.path || '/workbench';
     return <a href={path} onClick={event => { if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return; event.preventDefault(); onNavigate(path); }}>{dom}</a>;
-  }} headerContentRender={() => <div className="topbar-leading"><Button type="text" aria-label="收起或展开导航" icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />} onClick={() => onCollapsed(!collapsed)} />{breadcrumbContent}</div>} actionsRender={() => Children.toArray(actions)} footerRender={false} pageTitleRender={() => 'ICG · 智能投标系统'} ErrorBoundary={false}>{children}</ProLayout>;
+    }} collapsedButtonRender={collapsed => <Button className="sider-collapse-btn" type="text" size="small" aria-label="收起或展开导航" title={collapsed ? '展开导航' : '收起导航'} icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />} onClick={() => onCollapsed(!collapsed)} />} headerContentRender={() => <div className="topbar-leading">{breadcrumbContent}</div>} actionsRender={() => Children.toArray(actions)} footerRender={false} pageTitleRender={() => 'ICG · 智能投标系统'} ErrorBoundary={false}>{children}</ProLayout>;
 }

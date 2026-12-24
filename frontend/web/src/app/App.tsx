@@ -1,7 +1,7 @@
 // 为什么有这个文件：连接导航外壳与真实业务页签，并用路由守卫保持同一套项目状态。
 // 它解决什么问题：顶栏、弹窗、项目工作区与全局页面已抽离，会话与路由仍在这里装配。
 import { Suspense, useEffect, useRef, useState } from 'react';
-import { App as AntApp, Button, Form, Result, Spin } from 'antd';
+import { App as AntApp, Button, Form, Result } from 'antd';
 import { AppstoreOutlined, BookOutlined, CheckSquareOutlined, PlusOutlined, SettingOutlined } from '@ant-design/icons';
 import { ApiError, isRequestFailureCurrent, request, userFacingMessage } from '../shared/api';
 import { deadlineForApi, projectFields } from '../project/project-form';
@@ -12,9 +12,11 @@ import { companyCollectionMutationVersion, companyReadSessionMatches, visibleCom
 import type { TemplateReadState } from '../library/template-review';
 import { readAuthorizedCompanyData, readAuthorizedProject, readSessionCollection, readTrustedSession, requireSessionAction, requireSessionRoute, sessionAllowsAction, sessionAllowsRoute, sessionHomeRoute, workspaceWithSessionPermissions } from './session-navigation';
 import { commitAddress, globalPath, normalizePath, parseAppPath, projectPath, routeAfterLogin, type HistoryMode } from './app-route'; import { applyBeforeUnload, decideNavigation, historyStep, leaveCopy, readHistoryIndex } from './leave-guard';
-import { Forbidden403 } from '../status/StatusViews'; import { canCreateProject, checkRoutePermission, formatForbiddenReason, getSystemRoleLabel, normalizeSystemRole } from '../shell/route-guard';
+import { Forbidden403, SkeletonView } from '../status/StatusViews'; import { canCreateProject, checkRoutePermission, formatForbiddenReason, getSystemRoleLabel, normalizeSystemRole } from '../shell/route-guard';
 import { deriveBreadcrumbs, onEnterProjectCollapse, readStoredSidebarCollapsed, resolveInitialSidebarCollapsed, writeStoredSidebarCollapsed } from '../shell/responsive.ts';
 import { Can, CanProvider } from '../shell/Can'; import { LoginScreen } from './LoginScreen'; import { passwordLogin, revokeSession, type PasswordPolicy } from './login-auth-core';
+import { BootScreen } from './BootScreen';
+import { clearStoredToken, readStoredToken, saveStoredToken } from '../shared/auth-token';
 import { PasswordChangeScreen } from './PasswordChangeScreen';
 import { relatedBidConflict } from '../project/related-bid-core'; import { askRelatedBidReason } from '../project/RelatedBidPrompt';
 import { AppHeaderActions } from '../shell/AppHeaderActions'; import { AppModals } from '../shell/AppModals';
@@ -26,9 +28,10 @@ const navigation = [ { id: 'workbench', name: '工作台', icon: <AppstoreOutlin
 
 export default function App() {
   const { message, modal } = AntApp.useApp();
-  const [sessionBoot, setSessionBoot] = useState(() => {
-    try { return Boolean(sessionStorage.getItem('icg.access_token')); } catch { return false; }
-  });
+  const [sessionBoot, setSessionBoot] = useState(() => Boolean(readStoredToken()));
+  const [bootError, setBootError] = useState<string | null>(null);
+  const [loginNotice, setLoginNotice] = useState<string | null>(null);
+  const bootStarted = useRef(false);
   const [token, setToken] = useState<string | null>(null); const [user, setUser] = useState<Account | null>(null);
   const [pendingChange, setPendingChange] = useState<{ token: string; username: string; policy: PasswordPolicy | null } | null>(null);
   const [applicationSession, setApplicationSession] = useState<ApplicationSession | null>(null); const [denied, setDenied] = useState<string | null>(null);
@@ -82,7 +85,8 @@ export default function App() {
   }, [token, user?.company_id, applicationSession?.user?.primary_role, user?.role]);
   function logout() {
     setSessionBoot(false);
-    sessionStorage.removeItem('icg.access_token');
+    clearStoredToken();
+    setBootError(null);
     epoch.current++; currentSession.current = { company_id: '', account_id: '' }; clearCompanyData();
     dirtyRef.current = false; armedLeave.current = false; displayedPathRef.current = normalizePath(window.location.pathname);
     activeToken.current = null; currentAuthorization.current = null; setApplicationSession(null); setDenied(null);
@@ -178,24 +182,52 @@ export default function App() {
     // 原先只刷新列表、从未调用重试接口（APP-M2-T020 发现）
     try { if (token) { await request(`/api/v1/jobs/${encodeURIComponent(jobId)}/retry`, token, 'POST'); message.success('已重新排队'); const res = await request<{ jobs: Job[] }>('/api/v1/jobs', token); setJobs(res.jobs ?? []); } } catch (err) { report(err); }
   }
-  async function loginWithToken(tokenValue: string) {
+  async function loginWithToken(tokenValue: string, options: { restore?: boolean } = {}) {
+    const restoring = options.restore === true;
     setBusy(true);
+    let keepBootOpen = false;
+    if (restoring) setBootError(null);
     try {
       epoch.current++; clearCompanyData(); currentSession.current = { company_id: '', account_id: '' }; currentAuthorization.current = null; setApplicationSession(null);
       activeToken.current = tokenValue; setWorkspace(null); setAccessLost(false); projectId.current = null;
       const approved = await loadSession(tokenValue);
-      sessionStorage.setItem('icg.access_token', tokenValue);
+      saveStoredToken(tokenValue);
+      setLoginNotice(null);
       setToken(tokenValue); setDenied(null); if (typeof setDeniedDetails === 'function') setDeniedDetails(null); setMissing(null);
       await refreshGlobal(tokenValue, approved);
       followPath(routeAfterLogin(window.location.pathname, sessionHomeRoute(approved)).path, 'replace');
-    } catch (error) { if (isRequestFailureCurrent(error, activeToken.current)) { report(error); logout(); } } finally { setSessionBoot(false); setBusy(false); }
+    } catch (error) {
+      const expired = error instanceof ApiError && (error.status === 401 || error.status === 403);
+      if (restoring && !expired) {
+        // 网络抖动或服务暂不可用：保留令牌，停在启动页原地重试，避免把用户赶回登录页。
+        keepBootOpen = true;
+        setBootError('连接服务失败，登录状态仍然保留，请检查网络后重试。');
+        return;
+      }
+      if (isRequestFailureCurrent(error, activeToken.current)) {
+        if (expired && restoring) setLoginNotice('登录状态已过期，请重新登录。');
+        else report(error);
+        logout();
+      }
+    } finally {
+      if (!keepBootOpen) setSessionBoot(false);
+      setBusy(false);
+    }
   }
-  // 须先改密时令牌只用于改密页（APP-M2-T260），改密成功后再按正常登录进入。
-  async function loginWithPassword(u: string, p: string) { const r = await passwordLogin(u, p); if (r.mustChangePassword) { setPendingChange({ token: r.token, username: u.trim(), policy: r.policy }); return; } await loginWithToken(r.token); }
+  // ���ȸ���ʱ����ֻ���ڸ���ҳ��APP-M2-T260�������ܳɹ����ٰ�������¼���롣
+  async function loginWithPassword(u: string, p: string) { setLoginNotice(null); const r = await passwordLogin(u, p); if (r.mustChangePassword) { setPendingChange({ token: r.token, username: u.trim(), policy: r.policy }); return; } await loginWithToken(r.token); }
   function signOut() { void revokeSession(activeToken.current); logout(); }
+  function retrySessionBoot() {
+    const saved = readStoredToken();
+    if (!saved) { setBootError(null); setSessionBoot(false); return; }
+    void loginWithToken(saved, { restore: true });
+  }
   useEffect(() => {
-    const saved = sessionStorage.getItem('icg.access_token');
-    if (saved && !activeToken.current) void loginWithToken(saved);
+    // StrictMode 下 effect 会执行两次，这里只允许启动一次，避免第二次把启动页提前关掉。
+    if (bootStarted.current) return;
+    bootStarted.current = true;
+    const saved = readStoredToken();
+    if (saved) void loginWithToken(saved, { restore: true });
     else setSessionBoot(false);
   }, []);
   function reportDirty(value: boolean) { if (armedLeave.current) return; dirtyRef.current = value; setEditorDirty(value); }
@@ -423,17 +455,18 @@ export default function App() {
   }
 
   const currentRoute = parseAppPath(typeof window !== 'undefined' ? window.location.pathname : '/');
-  if (sessionBoot && (!token || !user)) return <div className="app-boot" role="status">正在进入工作台</div>;
+  if (sessionBoot && (!token || !user)) return <BootScreen error={bootError} onRetry={retrySessionBoot} />;
   if (pendingChange) return <PasswordChangeScreen token={pendingChange.token} username={pendingChange.username} policy={pendingChange.policy} onChanged={async () => { const next = pendingChange.token; setPendingChange(null); await loginWithToken(next); }} onCancel={() => { void revokeSession(pendingChange.token); setPendingChange(null); }} />;
-  if (!token || !user) return <LoginScreen onPasswordLogin={loginWithPassword} busy={busy} />;
+  if (!token || !user) return <LoginScreen onPasswordLogin={loginWithPassword} busy={busy} errorMessage={loginNotice} />;
   const menu = [
     ...navigation.filter(item => sessionAllowsRoute(applicationSession, item.id)).map(item => ({ path: globalPath(item.id), name: item.name, icon: item.icon })),
     ...(sessionAllowsRoute(applicationSession, 'jobs') ? [{ path: globalPath('jobs'), name: '后台任务', icon: <CheckSquareOutlined /> }] : []),
   ];
   const menuPath = missing ? '/missing' : globalPath(nav); const breadcrumbs = deriveBreadcrumbs({ pathname: addressRef.current, nav, tab, workspace, missing });
+  const openingProject = !workspace && loading && nav === 'workbench' && addressRef.current.startsWith('/projects/');
 
   return (
-    <Suspense fallback={<div className="login-screen"><Spin size="large" /></div>}>
+    <Suspense fallback={<BootScreen title="正在打开工作台" note="加载页面组件…" />}>
       <CanProvider value={{ session: applicationSession, workspace, role: applicationSession?.user.primary_role || applicationSession?.user.role, userId: applicationSession?.user.id }}>
         <AppShell collapsed={collapsed} onCollapsed={handleCollapseChange} menuPath={menuPath} menu={menu} onNavigate={requestPath} breadcrumbs={breadcrumbs} actions={AppHeaderActions({ session: applicationSession, user, jobs, search, onSearchChange: setSearch, onSearchSubmit: () => requestPath(globalPath('workbench')), onOpenTaskDrawer: () => setTaskDrawer(true), onLogout: () => requestDiscard(signOut), onOpenModelConfig: () => setModelConfigModalOpen(true), onOpenRagflowConfig: () => setRagflowConfigModalOpen(true), token, onNavigate: requestPath, companyDisplayName, onStopSession: handleCancelJob, onOpenSession: task => requestPath(projectPath(task.project_id, 'editor')), onSessionSettled: () => { void (workspace ? reload() : refreshGlobal()).catch(() => undefined); } })}>
           {missing && <main className="workspace-content"><Result status="404" title="页面不存在" subTitle={`没有与 ${missing} 对应的页面。`} extra={<Button onClick={() => requestPath(globalPath(applicationSession ? sessionHomeRoute(applicationSession) : 'workbench'))}>返回可访问首页</Button>} /></main>}
@@ -444,10 +477,15 @@ export default function App() {
                 onBack={() => requestPath(globalPath(applicationSession ? sessionHomeRoute(applicationSession) : 'workbench'))} backText="返回可访问首页" onSwitchRole={() => requestDiscard(signOut)} switchRoleText="切换身份" />
             </main>
           )}
+          {!missing && !denied && openingProject && (
+            <main className="workspace-content project-boot" data-testid="project-boot-skeleton">
+              <SkeletonView variant="page" rows={8} tip="正在打开项目…" timeoutSeconds={0} />
+            </main>
+          )}
           {!missing && workspace && nav === 'workbench' && (
             <ProjectWorkspaceContent workspace={workspace} tab={tab} loading={loading} accessLost={accessLost} session={applicationSession} currentUser={user} token={token || ''} library={library} slaTemplates={slaTemplates} busy={busy} currentRoute={currentRoute} onNavigateTab={navigate} onDirtyChange={reportDirty} onBackToWorkbench={() => requestPath(globalPath('workbench'))} mutate={mutate} reload={reload} report={report} navigate={navigate} />
           )}
-          {!missing && !denied && (!workspace || nav !== 'workbench') && (
+          {!missing && !denied && !openingProject && (!workspace || nav !== 'workbench') && (
             <GlobalPagesContent nav={nav} companyDetailId={companyDetailId} loading={loading} projects={projects}
           onQueryProjects={(query) => {
             const params = new URLSearchParams({

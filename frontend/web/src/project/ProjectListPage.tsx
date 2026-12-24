@@ -2,9 +2,10 @@
 // 它解决什么问题：落实 APP-M2-T095，提供状态与涉密属性筛选，列表项支持一键进入项目工作台和查看项目元数据抽屉（集成 MaskedField 脱敏展示与倒计时提醒）。
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { App, Alert, Badge, Button, Card, Col, Descriptions, Divider, Drawer, Empty, Input, Modal, Progress, Radio, Row, Select, Space, Statistic, Table, Tag, Tooltip } from 'antd';
+import { App, Alert, Button, Card, Col, Descriptions, Divider, Drawer, Input, Row, Select, Space, Table, Tag } from 'antd';
 import {
   ClockCircleOutlined,
+  EditOutlined,
   EyeOutlined,
   DeleteOutlined,
   FolderOpenOutlined,
@@ -17,6 +18,7 @@ import {
 import type { ApplicationSession, Project, ProjectListQuery, ProjectListResult } from '../shared/types.ts';
 import { companyName, formatTime } from '../app/context.tsx';
 import { MaskedField } from '../admin/MaskedField.tsx';
+import { StateCard } from '../status/StatusViews.tsx';
 import { useCompanyDisplayName } from '../admin/use-company-display-name.ts';
 import { calculateProjectCountdown, formatCurrencyAmount } from './ProjectHeader.tsx';
 import { normalizeSystemRole, READONLY_SYSTEM_ROLES, type SystemRole } from '../shell/route-guard.ts';
@@ -48,6 +50,7 @@ export interface ProjectListPageProps {
   onQueryProjects?: (query: ProjectListQuery) => Promise<ProjectListResult>;
   onOpenProject: (projectId: string) => void;
   onDeleteProject?: (projectId: string) => Promise<void> | void;
+  onCreateProject?: () => void;
   session?: ApplicationSession | null;
   currentUser?: { id: string; name: string; company_id: string } | null;
   userRole?: string;
@@ -64,6 +67,7 @@ export function ProjectListPage({
   onQueryProjects,
   onOpenProject,
   onDeleteProject,
+  onCreateProject,
   session = null,
   currentUser = null,
   userRole,
@@ -152,42 +156,55 @@ export function ProjectListPage({
     return { total, writingCount, sensitiveCount, urgentCount };
   }, [projects]);
 
+  const filtersActive = Boolean(keyword) || status !== 'all' || sensitive !== 'all';
+  const resetFilters = () => { setKeyword(''); setStatus('all'); setSensitive('all'); setPage(1); };
+
   return (
-    <div className={`project-list-page ${className}`} data-testid="project-list-page">
-      {/* 顶部统计卡片栏 */}
-      <Row gutter={16} className="summary-row" style={{ marginBottom: 16 }}>
+    <div className={`project-list-page admin-page ${className}`.trim()} data-testid="project-list-page">
+      {/* 顶部指标条 */}
+      <Row gutter={[16, 16]} className="summary-row stat-strip-row">
         <Col xs={24} sm={12} lg={6}>
-          <Card size="small" data-testid="stat-total-projects">
-            <Statistic title="全部项目" value={statistics.total} prefix={<ProjectOutlined />} />
+          <Card size="small" className="wb-stat" data-testid="stat-total-projects">
+            <div className="wb-stat-inner">
+              <span className="wb-stat-icon is-brand" aria-hidden="true"><ProjectOutlined /></span>
+              <div className="wb-stat-text">
+                <span className="wb-stat-label">全部项目</span>
+                <span className="wb-stat-value">{statistics.total}</span>
+              </div>
+            </div>
           </Card>
         </Col>
         <Col xs={24} sm={12} lg={6}>
-          <Card size="small" data-testid="stat-writing-projects">
-            <Statistic
-              title="编写中项目"
-              value={statistics.writingCount}
-              valueStyle={{ color: '#1e4db7' }}
-            />
+          <Card size="small" className="wb-stat" data-testid="stat-writing-projects">
+            <div className="wb-stat-inner">
+              <span className="wb-stat-icon is-ai" aria-hidden="true"><EditOutlined /></span>
+              <div className="wb-stat-text">
+                <span className="wb-stat-label">编写中项目</span>
+                <span className="wb-stat-value">{statistics.writingCount}</span>
+              </div>
+            </div>
           </Card>
         </Col>
         <Col xs={24} sm={12} lg={6}>
-          <Card size="small" data-testid="stat-urgent-projects">
-            <Statistic
-              title="临期紧急项目 (≤3天)"
-              value={statistics.urgentCount}
-              valueStyle={{ color: '#d9363e' }}
-              prefix={<ClockCircleOutlined />}
-            />
+          <Card size="small" className="wb-stat" data-testid="stat-urgent-projects">
+            <div className="wb-stat-inner">
+              <span className={`wb-stat-icon ${statistics.urgentCount > 0 ? 'is-danger' : 'is-neutral'}`} aria-hidden="true"><ClockCircleOutlined /></span>
+              <div className="wb-stat-text">
+                <span className="wb-stat-label">临期紧急项目 (≤3天)</span>
+                <span className={`wb-stat-value ${statistics.urgentCount > 0 ? 'is-danger' : ''}`}>{statistics.urgentCount}</span>
+              </div>
+            </div>
           </Card>
         </Col>
         <Col xs={24} sm={12} lg={6}>
-          <Card size="small" data-testid="stat-sensitive-projects">
-            <Statistic
-              title="涉密安全项目"
-              value={statistics.sensitiveCount}
-              valueStyle={{ color: '#fa8c16' }}
-              prefix={<LockOutlined />}
-            />
+          <Card size="small" className="wb-stat" data-testid="stat-sensitive-projects">
+            <div className="wb-stat-inner">
+              <span className={`wb-stat-icon ${statistics.sensitiveCount > 0 ? 'is-warn' : 'is-neutral'}`} aria-hidden="true"><LockOutlined /></span>
+              <div className="wb-stat-text">
+                <span className="wb-stat-label">涉密安全项目</span>
+                <span className={`wb-stat-value ${statistics.sensitiveCount > 0 ? 'is-warn' : ''}`}>{statistics.sensitiveCount}</span>
+              </div>
+            </div>
           </Card>
         </Col>
       </Row>
@@ -195,15 +212,13 @@ export function ProjectListPage({
       {/* 筛选工具栏 */}
       <Card
         size="small"
-        className="project-filter-card"
-        style={{ marginBottom: 16 }}
-        styles={{ body: { padding: '12px 16px' } }}
+        className="project-filter-card filter-card"
         data-testid="project-filter-card"
       >
         <Row gutter={[16, 12]} align="middle">
           <Col xs={24} sm={12} xl={6}>
             <Input
-              prefix={<SearchOutlined style={{ color: '#8c8c8c' }} />}
+              prefix={<SearchOutlined style={{ color: 'var(--ui-text-3)' }} />}
               placeholder="搜索项目名称 / 招标编号"
               value={keyword}
               onChange={e => { setKeyword(e.target.value); setPage(1); }}
@@ -215,7 +230,7 @@ export function ProjectListPage({
 
           <Col xs={24} sm={12} xl={6}>
             <Space direction="horizontal" size={6} style={{ width: '100%' }}>
-              <span style={{ fontSize: 13, color: '#4e5969', whiteSpace: 'nowrap' }}>状态:</span>
+              <span className="filter-label">状态</span>
               <Select
                 value={status}
                 onChange={value => { setStatus(value); setPage(1); }}
@@ -235,7 +250,7 @@ export function ProjectListPage({
 
           <Col xs={24} sm={12} xl={6}>
             <Space direction="horizontal" size={6} style={{ width: '100%' }}>
-              <span style={{ fontSize: 13, color: '#4e5969', whiteSpace: 'nowrap' }}>排序:</span>
+              <span className="filter-label">排序</span>
               <Select
                 value={sort}
                 onChange={value => { setSort(value); setPage(1); }}
@@ -253,7 +268,7 @@ export function ProjectListPage({
 
           <Col xs={24} sm={12} xl={6}>
             <Space direction="horizontal" size={6} style={{ width: '100%' }}>
-              <span style={{ fontSize: 13, color: '#4e5969', whiteSpace: 'nowrap' }}>属性:</span>
+              <span className="filter-label">属性</span>
               <Select
                 value={sensitive}
                 onChange={value => { setSensitive(value); setPage(1); }}
@@ -273,11 +288,12 @@ export function ProjectListPage({
 
       {/* 项目列表表格 */}
       <Card
+        className="project-table-card data-card"
         title={
-          <Space>
+          <div className="data-card-title">
             <span>我参与的投标项目</span>
-            <Tag color="blue">{displayedTotal} 个</Tag>
-          </Space>
+            <span className="data-card-count">{displayedTotal} 个</span>
+          </div>
         }
         styles={{ body: { padding: 0 } }}
         data-testid="project-table-card"
@@ -299,7 +315,27 @@ export function ProjectListPage({
             setPageSize(pagination.pageSize || 8);
           }}
           scroll={{ x: 'max-content' }}
-          locale={{ emptyText: <Empty description="暂无符合筛选条件的项目" /> }}
+          locale={{
+            emptyText: filtersActive ? (
+              <StateCard
+                compact
+                tone="neutral"
+                title="没有符合条件的项目"
+                description="换一个关键字，或清除筛选后再看看。"
+                actions={<Button onClick={resetFilters}>清除筛选</Button>}
+                testId="project-empty-filtered"
+              />
+            ) : (
+              <StateCard
+                compact
+                tone="ai"
+                title="还没有投标项目"
+                description="新建项目后，这里会按截止时间与风险排好序。"
+                actions={onCreateProject ? <Button type="primary" onClick={onCreateProject}>新建项目</Button> : undefined}
+                testId="project-empty-initial"
+              />
+            ),
+          }}
           columns={[
             {
               title: '项目名称',
@@ -333,14 +369,14 @@ export function ProjectListPage({
               dataIndex: 'tender_number',
               key: 'tender_number',
               width: 160,
-              render: (value: string) => value || <span style={{ color: '#8c8c8c' }}>未填写</span>,
+              render: (value: string) => value || <span className="cell-muted">未填写</span>,
             },
             {
               title: '标的金额',
               key: 'target_amount',
               width: 190,
               render: (_: unknown, record: Project) => {
-                if (record.target_amount === undefined || record.target_amount === null) return <span style={{ color: '#8c8c8c' }}>未填写</span>;
+                if (record.target_amount === undefined || record.target_amount === null) return <span className="cell-muted">未填写</span>;
                 const amountText = formatCurrencyAmount(record.target_amount);
                 return (
                   <MaskedField
@@ -509,7 +545,7 @@ export function ProjectListPage({
                 )}
               </Descriptions.Item>
               <Descriptions.Item label="标的金额">
-                {selectedProject.target_amount === undefined || selectedProject.target_amount === null ? <span style={{ color: '#8c8c8c' }}>未填写</span> : <MaskedField
+                {selectedProject.target_amount === undefined || selectedProject.target_amount === null ? <span className="cell-muted">未填写</span> : <MaskedField
                   value={formatCurrencyAmount(selectedProject.target_amount)}
                   fieldType="custom"
                   fieldName="标的金额"
