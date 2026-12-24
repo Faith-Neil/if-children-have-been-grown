@@ -47,7 +47,7 @@ def test_industry_detection_uses_weighted_confidence_not_first_generic_hit():
 def test_embedded_rows_keep_criteria_for_same_line_items():
     line = "评分标准 服务方案（10分）按照完整性、针对性、可操作性评审 人员配置（4分）每提供一名具备证书的人员得1分，最高4分"
     hits = _embedded_score_hits(line)
-    rows = _embedded_rows_from_entries([(1, line, line, hits)])
+    rows = _embedded_rows_from_entries([(1, line, line, hits, "")])
     assert len(rows) == 2
     assert all(row.extra.get("criteria") for row in rows)
     assert "完整性" in rows[0].extra["criteria"]

@@ -780,6 +780,75 @@ def _bullet_block(lines: list[str]) -> str:
     return "\n".join(f"- {line}" for line in kept)
 
 
+def _bold_first_free(line: str, phrase: str) -> str:
+    """把短语在行内的首个「自由」命中加粗；已在 **…** 或行内代码 `…` 里的命中不动。"""
+    protected = [match.span() for match in re.finditer(r"\*\*[^*\n]+\*\*|`[^`\n]+`", line)]
+    for match in re.finditer(re.escape(phrase), line):
+        if any(start <= match.start() < end for start, end in protected):
+            continue
+        return line[:match.start()] + "**" + phrase + "**" + line[match.end():]
+    return line
+
+
+def apply_minimal_bolding(body: str, phrases: Any) -> str:
+    """ISSUE-084 终验 P1-4：required_phrases 在标题/首段前 160 字命中的核心短语做确定性最小加粗兜底。
+
+    本地小模型常忽略 Prompt 的 **加粗** 指令导致导出 Word 零正文级 <w:b/>，评委快速翻阅时
+    失去视觉锚点。这里只在标题行与首段前 160 字内、每个短语至多补一处 **…**；
+    围栏代码块、表格行、行内代码、已加粗片段一律不动，非命中区域保持原样。
+    """
+    text = str(body or "")
+    wanted: list[str] = []
+    for raw in phrases or []:
+        phrase = re.sub(r"\s+", " ", str(raw or "")).strip(" ，,；;。")
+        if 2 <= len(phrase) <= 30 and phrase not in wanted:
+            wanted.append(phrase)
+    if not text.strip() or not wanted:
+        return text
+    active = [phrase for phrase in sorted(wanted, key=len, reverse=True) if f"**{phrase}**" not in text]
+    if not active:
+        return text
+    lines = text.split("\n")
+    out: list[str] = []
+    in_code = False
+    first_para_open = False
+    first_para_closed = False
+    para_budget = 160
+    bolded: set[str] = set()
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            in_code = not in_code
+            out.append(line)
+            continue
+        if not stripped:
+            if first_para_open:
+                first_para_closed = True
+            out.append(line)
+            continue
+        in_zone = False
+        if not in_code and not stripped.startswith("|"):
+            if re.match(r"^(#{1,6}\s+|\d+(?:\.\d+){0,3}[、\s]\S)", stripped):
+                in_zone = True  # 内嵌小节标题行全文任何位置都算命中区
+            elif not first_para_closed and para_budget > 0:
+                first_para_open = True
+                in_zone = True
+                para_budget -= len(stripped)
+        if not in_zone or all(phrase in bolded for phrase in active):
+            out.append(line)
+            continue
+        new_line = line
+        for phrase in active:
+            if phrase in bolded or phrase not in new_line:
+                continue
+            replaced = _bold_first_free(new_line, phrase)
+            if replaced != new_line:
+                new_line = replaced
+                bolded.add(phrase)
+        out.append(new_line)
+    return "\n".join(out)
+
+
 def _requirement_ids(rows: list[dict], task: dict | None) -> list[str]:
     found: list[str] = []
     for item in rows:
@@ -981,12 +1050,17 @@ def produce_section(title: str, row: dict, model: Any, *, knowledge: str = "",
                     workflow: dict | None = None, on_delta: Callable[[str], None] | None = None,
                     cancel: Any = None, foreign_names: list[str] | None = None,
                     path: str = "", neighbors: str = "", running_summary: str = "",
-                    chapter_number: str = "", memory_block: str = "",
+                    chapter_number: str = "", section_number: str = "", memory_block: str = "",
                     knowledge_blocks: dict[str, str] | None = None,
                     materials: str = "") -> str:
     rows = requirements or ([row] if row else [])
     primary = rows[0] if rows else (row or {})
     emitted = False
+    key = str((task or {}).get("task_id") or "")
+    document = (workflow or {}).get("document_blueprint") or {}
+    blueprint_entry: dict = ((document.get("sections") or {}).get(key) or {}) if isinstance(document, dict) else {}
+    if not blueprint_entry:
+        blueprint_entry = (((workflow or {}).get("writing_blueprints") or {}).get(key) or {})
     if _section_writer is not None:
         text = _section_writer(title, primary)
     elif _local_model(model):
@@ -996,11 +1070,6 @@ def produce_section(title: str, row: dict, model: Any, *, knowledge: str = "",
             memory_block=memory_block, knowledge_blocks=knowledge_blocks,
         )
         weight = _section_weight(rows, task)
-        key = str((task or {}).get("task_id") or "")
-        document = (workflow or {}).get("document_blueprint") or {}
-        blueprint_entry = ((document.get("sections") or {}).get(key) or {}) if isinstance(document, dict) else {}
-        if not blueprint_entry:
-            blueprint_entry = (((workflow or {}).get("writing_blueprints") or {}).get(key) or {})
         target_words = blueprint_entry.get("target_words") or blueprint_entry.get("word_target")
         if not target_words and isinstance(blueprint_entry.get("word_budget"), dict):
             target_words = blueprint_entry["word_budget"].get("target_words")
@@ -1054,9 +1123,13 @@ def produce_section(title: str, row: dict, model: Any, *, knowledge: str = "",
     if foreign_names:
         text = scrub_names(text, foreign_names)
     text = strip_model_thinking(text)
-    from icg.domain.export_sanitizer import normalize_written_markdown, strip_duplicate_title
+    from icg.domain.export_sanitizer import normalize_written_markdown, renumber_embedded_subheadings, strip_duplicate_title
     text = strip_duplicate_title(text, title)
     text = normalize_written_markdown(text, chapter_number=chapter_number)
+    # ISSUE-084 终验 P1-5 纵深防御：内嵌子标题是模型硬编码文本，normalize_written_markdown 只覆盖
+    # 章级（非点号）编号修正且对点号叶子节完全禁用；这里按所属节全号对「节号+一级」深度的
+    # 内嵌编号标题做确定性归一化重编，消除跨章错号/跳号/倒挂，无论模型从哪个上下文抄错编号。
+    text = renumber_embedded_subheadings(text, section_number or chapter_number)
     # ISSUE-083 PR-2 §4.4：L3 写后静默自愈（自称统一/机械前缀/表格占位/伪标题），
     # 紧接着 Evidence Gate mode="heal" 的可自愈处置；结果写 task.evidence_gate。
     try:
@@ -1073,6 +1146,23 @@ def produce_section(title: str, row: dict, model: Any, *, knowledge: str = "",
             task["evidence_gate"] = gate_report
     except Exception:
         pass
+    # ISSUE-084 终验 P1-4：确定性最小加粗兜底放在全部自愈/门禁之后、返回之前，
+    # 避免加粗标记干扰上游规则匹配；蓝图中无 required_phrases 时原文不动。
+    anchor_phrases: list[str] = []
+    if isinstance(blueprint_entry, dict):
+        for raw in blueprint_entry.get("required_phrases") or []:
+            cleaned = str(raw or "").strip()
+            if cleaned and cleaned not in anchor_phrases:
+                anchor_phrases.append(cleaned)
+    for item in rows:
+        if not isinstance(item, dict):
+            continue
+        for raw in item.get("required_phrases") or []:
+            cleaned = str(raw or "").strip()
+            if cleaned and cleaned not in anchor_phrases:
+                anchor_phrases.append(cleaned)
+    if anchor_phrases:
+        text = apply_minimal_bolding(text, anchor_phrases[:8])
     if len(str(text or "").strip()) < 40:
         raise RuntimeError("本节不完整")
     return text
@@ -1638,7 +1728,10 @@ def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dic
             cancel=cancel if emit is not None else None, foreign_names=foreign_names,
             path=ctx.get("path") or "", neighbors=ctx.get("neighbors") or "",
             running_summary=ctx.get("running_summary") or "",
+            # normalize_written_markdown 的章级修正只收非点号章号（点号叶子节交给
+            # renumber_embedded_subheadings 按节全号重编，避免叶子内嵌三级号被塌缩成两级）。
             chapter_number=(str(heading.get("number") or "") if "." not in str(heading.get("number") or "") else ""),
+            section_number=str(heading.get("number") or ""),
             memory_block=ctx.get("memory_block") or "", knowledge_blocks=knowledge_blocks,
             materials=materials,
         )

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime, timezone
 from typing import Any
 
 from icg.domain.technical_constraint_context import row_is_non_tech
@@ -868,6 +869,36 @@ def _merge_position_compatible(short_row: dict, long_row: dict) -> bool:
     return True
 
 
+def _ensure_merge_primary(primary: dict) -> None:
+    """近重复清洗合并与正式 merge 通道使用同一主条目契约。"""
+    primary["merge_status"] = "primary"
+    primary.setdefault("merged_ids", [])
+    sources = primary.setdefault("sources", [])
+    if not any(str(item.get("requirement_id") or "") == str(primary.get("id") or "") for item in sources):
+        sources.insert(0, {**(primary.get("source") or {}), "requirement_id": primary.get("id"), "own": True})
+
+
+def _attach_near_duplicate(primary: dict, member: dict, now: str) -> None:
+    _ensure_merge_primary(primary)
+    member["pre_merge"] = member.get("pre_merge") or {
+        "status": member.get("status") or "pending",
+        "reason": member.get("reason") or "",
+    }
+    member.update(
+        merge_status="merged",
+        merged_into=primary["id"],
+        status="rejected",
+        reason=f"已并入「{str(primary.get('text') or '')[:40]}」（近似重复抽取，来源已挂到主条目）。",
+        merged_at=now,
+    )
+    if member["id"] not in primary["merged_ids"]:
+        primary["merged_ids"].append(member["id"])
+    sources = primary.setdefault("sources", [])
+    if not any(str(item.get("requirement_id") or "") == str(member.get("id") or "") for item in sources):
+        sources.append({**(member.get("source") or {}), "requirement_id": member.get("id"), "own": False,
+                        "text": member.get("text", "")})
+
+
 def merge_near_duplicates(workflow: dict, audit: dict[str, Any]) -> int:
     """合并同一原文句衍生的近重复对（实证 T-61/T-62、T-80/T-81、T-07/T-56）：
     同一文件内一条条款的紧凑文本完整包含另一条（且短条长度 ≥8、长度比 ≥0.4，防止
@@ -903,7 +934,7 @@ def merge_near_duplicates(workflow: dict, audit: dict[str, Any]) -> int:
                 if not _merge_position_compatible(short_row, long_row):
                     continue
                 if short_key in long_key:
-                    short_row["merged_into"] = long_row.get("id")
+                    _attach_near_duplicate(long_row, short_row, datetime.now(timezone.utc).isoformat())
                     short_row["merge_reason"] = "near_duplicate_substring"
                     merged_count += 1
                     audit.setdefault("near_duplicates", []).append({

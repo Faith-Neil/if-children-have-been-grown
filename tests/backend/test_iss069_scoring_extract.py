@@ -56,11 +56,18 @@ def test_hierarchical_parent_children_with_parent_context():
     assert quality and quality[0].extra.get("score") == 2.0
 
 
-def test_business_part_excluded_from_technical_scoring():
+def test_business_part_rows_carry_business_volume_not_dropped():
+    """ISSUE-084 终验 P0-2：无分值列评分表让位状态机后，商务分区行不得整行丢失——
+    人员配置/企业业绩携带 volume=business 完整保留，技术挂载由下游 volume 门禁拦截。"""
     rows = extract_scoring_rows([CQ_SCORING_PAGE])
-    for row in rows:
-        assert "人员配置" not in row.text or row.extra.get("part") == "商务部分"
-        assert "企业业绩" not in row.text
+    staffing = [row for row in rows if "人员配置" in row.text]
+    assert staffing, "商务分区评分行不得解析即丢"
+    assert all(row.extra.get("volume") == "business" for row in staffing)
+    performance = [row for row in rows if "企业业绩" in row.text]
+    assert performance, "客观业绩行在商务分区同样保留"
+    assert all(row.extra.get("volume") == "business" for row in performance)
+    technical = [row for row in rows if row.extra.get("volume") in (None, "", "technical")]
+    assert not any("企业业绩" in row.text or "人员配置" in row.text for row in technical)
 
 
 def test_review_method_patterns_count_as_scoring_rows():
@@ -68,11 +75,17 @@ def test_review_method_patterns_count_as_scoring_rows():
     assert any("得5分" in (r.extra.get("criteria") or "") + r.text or "得 5 分" in r.text or r.extra.get("score") == 5.0 for r in rows)
 
 
-def test_objective_price_and_qualification_rows_not_collected():
+def test_objective_price_and_qualification_rows_carry_price_volume_not_dropped():
+    """ISSUE-084 终验 P0-2：客观报价/资质行不再解析即丢，携带准确 volume 保留给评标索引；
+    技术评分行集合绝不包含它们。"""
     page = "评分表\n| 价格部分（30分） | 投标报价得分 | 满足要求且价格最低得满分30分 |\n| 资质证书（5分） | 每提供一个证书得1分 |"
     rows = extract_scoring_rows([page])
-    assert not any("投标报价" in r.text for r in rows)
-    assert not any("资质" in r.text for r in rows)
+    technical = [row for row in rows if row.extra.get("volume") in (None, "", "technical")]
+    assert not any("投标报价" in r.text or "资质" in r.text for r in technical)
+    kept = [row for row in rows if "投标报价" in row.text or "资质" in row.text]
+    assert kept and all(row.extra.get("volume") == "price" for row in kept), [
+        (row.text, row.extra.get("volume")) for row in rows
+    ]
 
 
 def test_kept_fallback_no_longer_marks_everything_scoring():

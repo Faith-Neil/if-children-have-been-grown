@@ -474,6 +474,11 @@ class TenderOrchestratorMixin:
             # 在目录编排与矩阵检索前生效，碎片与商务/资格/格式条款不进技术挂载与偏离判定。
             from icg.domain.technical_clause_cleaning import clean_technical_requirements
             clean_technical_requirements(actual)
+            # 清洗阶段的近似重复合并也必须在同一解析事务内进入正式合并终态；
+            # after_extraction 先于清洗执行，因此这里补跑一次一致性修复，覆盖清洗窗口内新产生的合并行。
+            from icg.domain.parse_decisions import reconcile_merge_metadata, reconcile_response_state
+            post["merge_integrity_after_clean"] = reconcile_merge_metadata(actual, now)
+            post["response_integrity_after_clean"] = reconcile_response_state(actual, now)
             if actual.get("scoring_extract_missing") or actual.get("scoring_fallback_truncated"):
                 actual["extract_degraded"] = True
             if pending and not parsed:
@@ -839,23 +844,41 @@ class TenderOrchestratorMixin:
             "technical_retrieval": "running",
             "response_tasks": task_copy,
         }
-        fill_technical_responses(None, draft, model=provider, search=knowledge_search)
         patch_fields = (
             "response", "response_type", "deviation_type", "deviation_reason",
             "response_origin", "history_filename", "history_quote", "status",
             "material_sources",
         )
-        patches = {
-            rid: {key: row[key] for key in patch_fields if key in row}
+        missing = object()
+        baseline = {
+            rid: {key: row.get(key, missing) for key in patch_fields}
             for rid, row in rows.items()
         }
+        fill_technical_responses(None, draft, model=provider, search=knowledge_search)
+        patches: dict[str, dict[str, Any]] = {}
+        for rid, row in rows.items():
+            patch: dict[str, Any] = {}
+            for key in patch_fields:
+                after = row.get(key, missing)
+                if after is missing:
+                    continue
+                if baseline[rid][key] is missing or after != baseline[rid][key]:
+                    patch[key] = after
+            if patch:
+                patches[rid] = patch
         retrieval = draft.get("technical_retrieval") or "done"
 
         def apply_patches(state, project, actual):
+            # 检索在锁外可能耗时数分钟；期间用户已经确认或重新选择响应口径时，
+            # 不得用旧快照把 status/response/response_origin 半覆盖回迁移前状态。
             for rid, patch in patches.items():
                 target = actual["requirements"].get(rid)
-                if target is not None:
-                    target.update(patch)
+                if target is None or target.get("merged_into"):
+                    continue
+                drifted = any(target.get(key, missing) != baseline[rid][key] for key in patch)
+                if drifted:
+                    continue
+                target.update(patch)
             actual["technical_retrieval"] = retrieval
             return {"ok": True}
 
@@ -1085,10 +1108,18 @@ class TenderOrchestratorMixin:
                 raise DomainError(409, "PARSE_INCOMPLETE", "所有上传文件必须成功解析后才能确认。")
             if not workflow["requirements"]:
                 raise DomainError(409, "REQUIREMENTS_EMPTY", "没有招标条款，不能确认解析。")
+            from icg.domain.parse_decisions import reconcile_response_state
+            reconcile_response_state(workflow, iso_time(self.demo._now()))
             from icg.domain.parse_review import blocking_fact
-            if any(r["status"] == "pending" for r in workflow["requirements"].values()) or any(blocking_fact(f) for f in workflow["facts"].values()):
+            # 与解析核对台使用同一可见行口径：已被合并或判定出本册范围的终态行不再单列，
+            # 不能作为“仍有待确认条款”阻断解析确认。
+            requirement_rows = [
+                row for row in workflow["requirements"].values()
+                if not row.get("merged_into") and not row.get("out_of_scope")
+            ]
+            if any(r["status"] == "pending" for r in requirement_rows) or any(blocking_fact(f) for f in workflow["facts"].values()):
                 raise DomainError(409, "REVIEW_PENDING", "请先确认条款，并处理废标相关事实和取值冲突。")
-            if not any(r["status"] == "confirmed" for r in workflow["requirements"].values()):
+            if not any(r["status"] == "confirmed" for r in requirement_rows):
                 raise DomainError(409, "CONFIRMED_REQUIREMENTS_EMPTY", "至少需要一条已确认条款。")
             if blocking_conflicts(workflow):
                 raise DomainError(409, "CONFLICTS_PENDING", "存在待处理的冲突，请先选定一方或写明理由标“不构成冲突”。")

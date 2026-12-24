@@ -207,6 +207,10 @@ class ParseReviewMixin:
                 raise DomainError(409, "REFERENCE_REASON_REQUIRED", "含未解析引用的条目须逐条确认并写明人工核对结果。",
                                   {"requirement_ids": references})
             now = iso_time(self.demo._now())
+            # 存量异常半迁移（manual 但响应为空）先整体归位；技术条款回到正文生成提炼通道，
+            # 不会再被批量确认通道误判为“已经人工填写但文本为空”。
+            from icg.domain.parse_decisions import reconcile_response_state
+            reconcile_response_state(workflow, now)
             confirmed = []
             technical = [row for row in rows if row.get("technical_clause")]
             if technical:

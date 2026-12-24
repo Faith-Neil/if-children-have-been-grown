@@ -194,7 +194,30 @@ def sla_slots(text: str) -> list[Slot]:
     sentences = [part.strip() for part in re.split(r"(?<=[。；;])|" + chr(10) + r"+", str(text or "")) if part.strip()]
     for sentence in sentences:
         inherited = "general"
-        parts = [part.strip() for part in re.split(r"，|,|、", sentence) if part.strip()]
+        # 表格管道符是硬单元格边界：纯时长单元格不得隔着 `|` 盲绑相邻单元格的动作词；
+        # severity 仍按行内单元格顺序继承，保留「一级故障 | … | 40分钟到场」的等级上下文。
+        parts = [part.strip() for part in re.split(r"，|,|、|\|", sentence) if part.strip()]
+        # ISSUE-084 封板 P1：严格的「单动作/指标标签列 + 单时长值列」键值双列行
+        # （如 `| 响应时限 | 30分钟 |`）按结构化语义提取——跨绑禁令针对的是多列矩阵里
+        # 纯时长格盲绑相邻动作词，而键值双列的动作-时长对应关系是表格本身的显式结构。
+        # 仅当恰好两格、动作格无任何时长且时长格无任何动作词时成立；三列及以上、
+        # 或两格各自已含动作+时长的行（电话响应15分钟 | 40分钟内到达现场）绝不跨绑。
+        if "|" in sentence:
+            cells = [cell.strip() for cell in sentence.strip().strip("|").split("|") if cell.strip()]
+            if len(cells) == 2:
+                all_words = [word for words in SLA_DIMENSIONS.values() for word in words]
+
+                def _has_action(cell: str) -> bool:
+                    return any(word in cell for word in all_words)
+
+                def _has_duration(cell: str) -> bool:
+                    return duration_re.search(cell) is not None
+
+                first, second = cells
+                if _has_action(first) and not _has_duration(first) and _has_duration(second) and not _has_action(second):
+                    parts.append(first + second)
+                elif _has_action(second) and not _has_duration(second) and _has_duration(first) and not _has_action(first):
+                    parts.append(second + first)
         for part in parts:
             detected = _severity(part)
             if detected != "general":
@@ -208,6 +231,8 @@ def sla_slots(text: str) -> list[Slot]:
                     word_items.append((len(word), word, dimension))
             for _length, word, dimension in sorted(word_items, reverse=True):
                 for hit in re.finditer(re.escape(word), part):
+                    if dimension == "recovery" and word == "解决" and part[hit.end():hit.end() + 2] == "方案":
+                        continue
                     span = (hit.start(), hit.end())
                     if any(not (span[1] <= used[0] or span[0] >= used[1]) for used in occupied):
                         continue
@@ -257,6 +282,23 @@ def sla_slots(text: str) -> list[Slot]:
                 right = max(int(duration["end"]), int(action["end"]))
                 quote = part[max(0, left - 8): min(len(part), right + 8)]
                 out.append(Slot("sla", dimension, severity, interval, quote.strip(), direction="upper"))
+    return out
+
+
+def prefer_specific_severity(slots: list[Slot]) -> list[Slot]:
+    """同一义务被完整句/截断片段重复解析时，显式等级优先于 general 影子槽位。"""
+    value_keys = {(slot.dimension, slot.value.low, slot.value.high, slot.value.unit) for slot in slots if slot.severity != "general"}
+    out: list[Slot] = []
+    seen: set[tuple[str, float | None, float | None, str, str]] = set()
+    for slot in slots:
+        value_key = (slot.dimension, slot.value.low, slot.value.high, slot.value.unit)
+        if slot.severity == "general" and value_key in value_keys:
+            continue
+        key = (*value_key, slot.severity)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(slot)
     return out
 
 

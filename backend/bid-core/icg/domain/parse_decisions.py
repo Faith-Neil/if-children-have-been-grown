@@ -400,13 +400,53 @@ def reconcile_merge_metadata(workflow: dict, now: str) -> dict:
     return {"repaired": repaired, "orphans_released": orphans, "checked_at": now}
 
 
+def reconcile_response_state(workflow: dict, now: str) -> dict:
+    """响应状态三元组一致性修复。
+
+    `response_origin="manual"` 表示人工口径已经生成了可确认响应；若响应文本为空，
+    该状态既不是有效人工结果，也不能让自动化误判为“用户已处理”。跨重解析/异步
+    写回出现异常半迁移时，按事务口径整体归位：技术条款回到正文生成提炼通道，
+    非技术条款清空人工响应口径等待重新选择；已确认行必须同步回待确认。
+    """
+    repaired: list[str] = []
+    for rid, row in list((workflow.get("requirements") or {}).items()):
+        if not isinstance(row, dict):
+            continue
+        if row.get("merged_into") or row.get("status") == "rejected" or row.get("effective_status") == "superseded":
+            continue
+        if row.get("response_origin") != "manual" or str(row.get("response") or "").strip():
+            continue
+        row["response"] = ""
+        row["response_type"] = None
+        row["deviation_type"] = None
+        row["deviation_reason"] = ""
+        row["history_filename"] = ""
+        row["history_quote"] = ""
+        generation_eligible = bool(row.get("technical_clause"))
+        if generation_eligible:
+            from icg.domain.technical_clause_cleaning import row_excluded_from_technical
+            from icg.domain.technical_constraint_context import row_is_non_tech
+            generation_eligible = not row_excluded_from_technical(row) and not row_is_non_tech(row)
+        row["response_origin"] = "awaiting_generation" if generation_eligible else ""
+        if row.get("status") == "confirmed":
+            row["status"] = "pending"
+            row["confirmed_by"] = None
+            row["confirmed_by_name"] = None
+            row["confirmed_at"] = None
+        row["response_state_repaired_at"] = now
+        repaired.append(rid)
+    return {"response_state_repaired": repaired, "checked_at": now}
+
+
 def after_extraction(workflow: dict, new_requirement_ids: set[str], new_fact_ids: set[str], now: str) -> dict:
-    """§5.2.4 后处理顺序：补遗覆盖 → 去重合并 → 合并元数据一致性修复 → 结构化字段冲突（兜底扫描在解析时逐文件执行）。"""
+    """§5.2.4 后处理顺序：补遗覆盖 → 去重合并 → 合并/响应状态一致性修复 → 结构化字段冲突（兜底扫描在解析时逐文件执行）。"""
     amendments = apply_amendments(workflow, new_requirement_ids, new_fact_ids, now)
     merges = apply_merges(workflow, now)
     merge_integrity = reconcile_merge_metadata(workflow, now)
+    response_integrity = reconcile_response_state(workflow, now)
     refresh_fact_conflicts(workflow, now)
-    summary = {"amendments": amendments, **merges, "merge_integrity": merge_integrity, "finished_at": now}
+    summary = {"amendments": amendments, **merges, "merge_integrity": merge_integrity,
+               "response_integrity": response_integrity, "finished_at": now}
     from .post_process import store
     store(workflow)["last_run"] = summary
     return summary
