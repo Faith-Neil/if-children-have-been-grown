@@ -1,4 +1,4 @@
-// 为什么有这个文件：封装企业资料库通用列表页与详情附件槽位页（APP-M2-T046 & APP-M2-T047）。
+﻿// 为什么有这个文件：封装企业资料库通用列表页与详情附件槽位页（APP-M2-T046 & APP-M2-T047）。
 // 它解决什么问题：
 // 1. 提供标准五大分类导航（主体资质、财务审计、人员证书、业绩案例、通用模板）；
 // 2. 深度集成 MetadataTable，支持状态过滤（生效中、已过期、待核验）、高敏字段掩码与可引用判定；
@@ -220,7 +220,7 @@ export function LibraryPage({
   }
 
   return (
-    <div className={`library-pages-wrapper ${className}`} data-testid="library-pages-wrapper">
+    <div className={`library-pages-wrapper admin-page ${className}`} data-testid="library-pages-wrapper">
       {/* 顶部标题与新建入口 */}
       <div className="page-heading" data-testid="library-heading">
         <div>
@@ -249,7 +249,7 @@ export function LibraryPage({
       </div>
 
       {/* 汇总统计指标栏 */}
-      <Row gutter={16} className="summary-row" style={{ marginBottom: 16 }}>
+      <Row gutter={16} className="summary-row stat-strip-row" style={{ marginBottom: 16 }}>
         <Col span={6}>
           <Card size="small" data-testid="stat-total-evidence">
             <Statistic title="资料库总数" value={stats.total} prefix={<FolderOpenOutlined />} />
@@ -260,7 +260,7 @@ export function LibraryPage({
             <Statistic
               title="生效可引用"
               value={stats.confirmedCount}
-              valueStyle={{ color: '#2b9d5c' }}
+              valueStyle={{ color: 'var(--ui-pass)' }}
               prefix={<CheckCircleOutlined />}
             />
           </Card>
@@ -270,7 +270,7 @@ export function LibraryPage({
             <Statistic
               title="待核验资料"
               value={stats.pendingCount}
-              valueStyle={{ color: '#fa8c16' }}
+              valueStyle={{ color: 'var(--ui-warn)' }}
               prefix={<ClockCircleOutlined />}
             />
           </Card>
@@ -280,7 +280,7 @@ export function LibraryPage({
             <Statistic
               title="已过期不可用"
               value={stats.expiredCount}
-              valueStyle={{ color: '#d9363e' }}
+              valueStyle={{ color: 'var(--ui-danger)' }}
               prefix={<CloseCircleOutlined />}
             />
           </Card>
@@ -293,7 +293,7 @@ export function LibraryPage({
 
       {/* 合规与安全声明条 */}
       <Alert
-        className="page-notice"
+        className="page-notice compliance-strip"
         type="info"
         showIcon
         icon={<SafetyCertificateOutlined />}
@@ -303,12 +303,10 @@ export function LibraryPage({
       />
 
       {/* 主体两栏布局：左侧分类导航，右侧表格 */}
-      <div className="library-layout" style={{ display: 'grid', gridTemplateColumns: '220px 1fr', gap: 16 }}>
+      <div className="library-layout">
         {/* 左侧分类导航卡片 */}
-        <Card size="small" className="library-category" data-testid="library-category-nav">
-          <div style={{ fontWeight: 600, padding: '10px 12px', borderBottom: '1px solid #f0f0f0' }}>
-            资料库分类
-          </div>
+        <Card size="small" className="library-category rail-card" data-testid="library-category-nav">
+          <div className="rail-title">资料库分类</div>
           {LIBRARY_CATEGORIES.map(cat => {
             const count =
               cat.key === 'all'
@@ -322,60 +320,33 @@ export function LibraryPage({
             return (
               <button
                 key={cat.key}
-                className={activeCategory === cat.key ? 'active' : ''}
+                className={`rail-item${activeCategory === cat.key ? ' is-active' : ''}`}
                 onClick={() => setActiveCategory(cat.key)}
                 data-testid={`category-btn-${cat.key}`}
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  width: '100%',
-                  padding: '10px 12px',
-                  border: 0,
-                  background: activeCategory === cat.key ? '#eef3fc' : 'transparent',
-                  borderLeft: activeCategory === cat.key ? '3px solid #1e4db7' : '3px solid transparent',
-                  cursor: 'pointer',
-                  fontSize: 13,
-                  color: activeCategory === cat.key ? '#1e4db7' : '#4e5969',
-                  textAlign: 'left',
-                }}
               >
                 <span>{cat.label}</span>
-                <Badge count={count} overflowCount={999} style={{ backgroundColor: '#f0f2f5', color: '#8c8c8c' }} />
+                <span className="rail-count">{count}</span>
               </button>
             );
           })}
 
-          <Divider style={{ margin: '8px 0' }} />
+          <Divider style={{ margin: '8px 6px' }} />
 
           {/* 服务承诺与参考 */}
           <button
-            className={activeCategory === 'sla_templates' ? 'active' : ''}
+            className={`rail-item${activeCategory === 'sla_templates' ? ' is-active' : ''}`}
             onClick={() => setActiveCategory('sla_templates')}
             data-testid="category-btn-sla"
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              width: '100%',
-              padding: '10px 12px',
-              border: 0,
-              background: activeCategory === 'sla_templates' ? '#eef3fc' : 'transparent',
-              borderLeft: activeCategory === 'sla_templates' ? '3px solid #1e4db7' : '3px solid transparent',
-              cursor: 'pointer',
-              fontSize: 13,
-              color: activeCategory === 'sla_templates' ? '#1e4db7' : '#4e5969',
-            }}
           >
             <span>服务承诺模板</span>
-            <Badge count={templates.length} style={{ backgroundColor: '#f0f2f5', color: '#8c8c8c' }} />
+            <span className="rail-count">{templates.length}</span>
           </button>
         </Card>
 
         {/* 右侧核心表格与多维筛选 */}
         <div className="library-main-panel">
           {activeCategory === 'sla_templates' ? (
-            <Card className="library-table" styles={{ body: { padding: 16 } }}>
+            <Card className="library-table data-card" styles={{ body: { padding: 16 } }}>
               <SlaTemplatesPage
                 items={templates}
                 revision={templatesRevision}
@@ -389,11 +360,11 @@ export function LibraryPage({
             </Card>
           ) : (
             <Card
-              className="library-table"
+              className="library-table data-card"
               styles={{ body: { padding: 0 } }}
               title={
                 <Space>
-                  <FileDoneOutlined style={{ color: '#1e4db7' }} />
+                  <FileDoneOutlined style={{ color: 'var(--ui-primary)' }} />
                   <span>{getCategoryLabel(activeCategory)}</span>
                   <Tag color="blue">{filteredItems.length} 条记录</Tag>
                 </Space>
@@ -434,17 +405,9 @@ export function LibraryPage({
                 <div
                   className="library-batch-bar"
                   data-testid="library-batch-bar"
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '8px 16px',
-                    background: '#eef3fc',
-                    borderBottom: '1px solid #d7e2fb',
-                  }}
                 >
                   <Space>
-                    <InfoCircleOutlined style={{ color: '#1e4db7' }} />
+                    <InfoCircleOutlined style={{ color: 'var(--ui-primary)' }} />
                     <span>
                       已选中 <b>{selectedRowKeys.length}</b> 项资料
                     </span>
@@ -495,7 +458,7 @@ export function LibraryPage({
                           {name}
                         </a>
                         {record.system_key && (
-                          <span style={{ fontSize: 11, color: '#8c8c8c', fontFamily: 'monospace' }}>
+                          <span style={{ fontSize: 11, color: 'var(--ui-text-3)', fontFamily: 'monospace' }}>
                             {record.system_key}
                           </span>
                         )}
@@ -515,7 +478,7 @@ export function LibraryPage({
                     width: 170,
                     render: (_: unknown, record: Evidence) => {
                       const idVal = record.id_card || null;
-                      if (!idVal) return <span style={{ color: '#8c8c8c' }}>—</span>;
+                      if (!idVal) return <span style={{ color: 'var(--ui-text-3)' }}>—</span>;
                       return (
                         <MaskedField
                           value={idVal}
@@ -536,10 +499,10 @@ export function LibraryPage({
                     key: 'valid_until',
                     width: 130,
                     render: (date: string) => {
-                      if (!date) return <span style={{ color: '#8c8c8c' }}>长期有效</span>;
+                      if (!date) return <span style={{ color: 'var(--ui-text-3)' }}>长期有效</span>;
                       const isExpired = new Date(date).getTime() < Date.now();
                       return (
-                        <span style={{ color: isExpired ? '#d9363e' : '#4e5969', fontFamily: 'monospace' }}>
+                        <span style={{ color: isExpired ? 'var(--ui-danger)' : 'var(--ui-text-2)', fontFamily: 'monospace' }}>
                           {date}
                           {isExpired && <Tag color="red" style={{ marginLeft: 4 }}>过期</Tag>}
                         </span>
@@ -637,7 +600,7 @@ export function LibraryPage({
       <Drawer
         title={
           <Space>
-            <FolderOpenOutlined style={{ color: '#1e4db7' }} />
+            <FolderOpenOutlined style={{ color: 'var(--ui-primary)' }} />
             <span>资料元数据详情与附件槽位</span>
             {selectedRecord && (
               <Tag color={deriveEvidenceStatus(selectedRecord) === 'confirmed' ? 'green' : 'orange'}>
@@ -708,10 +671,10 @@ export function LibraryPage({
               <Descriptions.Item label="关联项目数">
                 {typeof selectedRecord.referenced_project_count === 'number' ? (
                   <>
-                    <Badge count={selectedRecord.referenced_project_count} showZero style={{ backgroundColor: '#1e4db7' }} />
-                    <span style={{ marginLeft: 6, fontSize: 12, color: '#8c8c8c' }}>个投标项目正在引用</span>
+                    <Badge count={selectedRecord.referenced_project_count} showZero style={{ backgroundColor: 'var(--ui-primary)' }} />
+                    <span style={{ marginLeft: 6, fontSize: 12, color: 'var(--ui-text-3)' }}>个投标项目正在引用</span>
                   </>
-                ) : <span style={{ color: '#8c8c8c' }}>后台未提供引用统计</span>}
+                ) : <span style={{ color: 'var(--ui-text-3)' }}>后台未提供引用统计</span>}
               </Descriptions.Item>
             </Descriptions>
 
@@ -731,7 +694,7 @@ export function LibraryPage({
                     unauthorizedTooltip="仅公司管理员与资料管理员有权调阅"
                     testId="drawer-masked-id-card"
                   />
-                ) : <span style={{ color: '#8c8c8c' }} data-testid="drawer-id-card-empty">未录入</span>}
+                ) : <span style={{ color: 'var(--ui-text-3)' }} data-testid="drawer-id-card-empty">未录入</span>}
               </Descriptions.Item>
             </Descriptions>
 

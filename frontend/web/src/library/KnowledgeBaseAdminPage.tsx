@@ -49,7 +49,13 @@ export function KnowledgeBaseAdminPage({ token, role, leadsProject = false, repo
   if (!overview) return <Card loading />;
 
   return (
-    <div data-testid="kb-admin-page">
+    <div data-testid="kb-admin-page" className="kb-admin-page admin-page">
+      <div className="page-heading">
+        <div>
+          <h2>知识库</h2>
+          <p>历史标书、资料库、故障案例与产品手册四库分立；接入 RAGFlow 后可检索试查并查看操作审计。</p>
+        </div>
+      </div>
       {!overview.enabled && (
         <Alert type="warning" showIcon style={{ marginBottom: 12 }} message="尚未连接 RAGFlow"
           description="请公司管理员在“知识库配置”中填写内网 RAGFlow 地址与 API Key 并启用。" />

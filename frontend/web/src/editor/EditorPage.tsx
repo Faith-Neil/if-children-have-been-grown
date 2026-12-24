@@ -3,17 +3,19 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, App as AntApp, Button, Card, Drawer, Empty, Form, Input, Modal, Progress, Segmented, Skeleton, Space, Tag, Tooltip } from 'antd';
 import {
+  ArrowDownOutlined,
   BoldOutlined,
   HistoryOutlined,
-  MenuFoldOutlined,
-  MenuUnfoldOutlined,
+  LeftOutlined,
   PictureOutlined,
   RedoOutlined,
+  RightOutlined,
   SaveOutlined,
   TableOutlined,
   UnderlineOutlined,
   UndoOutlined,
   UnorderedListOutlined,
+  OrderedListOutlined,
 } from '@ant-design/icons';
 import { ApiError, newIdempotencyKey, request } from '../shared/api.ts';
 import { useProject, volumeName } from '../app/context.tsx';
@@ -714,6 +716,24 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
     });
   }
 
+  function jumpToCaret() {
+    if (paperRef.current?.scrollToCaret()) return;
+    const scroller = document.querySelector<HTMLElement>('.editor-scroll');
+    const root = editorWrapperRef.current?.querySelector<HTMLElement>('.ProseMirror') ?? null;
+    if (!scroller) return;
+    const selectionNow = window.getSelection();
+    let node: Node | null = null;
+    if (selectionNow?.rangeCount && root?.contains(selectionNow.getRangeAt(0).startContainer)) {
+      node = selectionNow.getRangeAt(0).startContainer;
+    }
+    const target = node ? (node.nodeType === Node.TEXT_NODE ? node.parentElement : node as HTMLElement) : root;
+    if (!target) return;
+    const targetRect = target.getBoundingClientRect();
+    const scrollRect = scroller.getBoundingClientRect();
+    const next = scroller.scrollTop + (targetRect.top - scrollRect.top) - scroller.clientHeight / 2 + targetRect.height / 2;
+    scroller.scrollTo({ top: Math.max(0, next), behavior: 'smooth' });
+  }
+
   async function applyRewrite(result: ApplyResult) {
     const start = epoch.current;
     const updated = await request<Chapter>(`/api/chapters/${chapterId}`, token);
@@ -1283,7 +1303,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
           <Button
             size="small"
             type="text"
-            icon={<MenuFoldOutlined />}
+            icon={<RightOutlined />}
             aria-label="收起助手"
             onClick={() => setAssistantCollapsed(true)}
             data-testid="toggle-assistant-btn"
@@ -1311,8 +1331,12 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
       {/* 1. 左侧章节大纲树面板 */}
       {!directoryCollapsed && !breakpoint.isSubCompact ? (
         <aside className="chapter-directory chapter-directory-panel is-wps" data-testid="editor-directory-panel">
-          <div className="directory-panel-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', padding: '6px 4px', borderBottom: 'none', marginBottom: 0 }}>
-            <Tooltip title="收起大纲面板以扩大编辑区"><Button size="small" type="text" icon={<MenuFoldOutlined />} onClick={() => setDirectoryCollapsed(true)} data-testid="collapse-outline-btn" /></Tooltip>
+          <div className="directory-panel-header">
+            <div className="directory-panel-title">
+              <span>目录</span>
+              <span className="directory-panel-count">{workspace.chapters.length} 节</span>
+            </div>
+            <Tooltip title="收起大纲面板以扩大编辑区"><Button size="small" type="text" icon={<LeftOutlined />} onClick={() => setDirectoryCollapsed(true)} data-testid="collapse-outline-btn" /></Tooltip>
           </div>
           <div className="directory-tree-scroll" style={{ flex: 1, overflow: 'auto' }}>
             <OutlineTreeView
@@ -1325,10 +1349,27 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
               onNavigateToEditor={id => selectChapter(id)}
             />
           </div>
-          {!generatedDirectory && <div className="directory-bottom" style={{ marginTop: 'auto', paddingTop: 12 }}>
-            <Button block size="small" onClick={() => ops.setPlanOpen(true)} disabled={combinedBusy || !workspace.parse_confirmed} data-testid="editor-open-plan-btn">写作方案与大纲确认</Button>
-            <p className="muted" style={{ fontSize: 11, margin: '6px 0 0' }}>已确认方案 {workspace.chapters.filter(item => item.writing_input?.is_current).length} / {workspace.chapters.length} 节；每节独立办理</p>
-          </div>}
+          {!generatedDirectory && (() => {
+            const confirmed = workspace.chapters.filter(item => item.writing_input?.is_current).length;
+            const total = workspace.chapters.length;
+            const pct = total ? Math.round(confirmed / total * 100) : 0;
+            const words = workspace.chapters.reduce((sum, item) => sum + (item.content?.replace(/\s/g, '').length ?? 0), 0);
+            return (
+            <div className="directory-bottom">
+              <div className="directory-plan-card">
+                <div className="directory-plan-top">
+                  <span>方案确认进度</span>
+                  <b>{pct}%</b>
+                </div>
+                <div className="directory-plan-bar" aria-hidden="true"><i style={{ width: `${pct}%` }} /></div>
+                <div className="directory-plan-note">
+                  已确认 {confirmed} / {total} 节 · 正文约 {words} 字 · 每节独立办理
+                </div>
+                <Button block size="small" type="primary" onClick={() => ops.setPlanOpen(true)} disabled={combinedBusy || !workspace.parse_confirmed} data-testid="editor-open-plan-btn">写作方案与大纲确认</Button>
+              </div>
+            </div>
+            );
+          })()}
         </aside>
       ) : (
         <aside className="chapter-directory-collapsed-strip" data-testid="editor-directory-collapsed-strip">
@@ -1336,7 +1377,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
             <Button
               size="small"
               type="text"
-              icon={<MenuUnfoldOutlined />}
+              icon={<RightOutlined />}
               aria-label="展开大纲"
               onClick={() => {
                 if (breakpoint.isSubCompact) setOutlineDrawerOpen(true);
@@ -1482,14 +1523,17 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
           <Space size={6} wrap>
             <Tooltip title="撤回"><Button size="small" icon={<UndoOutlined />} onClick={() => paperRef.current?.undo()} disabled={!canEdit} /></Tooltip>
             <Tooltip title="重做"><Button size="small" icon={<RedoOutlined />} onClick={() => paperRef.current?.redo()} disabled={!canEdit} /></Tooltip>
+            <span className="toolbar-divider" aria-hidden="true" />
             <Tooltip title="标题"><Button size="small" onClick={() => paperRef.current?.heading(2)} disabled={!canEdit || combinedBusy}>标题</Button></Tooltip>
             <Tooltip title="正文"><Button size="small" onClick={() => paperRef.current?.paragraph()} disabled={!canEdit || combinedBusy}>正文</Button></Tooltip>
             <Tooltip title="加粗"><Button size="small" icon={<BoldOutlined />} onClick={() => paperRef.current?.bold()} disabled={!canEdit || combinedBusy} data-testid="toolbar-bold" /></Tooltip>
             <Tooltip title="下划线"><Button size="small" icon={<UnderlineOutlined />} onClick={() => paperRef.current?.underline()} disabled={!canEdit || combinedBusy} data-testid="toolbar-underline" /></Tooltip>
+            <span className="toolbar-divider" aria-hidden="true" />
             <Tooltip title="项目符号"><Button size="small" icon={<UnorderedListOutlined />} onClick={() => paperRef.current?.bullet()} disabled={!canEdit || combinedBusy} /></Tooltip>
-            <Tooltip title="编号"><Button size="small" onClick={() => paperRef.current?.ordered()} disabled={!canEdit || combinedBusy}>1.</Button></Tooltip>
+            <Tooltip title="编号"><Button size="small" icon={<OrderedListOutlined />} onClick={() => paperRef.current?.ordered()} disabled={!canEdit || combinedBusy} /></Tooltip>
             <Tooltip title="表格"><Button size="small" icon={<TableOutlined />} onClick={() => paperRef.current?.table()} disabled={!canEdit || combinedBusy} data-testid="toolbar-table" /></Tooltip>
             <Tooltip title="图片说明"><Button size="small" icon={<PictureOutlined />} onClick={() => paperRef.current?.insertParagraph('（图：请替换为示意图）')} disabled={!canEdit || combinedBusy} /></Tooltip>
+            <span className="toolbar-divider" aria-hidden="true" />
             <Tooltip title="版本历史（次级）"><Button size="small" type="text" icon={<HistoryOutlined />} onClick={viewVersions} disabled={combinedBusy || !chapter}>版本</Button></Tooltip>
           </Space>
           <Space size={6} className="editor-toolbar-actions">
@@ -1541,11 +1585,6 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
             <SelectionBubble visible={selectionBubble.visible} position={selectionBubble.position} selectedText={selectionBubble.text} onPolish={handleBubblePolish} onComplianceQa={handleBubbleComplianceQa} onClear={handleBubbleClear} />
             {systemKind && activeChapter && <SystemChapterPanel chapterId={activeChapter.id} canGenerate={chapterCan(activeChapter, 'edit') && dataPermission.canEdit} />}
             {isReadOnlyView && !systemKind && <ReadonlyBanner banner reason={dataPermission.readOnlyReason || '当前章节处于只读浏览状态'} scope={dataPermission.scopeName || activeChapter?.title || volumeName(chapter.volume)} roleName={dataPermission.roleLabel} style={{ marginBottom: 16 }} />}
-            <div className="document-heading">
-              <h2>{chapter.title}</h2>
-              <Tag>{volumeName(chapter.volume)}</Tag>
-            </div>
-            <p className="document-subline">本节编写人 {activeChapter?.assignee_name || '未指定'} · 正文版本 v{chapter.revision}</p>
 
             {showHistoryCommitmentNotice && historyCommitmentNotice && (
               <Alert
@@ -1575,19 +1614,6 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
                 {!held && shownVariables.map(node => <VariableChip key={`${node.kind}-${node.ref}-${node.start}`} node={node} onGoToSource={goToSource} />)}
               </div>
             )}
-            {held && chapter && canEdit && (
-              <ParagraphLocksBar
-                projectId={workspace.project.id}
-                chapter={chapter}
-                content={content}
-                token={token}
-                canEdit={canEdit}
-                busy={combinedBusy}
-                cursor={() => paperRef.current?.caretOffset() ?? null}
-                onChanged={async () => { setChapter(await request<Chapter>(`/api/chapters/${chapterId}`, token)); }}
-                report={report}
-              />
-            )}
             {held && shownVariables.length > 0 && (
               <div data-testid="editor-variable-bar">
                 {shownVariables.map(node => <VariableChip key={`${node.kind}-${node.ref}-${node.start}`} node={node} onGoToSource={goToSource} />)}
@@ -1600,6 +1626,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
             <div className={canEdit ? 'chapter-editor-editable-wrapper' : 'chapter-editor-unheld-view'} data-testid={canEdit ? 'paper-editor-held' : 'unheld-editor-view'}>
               <PaperEditor
                 ref={paperRef}
+                title={chapter.title}
                 markdown={content}
                 editable={canEdit && !combinedBusy}
                 generating={streaming}
@@ -1657,6 +1684,26 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
               extra={<Button size="small" disabled={combinedBusy || !held} onClick={() => ops.reviewRecovery({ title: `旧草稿 v${chapter.draft!.base_revision}`, content: chapter.draft!.content, source_kind: 'draft', input_fingerprint: chapter.draft!.input_fingerprint ?? null })}>核对并恢复</Button>} className="old-draft"><pre>{chapter.draft.content}</pre></Card>}
           </article> : <Empty description="当前没有可编辑章节" />}
         </div>
+        {chapter && (
+          <div className="editor-dock" data-testid="editor-dock">
+            {held && canEdit && <ParagraphLocksBar
+              projectId={workspace.project.id}
+              chapter={chapter}
+              content={content}
+              token={token}
+              canEdit={canEdit}
+              busy={combinedBusy}
+              cursor={() => paperRef.current?.caretOffset() ?? null}
+              onChanged={async () => { setChapter(await request<Chapter>(`/api/chapters/${chapterId}`, token)); }}
+              report={report}
+            />}
+            <Tooltip title="跳到光标位置">
+              <button type="button" className="paper-jump-btn" onClick={jumpToCaret} aria-label="跳到光标位置" data-testid="jump-to-caret-btn">
+                <ArrowDownOutlined />
+              </button>
+            </Tooltip>
+          </div>
+        )}
       </section>
 
       {/* 3. 右侧对话助手与面板 */}
@@ -1666,7 +1713,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
             <Button
               size="small"
               type="text"
-              icon={<MenuUnfoldOutlined />}
+              icon={<LeftOutlined />}
               aria-label="打开写作助手"
               onClick={() => setAssistantDrawerOpen(true)}
               data-testid="toggle-assistant-btn"
@@ -1679,7 +1726,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
             <Button
               size="small"
               type="text"
-              icon={<MenuUnfoldOutlined />}
+              icon={<LeftOutlined />}
               aria-label="展开助手"
               onClick={() => setAssistantCollapsed(false)}
               data-testid="toggle-assistant-btn"

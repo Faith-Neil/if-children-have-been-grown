@@ -1,8 +1,8 @@
-// 为什么有这个文件：A-01 公司管理（PRD v1.8 §5.10.1；APP-M2-T026，APP-M2-T260 验收③；ISSUE-052）。
+﻿// 为什么有这个文件：A-01 公司管理（PRD v1.8 §5.10.1；APP-M2-T026，APP-M2-T260 验收③；ISSUE-052）。
 // 它解决什么问题：列表与启停来自 /api/v1/companies；平台管理员可同弹窗开通公司并创建首个管理员；点进公司进入详情管人。
 
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, App as AntApp, Button, Checkbox, Form, Input, Modal, Space, Table, Tag, Typography } from 'antd';
+import { Alert, App as AntApp, Button, Card, Checkbox, Form, Input, Modal, Space, Table, Tag, Typography } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import type { Account, ApplicationSession } from '../shared/types';
@@ -16,7 +16,7 @@ import {
 } from './company-provision-core';
 import { normalizeSystemRole } from '../shell/route-guard';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 
 interface CompanyManagePageProps {
   session?: ApplicationSession | null;
@@ -126,9 +126,12 @@ export function CompanyManagePage({ session, currentUser, token, onNavigate }: C
   ];
 
   return (
-    <div className="company-manage-page" style={{ paddingBottom: 32 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-        <Title level={4} style={{ margin: 0 }}>公司管理</Title>
+    <div className="company-manage-page admin-page" style={{ paddingBottom: 32 }}>
+      <div className="page-heading">
+        <div>
+          <h2>公司管理</h2>
+          <p>平台管理员开通、停用租户公司；公司之间的资料、项目与审计记录严格隔离。</p>
+        </div>
         <Space wrap>
           {canCreateCompany && (
             <Button type="primary" icon={<PlusOutlined />} data-testid="company-create-open"
@@ -140,8 +143,10 @@ export function CompanyManagePage({ session, currentUser, token, onNavigate }: C
         </Space>
       </div>
       {error && <Alert type="error" showIcon message={error} style={{ marginBottom: 16 }} action={<Button size="small" onClick={() => void load()}>重试</Button>} />}
-      <Table<CompanySummary> rowKey="id" size="middle" loading={!list && !error} dataSource={list?.items ?? []}
-        columns={columns} pagination={false} data-testid="company-table" />
+      <Card className="data-card" styles={{ body: { padding: 0 } }}>
+        <Table<CompanySummary> rowKey="id" size="middle" loading={!list && !error} dataSource={list?.items ?? []}
+          columns={columns} pagination={false} data-testid="company-table" />
+      </Card>
 
       <Modal title={target ? `停用 ${target.name}` : ''} open={!!target} onCancel={() => setTarget(null)}
         footer={[

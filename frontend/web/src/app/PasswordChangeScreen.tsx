@@ -3,11 +3,11 @@
 
 import React, { useState } from 'react';
 import { Alert, Button, Card, Input } from 'antd';
-import { LockOutlined } from '@ant-design/icons';
+import { CheckCircleFilled, LockOutlined, MinusCircleOutlined } from '@ant-design/icons';
 import { ApiError } from '../shared/api.ts';
 import { BrandMark } from '../shared/BrandMark.tsx';
 import { changeOwnPassword, type PasswordPolicy } from './login-auth-core.ts';
-import { checkPasswordChange, DEFAULT_POLICY, passwordProblems, policyText } from './password-change-core.ts';
+import { charClasses, checkPasswordChange, DEFAULT_POLICY, passwordProblems, policyText } from './password-change-core.ts';
 
 export interface PasswordChangeScreenProps {
   token: string;
@@ -47,11 +47,42 @@ export function PasswordChangeScreen({ token, username, policy, productName = '�
   }
 
   const shown = problems.length ? problems : live;
+  const classes = charClasses(newPassword);
+  const lengthOk = [...newPassword].length >= rules.min_length;
+  const requiredClasses = Math.max(1, rules.min_char_classes);
+  const classCountOk = classes.size >= requiredClasses;
+  const score = !newPassword
+    ? 0
+    : Math.min(4, 1 + (lengthOk ? 1 : 0) + (classCountOk ? 1 : 0) + ([...newPassword].length >= 12 ? 1 : 0));
+  const strengthLabel = score === 0 ? '—' : score <= 1 ? '弱' : score === 2 ? '一般' : score === 3 ? '较强' : '很强';
+  const strengthTone = score >= 3 ? 'is-good' : score === 2 ? 'is-mid' : 'is-on';
+  const ruleItems = [
+    { key: 'upper', label: '含大写字母', ok: classes.has('upper') },
+    { key: 'lower', label: '含小写字母', ok: classes.has('lower') },
+    { key: 'digit', label: '含数字', ok: classes.has('digit') },
+    { key: 'symbol', label: '含符号', ok: classes.has('symbol') },
+  ];
   return (
     <div className="login-screen">
       <section className="login-brand">
         <BrandMark />
         <h1>{productName}</h1>
+        <p className="login-tagline">账号安全第一步：设置一个只有你本人知晓的强密码。</p>
+        <ul className="login-features" aria-label="改密说明">
+          <li className="login-feature">
+            <span className="login-feature-dot is-ai" aria-hidden="true" />
+            由公司管理员重置或首次下发密码后，需先改密再进入系统
+          </li>
+          <li className="login-feature">
+            <span className="login-feature-dot is-warn" aria-hidden="true" />
+            新密码至少 {rules.min_length} 位，且至少包含 {rules.min_char_classes} 类字符
+          </li>
+          <li className="login-feature">
+            <span className="login-feature-dot is-pass" aria-hidden="true" />
+            改密成功后，旧密码立即失效，其他设备需重新登录
+          </li>
+        </ul>
+        <div className="login-foot">ICG · 生产级投标工作台</div>
       </section>
       <section className="login-main">
         <Card className="login-card" title="设置新密码" data-testid="password-change-card">
@@ -65,6 +96,27 @@ export function PasswordChangeScreen({ token, username, policy, productName = '�
             <Input.Password prefix={<LockOutlined />} placeholder="新密码" value={newPassword} size="large"
               autoComplete="new-password" onChange={e => { setNewPassword(e.target.value); setProblems([]); }} disabled={submitting}
               status={shown.length && newPassword ? 'warning' : undefined} data-testid="password-new-input" />
+            <div className="pw-meter" data-testid="password-strength">
+              <div className="pw-meter-bars" aria-hidden="true">
+                {[1, 2, 3, 4].map(level => (
+                  <span
+                    key={level}
+                    className={`pw-meter-bar${level <= score ? ` ${strengthTone}` : ''}`}
+                  />
+                ))}
+              </div>
+              <span className="pw-meter-label" aria-live="polite">强度 {strengthLabel}</span>
+            </div>
+            <ul className="pw-rules" aria-label="密码规则">
+              <li className={`pw-rule${lengthOk ? ' is-ok' : ''}`}>
+                {lengthOk ? <CheckCircleFilled /> : <MinusCircleOutlined />}至少 {rules.min_length} 位
+              </li>
+              {ruleItems.map(item => (
+                <li key={item.key} className={`pw-rule${item.ok ? ' is-ok' : ''}`}>
+                  {item.ok ? <CheckCircleFilled /> : <MinusCircleOutlined />}{item.label}
+                </li>
+              ))}
+            </ul>
             {shown.length > 0 && (
               <ul className="password-problems" data-testid="password-problems" style={{ margin: 0, paddingLeft: 20, color: '#d46b08' }}>
                 {shown.map(item => <li key={item}>{item}</li>)}

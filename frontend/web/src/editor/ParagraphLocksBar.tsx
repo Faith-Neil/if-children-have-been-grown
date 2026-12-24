@@ -45,16 +45,18 @@ export function ParagraphLocksBar(props: {
   );
 
   return (
-    <Space size={4} data-testid="paragraph-locks-bar" onMouseEnter={() => setTick(t => t + 1)}>
-      {locks.length > 0 && <span data-testid="locked-paragraphs-notice">{locks.map(item => item.excerpt).join('；')}</span>}
+    <Space size={4} className="paragraph-locks-dock" data-testid="paragraph-locks-bar" onMouseEnter={() => setTick(t => t + 1)}>
+      {locks.length > 0 && <span className="sr-only" data-testid="locked-paragraphs-notice">{locks.map(item => item.excerpt).join('；')}</span>}
       <Tooltip title={action.reason}>
-        <Button size="small" icon={<LockOutlined />} disabled={!action.enabled || working || busy} data-testid="paragraph-lock-btn"
+        <Button size="small" type="text" className="dock-lock-btn" icon={<LockOutlined />} disabled={!action.enabled || working || busy} data-testid="paragraph-lock-btn"
           onClick={() => paragraph && void run(() => request(base, token, 'POST', { paragraph_key: paragraph.key, base_revision: chapter.revision }))}>
-          {action.label}
+          <span className="sr-only">{action.label}</span>
         </Button>
       </Tooltip>
-      <Popover trigger="click" content={list} title="本节锁定的段落">
-        <Button size="small" data-testid="paragraph-lock-count">已锁定 {locks.length}</Button>
+      <Popover trigger="click" content={list} title="本章已锁定的段落">
+        <Button size="small" type="text" className="dock-lock-count" data-count={locks.length} data-testid="paragraph-lock-count">
+          <span className="sr-only">已锁定 {locks.length}</span>
+        </Button>
       </Popover>
     </Space>
   );

@@ -48,12 +48,32 @@ export function LoginScreen({ onPasswordLogin, busy = false, errorMessage: exter
           ? <img className="brand-logo" src={branding.logo_horizontal_url} alt="" data-testid="login-brand-logo" />
           : <BrandMark />}
         <h1 data-testid="login-product-name">{branding?.product_name || '智能投标系统'}</h1>
+        <p className="login-tagline">从招标文件解析、评分镜像编排到合规导出，一套工作台完成技术标编制。</p>
+        <ul className="login-features" aria-label="平台能力">
+          <li className="login-feature">
+            <span className="login-feature-dot is-ai" aria-hidden="true" />
+            AI 流式编制：结构化大纲、事实变量与跨章引用自动落位
+          </li>
+          <li className="login-feature">
+            <span className="login-feature-dot is-pass" aria-hidden="true" />
+            红线实时核查：废标条款、数值冲突与评分要素缺失即时提示
+          </li>
+          <li className="login-feature">
+            <span className="login-feature-dot is-ref" aria-hidden="true" />
+            资料复用与导出：知识库、模板与合规检查一并打通
+          </li>
+        </ul>
         <div className="login-foot">
           ICG · 生产级投标工作台
         </div>
       </section>
       <section className="login-main">
-        <Card className="login-card" title="欢迎登录工作台">
+        <Card className="login-card">
+          <div className="login-card-head">
+            <span className="login-eyebrow">账号登录</span>
+            <h2>欢迎登录工作台</h2>
+            <p>使用公司分配的账号进入投标项目空间</p>
+          </div>
           {displayError && (
             <Alert
               type="error"
@@ -66,40 +86,40 @@ export function LoginScreen({ onPasswordLogin, busy = false, errorMessage: exter
             />
           )}
 
-            <div className="login-form" style={{ paddingTop: 8 }}>
-              <div style={{ marginBottom: 16 }}>
-                <Input
-                  prefix={<UserOutlined style={{ color: '#8c8c8c' }} />}
-                  placeholder="请输入用户名 / 账号"
-                  value={username}
-                  onChange={e => {
-                    setUsername(e.target.value);
-                    if (localError) setLocalError(null);
-                  }}
-                  onPressEnter={handlePasswordSubmit}
-                  size="large"
-                  disabled={isLoading}
-                  autoComplete="username"
-                  data-testid="login-username-input"
-                />
-              </div>
+            <div className="login-form">
+              <label className="login-field-label" htmlFor="login-username">用户名</label>
+              <Input
+                id="login-username"
+                prefix={<UserOutlined style={{ color: '#8A8F99' }} />}
+                placeholder="请输入用户名 / 账号"
+                value={username}
+                onChange={e => {
+                  setUsername(e.target.value);
+                  if (localError) setLocalError(null);
+                }}
+                onPressEnter={handlePasswordSubmit}
+                size="large"
+                disabled={isLoading}
+                autoComplete="username"
+                data-testid="login-username-input"
+              />
 
-              <div style={{ marginBottom: 20 }}>
-                <Input.Password
-                  prefix={<LockOutlined style={{ color: '#8c8c8c' }} />}
-                  placeholder="请输入登录密码"
-                  value={password}
-                  onChange={e => {
-                    setPassword(e.target.value);
-                    if (localError) setLocalError(null);
-                  }}
-                  onPressEnter={handlePasswordSubmit}
-                  size="large"
-                  disabled={isLoading}
-                  autoComplete="current-password"
-                  data-testid="login-password-input"
-                />
-              </div>
+              <label className="login-field-label" htmlFor="login-password">密码</label>
+              <Input.Password
+                id="login-password"
+                prefix={<LockOutlined style={{ color: '#8A8F99' }} />}
+                placeholder="请输入登录密码"
+                value={password}
+                onChange={e => {
+                  setPassword(e.target.value);
+                  if (localError) setLocalError(null);
+                }}
+                onPressEnter={handlePasswordSubmit}
+                size="large"
+                disabled={isLoading}
+                autoComplete="current-password"
+                data-testid="login-password-input"
+              />
 
               <Button
                 type="primary"
@@ -107,7 +127,7 @@ export function LoginScreen({ onPasswordLogin, busy = false, errorMessage: exter
                 size="large"
                 onClick={handlePasswordSubmit}
                 loading={isLoading}
-                style={{ height: 44, fontSize: 16, fontWeight: 500 }}
+                className="login-submit"
                 data-testid="login-submit-button"
               >
                 登 录

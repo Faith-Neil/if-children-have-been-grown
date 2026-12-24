@@ -1,8 +1,8 @@
-// 为什么有这个文件：ISSUE-052 公司详情——按公司查看并添加管理员/成员。
+﻿// 为什么有这个文件：ISSUE-052 公司详情——按公司查看并添加管理员/成员。
 // 它解决什么问题：平台管理员点进公司管理该公司全部账号；公司管理员只管本公司成员。
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, App as AntApp, Button, Checkbox, Form, Input, Modal, Select, Space, Table, Tag, Typography } from 'antd';
+import { Alert, App as AntApp, Button, Card, Checkbox, Form, Input, Modal, Select, Space, Table, Tag } from 'antd';
 import { ArrowLeftOutlined, PlusOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import type { Account, ApplicationSession } from '../shared/types';
@@ -11,8 +11,6 @@ import { createUser, fetchUsers, type ApiUserModel } from './user-management-api
 import { listCompanies, type CompanySummary } from './company-manage-core';
 import { request } from '../shared/api';
 import { normalizeSystemRole } from '../shell/route-guard';
-
-const { Title, Text } = Typography;
 
 interface CompanyDetailPageProps {
   companyId: string;
@@ -117,15 +115,15 @@ export function CompanyDetailPage({ companyId, session, currentUser, token, onBa
   ];
 
   return (
-    <div className="company-detail-page" style={{ paddingBottom: 32 }} data-testid="company-detail-page">
-      <Space style={{ marginBottom: 16 }}>
-        <Button type="text" icon={<ArrowLeftOutlined />} onClick={onBack} data-testid="company-detail-back">返回</Button>
+    <div className="company-detail-page admin-page" style={{ paddingBottom: 32 }} data-testid="company-detail-page">
+      <Space style={{ marginBottom: 4 }}>
+        <Button type="text" icon={<ArrowLeftOutlined />} onClick={onBack} data-testid="company-detail-back">返回公司列表</Button>
       </Space>
       {company ? (
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+        <div className="page-heading">
           <div>
-            <Title level={4} style={{ margin: 0 }}>{company.name}</Title>
-            <Text type="secondary">{company.id} · {company.status === 'active' ? '启用' : '已停用'}</Text>
+            <h2>{company.name}</h2>
+            <p data-testid="company-detail-meta">{company.id} · {company.status === 'active' ? '启用' : '已停用'}</p>
           </div>
           {canAdd && (
             <Button type="primary" icon={<PlusOutlined />} data-testid="company-detail-add-open"
@@ -135,12 +133,14 @@ export function CompanyDetailPage({ companyId, session, currentUser, token, onBa
               }}>添加账号</Button>
           )}
         </div>
-      ) : <Title level={4} style={{ marginBottom: 16 }}>公司详情</Title>}
+      ) : <div className="page-heading"><div><h2>公司详情</h2></div></div>}
 
       {error && <Alert type="error" showIcon message={error} style={{ marginBottom: 16 }} action={<Button size="small" onClick={() => void load()}>重试</Button>} />}
 
-      <Table<ApiUserModel> rowKey="id" size="middle" loading={loading} dataSource={users}
-        columns={columns} pagination={false} data-testid="company-users-table" />
+      <Card className="data-card" styles={{ body: { padding: 0 } }}>
+        <Table<ApiUserModel> rowKey="id" size="middle" loading={loading} dataSource={users}
+          columns={columns} pagination={false} data-testid="company-users-table" />
+      </Card>
 
       <Modal title="添加账号" open={addOpen} onCancel={() => { setAddOpen(false); form.resetFields(); }}
         okText="添加" confirmLoading={saving} onOk={() => void submitAdd()}

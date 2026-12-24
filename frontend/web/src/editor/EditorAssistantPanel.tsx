@@ -155,6 +155,14 @@ export function EditorAssistantPanel({
       <div className="assistant-scroll">
         {rightTab === 'assistant' && (
           <div className="chat-thread">
+            <button type="button" className={`rail-qc-card${openIssueCount ? ' has-issue' : ''}`} onClick={() => setRightTab('issues')} data-testid="assistant-quality-card">
+              <span className="rail-qc-dot" aria-hidden="true" />
+              <span className="rail-qc-body">
+                <b>{technicalAssistant ? '红线与质量核查' : '文档问题核查'}</b>
+                <small>{openIssueCount ? `${openIssueCount} 项未解决，可逐项定位修复` : '暂无未解决问题，提交前会自动复查'}</small>
+              </span>
+              <span className="rail-qc-action">查看 ›</span>
+            </button>
             {assistantLocked && (
               <Alert
                 type="info"
@@ -210,6 +218,10 @@ export function EditorAssistantPanel({
                 {(sectionDetails.tenderPoints.length + sectionDetails.qualityWarnings.length) > 4 && <div className="muted">还有 {sectionDetails.tenderPoints.length + sectionDetails.qualityWarnings.length - 4} 条上下文</div>}
               </div>
             )}
+            <div className="assistant-section-title">
+              <span>{technicalAssistant ? 'AI 写作助手' : '对话助手'}</span>
+              <span className="assistant-section-note">{technicalAssistant ? '生成先预览，确认后写入' : '问答不直接改文档'}</span>
+            </div>
             {tools}
             {workspace.project.sensitive && <p className="chat-note">敏感项目，只使用本地服务。</p>}
             {candidate && (

@@ -5,7 +5,7 @@ import React, { Suspense } from 'react';
 import { Spin } from 'antd';
 import { ProjectHeader } from '../project/ProjectHeader';
 import { ProjectContext } from './context';
-import { ReadonlyBanner } from '../status/StatusViews';
+import { ReadonlyBanner, SkeletonView } from '../status/StatusViews';
 import {
   LazyChecksPage as ChecksPage,
   LazyEditorPage as EditorPage,
@@ -104,7 +104,7 @@ export function ProjectWorkspaceContent({
           )}
 
           <main className={`project-content ${isFullbleedTab ? 'fullbleed' : ''}`}>
-            <Suspense fallback={<Spin spinning />}>
+            <Suspense fallback={<main className="project-content"><SkeletonView variant="page" rows={8} tip="正在加载页签…" timeoutSeconds={0} /></main>}>
               <>
                 {tab === 'overview' && <OverviewPage />}
                 {tab === 'tender' && <TenderPage />}

@@ -1,4 +1,4 @@
-// 为什么有这个文件：落实 APP-M2-T157 (A-06 审计日志页) 与 PRD v1.8 §5.10.6、§6.7、§7.3。
+﻿// 为什么有这个文件：落实 APP-M2-T157 (A-06 审计日志页) 与 PRD v1.8 §5.10.6、§6.7、§7.3。
 // 它解决什么问题：集中展示敏感数据调阅、章节独占编辑锁抢占/释放、模型密钥变更及云端调用审计日志，提供多维检索与只读不可篡改安全防护。
 
 import { useEffect, useMemo, useState } from 'react';
@@ -179,7 +179,7 @@ export function AuditLogPage({
       key: 'occurred_at',
       width: 170,
       render: (val: string) => (
-        <span style={{ fontFamily: 'SFMono-Regular, Consolas, monospace', fontSize: 13, color: '#1d2129' }}>
+        <span style={{ fontFamily: 'SFMono-Regular, Consolas, monospace', fontSize: 13, color: 'var(--ui-text)' }}>
           {formatMonospaceTime(val)}
         </span>
       ),
@@ -207,7 +207,7 @@ export function AuditLogPage({
       render: (_, record) => (
         <Space direction="vertical" size={0}>
           <Text strong style={{ fontSize: 13 }}>
-            <UserOutlined style={{ marginRight: 4, color: '#1e4db7' }} />
+            <UserOutlined style={{ marginRight: 4, color: 'var(--ui-primary)' }} />
             {record.user_name}
           </Text>
           <Text type="secondary" style={{ fontSize: 11, fontFamily: 'monospace' }}>
@@ -258,12 +258,12 @@ export function AuditLogPage({
                   {record.sensitive_field_name || '敏感个人信息'}
                 </Tag>
                 {reasonCheck.valid ? (
-                  <Badge count={`理由合规 (${reasonCheck.length}字)`} style={{ backgroundColor: '#52c41a' }} />
+                  <Badge count={`理由合规 (${reasonCheck.length}字)`} style={{ backgroundColor: 'var(--ui-pass)' }} />
                 ) : (
                   <Badge count={`理由不合规 (${reasonCheck.length}字 < 5)`} style={{ backgroundColor: '#f5222d' }} />
                 )}
               </Space>
-              <div style={{ marginTop: 4, fontSize: 12, color: '#4e5969', fontStyle: 'italic' }}>
+              <div style={{ marginTop: 4, fontSize: 12, color: 'var(--ui-text-2)', fontStyle: 'italic' }}>
                 “{record.reveal_reason}”
               </div>
             </div>
@@ -275,7 +275,7 @@ export function AuditLogPage({
           return (
             <div>
               <Space size={4}>
-                <LockOutlined style={{ color: '#fa8c16' }} />
+                <LockOutlined style={{ color: 'var(--ui-warn)' }} />
                 <Text style={{ fontSize: 12 }}>
                   章节: {record.lock_chapter_id || record.target_id}
                 </Text>
@@ -298,13 +298,13 @@ export function AuditLogPage({
           return (
             <div>
               <Space size={6}>
-                <KeyOutlined style={{ color: '#13c2c2' }} />
+                <KeyOutlined style={{ color: 'var(--ui-ref)' }} />
                 <Tag color="cyan">脱敏指纹: {masked}</Tag>
                 <Text type="secondary" style={{ fontSize: 11 }}>
                   {record.model_provider || record.model_name}
                 </Text>
               </Space>
-              <div style={{ marginTop: 2, fontSize: 11, color: '#86909c' }}>
+              <div style={{ marginTop: 2, fontSize: 11, color: 'var(--ui-text-3)' }}>
                 密钥密文加密落库，严禁前端明文显示
               </div>
             </div>
@@ -324,7 +324,7 @@ export function AuditLogPage({
         }
 
         return (
-          <Text style={{ fontSize: 12, color: '#4e5969' }}>
+          <Text style={{ fontSize: 12, color: 'var(--ui-text-2)' }}>
             {record.target_name || record.target_id}
           </Text>
         );
@@ -336,7 +336,7 @@ export function AuditLogPage({
       key: 'ip',
       width: 120,
       render: (val: string) => (
-        <span style={{ fontFamily: 'monospace', fontSize: 11, color: '#86909c' }}>{val || '-'}</span>
+        <span style={{ fontFamily: 'monospace', fontSize: 11, color: 'var(--ui-text-3)' }}>{val || '-'}</span>
       ),
     },
     {
@@ -377,12 +377,18 @@ export function AuditLogPage({
   ];
 
   return (
-    <div className="audit-log-page" style={{ paddingBottom: 24 }}>
+    <div className="audit-log-page admin-page" style={{ paddingBottom: 24 }}>
+      <div className="page-heading">
+        <div>
+          <h2>审计日志</h2>
+          <p>敏感数据调阅、编辑锁调度、密钥变更与云端外发全部只追加留痕，可检索、可导出，不可篡改。</p>
+        </div>
+      </div>
       {/* 顶部安全只读防护指示条 */}
       <Alert
         type="info"
         showIcon
-        icon={<SafetyCertificateOutlined style={{ fontSize: 18, color: '#1e4db7' }} />}
+        icon={<SafetyCertificateOutlined style={{ fontSize: 18, color: 'var(--ui-primary)' }} />}
         message="【安全只读防护机制已启用】依据 ICG 安全合规与电子数据审计规范"
         description="所有审计记录（敏感数据调阅、章节排他锁调度、模型服务密钥变更、云端调用外发）均通过只追加防篡改存储写入，对全量系统角色保持严格只读，前端彻底阻断任何修改、删除或篡改接口。"
         action={
@@ -395,14 +401,14 @@ export function AuditLogPage({
       />
 
       {/* 审计概览统计卡片 */}
-      <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
+      <Row gutter={[16, 16]} className="stat-strip-row" style={{ marginBottom: 16 }}>
         <Col xs={12} sm={8} md={4}>
           <Card size="small" style={{ borderRadius: 6, borderColor: '#e8ebf0' }}>
             <Statistic
               title="总审计事件数"
               value={stats.totalCount}
-              valueStyle={{ color: '#1d2129', fontWeight: 600 }}
-              prefix={<FileProtectOutlined style={{ color: '#1e4db7' }} />}
+              valueStyle={{ color: 'var(--ui-text)', fontWeight: 600 }}
+              prefix={<FileProtectOutlined style={{ color: 'var(--ui-primary)' }} />}
             />
           </Card>
         </Col>
@@ -411,8 +417,8 @@ export function AuditLogPage({
             <Statistic
               title="敏感数据调阅"
               value={stats.sensitiveRevealCount}
-              valueStyle={{ color: '#722ed1', fontWeight: 600 }}
-              suffix={<small style={{ fontSize: 11, color: '#86909c' }}>次留痕</small>}
+              valueStyle={{ color: 'var(--ui-ai)', fontWeight: 600 }}
+              suffix={<small style={{ fontSize: 11, color: 'var(--ui-text-3)' }}>次留痕</small>}
             />
           </Card>
         </Col>
@@ -421,8 +427,8 @@ export function AuditLogPage({
             <Statistic
               title="编辑锁接管与释放"
               value={stats.lockEventCount}
-              valueStyle={{ color: '#fa8c16', fontWeight: 600 }}
-              suffix={<small style={{ fontSize: 11, color: '#86909c' }}>次事件</small>}
+              valueStyle={{ color: 'var(--ui-warn)', fontWeight: 600 }}
+              suffix={<small style={{ fontSize: 11, color: 'var(--ui-text-3)' }}>次事件</small>}
             />
           </Card>
         </Col>
@@ -431,8 +437,8 @@ export function AuditLogPage({
             <Statistic
               title="模型密钥安全变更"
               value={stats.keyEventCount}
-              valueStyle={{ color: '#13c2c2', fontWeight: 600 }}
-              suffix={<small style={{ fontSize: 11, color: '#86909c' }}>次轮换/更新</small>}
+              valueStyle={{ color: 'var(--ui-ref)', fontWeight: 600 }}
+              suffix={<small style={{ fontSize: 11, color: 'var(--ui-text-3)' }}>次轮换/更新</small>}
             />
           </Card>
         </Col>
@@ -443,7 +449,7 @@ export function AuditLogPage({
               value={stats.successRate}
               precision={0}
               suffix="%"
-              valueStyle={{ color: stats.successRate >= 95 ? '#52c41a' : '#faad14', fontWeight: 600 }}
+              valueStyle={{ color: stats.successRate >= 95 ? 'var(--ui-pass)' : '#faad14', fontWeight: 600 }}
             />
           </Card>
         </Col>
@@ -452,10 +458,11 @@ export function AuditLogPage({
       {/* 多维检索过滤栏 */}
       <Card
         size="small"
-        style={{ marginBottom: 16, borderRadius: 6, borderColor: '#e8ebf0', background: '#ffffff' }}
+        className="filter-card"
+        style={{ marginBottom: 16 }}
         title={
           <Space>
-            <FilterOutlined style={{ color: '#1e4db7' }} />
+            <FilterOutlined style={{ color: 'var(--ui-primary)' }} />
             <span style={{ fontSize: 14, fontWeight: 500 }}>多维审计检索与条件过滤</span>
           </Space>
         }
@@ -467,7 +474,7 @@ export function AuditLogPage({
       >
         <Row gutter={[12, 12]}>
           <Col xs={24} sm={12} md={6}>
-            <div style={{ fontSize: 12, color: '#86909c', marginBottom: 4 }}>时间范围</div>
+            <div style={{ fontSize: 12, color: 'var(--ui-text-3)', marginBottom: 4 }}>时间范围</div>
             <RangePicker
               style={{ width: '100%' }}
               onChange={dates => {
@@ -485,7 +492,7 @@ export function AuditLogPage({
             />
           </Col>
           <Col xs={12} sm={6} md={4}>
-            <div style={{ fontSize: 12, color: '#86909c', marginBottom: 4 }}>审计分类</div>
+            <div style={{ fontSize: 12, color: 'var(--ui-text-3)', marginBottom: 4 }}>审计分类</div>
             <Select
               style={{ width: '100%' }}
               value={categoryFilter}
@@ -501,7 +508,7 @@ export function AuditLogPage({
             />
           </Col>
           <Col xs={12} sm={6} md={5}>
-            <div style={{ fontSize: 12, color: '#86909c', marginBottom: 4 }}>具体操作类型</div>
+            <div style={{ fontSize: 12, color: 'var(--ui-text-3)', marginBottom: 4 }}>具体操作类型</div>
             <Select
               style={{ width: '100%' }}
               value={actionFilter}
@@ -522,7 +529,7 @@ export function AuditLogPage({
             />
           </Col>
           <Col xs={12} sm={6} md={4}>
-            <div style={{ fontSize: 12, color: '#86909c', marginBottom: 4 }}>操作人</div>
+            <div style={{ fontSize: 12, color: 'var(--ui-text-3)', marginBottom: 4 }}>操作人</div>
             <Select
               style={{ width: '100%' }}
               value={operatorKeyword || undefined}
@@ -536,7 +543,7 @@ export function AuditLogPage({
             />
           </Col>
           <Col xs={12} sm={6} md={4}>
-            <div style={{ fontSize: 12, color: '#86909c', marginBottom: 4 }}>公司</div>
+            <div style={{ fontSize: 12, color: 'var(--ui-text-3)', marginBottom: 4 }}>公司</div>
             <Select
               style={{ width: '100%' }}
               value={companyFilter}
@@ -548,7 +555,7 @@ export function AuditLogPage({
             />
           </Col>
           <Col xs={12} sm={6} md={5}>
-            <div style={{ fontSize: 12, color: '#86909c', marginBottom: 4 }}>项目编号 / 关键词</div>
+            <div style={{ fontSize: 12, color: 'var(--ui-text-3)', marginBottom: 4 }}>项目编号 / 关键词</div>
             <Input
               placeholder="项目ID或综合关键词"
               prefix={<SearchOutlined style={{ color: '#c2c7d0' }} />}
@@ -567,7 +574,7 @@ export function AuditLogPage({
       {/* 审计日志列表表格 */}
       <Card
         size="small"
-        style={{ borderRadius: 6, borderColor: '#e8ebf0' }}
+        className="data-card"
         title={
           <Space>
             <span style={{ fontSize: 14, fontWeight: 600 }}>审计日志明细清单</span>
@@ -605,7 +612,7 @@ export function AuditLogPage({
       <Drawer
         title={
           <Space>
-            <SafetyCertificateOutlined style={{ color: '#1e4db7' }} />
+            <SafetyCertificateOutlined style={{ color: 'var(--ui-primary)' }} />
             <span>只读审计存证详情</span>
             {selectedEntry && (
               <Tag color={selectedEntry.result === 'success' ? 'green' : 'red'}>
@@ -668,7 +675,7 @@ export function AuditLogPage({
                     <Text code>{selectedEntry.masked_value || '***'}</Text>
                   </Descriptions.Item>
                   <Descriptions.Item label="调阅业务理由">
-                    <Paragraph style={{ margin: 0, color: '#1d2129', background: '#f9f0ff', padding: 8, borderRadius: 4 }}>
+                    <Paragraph style={{ margin: 0, color: 'var(--ui-text)', background: '#f9f0ff', padding: 8, borderRadius: 4 }}>
                       {selectedEntry.reveal_reason}
                     </Paragraph>
                   </Descriptions.Item>
@@ -729,7 +736,7 @@ export function AuditLogPage({
             {/* 详细扩展 JSON Payload (只读不可编辑) */}
             {selectedEntry.detail && (
               <div style={{ marginTop: 12 }}>
-                <div style={{ fontSize: 12, fontWeight: 600, color: '#4e5969', marginBottom: 6 }}>
+                <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--ui-text-2)', marginBottom: 6 }}>
                   系统扩展审计上下文 (JSON 只读)
                 </div>
                 <pre

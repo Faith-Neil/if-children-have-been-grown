@@ -155,6 +155,55 @@ export function SkeletonView({
 export const PageSkeleton = SkeletonView;
 
 /* ========================================================================= */
+/* 1.5 StateCard 统一状态卡模板（空态 / 无权限 / 过期 / 只读共用）            */
+/* ========================================================================= */
+
+export type StateCardTone = 'neutral' | 'ai' | 'warn' | 'danger' | 'pass' | 'info';
+
+export interface StateCardProps {
+  tone?: StateCardTone;
+  icon?: ReactNode;
+  eyebrow?: ReactNode;
+  title?: ReactNode;
+  description?: ReactNode;
+  actions?: ReactNode;
+  footnote?: ReactNode;
+  compact?: boolean;
+  className?: string;
+  style?: CSSProperties;
+  testId?: string;
+}
+
+export function StateCard({
+  tone = 'neutral',
+  icon,
+  eyebrow,
+  title,
+  description,
+  actions,
+  footnote,
+  compact = false,
+  className = '',
+  style,
+  testId,
+}: StateCardProps) {
+  return (
+    <div
+      className={`ui-state-card tone-${tone}${compact ? ' is-compact' : ''} ${className}`.trim()}
+      style={style}
+      data-testid={testId}
+    >
+      {icon && <div className="ui-state-card-icon" aria-hidden="true">{icon}</div>}
+      {eyebrow && <div className="ui-state-card-eyebrow">{eyebrow}</div>}
+      {title && <div className="ui-state-card-title">{title}</div>}
+      {description && <div className="ui-state-card-desc">{description}</div>}
+      {actions && <div className="ui-state-card-actions">{actions}</div>}
+      {footnote && <div className="ui-state-card-footnote">{footnote}</div>}
+    </div>
+  );
+}
+
+/* ========================================================================= */
 /* 2. Empty 空态展示与创建引导                                              */
 /* ========================================================================= */
 

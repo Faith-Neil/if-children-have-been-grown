@@ -30,12 +30,14 @@ export interface PaperEditorHandle {
   caretOffset: () => number | null;
   selectedText: () => { start: number; end: number; text: string } | null;
   scrollToHeading: (number: string, title: string) => boolean;
+  scrollToCaret: () => boolean;
   scrollToDocumentStart: () => boolean;
   selectText: (phrase: string) => boolean;
 }
 
 interface Props {
   markdown: string;
+  title?: string;
   editable: boolean;
   generating: boolean;
   streamStage?: StreamingStage;
@@ -48,7 +50,7 @@ interface Props {
   onSectionChange?: (section: { key: string; number: string; title: string } | null) => void;
 }
 
-export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEditor({ markdown, editable, generating, streamStage = '', streamFinishing = false, waitingForFirstText = false, onChange, onActivity, onSelection, sectionHeadings = [], onSectionChange }, ref) {
+export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEditor({ markdown, title, editable, generating, streamStage = '', streamFinishing = false, waitingForFirstText = false, onChange, onActivity, onSelection, sectionHeadings = [], onSectionChange }, ref) {
   const incoming = useRef(markdown);
   incoming.current = markdown;
   const changeRef = useRef(onChange);
@@ -329,6 +331,19 @@ export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEd
       target.scrollIntoView({ block: 'center', behavior: 'smooth' });
       return true;
     },
+    scrollToCaret: () => {
+      const view = editor?.view;
+      const sheet = sheetRef.current;
+      if (!view || !sheet) return false;
+      const scroller = sheet.closest('.editor-scroll');
+      if (!(scroller instanceof HTMLElement)) return false;
+      const coords = view.coordsAtPos(view.state.selection.from);
+      view.focus();
+      const rect = scroller.getBoundingClientRect();
+      const next = scroller.scrollTop + (coords.top - rect.top) - scroller.clientHeight * 0.4;
+      scroller.scrollTo({ top: Math.max(0, next), behavior: 'smooth' });
+      return true;
+    },
     scrollToDocumentStart: () => {
       const surface = sheetRef.current?.querySelector('.paper-surface');
       if (!(surface instanceof HTMLElement)) return false;
@@ -360,6 +375,7 @@ export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEd
         data-page-count={pageCount}
         ref={sheetRef}
       >
+        {title && <h1 className="paper-doc-title">{title}</h1>}
         <div className={generating ? 'paper-editor-hidden' : undefined} aria-hidden={generating || undefined}>
           <EditorContent editor={editor} />
         </div>

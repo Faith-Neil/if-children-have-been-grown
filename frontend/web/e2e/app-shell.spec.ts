@@ -320,7 +320,7 @@ test('overview steps, pending mark and editor meta meet 4.5:1', async ({ page })
   const stepRatios = await steps.evaluateAll(readAll);
   expect(Math.min(...stepRatios)).toBeGreaterThanOrEqual(4.5);
   await tab(page, '编辑台');
-  const meta = page.locator('.document-subline').first();
+  const meta = page.getByTestId('word-count-text').first();
   await expect(meta).toBeVisible();
   expect(await meta.evaluate(read)).toBeGreaterThanOrEqual(4.5);
 });
