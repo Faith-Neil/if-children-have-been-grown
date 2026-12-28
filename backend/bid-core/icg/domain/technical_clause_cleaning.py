@@ -769,11 +769,17 @@ def clean_requirement_row(row: dict, page_text: str = "") -> dict[str, Any]:
     for signal in source_signals:
         if signal not in signals:
             signals.append(signal)
+    if "short_no_action" in signals:
+        # Validate the original enumeration instead of trusting a stored flag.
+        from icg.domain.technical_clause_extract import split_subjective
+        quote = str((row.get("source") or {}).get("quote") or "")
+        if text in split_subjective(quote):
+            signals.remove("short_no_action")
     if _valid_scoring_point_row(row):
         # 评分点采用独立完整性判定：名词短语（如「项目组织」）是合法得分要点，
         # 只有断 punctuation/括号/表格噪声等硬碎片信号才允许进入补全或过滤。
         signals = [signal for signal in signals if signal in _SCORING_POINT_HARD_SIGNALS]
-    if row.get("list_point") or len(row.get("sources") or []) > 1:
+    if len(row.get("sources") or []) > 1 and row.get("extract_source") != "regex_patch":
         # 枚举要点与多处原文互证的独立编号事项原则上是独立响应事项；但 2～5 字纯架构/方式名词或泛动词短语
         # （无数量、无宾语、无评分属性）仍是清单残片，不享受白名单豁免。
         signals = [signal for signal in signals if signal in _SCORING_POINT_HARD_SIGNALS]
@@ -848,8 +854,6 @@ def _row_independent_scoring_or_redline(row: dict) -> bool:
     """带独立评分属性或红线属性的条款：即使文本近乎包含，也不许并入其他条款——
     它们的评分点/废标约束必须独立挂载与核验，合并会让评分点或红线凭空消失。"""
     if row.get("score_item") or row.get("section_kind") == "scoring" or isinstance(row.get("score"), (int, float)):
-        return True
-    if row.get("list_point"):
         return True
     return bool(
         row.get("clause_role") == "rejection_constraint"

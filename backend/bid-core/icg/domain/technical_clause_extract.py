@@ -10,8 +10,8 @@ from difflib import SequenceMatcher
 from icg.domain.domain import new_id
 
 SPEC_LINE = re.compile(r"^(?:★\s*)?(\d+(?:\.\d+){0,3})[\s.、．]+(\S.{0,80})$")
-LIST_SPLIT = re.compile(r"[、，,；;]")
-LIST_HINT = re.compile(r"应包含|包括|服务方案|评分内容|详细评分|技术评分|服务内容")
+LIST_SPLIT = re.compile(r"[、；;]")
+LIST_HINT = re.compile(r"(?:应|须|需)(?:当)?(?:包含|包括)|(?:评分内容|详细评分|技术评分)\s*[:：]")
 SKIP_TITLE = re.compile(r"定义|封面|目录|报价|价格|客观分|资质|资格|证书|社保|发票|照片")
 PLAIN_SKIP = re.compile(r"^(封面|目录|目\s*录)$")
 CHAPTER_TITLE = re.compile(r"^(?:第[0-9一二三四五六七八九十]+[章节篇]\s*)?(技术服务方案|服务方案|技术方案)$")
@@ -274,16 +274,17 @@ def _kept(text: str) -> bool:
 
 
 def split_subjective(line: str) -> list[str]:
-    if not LIST_SPLIT.search(line) or DROP.search(line) or SKIP_TITLE.search(line):
+    hint = LIST_HINT.search(line)
+    if not hint or "|" in line or DROP.search(line) or SKIP_TITLE.search(line):
         return []
-    if not LIST_HINT.search(line) and not SERVICE.search(line):
+    enumeration = line[hint.end():].strip("：: ")
+    if re.search(r"[，,。].+|从而|同时|以便|对于", enumeration):
         return []
-    points = []
-    for index, part in enumerate(LIST_SPLIT.split(line)):
-        text = _point(part, index == 0)
-        if 2 <= len(text) <= 40 and _kept(text):
-            points.append(text)
-    return points if len(points) >= 2 else []
+    points = [_point(part, index == 0) for index, part in enumerate(LIST_SPLIT.split(enumeration))]
+    if len(points) < 2 or not all(2 <= len(point) <= 40 and _kept(point) for point in points):
+        return []
+    return points
+
 
 
 _TOC_DOT_LEADER = re.compile(r"[.…·]{4,}")
@@ -1011,6 +1012,14 @@ def extract_technical_clauses(pages: list[str]) -> list[TechnicalClause]:
     skip_number: str | None = None
     skip_plain = False
     for page, line in lines:
+        # A table's service description is a single source item. Its objects and
+        # purpose clauses belong to the description, not to independent rows.
+        cells = [cell.strip() for cell in line.split("|") if cell.strip()]
+        if len(cells) == 3 and re.fullmatch(r"\d+(?:\.\d+)*[.、]?", cells[0]):
+            title, description = cells[1:]
+            if len(description) >= 12 and _kept(title) and not SCORE_VALUE.search(line):
+                found.append(TechnicalClause(text=description, page=page, quote=line, kind="spec"))
+                continue
         numbered = SPEC_LINE.match(line)
         if numbered:
             number, title = numbered.group(1), numbered.group(2).strip()
@@ -1035,18 +1044,15 @@ def extract_technical_clauses(pages: list[str]) -> list[TechnicalClause]:
         skip_plain = False
         points = split_subjective(line)
         if points:
-            # ISSUE-069：拆分要点只在原文带评分信号时标 scoring，否则按 spec 技术事项处理。
-            point_kind = "spec"
             for point in points:
-                # ISSUE-069：枚举拆分要点（应包含A、B、C）是招标原文列举的独立响应事项，
-                # 标记 list_point 防止清洗合并链路把同类名词短语并入补全长句。
-                found.append(TechnicalClause(text=point, page=page, quote=line, kind=point_kind, extra={"list_point": True}))
+                found.append(TechnicalClause(text=point, page=page, quote=line, kind="spec"))
             continue
-        if _kept(line) and len(line) <= 80:
+        if _kept(line) and (len(line) <= 80 or re.search(r"^(?:每|定期|按期|按月|按季度)", line)):
             # ISSUE-069：无评分信号的幸存行不再盲标 scoring（实证产生 55 行假评分行）；
             # 命中 DROP 但含真实分值形态的行由 _scoring_exempt 豁免救回。
             kind = "scoring" if (_SCORING_HINT.search(line) or SCORE_VALUE.search(line)) else "spec"
-            found.append(TechnicalClause(text=_service_title(line), page=page, quote=line, kind=kind))
+            text = line if kind == "spec" and re.search(r"[，。；]", line) else _service_title(line)
+            found.append(TechnicalClause(text=text, page=page, quote=line, kind=kind))
     return _merge(found)
 
 
