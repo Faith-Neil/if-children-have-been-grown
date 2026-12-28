@@ -75,10 +75,12 @@ def test_invalid_or_foreign_llm_response_is_rejected_and_table_falls_back():
     content = "2 维保服务方案\n我司提供12个月原厂维保，按季度完成巡检并提交报告。\n"
     invalid_model = FakeJsonModel([{"id": "r1", "response": "我司太短。"}])
     rows = table_rows(dict(FALLBACK_DEVIATION_SAMPLE), workflow, content=content, model=invalid_model)
-    assert rows and "制定专项响应措施" in rows[0][2]
+    assert rows and "待人工核验" in rows[0][2]
+    assert "制定专项响应措施" not in rows[0][2]
+    assert invalid_model.calls == []
 
 
-def test_valid_llm_response_replaces_generic_fallback_without_foreign_words():
+def test_plausible_llm_response_cannot_fill_unrelated_section():
     workflow = _workflow()
     workflow.update({
         "requirements": {
@@ -90,10 +92,9 @@ def test_valid_llm_response_replaces_generic_fallback_without_foreign_words():
     response = "我司提供运维管理咨询服务，由项目总监组织月度巡检复盘、容量评估和性能优化建议，形成咨询记录、问题闭环清单与改进跟踪报告。"
     model = FakeJsonModel([{"id": "r1", "response": response}])
     rows = table_rows(dict(FALLBACK_DEVIATION_SAMPLE), workflow, content=content, model=model)
-    assert rows[0][2] == response
-    assert "历史做法" not in rows[0][2]
-    assert "甘肃" not in rows[0][2] and "农信" not in rows[0][2]
-    assert workflow["technical_deviation_llm_audit"]["accepted"] == 1
+    assert "待人工核验" in rows[0][2]
+    assert response not in rows[0][2]
+    assert model.calls == []
 
 
 def test_partial_rejection_is_not_cached_as_final_result():

@@ -30,6 +30,7 @@ _SYSTEM = """你是投标技术偏离表响应提炼器。只输出一个 JSON �
 4. 禁止出现“制定专项响应措施”“明确执行流程、责任分工、时限要求与交付记录”“详见对应章节正文”等机械套话；
 5. 禁止出现“历史做法”“历史标书”“负偏离”“不满足”“无法响应”“不能响应”；
 6. 不得改变 Global Fact Sheet 中的人员、期限、SLA、资产数量和评分决策；不得使用“杜绝”“完全避免”“无中断”“确保不发生”等正文未明确支撑的绝对化承诺。
+7. 如果本节正文没有对应的业务对象、动作及履约证据，不返回该条款；禁止从采购条款单独推导企业已具备资质、业绩或履约能力。
 句式参考（只学习结构，不得照抄）：服务类可写“我司承诺……，由……完成……，形成……报告/记录”；责任类可写“我司完全接受并遵守……，通过……机制预防风险，确保责任可追溯”。"""
 
 _MECHANICAL = re.compile(r"制定专项响应措施|明确执行流程、责任分工、时限要求与交付记录|详见对应章节正文")
@@ -37,7 +38,7 @@ _FORBIDDEN = re.compile(r"历史做法|历史标书|负偏离|不满足|无法�
 _ABSOLUTE = re.compile(r"杜绝|完全避免|无中断|确保不发生")
 _OBLIGATION = re.compile(r"违约|赔偿|保密|损失|责任|泄漏|泄露")
 _SERVICE_EVIDENCE = re.compile(r"巡检|复盘|优化|评估|报告|会议|演练|响应|审计|更换|诊断|热线|电话|每月|每季度|\d|项目总监|工程师")
-_PROMPT_VERSION = "t30-deviation-v7"
+_PROMPT_VERSION = "t30-deviation-v8-rc3"
 
 
 
@@ -91,6 +92,29 @@ def validate_llm_response(response: str, workflow: dict, source_body: str = "") 
     return True, ""
 
 
+def _grounded_response(candidate: str, clause: str, body: str) -> bool:
+    """只有本节事实足以支撑模型提炼才接受；不能用采购原文反证企业能力。"""
+    from icg.domain.technical_constraint_coverage import action_hits, feature_tokens
+    from icg.domain.technical_volume import _core_response_match, _GENERIC_ACTIONS
+    if not (_core_response_match(clause, body) and _core_response_match(clause, candidate)
+            and _core_response_match(candidate, body)):
+        return False
+    def quantities_in(value: str) -> set[str]:
+        return {re.sub(r"\s+", "", token) for token in re.findall(
+            r"\d+(?:\.\d+)?\s*(?:分钟|小时|工作日|天|月|年|人|名|次|台|套|%|％)?"
+            r"|每(?:日|天|周|月|季度|半年|年)|月度|季度|年度", value
+        )}
+    if not quantities_in(candidate) <= quantities_in(body):
+        return False
+    candidate_tokens = {item["key"] for item in feature_tokens(candidate)}
+    body_tokens = {item["key"] for item in feature_tokens(body)}
+    if not candidate_tokens <= body_tokens:
+        return False
+    candidate_actions = {hit["canonical"] for hit in action_hits(candidate)} - _GENERIC_ACTIONS - {"响应"}
+    body_actions = {hit["canonical"] for hit in action_hits(body)}
+    return candidate_actions <= body_actions
+
+
 def _fingerprint(content: str, entries: list[dict], fact_sheet: dict) -> str:
     payload = {
         "prompt_version": _PROMPT_VERSION,
@@ -101,6 +125,7 @@ def _fingerprint(content: str, entries: list[dict], fact_sheet: dict) -> str:
                 "id": str(item.get("id") or ""),
                 "clause": str(item.get("clause") or ""),
                 "section": str(item.get("section_key") or ""),
+                "require_source_grounding": bool(item.get("require_source_grounding")),
             }
             for item in entries
         ],
@@ -230,6 +255,10 @@ def refine_deviation_fallbacks(model: Any, workflow: dict, content: str, entries
             candidate = parsed.get(rid) or ""
             ok, reason = validate_llm_response(candidate, workflow, str(item.get("body") or ""))
             kind = clause_response_kind(str(item.get("clause") or ""))
+            if ok and item.get("require_source_grounding") and not _grounded_response(
+                candidate, str(item.get("clause") or ""), str(item.get("body") or "")
+            ):
+                ok, reason = False, "source_not_grounded"
             if ok and kind == "obligation" and "完全接受并遵守" not in candidate:
                 ok, reason = False, "missing_accept_obligation"
             if ok and kind == "service" and not _SERVICE_EVIDENCE.search(candidate):

@@ -2563,13 +2563,6 @@ _CLAUSE_FRAGMENT_START = re.compile(
     r"^(?:[a-z]{1,4}(?=[\u4e00-\u9fff])|件|为|在|但仍|仅|才能|月|标活动|息中心|质量以|服务中|保障|协商|升级|做相应|加\d)"
 )
 _CLAUSE_FRAGMENT_END = re.compile(r"(?:\*|内|中|的|、|，|：|;|；)$")
-_TOKEN = re.compile(r"[A-Za-z0-9]+|[\u4e00-\u9fff]{2,}")
-# ISSUE-076 T02：停用词表只保留通用语言成分，严禁样本专名与单一项目领域词
-# （原「昆明/航空」为样本过拟合专名、「数据库/一体机」为单一项目领域词，已清除）。
-_TOKEN_STOP = {
-    "项目", "服务", "要求", "招标", "投标", "文件", "内容", "提供", "进行", "相关", "本方", "甲方", "乙方",
-    "有限公司",
-}
 
 
 def _plain_text(text: str) -> str:
@@ -2655,14 +2648,49 @@ def complete_clause_text(row: dict) -> str:
     return (best or text or quote)[:200]
 
 
+# 保留通用停用词契约；业务对象、产品和行业专名不列入停用词。
+_TOKEN_STOP = {
+    "项目", "服务", "要求", "招标", "投标", "文件", "内容", "提供", "进行",
+    "相关", "本方", "甲方", "乙方", "有限公司",
+}
+
+# 仅用业务核心词判定是否存在候选证据；通用套话、时间单位、数字不能单独成立。
+_CORE_STOP = re.compile(
+    r"投标人|供应商|服务商|承包人|招标方|招标人|我司|我方|本公司|我公司|本项目|项目|本节|"
+    r"技术要求|服务要求|招标文件|投标文件|要求|提供|进行|相关|能够|必须|应当|需要|确保|"
+    r"不少于|不低于|不超过|每季度|每月|每周|每天|每年|小时|分钟|服务|内容|措施|方案|"
+    r"一项|一份|一次|一套|一名|一个|按期|持续"
+)
+_GENERIC_ACTIONS = {"覆盖", "支持", "实施", "完成", "交付", "记录", "报告"}
+
+
 def _query_tokens(text: str) -> set[str]:
-    tokens = set()
-    for token in _TOKEN.findall(str(text or "")):
-        token = token.strip().lower()
-        if len(token) < 2 or token in _TOKEN_STOP:
-            continue
-        tokens.add(token)
+    from icg.domain.technical_constraint_coverage import action_hits, feature_tokens
+    clean = _CORE_STOP.sub(" ", str(text or ""))
+    # 数值和单位不是业务对象；去掉完整量化跨度，避免“1年质保”被切成“年质保”。
+    clean = re.sub(
+        r"\d+(?:\.\d+)?\s*(?:个工作日|工作日|自然日|分钟|小时|钟头|个月|周|月|年|天|日|人|名|次|台|套|项|%|％)",
+        " ", clean,
+    )
+    tokens = {str(item["key"]).lower() for item in feature_tokens(clean)}
+    for run in re.findall(r"[\u4e00-\u9fff]+", clean):
+        if len(run) >= 2 and run not in _TOKEN_STOP:
+            tokens.add(run)
+        # 仅去掉通用测量属性后缀，不扩成任意两字重合：质保期/质保共享同一业务对象。
+        entity = re.sub(r"(?:时限|期限|时间|频次|频率|数量|周期|期)$", "", run)
+        if len(entity) >= 2 and entity not in _TOKEN_STOP:
+            tokens.add(entity)
+        tokens.update(run[i:i + 3] for i in range(len(run) - 2)
+                      if run[i:i + 3] not in _TOKEN_STOP)
+    tokens.update(
+        "action:" + str(hit["canonical"]) for hit in action_hits(clean)
+        if hit["canonical"] not in _GENERIC_ACTIONS
+    )
     return tokens
+
+
+def _core_response_match(clause: str, candidate: str) -> bool:
+    return bool(_query_tokens(clause) & _query_tokens(candidate))
 
 
 def _response_units(body: str) -> list[dict]:
@@ -2752,6 +2780,8 @@ def _anchor_mismatch(clause: str, candidate: str) -> bool:
 
 
 def _match_response_unit(clause: str, units: list[str]) -> str:
+    from icg.domain.technical_response_distill import qualification_requirement
+    requires_qualification = qualification_requirement({"text": clause})
     q_tokens = _query_tokens(clause)
     q_numbers = set(re.findall(r"\d+(?:\.\d+)?", clause))
     best = ""
@@ -2760,8 +2790,12 @@ def _match_response_unit(clause: str, units: list[str]) -> str:
         plain = _plain_text(unit.get("text") or "")
         if len(plain) < 10 or _anchor_mismatch(clause, plain):
             continue
-        score = _overlap(clause, plain)
         c_tokens = _query_tokens(plain)
+        if not q_tokens & c_tokens:
+            continue
+        if requires_qualification and not qualification_requirement({"text": plain}):
+            continue
+        score = _overlap(clause, plain)
         if q_tokens and c_tokens:
             common = q_tokens & c_tokens
             score += min(0.32, 0.08 * len(common))
@@ -2787,7 +2821,7 @@ def _match_response_unit(clause: str, units: list[str]) -> str:
             score -= 0.08
         if score > best_score:
             best, best_score = str(unit.get("response") or plain), score
-    return best if best_score >= 0.16 else ""
+    return best if best_score >= 0.22 else ""
 
 
 def _truncate_complete_sentence(text: str, limit: int = 160) -> str:
@@ -2834,13 +2868,8 @@ def _shape_response_sentence(text: str, clause: str) -> str:
 
 
 def _fallback_clause_response(clause: str) -> str:
-    raw_short = _strip_list_prefix(clause)
-    short = raw_short[:58].rstrip("，。；; ")
-    if len(raw_short) > 58:
-        short += "等要求"
-    if not short:
-        short = "对应招标条款"
-    return f"我司已针对“{short}”制定专项响应措施，明确执行流程、责任分工、时限要求与交付记录，详见对应章节正文。"
+    # 没有本标正文证据的应答不是技术响应。
+    return "待人工核验（本节正文未找到对应响应）"
 
 
 def _content_response_detail(content: str, heading: dict, row: dict, markers: frozenset | None = None) -> tuple[str, str]:
@@ -2857,7 +2886,8 @@ def _content_response_detail(content: str, heading: dict, row: dict, markers: fr
         #    直接保持 unavailable，避免拿别节内容冒充本节响应；
         marker = f"{number} {title}".strip()
         section_exists = bool(number) and any(normalize_heading_line(line) == normalize_heading_line(marker) for line in content.splitlines())
-        if section_exists:
+        structured = bool(number) and any(_boundary(line, markers) for line in content.splitlines())
+        if section_exists or structured:
             return "待生成后回填", "unavailable"
         # b) 无小节结构的扁平正文（编辑台直写/短章）：按整章正文提炼。
         body = content
@@ -2866,9 +2896,7 @@ def _content_response_detail(content: str, heading: dict, row: dict, markers: fr
         return "待生成后回填", "unavailable"
     clause = complete_clause_text(row)
     picked = _match_response_unit(clause, _response_units(body))
-    if not picked:
-        # 目录挂载偶发偏节时，先在整章正文找同一事实句；找不到再走条款兜底，避免错配成无关SLA。
-        picked = _match_response_unit(clause, _response_units(content))
+    # 章节引用必须与响应同源。本节没命中不能借另一节的句段填进本节。
     if not picked:
         if flat_retreat:
             # 扁平整章回退也未命中实质内容：诚实 unavailable——严禁用
@@ -2900,6 +2928,9 @@ def _cell(header: str, heading: dict, row: dict, sample: dict, *, content: str =
         # 必须先按条款列填充，不能被其中“偏离”两字带偏到偏离列。
         return complete_clause_text(row)
     if "偏离说明" in header:
+        if row.get("response_type") == "not_applicable":
+            reason = str(row.get("deviation_reason") or "").strip()
+            return "不适用" + (f"：{reason}" if reason else "")
         # 五列样表只有合并的「偏离说明」列，不能只写原因而省掉偏离结论；
         # 否则评委看到的是空偏离列。核心项资料不足仍严禁负偏离。
         label = "无偏离" if ((row.get("response_type") or "comply") == "comply" or (critical(row) and row.get("response_type") == "deviate")) else TABLE_LABEL.get(row.get("response_type") or "", "")
@@ -2914,6 +2945,8 @@ def _cell(header: str, heading: dict, row: dict, sample: dict, *, content: str =
             return ""
         return str(row.get("deviation_reason") or "")
     if "偏离" in header:
+        if row.get("response_type") == "not_applicable":
+            return "不适用"
         # 核心实质性条款严禁负偏离：资料不足默认无偏离并附人工确认标记（说明列）
         if critical(row) and row.get("response_type") == "deviate":
             return "无偏离"
@@ -3008,25 +3041,34 @@ def table_rows(sample: dict, workflow: dict, *, content: str = "", model: Any = 
     entries = _deviation_entries(sample, workflow)
     foreign = list(workflow.get("foreign_entity_names") or [])
 
-    # 先跑确定性主干。只有落入通用兜底模板的条款进入 LLM 兜底池，高置信度命中不重复调用模型。
+    # 确定性主干优先；只有正文存在同一业务核心但未成功提炼的条款进入 LLM 兜底池。
     deterministic: dict[str, str] = {}
     fallback_pool: list[dict] = []
     # 偏离表节正文定位必须传目录真实标题行（Devin Review 终板修复2）：
     # 否则 `1.1 巡检安排` 下紧接的内嵌编号小标题 `1.1.1 巡检步骤` 会被误切为节边界，
     # 本节正文被判空并输出「待生成后回填」。
     tr_markers = outline_heading_markers(workflow.get("technical_outline") or {})
+    from icg.domain.technical_response_distill import qualification_evidence_pending
     for heading, row, clause_text in entries:
         rid = str(row.get("id") or "")
+        if row.get("response_type") == "not_applicable":
+            deterministic[rid] = str(row.get("deviation_reason") or "").strip() or "不适用（待人工确认说明）"
+            continue
+        if qualification_evidence_pending(workflow, row):
+            deterministic[rid] = "待人工核验（资质或业绩依据待补）"
+            continue
         response, source = _content_response_detail(content, heading, row, tr_markers)
         deterministic[rid] = response
-        if source == "fallback":
+        body = section_body(content, str(heading.get("number") or ""), str(heading.get("title") or ""), tr_markers)
+        if source == "fallback" and _core_response_match(clause_text, body):
             fallback_pool.append({
                 "id": rid,
                 "clause": clause_text,
                 "section_key": _leaf_key(heading),
                 "section_number": str(heading.get("number") or ""),
                 "section_title": str(heading.get("title") or ""),
-                "body": section_body(content, str(heading.get("number") or ""), str(heading.get("title") or ""), tr_markers),
+                "body": body,
+                "require_source_grounding": True,
             })
 
     llm_responses: dict[str, str] = {}

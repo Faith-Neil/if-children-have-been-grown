@@ -15,7 +15,8 @@ PENDING = "pending_review"
 
 
 def section_body_hash(body: str) -> str:
-    return hashlib.sha256((body or "").strip().encode("utf-8")).hexdigest()[:16]
+    # 证据与匹配口径已变化，拒绝复用旧版本宽松匹配产生的已响应投影。
+    return hashlib.sha256(("rc3-a4:" + (body or "").strip()).encode("utf-8")).hexdigest()[:16]
 
 
 _QUANTITY_TOKEN = re.compile(r"\d+(?:\.\d+)?\s*(?:分钟|小时|钟头|分|个工作日|工作日|自然日|周|个月|月|年|天|日|人|名|次|台|套|项|%|％|TB|GB|MB)", re.IGNORECASE)
@@ -32,6 +33,37 @@ def _row_ledger_entries(workflow: dict | None, row: dict) -> list[dict]:
         entry for entry in ledger_entries(workflow)
         if rid in [str(item) for item in (entry.get("source_requirement_ids") or [])]
     ]
+
+
+_QUALIFICATION = re.compile(r"资质|业绩|案例证明|项目案例|证书|资格证明|认证证明|授权函|原厂授权")
+
+
+def qualification_requirement(row: dict, entries: list[dict] | None = None) -> bool:
+    """以已有条款、证据分类为准，不依赖特定客户或技术产品名。"""
+    text = str(row.get("extracted_summary") or row.get("text") or "")
+    return bool(
+        str(row.get("category") or "") == "qualification"
+        or _QUALIFICATION.search(text)
+        or any(entry.get("category") == "qualification_or_case" for entry in (entries or []))
+    )
+
+
+def qualification_evidence_pending(workflow: dict | None, row: dict) -> bool:
+    entries = _row_ledger_entries(workflow, row)
+    if not qualification_requirement(row, entries):
+        return False
+    if row.get("evidence_status") in {"tender_only", "missing_evidence"}:
+        return True
+    if any(entry.get("evidence_status") in {"tender_only", "missing_evidence"}
+           or entry.get("stance") == "missing_evidence" or entry.get("decision") == "reject"
+           for entry in entries):
+        return True
+    if entries:
+        return not any(entry.get("evidence_status") in {"ready", "company_profile"}
+                       for entry in entries)
+    # 招标原文或正文自述不是企业资质/业绩证据；没有企业证据只能待核。
+    return not bool(row.get("evidence_ids")
+                    or row.get("evidence_status") in {"ready", "company_profile"})
 
 
 def _validation_text(entry: dict, row: dict) -> str:
@@ -145,6 +177,8 @@ def effective_response_type(row: dict, task: dict, section_body: str, workflow: 
         # SSOT 契约：章节尚未生成正文且无人工矩阵判定时不得投影任何 response_type；
         # 只有正文已生成时，matched→comply、未覆盖/冲突/缺证据→pending_review。
         return None
+    if qualification_evidence_pending(workflow, row):
+        return PENDING
     from icg.domain.technical_volume import _content_response_detail
     _text, status = _content_response_detail(section_body, {}, row)
     if status != "matched":
@@ -250,6 +284,8 @@ def coverage_response_type(row: dict, task: dict, content: str, outline: dict, w
     heading = headings.get(str(task.get("task_id") or "")) or {}
     from icg.domain.technical_volume import section_body_for
     body = section_body_for(content, outline, heading) if heading else ""
+    if body.strip() and body.strip() != "待补" and qualification_evidence_pending(workflow, row):
+        return PENDING
     stored = (task.get("distilled_response_types") or {}).get(rid)
     ledger = (((workflow or {}).get("technical_facts") or {}).get("commitment_ledger") or {})
     ledger_version = ledger.get("version")
