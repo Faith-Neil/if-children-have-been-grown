@@ -10,8 +10,8 @@ from difflib import SequenceMatcher
 from icg.domain.domain import new_id
 
 SPEC_LINE = re.compile(r"^(?:★\s*)?(\d+(?:\.\d+){0,3})[\s.、．]+(\S.{0,80})$")
-LIST_SPLIT = re.compile(r"[、，,；;]")
-LIST_HINT = re.compile(r"应包含|包括|服务方案|评分内容|详细评分|技术评分|服务内容")
+LIST_SPLIT = re.compile(r"[、；;]")
+LIST_HINT = re.compile(r"(?:应|须|需)(?:当)?(?:包含|包括)|(?:评分内容|详细评分|技术评分)\s*[:：]")
 SKIP_TITLE = re.compile(r"定义|封面|目录|报价|价格|客观分|资质|资格|证书|社保|发票|照片")
 PLAIN_SKIP = re.compile(r"^(封面|目录|目\s*录)$")
 CHAPTER_TITLE = re.compile(r"^(?:第[0-9一二三四五六七八九十]+[章节篇]\s*)?(技术服务方案|服务方案|技术方案)$")
@@ -274,16 +274,17 @@ def _kept(text: str) -> bool:
 
 
 def split_subjective(line: str) -> list[str]:
-    if not LIST_SPLIT.search(line) or DROP.search(line) or SKIP_TITLE.search(line):
+    hint = LIST_HINT.search(line)
+    if not hint or "|" in line or DROP.search(line) or SKIP_TITLE.search(line):
         return []
-    if not LIST_HINT.search(line) and not SERVICE.search(line):
+    enumeration = line[hint.end():].strip("：: ")
+    if re.search(r"[，,。].+|从而|同时|以便|对于", enumeration):
         return []
-    points = []
-    for index, part in enumerate(LIST_SPLIT.split(line)):
-        text = _point(part, index == 0)
-        if 2 <= len(text) <= 40 and _kept(text):
-            points.append(text)
-    return points if len(points) >= 2 else []
+    points = [_point(part, index == 0) for index, part in enumerate(LIST_SPLIT.split(enumeration))]
+    if len(points) < 2 or not all(2 <= len(point) <= 40 and _kept(point) for point in points):
+        return []
+    return points
+
 
 
 _TOC_DOT_LEADER = re.compile(r"[.…·]{4,}")
@@ -595,6 +596,14 @@ def extract_scoring_rows(pages: list[str]) -> list[TechnicalClause]:
         ))
     machine_rows = _extract_scoring_rows_state_machine(pages)
     for clause in machine_rows:
+        # For an explicit score-column row, the column parser owns the label and
+        # score. The state machine can mistake award conditions for another item.
+        if clause.extra.get("scoring_physical_row") and any(
+            row.page == clause.page and row.quote == clause.quote
+            and row.extract_source == "scoring_table"
+            for row in found
+        ):
+            continue
         keys = {
             scoring_identity(clause.extra.get("score_item") or ""),
             scoring_identity(clause.text),
@@ -665,15 +674,18 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
     单元格语义：部分总分格（技术部分（30分））与条款号格（2.2.4(1)）不是评分项，
     评分项取该行第一个跳过分值格之后的分值承载格，其余长格并入评分标准。
     """
-    from icg.domain.scoring_table import part_hint_from_heading
+    from icg.domain.scoring_table import explicit_price_item, part_hint_from_heading
     found: list[TechnicalClause] = []
     in_scoring = False
     part_context = ""
+    table_number = 0
+    section_number = ""
     idle = 0
     parent_item = ""
     parent_score: float | None = None
     mixed_entries = _embedded_mixed_entries(pages)
     mixed_lines = {(page, original) for page, original, _line, _hits, _part in mixed_entries}
+    structured_items: dict[tuple[int, str], tuple[str, float, str]] = {}
 
     def part_total_cell(cell: str):
         return _PART_TOTAL.match(re.sub(r"[\s|]+", "", cell))
@@ -711,6 +723,7 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
                     parent_score = None
                 part_context = heading_part
             if _SCORING_TABLE_HEAD.search(line) and ("|" in line or len(compact) <= 30):
+                table_number += 1
                 in_scoring = True
                 idle = 0
                 continue
@@ -736,15 +749,15 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
                 continue
             if _PART_TOTAL.match(compact):
                 continue
-            normalized_line = _normalized_embedded_score_text(line)
-            embedded_hits = _embedded_score_hits(normalized_line)
-            if (len(line) >= 20 and len(embedded_hits) > 1
-                    and (page_no, original_line) in mixed_lines
-                    and not (len(line) <= 400 and "|" in line)):
-                continue
-            cells = [cell.strip() for cell in line.strip().strip("|").split("|") if cell.strip()]
-            if not cells:
-                continue
+            # Retain empty internal cells from merged table rows.
+            table_line = line.strip()
+            if table_line.startswith("|"):
+                table_line = table_line[1:]
+            if table_line.endswith("|"):
+                table_line = table_line[:-1]
+            cells = [cell.strip() for cell in table_line.split("|")]
+            if "|" in line and re.fullmatch(r"\d+(?:\.\d+)+(?:\([^()]+\))?", cells[0]):
+                section_number = cells[0]
             # 行内部分总分格先更新上下文（技术部分（30分）/商务部分（20分）常与本部分首项同行）。
             for cell in cells:
                 matched_part = part_total_cell(cell)
@@ -754,12 +767,16 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
                         parent_item = ""
                         parent_score = None
                     part_context = matched_part.group(1)
+            normalized_line = _normalized_embedded_score_text(line)
+            embedded_hits = _embedded_score_hits(normalized_line)
+            if (len(line) >= 20 and len(embedded_hits) > 1
+                    and (page_no, original_line) in mixed_lines
+                    and "|" not in line):
+                continue
             # ISSUE-084 终验 P0-2：商务/价格分区行不再解析即丢——无分值列评分表按分工红线
             # 整体让位状态机，若此处再跳过，商务资质/业绩行将没有任何解析器覆盖（结构性漏行）。
             # 行携带准确 volume 完整保留；技术挂载由下游 volume 门禁统一拦截。
             part_volume = {"商务部分": "business", "价格部分": "price"}.get(part_context, "")
-            if _objective_row(line) and not part_volume:
-                continue
             # 单元格归类：跳过分值格/条款号格/部分总分格；首个分值承载格为评分项。
             score_cells: list[tuple[str, float, object]] = []
             rest: list[str] = []
@@ -868,10 +885,23 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
             if len(label) > 60:
                 label = label[:60]
             criteria = "；".join(piece for piece in rest if piece)[:400]
+            if explicit_price_item(label):
+                part_volume = "price"
             if _objective_row(label) and not part_volume:
                 continue
-            is_sub = bool(_SCORE_RANGE.search(line)) and score <= 4
+            is_sub = bool(_SCORE_RANGE.search(label_cell)) and score <= 4
+            physical_row = {
+                "page": page_no,
+                "table": table_number,
+                "section": section_number,
+                "line": line_index + 1,
+                "part": part_context,
+                "item": _matter_key(label),
+                "score": score,
+            } if "|" in line else None
             row_volume = part_volume or "technical"
+            if physical_row:
+                structured_items[(page_no, original_line)] = (_matter_key(label), score, part_context)
             if score >= 3 and len(label) <= 24 and not is_sub:
                 parent_item = label
                 parent_score = score
@@ -879,7 +909,7 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
                     text=label, page=page_no, quote=original_line.strip()[:400], kind="scoring",
                     extract_source="scoring_rule",
                     extra={"score_item": label, "score": score, "criteria": criteria, "scoring_group": True, "volume": row_volume,
-                       "volume_defaulted": not part_volume},
+                       "volume_defaulted": not part_volume, "scoring_physical_row": physical_row},
                 ))
                 continue
             if parent_item and (is_sub or score <= (parent_score or 0) / 2) and not label.startswith(parent_item):
@@ -893,10 +923,27 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
                 text=label, page=page_no, quote=original_line.strip()[:400], kind="scoring",
                 extract_source="scoring_rule",
                 extra={"score_item": score_item, "score": score, "criteria": criteria, "volume": row_volume,
-                       "volume_defaulted": not part_volume},
+                       "volume_defaulted": not part_volume, "scoring_physical_row": physical_row},
             ))
 
-    found.extend(_embedded_rows_from_entries(mixed_entries))
+    for page_no, original_line, line, hits, part in mixed_entries:
+        structured = structured_items.get((page_no, original_line))
+        if structured:
+            label, score, part = structured
+            # A second criterion must start a new table cell. Scored phrases
+            # inside explanatory prose remain part of the original criterion.
+            covered = (_matter_key(label), score)
+            hits = [
+                hit for hit in hits
+                if (_matter_key(hit["item"]), hit["score"]) == covered
+                or not line[line.rfind("|", 0, hit["start"]) + 1:hit["start"]].strip()
+            ]
+            found.extend(
+                row for row in _embedded_rows_from_entries([(page_no, original_line, line, hits, part)])
+                if (_matter_key(row.text), row.extra["score"]) != covered
+            )
+        else:
+            found.extend(_embedded_rows_from_entries([(page_no, original_line, line, hits, part)]))
     return found
 
 def _normalized_embedded_score_text(line: str) -> str:
@@ -1011,6 +1058,14 @@ def extract_technical_clauses(pages: list[str]) -> list[TechnicalClause]:
     skip_number: str | None = None
     skip_plain = False
     for page, line in lines:
+        # A table's service description is a single source item. Its objects and
+        # purpose clauses belong to the description, not to independent rows.
+        cells = [cell.strip() for cell in line.split("|") if cell.strip()]
+        if len(cells) == 3 and re.fullmatch(r"\d+(?:\.\d+)*[.、]?", cells[0]):
+            title, description = cells[1:]
+            if len(description) >= 12 and _kept(title) and not SCORE_VALUE.search(line):
+                found.append(TechnicalClause(text=description, page=page, quote=line, kind="spec"))
+                continue
         numbered = SPEC_LINE.match(line)
         if numbered:
             number, title = numbered.group(1), numbered.group(2).strip()
@@ -1035,18 +1090,15 @@ def extract_technical_clauses(pages: list[str]) -> list[TechnicalClause]:
         skip_plain = False
         points = split_subjective(line)
         if points:
-            # ISSUE-069：拆分要点只在原文带评分信号时标 scoring，否则按 spec 技术事项处理。
-            point_kind = "spec"
             for point in points:
-                # ISSUE-069：枚举拆分要点（应包含A、B、C）是招标原文列举的独立响应事项，
-                # 标记 list_point 防止清洗合并链路把同类名词短语并入补全长句。
-                found.append(TechnicalClause(text=point, page=page, quote=line, kind=point_kind, extra={"list_point": True}))
+                found.append(TechnicalClause(text=point, page=page, quote=line, kind="spec"))
             continue
-        if _kept(line) and len(line) <= 80:
+        if _kept(line) and (len(line) <= 80 or re.search(r"^(?:每|定期|按期|按月|按季度)", line)):
             # ISSUE-069：无评分信号的幸存行不再盲标 scoring（实证产生 55 行假评分行）；
             # 命中 DROP 但含真实分值形态的行由 _scoring_exempt 豁免救回。
             kind = "scoring" if (_SCORING_HINT.search(line) or SCORE_VALUE.search(line)) else "spec"
-            found.append(TechnicalClause(text=_service_title(line), page=page, quote=line, kind=kind))
+            text = line if kind == "spec" and re.search(r"[，。；]", line) else _service_title(line)
+            found.append(TechnicalClause(text=text, page=page, quote=line, kind=kind))
     return _merge(found)
 
 
@@ -1551,9 +1603,33 @@ def apply_technical_extract(
             return bool(left and right and left in {"technical", "business", "price"}
                         and right in {"technical", "business", "price"} and left != right)
 
-        exact_candidates = [c for c in clauses if _exact_hit(c) and not _volume_conflicts(c)]
+        physical_row = clause.extra.get("scoring_physical_row")
+
+        def _same_source_row(candidate) -> bool:
+            if not physical_row or candidate.page != clause.page or not _exact_hit(candidate):
+                return False
+            candidate_identity = candidate.extra.get("scoring_physical_row")
+            if candidate_identity:
+                return candidate_identity == physical_row
+            quote = re.sub(r"[\s|]+", "", candidate.quote or "")
+            original_quote = re.sub(r"[\s|]+", "", clause.quote or "")
+            # Only use a quoted source anchor to override a conflicting volume.
+            # A title alone is ambiguous when two sections use the same label.
+            return len(quote) >= 12 and quote in original_quote and quote.count("分") > 0
+
+        same_row_candidates = [candidate for candidate in clauses if _same_source_row(candidate)]
+        exact_candidates = [
+            candidate for candidate in clauses
+            if _exact_hit(candidate) and not _volume_conflicts(candidate)
+            and not (physical_row and candidate.extra.get("scoring_physical_row")
+                     and candidate.extra["scoring_physical_row"] != physical_row)
+        ]
         target = None
-        if exact_candidates:
+        if len(same_row_candidates) == 1:
+            target = same_row_candidates[0]
+            if not clause.extra.get("volume_defaulted"):
+                target.extra["volume"] = clause.extra["volume"]
+        elif exact_candidates:
             target = next(
                 (c for c in exact_candidates if c.kind == "scoring" or c.extra.get("score_item")),
                 exact_candidates[0],
@@ -1569,6 +1645,8 @@ def apply_technical_extract(
                     target = existing
                     break
         if target is not None:
+            if physical_row:
+                target.extra["scoring_physical_row"] = physical_row
             _merge_scoring_metadata(target, clause)
         else:
             clauses.append(clause)
@@ -1693,6 +1771,8 @@ def apply_technical_extract(
             "file_id": file_id, "page": clause.page, "quote": clause.quote,
             "kind": clause.kind, "chunk_id": chunk_id,
         }
+        if clause.extra.get("scoring_physical_row"):
+            source["scoring_physical_row"] = {"file_id": file_id, **clause.extra["scoring_physical_row"]}
         if clause.extract_source:
             source["extract_source"] = clause.extract_source
         # Devin Review 二轮修复3：落库去重同样按评分项身份严格匹配——matter_key 精确相等才命中；
@@ -1716,6 +1796,10 @@ def apply_technical_extract(
                     continue
                 for row in rows:
                     if str(matter) == key:
+                        row_identity = (row.get("source") or {}).get("scoring_physical_row")
+                        identity = source.get("scoring_physical_row")
+                        if row_identity and identity and row_identity != identity:
+                            continue
                         if _cross_score_item_conflict(row, clause) or _volume_conflicts(row):
                             continue
                         return row

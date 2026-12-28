@@ -120,7 +120,7 @@ def _fragment_clause(text: str) -> bool:
     blob = str(text or "").strip()
     if not blob:
         return True
-    if blob.startswith(("（", "(", "、", "，", ",", "-", "—")):
+    if blob.startswith(("（", "(", "、", "，", ",", "-", "—", "从而", "同时", "以便")):
         return True
     if len(blob) <= 10 and not _re.search(r"(提供|执行|完成|响应|支持|服务|保障|实施|提交|满足)", blob):
         return True
@@ -143,6 +143,15 @@ def build_response_tasks(rows: list[dict]) -> list[dict]:
             from icg.domain.technical_scope import scoring_volume_allows_mount
             if not scoring_volume_allows_mount(row):
                 continue
+        if row.get("extract_source") == "regex_patch" and not (
+            row.get("score_item") or row.get("section_kind") == "scoring"
+            or row.get("is_rejection_criterion")
+        ) and (
+            row.get("clause_fragment")
+            or str(row.get("text") or "").strip().startswith(("从而", "同时", "以便"))
+            or (row.get("list_point") and _fragment_clause(str(row.get("text") or "")))
+        ):
+            continue
         theme = _theme_for(row)
         buckets.setdefault(theme, []).append(row)
 

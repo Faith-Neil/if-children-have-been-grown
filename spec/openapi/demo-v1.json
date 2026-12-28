@@ -68222,6 +68222,12 @@
             "description": "目录不是模型编的原因：模型编排中、未调用或失败；模型目录为空",
             "default": ""
           },
+          "outline_model_error": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Outline Model Error",
+            "description": "模型目录失败及逐批挂载诊断"
+          },
           "technical_outline": {
             "anyOf": [
               {

@@ -443,8 +443,8 @@ def test_extract_mass_timeout_completes_degraded_not_clean(client, monkeypatch):
     assert state["extract_degraded"] is True
     assert state["extract_timeout_count"] >= 1
     if state.get("technical_outline"):
-        # 模型超时失败不再写 rule_fallback 兜底树：可见目录保持规则草稿，失败状态独立上浮。
-        assert state["technical_outline"]["outline_source"] in ("rule", "rule_fallback")
+        assert state["technical_outline"]["outline_source"] == ""
+        assert not state["technical_outline"]["headings"]
         assert state["tree_model_failed"] is True
 
 
@@ -478,8 +478,8 @@ SINGLE_QUOTED_TREE = (
 )
 
 
-def test_usable_model_schedules_tree_and_rule_draft_is_labelled_while_it_runs(client, monkeypatch):
-    """有可用本地模型时必须发 TREE；TREE 返回前目录只是规则草稿，工作区要说明原因，不能像已定稿的规则目录。"""
+def test_usable_model_schedules_tree_and_exposes_pending_outline(client, monkeypatch):
+    """有可用本地模型时必须发 TREE，等待时只暴露待生成状态。"""
     _technical_job.monkeypatch = monkeypatch
     service = client.app.state.service
     model = _TreeModel(service.repository, SINGLE_QUOTED_TREE)
@@ -502,7 +502,9 @@ def test_usable_model_schedules_tree_and_rule_draft_is_labelled_while_it_runs(cl
         watcher.join(timeout=30)
     # ISSUE-060 两阶段契约：阶段一骨架 + 阶段二挂载，恰好两次 TREE 调用。
     assert model.tree_calls == 2
-    assert seen["outline_source"] != "model"
+    assert not seen.get("outline_source")
+    assert not seen["technical_outline"]["headings"]
+    assert not seen["plan_confirmed"]
     assert "正在编排" in seen["outline_reason"]
     assert "正在编排" in seen["technical_outline"]["outline_reason"]
     assert job["status"] == "completed" and job.get("error") in (None, {}), job
@@ -512,9 +514,8 @@ def test_usable_model_schedules_tree_and_rule_draft_is_labelled_while_it_runs(cl
     assert "数据库巡检服务" in [item["title"] for item in state["technical_outline"]["headings"]]
 
 
-def test_tree_timeout_keeps_rule_draft_with_explicit_failure(client, monkeypatch):
-    """真实适配器超时（ISSUE-060）：绝不静默写通用规则目录冒充成功——可见目录保持解析期规则草稿，
-    tree_model_failed/原因/错误链上浮，前端凭此给「重新生成目录」入口。"""
+def test_tree_timeout_leaves_no_rule_draft_and_exposes_failure(client, monkeypatch):
+    """模型超时保留重跑入口和诊断，首次解析不生成规则目录。"""
     from icg.infra.openai_model import RetryableModelError
 
     _technical_job.monkeypatch = monkeypatch
@@ -522,8 +523,8 @@ def test_tree_timeout_keeps_rule_draft_with_explicit_failure(client, monkeypatch
     job, state = _technical_job(client, model)
     assert model.tree_calls >= 1
     assert job["status"] == "completed" and job["error"]["code"] == "TREE_MODEL_FAILED", job
-    # 可见目录仍是解析期规则草稿（rule），失败状态独立成字段，不伪装成可用模型目录。
-    assert state["outline_source"] == "rule"
+    assert state["outline_source"] == ""
+    assert not state["plan_confirmed"]
     assert state["tree_model_failed"] is True
     assert "超时" in state["outline_reason"]
     assert "重新生成目录" in state["outline_reason"]
@@ -533,8 +534,9 @@ def test_tree_timeout_keeps_rule_draft_with_explicit_failure(client, monkeypatch
         state.get("project", {}).get("id") or next(iter(client.app.state.service.repository.read().workflows))]
     assert workflow["outline_model_error"]["timeout"] is True
     assert workflow["outline_model_error"]["stage"] == "skeleton"
-    # 规则草稿目录仍然可见可用（未被清空、未被通用模板覆盖）。
-    assert state["technical_outline"]["headings"]
+    assert not state["technical_outline"]["headings"]
+    assert state["outline_model_error"]["diagnostics"]
+    assert state["outline_model_error"]["stage"] == "skeleton"
 
 
 def test_health_exposes_effective_model(client):

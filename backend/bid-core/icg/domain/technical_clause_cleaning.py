@@ -310,7 +310,7 @@ def source_truncation_signals(fragment: str, page_text: str) -> list[str]:
     该信号只触发回溯补全；补不上时才按残句过滤，避免误丢合法的短名词型技术范围项。
     """
     needle = _match_needle(fragment)
-    source = _compact(page_text)
+    source = "\n".join(_compact(line) for line in str(page_text or "").splitlines())
     if len(needle) < 6 or not source:
         return []
     index = source.find(needle)
@@ -322,7 +322,8 @@ def source_truncation_signals(fragment: str, page_text: str) -> list[str]:
     signals: list[str] = []
     if before and before not in _SENTENCE_BOUNDARY_CHARS and ("\u4e00" <= before <= "\u9fff" or before.isalpha()):
         signals.append("truncated_head")
-    if after and after not in _SENTENCE_BOUNDARY_CHARS and ("\u4e00" <= after <= "\u9fff" or after.isalpha()):
+    if (needle[-1] not in _SENTENCE_BOUNDARY_CHARS and after and after not in _SENTENCE_BOUNDARY_CHARS
+            and ("\u4e00" <= after <= "\u9fff" or after.isalpha())):
         signals.append("truncated_tail")
     return signals
 
@@ -769,22 +770,28 @@ def clean_requirement_row(row: dict, page_text: str = "") -> dict[str, Any]:
     for signal in source_signals:
         if signal not in signals:
             signals.append(signal)
+    if "short_no_action" in signals:
+        # Validate the original enumeration instead of trusting a stored flag.
+        from icg.domain.technical_clause_extract import split_subjective
+        quote = str((row.get("source") or {}).get("quote") or "")
+        if text in split_subjective(quote):
+            signals.remove("short_no_action")
     if _valid_scoring_point_row(row):
         # 评分点采用独立完整性判定：名词短语（如「项目组织」）是合法得分要点，
         # 只有断 punctuation/括号/表格噪声等硬碎片信号才允许进入补全或过滤。
         signals = [signal for signal in signals if signal in _SCORING_POINT_HARD_SIGNALS]
-    if row.get("list_point") or len(row.get("sources") or []) > 1:
+    if len(row.get("sources") or []) > 1 and row.get("extract_source") != "regex_patch":
         # 枚举要点与多处原文互证的独立编号事项原则上是独立响应事项；但 2～5 字纯架构/方式名词或泛动词短语
         # （无数量、无宾语、无评分属性）仍是清单残片，不享受白名单豁免。
         signals = [signal for signal in signals if signal in _SCORING_POINT_HARD_SIGNALS]
+    if (row.get("list_point") or len(row.get("sources") or []) > 1) and not _valid_scoring_point_row(row):
+        # 弱枚举片段无需强动作白名单，也不能因多源引用而被保留。
         compact_text = _compact(text)
-        weak_enum = bool(
-            2 <= len(compact_text) <= 5
-            and not row.get("score_item") and row.get("score") is None
-            and re.fullmatch(r"(?:采用|支持)?(?:数据库|中间件|现场支持|远程支持|架构|方式|平台)", compact_text)
-        )
-        if weak_enum and "short_no_action" not in signals:
-            signals.append("short_no_action")
+        if 2 <= len(compact_text) <= 5 and re.fullmatch(
+            r"(?:采用|支持)?(?:数据库|中间件|现场支持|远程支持|架构|方式|平台)", compact_text,
+        ):
+            if "short_no_action" not in signals:
+                signals.append("short_no_action")
     if category and not signals:
         patch["requirement_scope"] = SCOPE_NON_TECHNICAL
         patch["non_tech_category"] = category
@@ -848,8 +855,6 @@ def _row_independent_scoring_or_redline(row: dict) -> bool:
     """带独立评分属性或红线属性的条款：即使文本近乎包含，也不许并入其他条款——
     它们的评分点/废标约束必须独立挂载与核验，合并会让评分点或红线凭空消失。"""
     if row.get("score_item") or row.get("section_kind") == "scoring" or isinstance(row.get("score"), (int, float)):
-        return True
-    if row.get("list_point"):
         return True
     return bool(
         row.get("clause_role") == "rejection_constraint"

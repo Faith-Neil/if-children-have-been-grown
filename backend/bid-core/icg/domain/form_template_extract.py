@@ -121,7 +121,7 @@ def detect_letter_structure(block_text: str) -> dict:
     ))
     return {
         "hits": hits,
-        "is_letter": hits >= 2,
+        "is_letter": hits >= 2 and not _credential_heading(first_line),
         "salutation": (salutation_match.group(1).strip() if salutation_match else "")[:60],
         "body_mandates": mandates[:6],
         "closing_phrase": (closing_match.group(0) + "。") if closing_match else "",
@@ -248,6 +248,24 @@ _FORM_HEADING_HINT = re.compile(r"表|函|书|格式|承诺|证明|一览|声明
 _NUMBERED_HEADING = re.compile(r"^(?:第?\s*[一二三四五六七八九十\d]+\s*[、.．．]|\(?[一二三四五六七八九十\d]+\)|附件\s*[一二三四五六七八九十\dA-Za-z]*)")
 
 
+def _credential_heading(line: str) -> bool:
+    title = _NUMBERED_HEADING.sub("", line.strip()).strip(" 《》：:")
+    return bool(re.fullmatch(
+        r"(?:企业|法人|单位|供应商)?(?:营业执照|事业单位法人证书|组织机构代码证|税务登记证|资质证书)"
+        r"(?:副本|复印件|扫描件|原件)?",
+        title,
+    ))
+
+
+def _invalid_form_title(text: str) -> bool:
+    compact = re.sub(r"\s+", "", text).strip("《》：:")
+    return bool(
+        not compact or _FILLER_TOKEN.fullmatch(compact)
+        or re.fullmatch(r"[第章节一二三四五六七八九十0-9０-９.．、—_/（）()年月日-]+", compact)
+        or re.fullmatch(r"序号|名称|单位|日期|签字|盖章|签章|备注|项目名称|项目编号|联系人|联系电话", compact)
+    )
+
+
 def _is_form_heading(line: str) -> bool:
     """判断一行是否像表单/格式章节标题：短、无句读收尾、含表单名词或为编号式标题。"""
     text = str(line or "").strip().strip("《》\"'“”")
@@ -255,7 +273,7 @@ def _is_form_heading(line: str) -> bool:
         return False
     if re.search(r"[。；;，,]$", text):
         return False
-    if _FILLER_TOKEN.match(re.sub(r"\s+", "", text)) or _FILLER_TOKEN.match(text):
+    if _invalid_form_title(text):
         return False
     return bool(_FORM_HEADING_HINT.search(text) or _NUMBERED_HEADING.match(text))
 
@@ -287,7 +305,7 @@ def _nearest_form_heading(units: list[dict], index: int) -> str:
 def _title_or_heading(units: list[dict], index: int) -> str:
     """表格模板名兜底链：相邻短标题 → 上行回溯章节标题；填充词一律视为无效标题。"""
     title = str((units[index] or {}).get("title") or "").strip()
-    if title and not _FILLER_TOKEN.match(re.sub(r"\s+", "", title)) and not _FILLER_TOKEN.match(title):
+    if title and not _invalid_form_title(title):
         return title
     return _nearest_form_heading(units, index)
 
@@ -529,7 +547,7 @@ def _forms_from_zone_block(block: dict, file_id: str) -> tuple[list[dict], dict]
             continue
         # ISSUE-084 终验 P1-1：模板名不得拿表格首格填充词（投 标 人）充当；
         # 相邻短行无效时向上回溯最近的表单/章节标题。
-        title = _title_or_heading(units, index)
+        title = _title_or_heading(units, index) or "表单标题待核验"
         quote = (title + "\n" if title else "") + "\n".join(unit["lines"][:2])
         volume_text = title + "\n" + notes + "\n" + " ".join(headers)
         stats["tables"] += 1

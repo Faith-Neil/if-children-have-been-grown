@@ -176,6 +176,19 @@ def test_three_dot_toc_and_weak_short_enum_fragments_are_filtered():
     assert clean_requirement_row(row, "")["clause_fragment"] is False
 
 
+def test_clean_requirement_keeps_complete_technical_line_separate_from_adjacent_business_line():
+    from icg.domain.technical_clause_cleaning import clean_requirement_row, source_truncation_signals
+
+    clause = "★技术要求：每月完成巡检并提交报告。"
+    page = f"服务期限：12个月\n{clause}\n商务要求：提供有效企业资质证明。"
+    row = {"text": clause, "source": {"quote": clause, "page": 1}, "status": "pending"}
+    assert not source_truncation_signals(clause, page)
+    patch = clean_requirement_row(row, page)
+    assert patch.get("text", clause) == clause
+    assert patch["clause_fragment"] is False
+    assert not patch.get("fragment_completed")
+
+
 def test_conditional_exemption_respects_remote_signal_and_hard_on_site_requirement():
     from icg.domain.technical_fact_prefill import exempted_conditional_segments
 

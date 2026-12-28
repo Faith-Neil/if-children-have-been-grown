@@ -266,12 +266,20 @@ def price_formula_item(item: str, criteria: str = "", quote: str = "") -> bool:
     )
 
 
+def explicit_price_item(item: str) -> bool:
+    """Recognize explicit price row titles independently of merged section cells."""
+    title = re.sub(r"\s+", "", canonical_scoring_item(item))
+    return bool(re.fullmatch(r"(?:投标总?|评审)?(?:报价|价格)(?:得分|评分|部分)?", title))
+
+
 def scoring_volume(item: str, criteria: str = "", category: str = "", quote: str = "", part_name: str = "") -> str:
     """评分行三分流：技术 / 商务 / 价格。缺省按分区上下文与公式语义读时推断。
 
     ISSUE-084 §3.2 尾项 #2：part_name（评分表分区标签）置顶裁决——即便细分类别列写
     「服务保障/综合实力」等中性词，商务/价格分区标签也 100% 锁定对应 volume，绝不漂进技术分册。
     """
+    if explicit_price_item(item):
+        return "price"
     compact_part = re.sub(r"[\s|]+", "", str(part_name or ""))
     # 分区标签识别放宽中间夹词形态：商务资质评分表/商务及资质评分/资信评分 等同样锁定分区。
     if re.search(r"商务部分|商务评审|商务评分|商务标|商务[^，、。；]{0,5}(?:评分|评审|评价)|资信[^，、。；]{0,4}(?:评分|评审)|资质评分", compact_part):

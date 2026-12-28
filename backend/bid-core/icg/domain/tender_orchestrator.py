@@ -517,13 +517,20 @@ class TenderOrchestratorMixin:
                         from icg.domain.technical_tender_index import build_local_index
                         # 本标页本地索引可在锁内算；RAGFlow 上传放到事务外，避免再占 RLock。
                         build_local_index(actual)
-                        # 目录编排的模型调用若存在，也应在事务外；此处只落规则/预计算结果。
-                        apply_technical_outline(state, project_id, actual, model=None)
                         from icg.domain.technical_chapter_tree import TREE_PENDING
                         from icg.domain.technical_model_extract import usable_local_model
-                        if usable_local_model(provider) and actual.get("technical_outline"):
+                        if usable_local_model(provider):
+                            from icg.domain.technical_outline import _chapter, detect_title
+                            actual["plan_confirmed"] = False
                             actual["outline_reason"] = TREE_PENDING
-                            actual["technical_outline"]["outline_reason"] = TREE_PENDING
+                            outline = actual.get("technical_outline")
+                            if not outline:
+                                chapter = _chapter(state, project_id, detect_title(actual))
+                                outline = {"chapter_id": chapter.id, "title": chapter.title, "headings": []}
+                                actual["technical_outline"] = outline
+                            outline["outline_reason"] = TREE_PENDING
+                        else:
+                            apply_technical_outline(state, project_id, actual, model=None)
                         # 最短路径：抽取确认不再作为用户闸门；解析成功即视为可进目录确认。
                         # 但低覆盖率/截断/评分缺失等降质信号必须保留人工复核闸门，绝不伪装成已确认。
                         degraded = bool(
@@ -694,7 +701,7 @@ class TenderOrchestratorMixin:
                 # outline_source 维持可见目录的真相，失败原因上浮供前端「重新生成目录」。
                 outline = actual.get("technical_outline")
                 kept = ((outline or {}).get("outline_source") if isinstance(outline, dict) else "") \
-                    or actual.get("outline_source") or source or "rule_fallback"
+                    or actual.get("outline_source") or source
                 actual["outline_source"] = kept
                 if isinstance(outline, dict):
                     outline["outline_source"] = kept
@@ -702,6 +709,8 @@ class TenderOrchestratorMixin:
                     outline["outline_reason"] = reason
                     outline["outline_mode"] = outline_mode
                     outline["outline_mode_reason"] = outline_mode_reason
+                if failed:
+                    actual["plan_confirmed"] = False
                 if draft.get("outline_model_error"):
                     actual["outline_model_error"] = draft["outline_model_error"]
                 return {"ok": True}
