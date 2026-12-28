@@ -916,9 +916,12 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
                 # The detached long-line scan intentionally ignores short pipe
                 # rows. A repeated active header also proves short concatenated
                 # rows, without reopening ordinary short award-condition cells.
-                if header_layout and (page_no, original_line) not in mixed_lines and len(embedded_hits) > 1:
+                if header_layout and (page_no, original_line) not in mixed_lines and embedded_hits:
                     width, roles = header_layout
-                    if len(cells) > width + max(roles["factor"], roles["criteria"]):
+                    repeated_factor = len(embedded_hits) > 1 and len(cells) > width + roles["factor"]
+                    standard_missing = ("remark" in roles and
+                                        (roles["criteria"] >= len(cells) or not cells[roles["criteria"]].strip()))
+                    if repeated_factor or standard_missing:
                         mixed_entries.append((page_no, original_line, normalized_line, embedded_hits, part_context))
             if score >= 3 and len(label) <= 24 and not is_sub:
                 parent_item = label
@@ -969,8 +972,12 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
                 for hit in hits:
                     cell = line.count("|", 0, hit["start"])
                     criteria_cell = cell + criteria_delta
+                    # The active header proves the factor role even when
+                    # the final row's standard cell is missing. Headerless
+                    # fallback still needs a nonempty following standard.
+                    standard_proven = 0 <= criteria_cell < len(cells) and cells[criteria_cell].strip()
                     if (primary_aligned and cell == expected_cell and not hit["item"].startswith("的")
-                            and 0 <= criteria_cell < len(cells) and cells[criteria_cell].strip()
+                            and (layout is not None or standard_proven)
                             and not line[line.rfind("|", 0, hit["start"]) + 1:hit["start"]].strip()):
                         accepted.append(hit)
                         expected_cell += width
@@ -982,7 +989,13 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
                     # a remark's award score as an extra scoring item.
                     for row, hit in zip(recovered, accepted):
                         row_start = line.count("|", 0, hit["start"]) - roles["factor"]
-                        row.extra["criteria"] = cells[row_start + roles["criteria"]].strip()[:400]
+                        criteria_idx = row_start + roles["criteria"]
+                        # OCR can omit a trailing standard cell (and even its
+                        # delimiter). Retain the proven scoring factor, without
+                        # borrowing the neighbouring remark as its standard.
+                        row.extra["criteria"] = (
+                            cells[criteria_idx].strip()[:400] if 0 <= criteria_idx < len(cells) else ""
+                        )
                         remark_idx = row_start + roles["remark"] if "remark" in roles else len(cells)
                         if 0 <= remark_idx < len(cells) and cells[remark_idx].strip():
                             constraints = extract_remarks_constraints(row.extra["criteria"] + "\n" + cells[remark_idx].strip())

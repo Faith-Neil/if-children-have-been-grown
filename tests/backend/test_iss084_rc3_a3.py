@@ -159,3 +159,184 @@ def test_sla_admission_respects_explicit_general_basis_and_authoritative_scalar(
     sheet = {"global_fact_sheet_snapshot": {"sla_response": {"value": "三十分钟", "source_kind": "manual"}}}
     body = "故障30分钟内响应。"
     assert _admit_generated_facts(body, [], sheet, "") == (body, [])
+
+
+def test_numeric_admission_does_not_skip_arabic_figures_after_unified_word(monkeypatch):
+    from icg.domain.scope_rules import numeric_commitments
+    cases = [
+        ("故障统一30分钟内响应", "故障统一60分钟内响应", "服务时限", True),
+        ("故障统一30分钟内响应", "故障统一30分钟内响应", "服务时限", False),
+        ("团队统一5人", "团队统一10人", "人员配置", True),
+        ("团队统一5人", "团队统一5人", "人员配置", False),
+    ]
+    for source, generated, label, rejected in cases:
+        assert numeric_commitments(source, admission_sla=True)
+        assert numeric_commitments(generated, admission_sla=True)
+        body = f"我公司承诺{generated}，按要求记录工单及处置过程。及时组织相关职责人员复核结果并归档。"
+        monkeypatch.setattr("icg.domain.technical_volume._complete_section", lambda *args, body=body, **kwargs: body)
+        model = SimpleNamespace(is_real_model=True, is_local=True, last_finish_reason="stop")
+        row = {"id": "r", "text": source, "technical_clause": True}
+        task = {"task_id": "t", "title": "服务方法"}
+        text = produce_section("服务方法", row, model, workflow={"requirements": {"r": row}}, task=task)
+        assert (f"[待商务确认：{label}]" in text) is rejected, (source, generated, text)
+        assert bool(task.get("evidence_gate", {}).get("fact_admission", [])) is rejected
+
+
+def test_ledger_baseline_does_not_reclassify_adjacent_service_period_as_warranty(monkeypatch):
+    entry = {
+        "category": "warranty", "commitment_key": "warranty.period", "tier": "T0", "stance": "comply",
+        "evidence_status": "tender_only", "frozen_value": "质保期为6个月",
+        "tender_baseline": {"value": "质保期为6个月", "quote": "质保期为6个月，服务期为12个月", "page": 1},
+    }
+    wf = {"technical_facts": {"commitment_ledger": {"entries": [entry]}}}
+    for value, rejected in ((6, False), (12, True)):
+        body = f"我公司承诺提供{value}个月质保服务，落实缺陷登记与解决流程。及时组织相关职责人员复核结果并归档。"
+        monkeypatch.setattr("icg.domain.technical_volume._complete_section", lambda *args, body=body, **kwargs: body)
+        model = SimpleNamespace(is_real_model=True, is_local=True, last_finish_reason="stop")
+        task = {"task_id": "t", "title": "质保方案"}
+        text = produce_section("质保方案", {}, model, workflow=wf, task=task)
+        assert ("[待商务确认：质保期限]" in text) is rejected, (value, text)
+        assert bool(task.get("evidence_gate", {}).get("fact_admission", [])) is rejected
+
+
+def test_explicit_sla_quote_keeps_action_and_fault_grade_even_in_non_sla_ledger_entry(monkeypatch):
+    wf = {"technical_facts": {"commitment_ledger": {"entries": [{
+        "category": "warranty", "commitment_key": "warranty.period", "tier": "T0",
+        "stance": "comply", "evidence_status": "tender_only", "frozen_value": "质保期为6个月",
+        "tender_baseline": {"value": "质保期为6个月",
+                            "quote": "质保期为6个月，一级故障30分钟内响应，二级故障2小时内到场"},
+    }]}}}
+    cases = [
+        ("一级故障30分钟内响应", False),
+        ("二级故障2小时内到场", False),
+        ("一级故障30分钟内到场", True),
+        ("一级故障2小时内到场", True),
+        ("二级故障30分钟内响应", True),
+    ]
+    for generated, rejected in cases:
+        body = f"我公司承诺{generated}，按要求记录工单及处置过程。及时组织相关职责人员复核结果并归档。"
+        monkeypatch.setattr("icg.domain.technical_volume._complete_section", lambda *args, body=body, **kwargs: body)
+        model = SimpleNamespace(is_real_model=True, is_local=True, last_finish_reason="stop")
+        task = {"task_id": "t", "title": "服务方案"}
+        text = produce_section("服务方案", {}, model, workflow=wf, task=task)
+        assert ("[待商务确认：服务时限]" in text) is rejected, (generated, text)
+        assert bool(task.get("evidence_gate", {}).get("fact_admission", [])) is rejected
+
+
+def test_ledger_sla_scalar_uses_explicit_dimension_and_distinct_frozen_grade(monkeypatch):
+    entries = [
+        {"category": "sla", "commitment_key": "sla.arrival", "tier": "T1", "stance": "comply",
+         "evidence_status": "company_profile", "frozen_value": "2小时",
+         "tender_baseline": {"value": "2小时"}},
+        {"category": "sla", "commitment_key": "sla.response.critical", "tier": "T1", "stance": "exceed",
+         "evidence_status": "company_profile", "frozen_value": "20分钟",
+         "tender_baseline": {"value": "30分钟内响应", "quote": "一级故障30分钟内响应"}},
+    ]
+    wf = {"technical_facts": {"commitment_ledger": {"entries": entries}}}
+    cases = [
+        ("故障2小时内到场", False),
+        ("一级故障20分钟内响应", False),
+        ("二级故障20分钟内响应", True),
+        ("故障30分钟内响应", True),
+        ("故障2小时内响应", True),
+    ]
+    for generated, rejected in cases:
+        body = f"我公司承诺{generated}，按要求记录工单及处置过程。及时组织人员复核结果并归档。"
+        monkeypatch.setattr("icg.domain.technical_volume._complete_section", lambda *args, body=body, **kwargs: body)
+        model = SimpleNamespace(is_real_model=True, is_local=True, last_finish_reason="stop")
+        task = {"task_id": "t", "title": "服务方案"}
+        text = produce_section("服务方案", {}, model, workflow=wf, task=task)
+        assert ("[待商务确认：服务时限]" in text) is rejected, (generated, text)
+        assert bool(task.get("evidence_gate", {}).get("fact_admission", [])) is rejected
+
+
+def test_admission_does_not_reconstruct_recovery_from_a_post_recovery_monitoring_period(monkeypatch):
+    source = "一级故障恢复后持续观察系统状态8小时"
+    row = {"id": "r", "text": source, "technical_clause": True}
+    body = "我公司承诺一级故障8小时内恢复，按要求记录工单及处置过程。及时组织相关职责人员复核结果并归档。"
+    monkeypatch.setattr("icg.domain.technical_volume._complete_section", lambda *args, **kwargs: body)
+    model = SimpleNamespace(is_real_model=True, is_local=True, last_finish_reason="stop")
+    task = {"task_id": "t", "title": "服务方案"}
+    text = produce_section("服务方案", row, model, workflow={"requirements": {"r": row}}, task=task)
+    assert "[待商务确认：服务时限]" in text
+    assert task.get("evidence_gate", {}).get("fact_admission")
+
+
+def test_numeric_admission_keeps_chinese_token_boundary_without_skipping_arabic_numbers():
+    from icg.domain.scope_rules import numeric_commitments
+
+    assert numeric_commitments("故障2三十分钟内响应", admission_sla=True) == []
+    assert [(item.value, item.raw) for item in numeric_commitments("故障统一30分钟内响应", admission_sla=True)] == [
+        ("30", "30分钟")
+    ]
+    assert [(item.value, item.raw) for item in numeric_commitments("故障三十分钟内响应", admission_sla=True)] == [
+        ("30", "三十分钟")
+    ]
+
+
+def test_ledger_sla_bare_source_quote_uses_typed_key_only_for_matching_scalar(monkeypatch):
+    for quote, generated, rejected in (
+        ("时限不超过30分钟", "故障30分钟内响应", False),
+        ("一级故障时限不超过30分钟", "一级故障30分钟内响应", False),
+        ("一级故障时限不超过30分钟", "二级故障30分钟内响应", True),
+        ("持续监控30分钟，达到条件后立即响应", "故障30分钟内响应", True),
+        ("质保期不少于30天", "故障30天内响应", True),
+        ("时限不超过60分钟", "故障30分钟内响应", True),
+    ):
+        wf = {"technical_facts": {"commitment_ledger": {"entries": [{
+            "category": "sla", "commitment_key": "sla.response", "tier": "T0", "stance": "comply",
+            "evidence_status": "tender_only", "frozen_value": "30分钟",
+            "tender_baseline": {"value": "30分钟", "quote": quote},
+        }]}}}
+        body = f"我公司承诺{generated}，按要求记录工单及处置过程。及时组织人员复核结果并归档。"
+        monkeypatch.setattr("icg.domain.technical_volume._complete_section", lambda *args, body=body, **kwargs: body)
+        model = SimpleNamespace(is_real_model=True, is_local=True, last_finish_reason="stop")
+        task = {"task_id": "t", "title": "服务方案"}
+        text = produce_section("服务方案", {}, model, workflow=wf, task=task)
+        assert ("[待商务确认：服务时限]" in text) is rejected, (quote, generated, text)
+        assert bool(task.get("evidence_gate", {}).get("fact_admission", [])) is rejected
+
+
+def test_admission_binds_each_unpunctuated_warranty_and_service_period_to_its_own_role(monkeypatch):
+    for requirement in ("质保期为6个月且服务期为12个月", "服务期为12个月且质保期为6个月",
+                        "质保期6个月服务期12个月", "提供6个月质保期且12个月服务期",
+                        "质保服务期为6个月且服务期为12个月", "服务期为12个月且保修服务期为6个月"):
+        row = {"id": "r", "text": requirement, "technical_clause": True}
+        wf = {"requirements": {"r": row}, "global_fact_sheet_snapshot": {}}
+        cases = [
+            ("质保期为6个月且服务期为12个月", False),
+            ("服务期为12个月且质保期为6个月", False),
+            ("质保期为12个月且服务期为6个月", True),
+            ("服务期为6个月且质保期为12个月", True),
+        ]
+        for generated, rejected in cases:
+            body = f"我公司承诺{generated}，落实缺陷登记与解决流程。及时组织相关职责人员复核结果并归档。"
+            monkeypatch.setattr("icg.domain.technical_volume._complete_section", lambda *args, body=body, **kwargs: body)
+            model = SimpleNamespace(is_real_model=True, is_local=True, last_finish_reason="stop")
+            task = {"task_id": "t", "title": "服务方案"}
+            text = produce_section("服务方案", row, model, workflow=wf, task=task)
+            admission = task.get("evidence_gate", {}).get("fact_admission", [])
+            assert bool(admission) is rejected, (requirement, generated, text, admission)
+            if rejected:
+                assert {item["semantic"] for item in admission} == {"warranty", "duration"}
+
+
+def test_admission_checks_shared_patch_report_and_remediation_sla_dimensions(monkeypatch):
+    for source, generated, rejected in (
+        ("一级故障8小时内提交事故报告", "一级故障8小时内提交事故报告", False),
+        ("一级故障8小时内提交事故报告", "一级故障4小时内提交事故报告", True),
+        ("一级故障8小时内实施补丁", "一级故障8小时内实施补丁", False),
+        ("一级故障8小时内实施补丁", "一级故障4小时内实施补丁", True),
+        ("一级故障8小时内制定修复方案", "一级故障8小时内制定修复方案", False),
+        ("一级故障8小时内制定修复方案", "一级故障4小时内制定修复方案", True),
+        ("一级故障8小时内提交事故报告", "一级故障8小时内实施补丁", True),
+        ("一级故障8小时内实施补丁", "二级故障8小时内实施补丁", True),
+    ):
+        body = f"我公司承诺{generated}，按要求记录工单及处置过程。及时组织相关职责人员复核结果并归档。"
+        row = {"id": "r", "text": source, "technical_clause": True}
+        monkeypatch.setattr("icg.domain.technical_volume._complete_section", lambda *args, body=body, **kwargs: body)
+        model = SimpleNamespace(is_real_model=True, is_local=True, last_finish_reason="stop")
+        task = {"task_id": "t", "title": "服务方案"}
+        text = produce_section("服务方案", row, model, workflow={"requirements": {"r": row}}, task=task)
+        assert ("[待商务确认：服务时限]" in text) is rejected, (source, generated, text)
+        assert bool(task.get("evidence_gate", {}).get("fact_admission", [])) is rejected

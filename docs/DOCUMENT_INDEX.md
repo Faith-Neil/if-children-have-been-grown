@@ -1671,4 +1671,4 @@
 | D-1316 | 2026-12-21 | [FE-INT-ISS084-T05 验证记录](testing/iss084-t05-verification.md) | 测试 | contracts-and-stubs-r1 | in-review | ISSUE-084 / FE-INT-ISS084-T05 | PR-5 前后端、浏览器 E2E、smoke、OpenAPI 与治理门禁实跑记录 |
 | D-1317 | 2026-12-22 | [ISSUE-084 真机终验 hotfix 验证记录](testing/iss084-live-hotfix-verification.md) | 测试 | contracts-and-stubs-r1 | in-review | ISSUE-084 | 三行业真机终验 P0/P1/P2 hotfix 四笔提交根因、门禁实跑与未复演边界记录 |
 | D-1318 | 2026-12-28 | [ISSUE-084 rc3 Part 1 验证记录](testing/iss084-rc3-part1-verification.md) | 测试 | rc3-part1 | in-review | ISSUE-084 | 条款完整性、评分归属、模型目录恢复与确认门禁验证 |
-| D-1319 | 2026-12-28 | [ISSUE-084 rc3 Part 2 验证记录](testing/iss084-rc3-part2-verification.md) | 测试 | rc3-part2 | in-review | ISSUE-084 / BE-ISS084-T01～T04 / FE-INT-ISS084-T05 | 三处上游回归、生成素材与事实准入、偏离表、证据门禁与前端收口验证；PR #90 七项 Devin 评审及 E2E 封板复测 |
+| D-1319 | 2026-12-28 | [ISSUE-084 rc3 Part 2 验证记录](testing/iss084-rc3-part2-verification.md) | 测试 | rc3-part2 | in-review | ISSUE-084 / BE-ISS084-T01～T04 / FE-INT-ISS084-T05 | 三处上游回归、生成素材与事实准入、偏离表、证据门禁与前端收口验证；PR #90 七项 Devin 评审及 E2E 封板复测；PR #90 第二轮 Devin Review 回归。 |

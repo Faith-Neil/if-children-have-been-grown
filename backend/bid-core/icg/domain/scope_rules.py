@@ -276,6 +276,46 @@ def _number_semantic(context: str, unit: str) -> str:
     return "other_commitment" if hard else "unknown"
 
 
+_PERIOD_ROLE = (
+    ("warranty", re.compile(r"(?:质保|保修|保固|维保)(?:服务期限|服务期|期限|期|服务)?")),
+    ("duration", re.compile(r"服务期限|服务期|服务周期|工期|履约期|交付|交货|完工|上线|验收|驻场|驻点")),
+)
+_PERIOD_COORDINATOR = re.compile(r"且|并|以及|同时|另外|另行|或|及|和|与")
+
+
+def _near_period_role(left: str, right: str) -> str:
+    """For mixed unpunctuated obligations, bind each quantity to its nearest role.
+
+    A label between another quantity and this one is a possible local label; a
+    label beyond a competing number belongs to that other quantity. Coordination
+    words penalize an attachment across the joined obligation. Prefix wins ties.
+    """
+    previous = list(_NUMBER_UNIT.finditer(left))
+    if previous:
+        left = left[previous[-1].end():]
+    next_number = _NUMBER_UNIT.search(right)
+    if next_number:
+        right = right[:next_number.start()]
+    candidates = []
+
+    def labels(text: str):
+        # "质保服务期" is one warranty role, not a nested generic service period.
+        warranty_spans = [match.span() for match in _PERIOD_ROLE[0][1].finditer(text)]
+        for role, pattern in _PERIOD_ROLE:
+            for match in pattern.finditer(text):
+                if role == "duration" and any(match.start() < end and start < match.end() for start, end in warranty_spans):
+                    continue
+                yield role, match
+
+    for role, match in labels(left):
+        gap = left[match.end():]
+        candidates.append((bool(_PERIOD_COORDINATOR.search(gap)), len(gap), 0, role))
+    for role, match in labels(right):
+        gap = right[:match.start()]
+        candidates.append((bool(_PERIOD_COORDINATOR.search(gap)), len(gap), 1, role))
+    return min(candidates)[-1] if candidates else ""
+
+
 def numeric_commitments(text: str, *, admission_sla: bool = False) -> list[NumericCommitment]:
     """Keep original offsets and distinguish actual promises from engineering references.
 
@@ -288,8 +328,12 @@ def numeric_commitments(text: str, *, admission_sla: bool = False) -> list[Numer
     found = []
     pattern = _NUMBER_UNIT
     if admission_sla:
-        from icg.domain.metric_slots import _NUM
-        pattern = re.compile(r"(?<![0-9.零一二两三四五六七八九十])(" + _NUM + r")\s*"
+        from icg.domain.metric_slots import _NUM, _CN_NUM
+        # Arabic numbers can follow 一 in ordinary prose (“统一60分钟”), while
+        # Chinese tokens must not be partial suffixes of mixed numeral runs.
+        cn = re.escape("".join(_CN_NUM))
+        boundary = r"(?:(?<![0-9.])(?=\d)|(?<![0-9." + cn + r"])(?=[" + cn + r"]))"
+        pattern = re.compile(boundary + r"(" + _NUM + r")\s*"
                              r"(毫秒|秒|分钟|小时|钟头|个工作日|工作日|自然日|天|日|周|个月|月|年|次|人|名|%|％|课时)")
     for match in pattern.finditer(clean):
         value, unit = match.group(1), match.group(2)
@@ -309,6 +353,19 @@ def numeric_commitments(text: str, *, admission_sla: bool = False) -> list[Numer
         if unit == "钟头":
             normalized_unit = "小时"
         semantic = _number_semantic(context, normalized_unit)
+        if admission_sla:
+            # Admission only: do not change R30's public classification semantics.
+            # A combined clause can specify both a warranty and service period.
+            if (normalized_unit in ("日", "工作日", "周", "月", "年")
+                    and semantic in ("warranty", "duration")
+                    and _WARRANTY.search(context) and _DURATION.search(context)):
+                semantic = _near_period_role(left[-36:], right[:36]) or semantic
+            # SLA_DIMENSIONS also covers incident reports, patch implementation and
+            # remediation plans; their exact slot/grade is checked by sla_context.
+            if semantic in ("unknown", "other_commitment") and normalized_unit in ("毫秒", "秒", "分钟", "小时", "工作日", "日"):
+                from icg.domain.metric_slots import SLA_DIMENSIONS
+                if any(word in context for words in SLA_DIMENSIONS.values() for word in words):
+                    semantic = "sla"
         normalized_value = value.rstrip("0").rstrip(".") if "." in value else value
         if admission_sla and not re.fullmatch(r"\d+(?:\.\d+)?", value):
             from icg.domain.metric_slots import _num

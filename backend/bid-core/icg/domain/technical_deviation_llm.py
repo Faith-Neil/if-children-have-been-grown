@@ -30,7 +30,7 @@ _SYSTEM = """你是投标技术偏离表响应提炼器。只输出一个 JSON �
 4. 禁止出现“制定专项响应措施”“明确执行流程、责任分工、时限要求与交付记录”“详见对应章节正文”等机械套话；
 5. 禁止出现“历史做法”“历史标书”“负偏离”“不满足”“无法响应”“不能响应”；
 6. 不得改变 Global Fact Sheet 中的人员、期限、SLA、资产数量和评分决策；不得使用“杜绝”“完全避免”“无中断”“确保不发生”等正文未明确支撑的绝对化承诺。
-7. 如果本节正文没有对应的业务对象、动作及履约证据，不返回该条款；禁止从采购条款单独推导企业已具备资质、业绩或履约能力。逐项保留原正文动作、严重度、适用对象、方向与量化承诺的对应关系；不得调换响应与恢复时限。
+7. 如果本节正文没有对应的业务对象、动作及履约证据，不返回该条款；禁止从采购条款单独推导企业已具备资质、业绩或履约能力。逐项保留原正文动作、严重度、适用对象、方向与量化承诺的对应关系；不得调换响应与恢复时限，也不得把连续时长等同于工作日。
 句式参考（只学习结构，不得照抄）：服务类可写“我司承诺……，由……完成……，形成……报告/记录”；责任类可写“我司完全接受并遵守……，通过……机制预防风险，确保责任可追溯”。"""
 
 _MECHANICAL = re.compile(r"制定专项响应措施|明确执行流程、责任分工、时限要求与交付记录|详见对应章节正文")
@@ -38,7 +38,7 @@ _FORBIDDEN = re.compile(r"历史做法|历史标书|负偏离|不满足|无法�
 _ABSOLUTE = re.compile(r"杜绝|完全避免|无中断|确保不发生")
 _OBLIGATION = re.compile(r"违约|赔偿|保密|损失|责任|泄漏|泄露")
 _SERVICE_EVIDENCE = re.compile(r"巡检|复盘|优化|评估|报告|会议|演练|响应|审计|更换|诊断|热线|电话|每月|每季度|\d|项目总监|工程师")
-_PROMPT_VERSION = "t30-deviation-v9-paired-grounding"
+_PROMPT_VERSION = "t30-deviation-v10-calendar-grounding"
 
 
 
@@ -125,12 +125,18 @@ def _claim_scope(text: str, *, sla: bool = False) -> str:
     return re.sub(r"^(?:将于|将在|应于|应在|须于|须在|需于|需在|并于|并在|将|应|须|需|在|于)+|(?:之内|以内|内|并|的|了)$", "", compact)
 
 
+def _duration_calendar_domain(raw: str) -> str:
+    """Working-day deadlines are not elapsed hours, despite minute normalization."""
+    return "business_day" if "工作日" in str(raw or "") else "elapsed"
+
+
 def _sla_grounding_key(slot) -> tuple:
     scope = str(slot.scope or "").strip() or _claim_scope(slot.quote, sla=True)
     # Preserve explicit object qualifiers; a bare and an object-bound commitment
     # are not interchangeable even when their action and numeric value match.
     return (slot.dimension, slot.severity, scope, slot.normalized_direction(),
-            slot.value.unit, slot.value.low, slot.value.high)
+            slot.value.unit, _duration_calendar_domain(slot.value.raw),
+            slot.value.low, slot.value.high)
 
 
 def _remaining_quantities(text: str) -> tuple[set[tuple], bool]:
@@ -147,10 +153,13 @@ def _remaining_quantities(text: str) -> tuple[set[tuple], bool]:
         masked = list(part)
         for quantity in quantities(part):
             low, high = quantity.get("low"), quantity.get("high")
+            calendar_domain = (_duration_calendar_domain(quantity.get("raw", ""))
+                               if quantity["kind"] == "duration" else "")
             # A parsed SLA slot is checked with dimension/severity/scope separately.
             # Both raw upper-bound [0, v] and point-valued legacy slots have v as endpoint.
             matched = next((i for i, slot in enumerate(slots) if i not in used_slots
                             and quantity["kind"] == "duration" and slot.value.unit == "minute"
+                            and _duration_calendar_domain(slot.value.raw) == calendar_domain
                             and slot.value.high == high
                             and (slot.value.low == low or
                                  (quantity["direction"] == "upper" and low == 0
@@ -163,7 +172,8 @@ def _remaining_quantities(text: str) -> tuple[set[tuple], bool]:
                 if not scope and not action:
                     established = False
                 else:
-                    out.add(("quantity", quantity["kind"], quantity["direction"], low, high, action, scope))
+                    out.add(("quantity", quantity["kind"], calendar_domain, quantity["direction"],
+                             low, high, action, scope))
             for index in range(quantity["start"], quantity["end"]):
                 masked[index] = " "
         # A numeric service window, frequency or other quantity outside the structured

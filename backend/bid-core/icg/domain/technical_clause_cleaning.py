@@ -10,6 +10,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
+from icg.domain.metric_slots import _NUM as _METRIC_NUM
 from icg.domain.technical_constraint_context import row_is_non_tech
 from icg.domain.technical_clause_extract import SERVICE
 from icg.domain.text_normalization import collapse_cjk_spaces
@@ -317,12 +318,35 @@ _WRAP_CONNECTOR_HEAD = re.compile(r"^(?:[，,、]|以及|并且|并|且|或者|�
 _INDEPENDENT_ACTION_HEAD = re.compile(
     r"^(?:提供|提交|完成|执行|实施|配备|部署|出具|编写|制定|建立|采用|确保|保证|承担|必须|应当|不得)"
 )
+_WRAP_DEADLINE_TAIL = re.compile(
+    rf"{_METRIC_NUM}(?:个?工作日|秒(?:钟)?|分钟|小时|天|日|周|个月|月|年)(?:以内|之内|内)$"
+)
+_WRAP_DEADLINE_ACTION_HEAD = re.compile(
+    r"^(?:应当?|必须|须|需)?(?:响应|到场|到达|恢复|修复|处置|处理|解决|通知|反馈|登记|记录|确认|完成|提交|"
+    r"提供|执行|实施|排除|排查|上报|启动|回访|联系|出具|交付|补齐|更换|落实|开展|进行|采取)"
+)
+_COMPLETE_DEADLINE_PREDICATE = re.compile(
+    r"(?:控制|限制|限定|保持|维持|压缩|缩短|设置|设定)(?:在|为)$"
+    r"|(?<!在)(?<!于)(?:不超过|不得超过|不大于|不高于|不长于|不迟于|上限为|最长为|为)$"
+    r"|(?:时间|时限|期限|时长|周期|间隔|耗时|用时|工期|延迟)(?:应当?|必须|须|需)?在$"
+)
+
+
+def _open_deadline(text: str) -> bool:
+    """A duration modifier awaits an action; a complete time predicate does not."""
+    match = _WRAP_DEADLINE_TAIL.search(text)
+    return bool(match and not _COMPLETE_DEADLINE_PREDICATE.search(text[:match.start()]))
 
 
 def _positive_line_continuation(previous: str, current: str) -> bool:
     # Explicit dangling syntax outranks the next line's independent verb:
     # "完成巡检并\n提交记录" is a genuinely broken phrase.
     if _TRAILING_INCOMPLETE_WORD.search(previous) or _TRAILING_DANGLING.search(previous):
+        return True
+    # A quantified deadline ending in 内 is an unfinished time adverbial
+    # when the following physical line supplies the required action. Do this
+    # before the independent-action guard (which may match 提交/完成).
+    if _open_deadline(previous) and _WRAP_DEADLINE_ACTION_HEAD.match(current):
         return True
     if _INDEPENDENT_ACTION_HEAD.match(current) or _BIDDER_OBLIGATION.match(current):
         return False
@@ -361,6 +385,9 @@ def _truncation_source(page_text: str) -> str:
 def _match_needle(fragment: str) -> str:
     """条款抽取残句开头的编号噪音不参与原文定位，避免锚点落到编号中间。"""
     needle = _compact(fragment)
+    if _WRAP_DEADLINE_TAIL.fullmatch(needle):
+        # A bare quantified deadline is not a leading list number.
+        return needle
     needle = re.sub(r"^[（(]\s*\d+\s*[）)]", "", needle)
     needle = re.sub(r"^\d+(?:\.\d+)*[、.．]?", "", needle)
     return needle.strip("()（）,，、;；:：|\\")
@@ -373,7 +400,14 @@ def source_truncation_signals(fragment: str, page_text: str) -> list[str]:
     """
     needle = _match_needle(fragment)
     source = _truncation_source(page_text)
-    if len(needle) < 6 or not source:
+    if not source:
+        return []
+    if _WRAP_DEADLINE_TAIL.fullmatch(needle):
+        # Short deadline-only anchors can be recovered if unambiguous; never
+        # use a repeated duration as evidence for an arbitrary action.
+        if len(needle) < 4 or source.count(needle) != 1:
+            return []
+    elif len(needle) < 6:
         return []
     index = source.find(needle)
     if index < 0:
@@ -696,6 +730,28 @@ def complete_fragment_text(fragment: str, quote: str, page_text: str) -> str:
     序号标题类残句（ordinal_heading，如「第一条 服务内容与范围」）的跨行拼接在
     _best_span 内被禁用：它本身就是完整的一行标题而不是被截断的句子，
     拼接下一行只会编出弗兰肯斯坦句——宁过滤不编造（ISSUE-060）。"""
+    if _open_deadline(_compact(fragment)):
+        # The positive continuation detector establishes hard vs. soft line
+        # boundaries. Limit deadline recovery to that logical source line so
+        # a neighbouring unpunctuated requirement cannot leak into the result.
+        needle = _match_needle(fragment)
+
+        def deadline_completion(source_text: str) -> str:
+            candidates = set()
+            for logical_line in _truncation_source(source_text).splitlines():
+                if needle not in logical_line:
+                    continue
+                completed = _completion_by_anchor(fragment, logical_line)
+                if not completed:
+                    continue
+                compact = _compact(completed)
+                index = compact.find(needle)
+                if index >= 0 and _WRAP_DEADLINE_ACTION_HEAD.match(compact[index + len(needle):]):
+                    candidates.add(completed)
+            return next(iter(candidates)) if len(candidates) == 1 else ""
+
+        return deadline_completion(str(quote or "")) or deadline_completion(str(page_text or ""))
+
     quote_completed = _best_span(fragment, str(quote or ""), min_needle=2)
     if quote_completed:
         return quote_completed

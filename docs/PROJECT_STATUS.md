@@ -12,7 +12,7 @@
 
 [ISSUE-084](../issues/ISSUE-084.md) 已登记，T00～T05 六张任务卡全部统一收口至 in-review。PR #81（T00）、PR #82（T04）、PR #83（T01）、PR #84（T02）、PR #85（T03）已合入 `main`；收官 PR-5 分支 `feat/iss-084-pr5-frontend-and-e2e-convergence` 基于 `origin/main @ de03f59` 完成三笔本地提交：第一笔清零 Wave 1 跨卡集成与 16 项后端边界尾项，第二笔完成 `paragraph_index` 可空契约、一级章引用、导语断链定位、OpenAPI/前端类型同步与编辑台/解析页/红线台前端集成，第三笔补齐跨行业端到端全链路测试并修复真实合龙缺口（导出锚点保护、信函/偏离表红线边界、镜像 validation 误报、商务/价格评标索引与评分事实保留）。本地实录：ISSUE-084 后端 209 passed / 0 failed，ISSUE-083/076/068/079 指定回归 248 passed / 0 failed，前端 827/827 与 lint、生产构建、核心 Playwright 7/7、`smoke_t06.py`、OpenAPI `--check` 全部通过；`workflow_orchestrator.py` 保持 349 行且未修改。最高保持 in-review，不建议 PM 标 done；PR CI、QA 签署、PD 产品验收与人类 PM 确认完成后，仍须按既定决策统一发版 `.17` 执行三行业真机终验。
 
-rc3 Part 1 已经 PR #89 合入 main（`4dc4086`）；rc3 Part 2 四笔提交覆盖 Part 1 三处残余回归、A3、A4、A6/B 和两项前端问题，详见 [独立开发与验证记录](testing/iss084-rc3-part2-verification.md)。所有关联任务和 ISSUE-083/084 保持 in-review；未部署，真实四样本及 QA/PD/PM 验收待后续。 PR #90 首轮 CI 后追加七项 Devin Review 与 E2E 封板复测，详见同一验证记录。
+rc3 Part 1 已经 PR #89 合入 main（`4dc4086`）；rc3 Part 2 四笔提交覆盖 Part 1 三处残余回归、A3、A4、A6/B 和两项前端问题，详见 [独立开发与验证记录](testing/iss084-rc3-part2-verification.md)。所有关联任务和 ISSUE-083/084 保持 in-review；未部署，真实四样本及 QA/PD/PM 验收待后续。 PR #90 首轮 CI 后追加七项 Devin Review 与 E2E 封板复测，详见同一验证记录。 封板提交 `b69e9f3` 的 CI 五项全绿；第二轮 Devin Review 六项新缺陷、两项重复意见复核，本地最终后端 908+76、核心 E2E 7/7，仍使用同一 [验证记录](testing/iss084-rc3-part2-verification.md)。
 
 ## ISSUE-083 RAG 精准选库、四层写作约束、Evidence Gate 与覆盖视图收口（2026-12-21，in-review）
 

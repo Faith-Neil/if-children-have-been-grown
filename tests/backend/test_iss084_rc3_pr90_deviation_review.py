@@ -125,3 +125,49 @@ def test_generation_refreeze_keeps_valid_link_and_loses_it_after_revocation():
     result = write_volume(state, "p1", workflow, "t1", LocalModel(), knowledge_base=LocalKnowledge())
     assert not result["failed"]
     assert _status(workflow) == "missing_evidence"
+
+
+def test_grounding_preserves_workday_calendar_domain_and_elapsed_equivalence():
+    clause = "故障响应"
+    elapsed = "24小时内响应。"
+    workdays = "1个工作日内响应。"
+    assert not _grounded_response("我司将在1个工作日内响应。", clause, elapsed)
+    assert not _grounded_response("我司将在24小时内响应。", clause, workdays)
+    assert _grounded_response("我司将在1440分钟内响应。", clause, elapsed)
+    assert _grounded_response("我司将在1天内响应。", clause, elapsed)
+    assert _grounded_response("我司将在一个工作日内响应。", clause, workdays)
+    # Generic non-SLA temporal requirements use the same distinction.
+    assert not _grounded_response("交付报告须在48小时内提交。", "交付报告",
+                                  "交付报告须在2个工作日内提交。")
+
+
+def test_deviation_fallback_rejects_calendar_swap_without_polluting_cache():
+    import json
+    from icg.domain.technical_deviation_llm import refine_deviation_fallbacks
+
+    source = ("我司将在24小时内响应。收到服务请求后登记问题并安排工程师核查，"
+              "记录处理进展、及时向项目负责人提交情况报告。")
+
+    class LocalModel:
+        name = "local-test"
+        is_real_model = True
+        is_local = True
+
+        def __init__(self, answer):
+            self.answer = answer
+
+        def suggest(self, instruction, content, *, profile=None):
+            return json.dumps({"responses": [{"id": "r", "response": self.answer}]}, ensure_ascii=False)
+
+    rows = [{"id": "r", "clause": "故障响应与服务记录", "section_key": "task_a",
+             "body": source, "require_source_grounding": True}]
+    wf = {}
+    unsupported = source.replace("24小时", "1个工作日")
+    result, audit = refine_deviation_fallbacks(LocalModel(unsupported), wf, source, rows)
+    assert result == {}
+    assert audit["rejected_reasons"]["r"] == "source_not_grounded"
+    assert not wf.get("technical_deviation_llm_cache")
+    equivalent = source.replace("24小时", "1440分钟")
+    result, audit = refine_deviation_fallbacks(LocalModel(equivalent), wf, source, rows)
+    assert result == {"r": equivalent}
+    assert audit["accepted"] == 1

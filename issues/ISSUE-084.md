@@ -99,3 +99,7 @@ Part 1 已经 PR #89 合入 main（`4dc4086`）。Part 2 基于该基线在 `fix
 ## PR #90 Devin Review 封板修复（2026-12-28）
 
 以 `5812afc` 为基线；[首次 CI](https://github.com/Faith-Neil/if-children-have-been-grown/actions/runs/52287872451) 四项通过、E2E 单例失败。新增七项评审回归：无标点独立 PDF 条款、OCR 备注列/拼接评分项、已关联且有效的企业证据、恢复前后时限、默认 SLA 与分级例外、偏离表动作-数值绑定、等价 SLA 单位与中文数字。E2E 独立验证生成准入与人工录入冲突，保留红线台消警、跳转和正式提交门禁。修复和实跑证据统一追加至 [rc3 Part 2 验证记录](../docs/testing/iss084-rc3-part2-verification.md)，既有任务和 Issue 状态保持 in-review；不合并、不发布。
+
+## PR #90 第二轮 Devin Review 回归（2026-12-28）
+
+基线 `b69e9f3` 的 [CI 52296842499](https://github.com/Faith-Neil/if-children-have-been-grown/actions/runs/52296842499) 五项全绿（backend 2724 passed / 58 skipped，MySQL 47 passed，E2E 56 passed / 1 skipped）。仍收到第二轮审查：评分末格缺失、阿拉伯数字紧贴汉字边界漏检、混合来源质保误准入、恢复后定语错绑 SLA、偏离表工作日与自然时长混淆、期限折行丢失动作，以及两项已修复意见复核（备注列跨度、等价 SLA）。关联 T01～T04，记录复现、修复与验收于 [验证记录](../docs/testing/iss084-rc3-part2-verification.md)。保持 in-review，禁止自动合并、部署或改动正式环境；业务范围、排期、架构和接口契约不变。

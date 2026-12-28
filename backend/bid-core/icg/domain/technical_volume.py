@@ -1148,7 +1148,7 @@ def _admit_generated_facts(body: str, rows: list[dict], workflow: dict | None,
     from icg.domain.technical_fact_sheet import is_scoring_row_text, prompt_fact_sheet_json
     from icg.domain.evidence_gate import _protected_spans, _in_protected
     wf = workflow or {}
-    from icg.domain.metric_slots import parse_interval, sla_slots, SLA_DIMENSIONS, _NUM, _num
+    from icg.domain.metric_slots import parse_interval, sla_slots, SLA_DIMENSIONS, _NUM, _num, _severity
     allowed = set()
     allowed_sla: set[tuple] = set()
 
@@ -1185,22 +1185,26 @@ def _admit_generated_facts(body: str, rows: list[dict], workflow: dict | None,
             if other.start == item.start:
                 continue
             masked = masked[:other.start] + (" " * (other.end - other.start)) + masked[other.end:]
+        # Share the parser's action/grade semantics even for seconds/milliseconds:
+        # express them as equivalent fractional minutes before parsing the sentence.
+        # Do not reintroduce a raw keyword action when the shared parser has
+        # intentionally rejected an attributive or follow-up recovery phrase.
+        if item.unit in ("秒", "毫秒") and number[0] == "minute":
+            duration = f"{number[1]:.8f}".rstrip("0").rstrip(".") + "分钟"
+            masked = masked[:item.start] + duration + masked[item.end:]
         matches = [slot for slot in sla_slots(masked, source_context=source)
                    if elapsed_key(slot.value.raw) == number]
         if len(matches) == 1:
             slot = matches[0]
             return (number, slot.dimension, slot.severity)
-        # Scalar facts may not repeat the action; callers can supply the field's
-        # explicit SLA dimension. Never infer a different dimension from its unit.
-        if forced_dimension in SLA_DIMENSIONS:
-            return (number, forced_dimension, forced_grade or "unknown")
-        # Millisecond/second slots currently lack shared parser support. Preserve
-        # legacy equivalent exact figures only when the local clause identifies one action.
+        # Scalar facts may not repeat the action. Only these action-less scalars
+        # can inherit the field dimension; an ambiguous source clause must never
+        # borrow another action or grade from the ledger row.
         clause = re.split(r"[。；;，,！？!?\n|]", text[:item.start])[-1] + item.raw + re.split(r"[。；;，,！？!?\n|]", text[item.end:], maxsplit=1)[0]
         dimensions = {dimension for dimension, words in SLA_DIMENSIONS.items() if any(word in clause for word in words)}
-        if len(dimensions) == 1:
-            return (number, next(iter(dimensions)), "unknown")
-        return (number, "", "unknown")
+        if not dimensions and forced_dimension in SLA_DIMENSIONS:
+            return (number, forced_dimension, forced_grade or "unknown")
+        return None
 
     def supported_sla(candidate):
         if candidate is None:
@@ -1215,18 +1219,47 @@ def _admit_generated_facts(body: str, rows: list[dict], workflow: dict | None,
             for value, source_dimension, source_grade in allowed_sla
         )
 
-    def add(text, forced="", forced_dimension="", forced_grade=""):
+    def add(text, forced="", forced_dimension="", forced_grade="", *, only_sla=False):
         text = str(text or "")
         items = numeric_commitments(text, admission_sla=True)
+        has_sla = False
         for item in items:
-            semantic = forced or item.semantic
+            semantic = item.semantic
+            if forced:
+                # Typed scalar fields can supply a missing role, not change an
+                # explicitly different role (e.g. 服务期 into 质保期).
+                if semantic in ("unknown", "other_commitment"):
+                    semantic = forced
+                elif semantic != forced:
+                    continue
+            if only_sla and semantic != "sla":
+                continue
             if semantic == "sla":
                 candidate = sla_context(text, item, items, source=True,
                                         forced_dimension=forced_dimension, forced_grade=forced_grade)
                 if candidate is not None:
+                    has_sla = True
                     allowed_sla.add(candidate)
             elif semantic in _COMMITMENT_LABEL:
                 allowed.add((item.value, item.unit, semantic))
+        return has_sla
+
+    def matching_scalar_quote(quote: str, baseline_value: str) -> bool:
+        # A bare typed SLA scalar may use its key when the source contains exactly
+        # that same duration and no named action or conflicting numeric role.
+        # Do not fall back from any quote mentioning an actual different action.
+        if any(word in quote for words in SLA_DIMENSIONS.values() for word in words):
+            return False
+        quote_items = numeric_commitments(quote, admission_sla=True)
+        value_items = numeric_commitments(baseline_value, admission_sla=True)
+        if len(quote_items) != 1 or len(value_items) != 1:
+            return False
+        if quote_items[0].semantic not in ("unknown", "other_commitment", "sla"):
+            return False
+        if value_items[0].semantic not in ("unknown", "other_commitment", "sla"):
+            return False
+        number = elapsed_key(quote_items[0].raw)
+        return number is not None and number == elapsed_key(value_items[0].raw)
 
     reqs = {**(wf.get("requirements") or {}), **{str(row.get("id") or i): row for i, row in enumerate(rows or [])}}
     for row in reqs.values():
@@ -1255,15 +1288,36 @@ def _admit_generated_facts(body: str, rows: list[dict], workflow: dict | None,
         commitment = str(entry.get("commitment_key") or "").split(".")
         dimension = commitment[1] if len(commitment) > 1 and commitment[0] == "sla" else ""
         grade = commitment[2] if len(commitment) > 2 and commitment[2] in ("general", "critical", "major", "minor", "unknown") else ""
-        # The full quote carries action/grade lost by legacy clipped baseline values.
-        add(baseline.get("quote") or baseline.get("value"), forced, dimension, grade)
+        quote = str(baseline.get("quote") or "")
+        baseline_value = str(baseline.get("value") or "")
+        # Non-SLA quantities come from the clause-specific baseline, not the wider
+        # source quote (which may include adjacent obligations with different roles).
+        # For actual SLA slots, the full quote provides action/grade context; extract
+        # these independently of the enclosing ledger category, with no forced role.
+        quote_has_sla = False
+        if quote and not is_scoring_row_text(quote):
+            quote_has_sla = add(quote, only_sla=True)
+        if category != "sla" or not quote:
+            add(baseline_value, forced, dimension, grade)
+        elif (not quote_has_sla and dimension in SLA_DIMENSIONS and not is_scoring_row_text(quote)
+              and matching_scalar_quote(quote, baseline_value)):
+            quote_grade = _severity(quote)
+            if not grade or quote_grade in ("unknown", grade):
+                add(baseline_value, forced, dimension, grade if quote_grade == "unknown" else quote_grade)
         if str(entry.get("tier") or "T1") in ("T0", "T1"):
-            add(entry.get("frozen_value"), forced, dimension, grade)
+            frozen = str(entry.get("frozen_value") or "")
+            # A clipped duplicate SLA baseline must not re-introduce its lost
+            # grade when a complete quote was available.
+            if category != "sla" or not quote or re.sub(r"\s+", "", frozen) != re.sub(r"\s+", "", baseline_value):
+                add(frozen, forced, dimension, grade)
     fields = {"sla_response": "sla", "on_site_staff": "staff", "service_period": "duration", "warranty_period": "warranty"}
     sheet = prompt_fact_sheet_json(wf)
     for field, semantic in fields.items():
         source = ((sheet.get("fact_meta") or {}).get(field) or {}).get("source_kind")
-        if source not in ("scoring_row", "model_candidate"):
+        # Ledger-derived fact-sheet scalars fold multiple actions/grades into a
+        # display value. They are not an independent source; the structured ledger
+        # above has already admitted each verified numeric slot with its own role.
+        if source not in ("scoring_row", "model_candidate", "ledger"):
             add(sheet.get(field), semantic, "response" if field == "sla_response" else "")
     for fact in (wf.get("facts") or {}).values():
         if isinstance(fact, dict) and fact.get("status") == "confirmed" and fact.get("source_kind") not in ("scoring_row", "model_candidate"):

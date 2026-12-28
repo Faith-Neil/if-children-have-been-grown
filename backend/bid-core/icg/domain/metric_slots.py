@@ -185,6 +185,15 @@ def _clauses(text: str) -> list[str]:
     return [part.strip() for part in re.split(r"(?<=[。；;])|\n+|，|,", str(text or "")) if part.strip()]
 
 
+def _duration_dedup_calendar(value: Interval) -> str:
+    """Preserve distinct calendar evidence without changing the minute comparison axis.
+
+    工作日 is a business-calendar duration, while hours/natural days are elapsed.
+    Consumers needing semantic SLA comparison can interpret the retained raw unit.
+    """
+    return "business_day" if "工作日" in value.raw else "elapsed"
+
+
 def sla_slots(text: str, *, source_context: bool = False) -> list[Slot]:
     """抽取严重度 × 响应/到场/恢复 SLA 槽位。
 
@@ -192,7 +201,7 @@ def sla_slots(text: str, *, source_context: bool = False) -> list[Slot]:
     每个时长只按字符邻近关系绑定一个动作，禁止跨越其他动作边界复用同一时间。
     """
     out: list[Slot] = []
-    seen: set[tuple[str, str, float | None, float | None, str]] = set()
+    seen: set[tuple[str, str, float | None, float | None, str, str]] = set()
     duration_units = r"分钟|分|小时|钟头|个工作日|工作日|自然日|天|日"
     duration_re = re.compile(
         r"(?:不少于|不低于|至少|以上|不超过|以内|至多|最多)?\s*"
@@ -253,12 +262,17 @@ def sla_slots(text: str, *, source_context: bool = False) -> list[Slot]:
                 for hit in re.finditer(re.escape(word), part):
                     recovery_followup = False
                     if dimension == "recovery":
-                        after = part[hit.end():hit.end() + 5]
+                        after = part[hit.end():]
                         if after.startswith("方案"):
                             continue
-                        # 恢复后的时距属于后续动作；但「8小时内恢复后进入监控」的
-                        # 恢复本身仍有显式前置时限。保留动作边界，只准向前取时长。
-                        recovery_followup = after.startswith("后")
+                        followup = re.match(r"^\s*(?:完毕|完成|成功)?\s*之?后", after)
+                        # 「恢复后的系统」是名词修饰语，不是带履约时限的动作，
+                        # 也不是时长与后续真正动作之间的边界。
+                        if followup and re.match(r"^\s*的", after[followup.end():]):
+                            continue
+                        # 「8小时内恢复后进入监控」仍保留真实恢复动作，只准向前
+                        # 取时长；恢复后的独立监控/报告时距不能反绑到恢复。
+                        recovery_followup = bool(followup)
                         # A recovery action modifies the outage itself, not a patch/report or plan.
                         if re.search(r"(?:漏洞|补丁)\s*$", part[max(0, hit.start()-8):hit.start()]):
                             dimension_for_hit = "patch"
@@ -332,7 +346,7 @@ def sla_slots(text: str, *, source_context: bool = False) -> list[Slot]:
                 interval = duration["interval"]
                 assert isinstance(interval, Interval)
                 dimension = str(action["dimension"])
-                key = (dimension, severity, interval.low, interval.high, interval.unit)
+                key = (dimension, severity, interval.low, interval.high, interval.unit, _duration_dedup_calendar(interval))
                 if key in seen:
                     continue
                 seen.add(key)
@@ -345,11 +359,13 @@ def sla_slots(text: str, *, source_context: bool = False) -> list[Slot]:
 
 def prefer_specific_severity(slots: list[Slot]) -> list[Slot]:
     """同一义务被完整句/截断片段重复解析时，显式等级优先于 general 影子槽位。"""
-    value_keys = {(slot.dimension, slot.value.low, slot.value.high, slot.value.unit) for slot in slots if slot.severity not in {"general", "unknown"}}
+    def identity(slot: Slot) -> tuple[str, float | None, float | None, str, str]:
+        return (slot.dimension, slot.value.low, slot.value.high, slot.value.unit, _duration_dedup_calendar(slot.value))
+    value_keys = {identity(slot) for slot in slots if slot.severity not in {"general", "unknown"}}
     out: list[Slot] = []
-    seen: set[tuple[str, float | None, float | None, str, str]] = set()
+    seen: set[tuple[str, float | None, float | None, str, str, str]] = set()
     for slot in slots:
-        value_key = (slot.dimension, slot.value.low, slot.value.high, slot.value.unit)
+        value_key = identity(slot)
         if slot.severity == "unknown" and value_key in value_keys:
             continue
         key = (*value_key, slot.severity)

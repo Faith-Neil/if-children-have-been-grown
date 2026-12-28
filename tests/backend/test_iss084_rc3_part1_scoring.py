@@ -152,3 +152,44 @@ def test_long_ocr_standard_and_remark_award_conditions_are_not_factors():
     rows = extract_scoring_rows([page])
     assert [(row.text, row.extra["score"]) for row in rows] == [("巡检方案", 4)]
     assert rows[0].extra["criteria"] == criteria
+
+
+def test_long_ocr_missing_primary_standard_keeps_factor_and_next_row():
+    from icg.domain.technical_clause_extract import extract_scoring_rows
+
+    remark = "须提供承诺函，否则不得分。" + "补充核验附件完整性和有效性。" * 32
+    # OCR omitted the standard cell entirely, including its closing delimiter.
+    page = f"|评分因素|备注|评分标准|\n|巡检方案（4分）|{remark}\n|应急预案（5分）|无|核验演练记录|"
+    rows = extract_scoring_rows([page])
+    assert [(row.text, row.extra["score"]) for row in rows] == [("巡检方案", 4), ("应急预案", 5)]
+    assert rows[0].extra["criteria"] == ""
+    assert rows[1].extra["criteria"] == "核验演练记录"
+
+
+def test_long_ocr_blank_primary_standard_does_not_use_remark_as_criteria():
+    from icg.domain.technical_clause_extract import extract_scoring_rows
+
+    remark = "须提供承诺函，否则不得分。" + "补充核验附件完整性和有效性。" * 32
+    page = f"|评分因素|备注|评分标准|\n|巡检方案（4分）|{remark}||"
+    rows = extract_scoring_rows([page])
+    assert [(row.text, row.extra["score"]) for row in rows] == [("巡检方案", 4)]
+    assert rows[0].extra["criteria"] == ""
+
+
+def test_ocr_repeated_last_factor_kept_if_standard_missing():
+    from icg.domain.technical_clause_extract import extract_scoring_rows
+
+    page = "|评分因素|备注|评分标准|\n|巡检方案（4分）|无|核验巡检记录|应急预案（5分）|须提供承诺函"
+    rows = extract_scoring_rows([page])
+    assert [(row.text, row.extra["score"]) for row in rows] == [("巡检方案", 4), ("应急预案", 5)]
+    assert rows[0].extra["criteria"] == "核验巡检记录"
+    assert rows[1].extra["criteria"] == ""
+
+
+def test_short_ocr_missing_primary_standard_does_not_borrow_remark():
+    from icg.domain.technical_clause_extract import extract_scoring_rows
+
+    page = "|评分因素|备注|评分标准|\n|巡检方案（4分）|须提供承诺函"
+    rows = extract_scoring_rows([page])
+    assert [(row.text, row.extra["score"]) for row in rows] == [("巡检方案", 4)]
+    assert rows[0].extra["criteria"] == ""
