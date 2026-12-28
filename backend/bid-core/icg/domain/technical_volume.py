@@ -1048,6 +1048,162 @@ def is_model_infra_failure(exc: BaseException) -> bool:
     return False
 
 
+_COMMITMENT_LABEL = {
+    "sla": "服务时限", "staff": "人员配置", "duration": "服务期限",
+    "warranty": "质保期限", "performance": "履约指标", "commercial": "商务责任",
+    "other_commitment": "履约数值",
+}
+_PRIVATE_CAPABILITY_CLAIM = re.compile(
+    r"(?:已(?:经|正式)?(?:获得|取得|通过|持有|具备|拥有|获|有)|具备|持有|拥有|取得|获得|获)"
+    r"[^。；;，,|\n]{0,12}?(?:原厂(?:服务|产品|技术)?授权|自研(?:平台|系统|产品)|(?:专业|服务|实施|运维|行业|企业)资质)"
+)
+
+
+_CAPABILITY_PREFIX = re.compile(r"^(?:已(?:经|正式)?)?(?:获得|取得|通过|持有|具备|拥有|获|有)")
+_CAPABILITY_NON_EVIDENCE = re.compile(
+    r"招标|采购|要求|须|应当|需|待|拟|计划|假设|历史|曾经|过往|示例|模板|样本|空白|申请|不具备|未取得|未获得|无授权|不持有|失效|过期|合作方|其他公司"
+)
+
+
+def _verified_capability_evidence(workflow: dict, materials: str) -> list[tuple[str, str]]:
+    """Only confirmed own qualification/product records, never untyped prompt snippets."""
+    from icg.domain.evidence_gate import EvidenceMaterials, _external_org_holder
+    evidence: list[tuple[str, str]] = []
+    aliases = list(getattr(materials, "company_aliases", []) or [])
+    if isinstance(materials, EvidenceMaterials):
+        # enterprise_materials_view has already checked tenant, confirmation, expiry and
+        # mount eligibility. A history/snippet entry is still not capacity evidence.
+        for item in materials.material_items:
+            lines = str(item.get("text") or "").splitlines()
+            if (
+                item.get("source_tier") != "own" or _external_org_holder(str(item.get("holder") or ""), aliases)
+                or not any(line.strip() in ("qualification", "product") for line in lines[:3])
+            ):
+                continue
+            evidence.append((lines[0] if lines else "", "\n".join(lines[2:])))
+    for field in ("certificate_library", "registered_products", "product_registry"):
+        raw = workflow.get(field) or []
+        if isinstance(raw, dict):
+            raw = [raw] if any(key in raw for key in ("name", "title", "content", "status")) else list(raw.values())
+        if not isinstance(raw, (list, tuple)):
+            continue
+        for item in raw:
+            if not isinstance(item, dict) or str(item.get("status") or "") not in ("confirmed", "approved", "active", "valid"):
+                continue
+            if (str(item.get("source_tier") or "own") != "own"
+                    or str(item.get("source_kind") or "") in ("tender_clause", "scoring_row", "model_candidate", "history")
+                    or str(item.get("type") or "") in ("history", "snippet")
+                    or _external_org_holder(str(item.get("holder_name") or item.get("holder") or ""), aliases)):
+                continue
+            title = str(item.get("name") or item.get("title") or item.get("certificate_name") or "")
+            evidence.append((title, " ".join(str(item.get(k) or "") for k in ("content", "description", "value"))))
+    return evidence
+
+
+def _capability_supported(capability: str, evidence: list[tuple[str, str]]) -> bool:
+    capability = re.sub(r"\s+", "", capability)
+    if not capability:
+        return False
+    for title, content in evidence:
+        # Specific title can be primary evidence for an authorization letter, actual
+        # qualification certificate or registered self-developed product.
+        clean_title = re.sub(r"\s+", "", title)
+        if (capability in clean_title and not _CAPABILITY_NON_EVIDENCE.search(clean_title)
+                and (re.search(r"授权书|授权证明|资质证书|资质证明|登记证书|登记证明", clean_title)
+                     or clean_title == capability)):
+            return True
+        # Otherwise require an affirmative statement, not mere mention of the desired
+        # certificate or product in a requirement/reference/negative sentence.
+        for sentence in re.split(r"[。；;，,\n]", content):
+            if _CAPABILITY_NON_EVIDENCE.search(sentence):
+                continue
+            for claimed in _PRIVATE_CAPABILITY_CLAIM.finditer(sentence):
+                normalized = re.sub(r"\s+", "", _CAPABILITY_PREFIX.sub("", claimed.group(0)))
+                if normalized == capability:
+                    return True
+    return False
+
+
+def _admit_generated_facts(body: str, rows: list[dict], workflow: dict | None,
+                           materials: str) -> tuple[str, list[dict]]:
+    """Only actual contractual figures require source; preserve engineering method and table structure."""
+    from icg.domain.commitment_ledger import ledger_entries
+    from icg.domain.scope_rules import numeric_commitments
+    from icg.domain.technical_fact_sheet import is_scoring_row_text, prompt_fact_sheet_json
+    from icg.domain.evidence_gate import _protected_spans, _in_protected
+    wf = workflow or {}
+    allowed = set()
+
+    def key(value, unit, semantic):
+        if semantic == "sla" and unit in ("毫秒", "秒", "分钟", "小时"):
+            return (round(float(value) * {"毫秒": 0.001, "秒": 1, "分钟": 60, "小时": 3600}[unit], 8), "秒", semantic)
+        return value, unit, semantic
+
+    def add(text, forced=""):
+        for item in numeric_commitments(str(text or "")):
+            semantic = forced or item.semantic
+            if semantic in _COMMITMENT_LABEL:
+                allowed.add(key(item.value, item.unit, semantic))
+
+    reqs = {**(wf.get("requirements") or {}), **{str(row.get("id") or i): row for i, row in enumerate(rows or [])}}
+    for row in reqs.values():
+        if not isinstance(row, dict) or row.get("superseded_by") or row.get("merged_into") or row.get("status") == "rejected":
+            continue
+        if row.get("score_item") or row.get("is_bonus") or str(row.get("category") or "") == "scoring":
+            continue
+        value = str(row.get("text") or row.get("extracted_summary") or "")
+        if not is_scoring_row_text(value):
+            add(value)
+    for record in (wf.get("files") or {}).values():
+        if not isinstance(record, dict) or record.get("superseded_by") or str(record.get("file_role") or "tender") not in ("tender", "tech_spec", "clarification", "addendum"):
+            continue
+        for page in record.get("pages") or []:
+            for line in str(page.get("text") if isinstance(page, dict) else page or "").splitlines():
+                if not is_scoring_row_text(line):
+                    add(line)
+    for entry in ledger_entries(wf):
+        if entry.get("stance") == "missing_evidence" or entry.get("evidence_status") == "missing_evidence" or entry.get("decision") == "reject":
+            continue
+        category = str(entry.get("category") or "")
+        forced = {"sla": "sla", "headcount": "staff", "warranty": "warranty"}.get(category, "")
+        if category == "qualification_or_case":
+            continue
+        add((entry.get("tender_baseline") or {}).get("value"), forced)
+        if str(entry.get("tier") or "T1") in ("T0", "T1"):
+            add(entry.get("frozen_value"), forced)
+    fields = {"sla_response": "sla", "on_site_staff": "staff", "service_period": "duration", "warranty_period": "warranty"}
+    sheet = prompt_fact_sheet_json(wf)
+    for field, semantic in fields.items():
+        source = ((sheet.get("fact_meta") or {}).get(field) or {}).get("source_kind")
+        if source not in ("scoring_row", "model_candidate"):
+            add(sheet.get(field), semantic)
+    for fact in (wf.get("facts") or {}).values():
+        if isinstance(fact, dict) and fact.get("status") == "confirmed" and fact.get("source_kind") not in ("scoring_row", "model_candidate"):
+            add(str(fact.get("key") or "") + " " + str(fact.get("value") or ""))
+
+    findings = []
+    protected = _protected_spans(body)
+    for item in numeric_commitments(body):
+        if item.semantic not in _COMMITMENT_LABEL or key(item.value, item.unit, item.semantic) in allowed or _in_protected(protected, item.start, item.end):
+            continue
+        findings.append({"span": [item.start, item.end], "excerpt": item.raw, "semantic": item.semantic,
+                         "replacement": f"[待商务确认：{_COMMITMENT_LABEL[item.semantic]}]"})
+    evidence = _verified_capability_evidence(wf, materials)
+    for match in _PRIVATE_CAPABILITY_CLAIM.finditer(body):
+        if _in_protected(protected, *match.span()):
+            continue
+        phrase = match.group(0)
+        capability = _CAPABILITY_PREFIX.sub("", phrase)
+        if _capability_supported(capability, evidence):
+            continue
+        findings.append({"span": list(match.span()), "excerpt": phrase, "semantic": "private_capability",
+                         "replacement": "[待人工补充：企业资质或能力材料]"})
+    for finding in sorted(findings, key=lambda item: item["span"][0], reverse=True):
+        start, end = finding["span"]
+        body = body[:start] + finding["replacement"] + body[end:]
+    return body, findings
+
+
 def produce_section(title: str, row: dict, model: Any, *, knowledge: str = "",
                     task: dict | None = None, requirements: list[dict] | None = None,
                     workflow: dict | None = None, on_delta: Callable[[str], None] | None = None,
@@ -1149,6 +1305,10 @@ def produce_section(title: str, row: dict, model: Any, *, knowledge: str = "",
             task["evidence_gate"] = gate_report
     except Exception:
         pass
+    if _local_model(model):
+        text, admission = _admit_generated_facts(text, rows, workflow, materials)
+        if isinstance(task, dict) and admission:
+            task.setdefault("evidence_gate", {})["fact_admission"] = admission
     # ISSUE-084 终验 P1-4：确定性最小加粗兜底放在全部自愈/门禁之后、返回之前，
     # 避免加粗标记干扰上游规则匹配；蓝图中无 required_phrases 时原文不动。
     anchor_phrases: list[str] = []

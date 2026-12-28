@@ -26,7 +26,7 @@ def _entry_tier(category: str, stance: str, manual: str, baseline: str) -> str:
         return "T0"
     return "T1"
 
-_PRIVATE_FACT = re.compile(r"姓名|履历|简历|业绩|合同|证书|资质|案例|社保|职称|项目经理|负责人")
+_PRIVATE_FACT = re.compile(r"姓名|履历|简历|业绩|合同|证书|资质|案例|社保|职称|项目经理|负责人|原厂授权|自研平台|认证资质")
 _NUMERIC = re.compile(r"\d+(?:\.\d+)?\s*(?:分钟|小时|天|日|周|个月|月|年|人|名|次|台|套|%|％)")
 # 量化门槛判定：sla/headcount/frequency 类目必须有明确数字阈值或周期量级才成立，
 # 否则「数据备份与恢复检测」「提供运维技术培训」这类普通功能/伴随服务条款会被误归。
@@ -117,21 +117,24 @@ def _sla_slot_payloads(*texts: str) -> list[dict[str, Any]]:
 
 
 def _manual_value(family: str, key: str, sheet: dict) -> str:
-    from icg.domain.technical_fact_sheet import fact_value
-    scalars = {
-        "sla.response": "sla_response",
-        "warranty.period": "warranty_period",
-    }
-    if key in scalars and fact_value(sheet.get(scalars[key])):
-        return fact_value(sheet.get(scalars[key]))
+    from icg.domain.technical_fact_sheet import fact_source
+    sources = sheet.get("fact_sources") or {}
+
+    def confirmed(field: str, raw: Any) -> str:
+        fact = fact_source(sources.get(field) or raw)
+        return str(fact.get("value") or "") if fact.get("source_kind") in ("manual", "legacy") else ""
+
+    scalars = {"sla.response": "sla_response", "warranty.period": "warranty_period"}
+    if key in scalars and confirmed(scalars[key], sheet.get(scalars[key])):
+        return confirmed(scalars[key], sheet.get(scalars[key]))
     if key == "service_duration" or key.startswith("service_duration."):
-        if fact_value(sheet.get("service_period")):
-            return fact_value(sheet.get("service_period"))
-    if key == "headcount.onsite" and fact_value(sheet.get("on_site_staff")):
-        return fact_value(sheet.get("on_site_staff"))
+        if confirmed("service_period", sheet.get("service_period")):
+            return confirmed("service_period", sheet.get("service_period"))
+    if key == "headcount.onsite" and confirmed("on_site_staff", sheet.get("on_site_staff")):
+        return confirmed("on_site_staff", sheet.get("on_site_staff"))
     terms = sheet.get("sla_terms") if isinstance(sheet.get("sla_terms"), dict) else {}
-    value = str(terms.get(key) or "").strip()
-    return value
+    return confirmed(key, terms.get(key))
+
 
 
 def _history_exceeds(baseline: str, quote: str) -> bool:
@@ -167,17 +170,42 @@ def _owner_chapter(workflow: dict, rid: str) -> str:
 
 
 def _company_evidence(workflow: dict, sheet: dict, text: str) -> bool:
-    from icg.domain.technical_fact_sheet import fact_value
+    """Unrelated company/project facts and tender-side requirements are not qualification evidence."""
+    from icg.domain.evidence_gate import _cert_token_set
     blob = _compact(text)
+    groups = []
     if re.search(r"项目经理|负责人|人员|团队|姓名|履历|社保", blob):
-        return bool(workflow.get("proposed_staff") or fact_value(sheet.get("project_manager")) or fact_value(sheet.get("on_site_staff")))
+        groups.append((("staff_registry", "proposed_staff"), r"项目经理|负责人|人员|团队|姓名|履历|社保|工程师", False))
     if re.search(r"业绩|合同|案例", blob):
-        facts = workflow.get("facts") or {}
-        return bool(facts or sheet.get("asset_profile") or sheet.get("service_modules"))
-    if re.search(r"证书|资质|职称", blob):
-        facts = workflow.get("facts") or {}
-        return bool(facts or workflow.get("proposed_staff"))
-    return bool(workflow.get("facts"))
+        groups.append((("case_registry",), r"业绩|合同|案例|实施项目", False))
+    if re.search(r"证书|资质|职称|认证|授权", blob):
+        groups.append((("certificate_library",), r"证书|资质|职称|认证|授权", True))
+    if not groups:
+        return False
+
+    def records(value):
+        if isinstance(value, list):
+            return [x for x in value if isinstance(x, dict)]
+        if isinstance(value, dict):
+            return [value] if any(k in value for k in ("name", "title", "content", "value", "key")) else [x for x in value.values() if isinstance(x, dict)]
+        return []
+
+    for keys, pattern, cert in groups:
+        candidates = [item for k in keys for item in records(workflow.get(k))]
+        candidates.extend(item for item in records(workflow.get("facts")) if item.get("status") == "confirmed" and item.get("source_kind") in ("manual", "company_profile", "enterprise_registry"))
+        eligible = False
+        for item in candidates:
+            if str(item.get("status") or "confirmed") not in ("confirmed", "approved", "active", "valid") or item.get("source_kind") in ("tender_clause", "scoring_row", "model_candidate") or str(item.get("source_tier") or "own") != "own":
+                continue
+            raw = " ".join(str(item.get(k) or "") for k in ("key", "title", "name", "content", "value", "certificate_name", "certificate", "role", "position", "person_name", "project_name", "description"))
+            certs = _cert_token_set(text) if cert else set()
+            if (certs <= _cert_token_set(raw)) if certs else bool(re.search(pattern, raw)):
+                eligible = True
+                break
+        if not eligible:
+            return False
+    return True
+
 
 
 def entries_from_workflow(workflow: dict) -> list[dict[str, Any]]:
@@ -225,6 +253,10 @@ def entries_from_workflow(workflow: dict) -> list[dict[str, Any]]:
             frozen = baseline
             evidence_status = "missing_evidence"
             stance = "missing_evidence"
+        elif needs_private and has_company:
+            frozen = baseline
+            evidence_status = "company_profile"
+            stance = "comply"
         elif history_exceed:
             frozen = _baseline(quote) or baseline
             evidence_status = "history_backed"

@@ -183,6 +183,49 @@ def _trim(text: str, cap: int) -> str:
     return value[:cap].rstrip() if len(value) > cap else value
 
 
+def _product_markers(text: str, vocabulary: set[str]) -> set[str]:
+    return {term for term in vocabulary if re.search(
+        rf"(?<![A-Za-z0-9_]){re.escape(term)}(?![A-Za-z0-9_])", text, re.IGNORECASE)}
+
+
+def _product_target(entry: dict, workflow: dict | None) -> tuple[set[str], set[str]]:
+    from icg.domain.taxonomy_data import family_terms
+    from icg.domain.technical_fact_sheet import prompt_fact_sheet_json
+    sheet = prompt_fact_sheet_json(workflow) or {}
+    models = {str(x).strip().lower() for x in sheet.get("target_models") or [] if str(x).strip()}
+    vocabulary = {t.strip().lower() for ts in family_terms().values() for t in ts} | models
+    target = _product_markers(str(entry.get("title") or ""), vocabulary)
+    if not target:
+        target = _product_markers(" ".join(str(x) for x in entry.get("own_points") or []), vocabulary)
+    if not target:
+        target = _product_markers(str(sheet.get("tech_route") or ""), vocabulary) | models
+    return target, vocabulary
+
+
+def _product_rank(chunk: dict, target: set[str], vocabulary: set[str], entry: dict) -> tuple[int, int]:
+    if not target:
+        return 0, 0
+    meta = chunk.get("meta_fields") or chunk.get("meta") or {}
+    meta = meta if isinstance(meta, dict) else {}
+    blob = " ".join([str(chunk.get("name") or chunk.get("document_name") or ""),
+                     str(chunk.get("content") or chunk.get("text") or ""),
+                     *[str(meta.get(k) or "") for k in ("product_name", "brand", "model", "tech_stack")]])
+    markers = _product_markers(blob, vocabulary)
+    rank = 3 if markers & target and not markers - target else 1 if markers & target else 0 if markers else 2
+    return rank, int(_theme_match(blob, entry))
+
+
+def _as_chunk(original: Any) -> dict:
+    if isinstance(original, dict):
+        return original
+    chunk = {key: getattr(original, key) for key in
+             ("chunk_id", "id", "document_id", "dataset_kind", "name", "content", "cite_tag", "tag", "score", "reference_only", "meta_fields")
+             if hasattr(original, key)}
+    if not chunk.get("chunk_id") and getattr(original, "chunk_ids", None):
+        chunk["chunk_id"] = original.chunk_ids[0]
+    return chunk
+
+
 def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | None, usage: dict | None, workflow: dict | None, industry_profile: dict | None = None) -> tuple[dict[str, list[dict]], list[dict]]:
     """按 fragment → gate → cooldown → 故障一次性 → 主题 → 去事实化 → 字数/条数上限消费切片。"""
     from icg.domain.technical_rag import is_generic_product_intro_chunk
@@ -196,16 +239,18 @@ def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | Non
     group_chars = {"tender": 0, "materials": 0, "history": 0}
     history_pending: list[tuple[dict, str, str, str]] = []
     fault_pending: list[tuple[dict, str, str, str]] = []
-    for original in chunks or []:
-        if not isinstance(original, dict):
-            original = {
-                key: getattr(original, key)
-                for key in ("chunk_id", "id", "document_id", "dataset_kind", "name", "content", "cite_tag", "tag", "score", "reference_only", "meta_fields")
-                if hasattr(original, key)
-            }
-            if not original.get("chunk_id") and getattr(original, "chunk_ids", None):
-                original["chunk_id"] = original.get("chunk_ids")[0]
+    section_entry = dict(entry or {})
+    if not section_entry.get("title") and workflow:
+        section_entry["title"] = ((workflow.get("response_tasks") or {}).get(section_key) or {}).get("title") or ""
+    target, vocabulary = _product_target(section_entry, workflow)
+    candidates = [_as_chunk(original) for original in chunks or []]
+    # Product-specific material competes before the budget is consumed; tender is never filtered.
+    candidates.sort(key=lambda c: _product_rank(c, target, vocabulary, section_entry)
+                    if retrieved_chunk_dataset_kind(c) in ("materials", "history") else (0, 0), reverse=True)
+    has_eligible_exact = False
+    for original in candidates:
         chunk = copy.deepcopy(original)
+        product_rank = _product_rank(chunk, target, vocabulary, section_entry)
         kind = retrieved_chunk_dataset_kind(chunk)
         raw_kind = str(chunk.get("dataset_kind") or kind)
         cid = _chunk_id(chunk)
@@ -272,6 +317,11 @@ def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | Non
             placeholders = len(re.findall(r"〔(?:指标|日期|本标对应平台)〕", content))
             if placeholders and placeholders * 6 / max(1, len(content)) > 0.3:
                 decision = "low_value"
+        if decision == "used" and kind in ("materials", "history") and target:
+            if product_rank[0] == 3:
+                has_eligible_exact = True
+            elif product_rank[0] <= 1 and has_eligible_exact:
+                decision = "product_mismatch"
         if decision == "used" and kind == "history":
             # materials 的未用额度在主线程消费阶段动态让渡给 history，先把候选保住再统一配比。
             if cross_domain and cross_domain.get("stripped"):
@@ -282,6 +332,7 @@ def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | Non
         if decision == "used" and kind == "materials" and raw_kind == "fault_cases":
             # §3.6 封板：故障案例不占用手册/产品资料名额；先确定非案例资料与 history
             # 基数，再按 ≤20% 比例挑选高分故障案例，被限额拒收的名额由可用资料递补。
+            chunk["_product_match_rank"] = product_rank
             fault_pending.append((chunk, name, cid, content))
             continue
         if decision == "used":
@@ -371,7 +422,7 @@ def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | Non
         fault_cap = min(fault_cap, max(0.0, headroom))
     fault_used = 0
     fault_count = 0
-    for chunk, name, cid, content in sorted(fault_pending, key=lambda item: -float(item[0].get("score") or 0)):
+    for chunk, name, cid, content in sorted(fault_pending, key=lambda item: (item[0].get("_product_match_rank", (0, 0)), float(item[0].get("score") or 0)), reverse=True):
         content = _trim(content, GROUP_CAPS["materials"][1])
         if fault_count >= GROUP_CAPS["materials"][0] or fault_used + len(content) > fault_cap:
             injected.append({"kind": "materials", "name": name, "chunk_id": cid[:8],
