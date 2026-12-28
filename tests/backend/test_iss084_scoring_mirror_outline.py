@@ -112,7 +112,8 @@ def test_scoring_mirror_tree_preserves_scoring_order_genre_mounts_and_leaf_invar
     by_title = {item["title"]: item for item in headings}
     assert by_title["巡检安排"]["scoring_item_id"] == "S-01-1"
     assert by_title["巡检安排"]["rendering_genre"] == "narrative"
-    assert by_title["巡检安排"]["required_phrases"] == ["巡检频次", "响应时限"]
+    assert by_title["巡检安排"]["required_phrases"] == ["巡检安排"]
+    assert by_title["应急保障"]["required_phrases"] == ["应急保障"]
     assert by_title["《服务承诺函》"]["rendering_genre"] == "commitment_letter"
     assert by_title["《服务承诺函》"]["form_template_id"] == "form-commit"
     assert by_title["《服务承诺函》"]["scoring_item_id"] == "S-01"

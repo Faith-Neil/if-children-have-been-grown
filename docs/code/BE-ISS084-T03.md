@@ -135,3 +135,7 @@
 ## 验证与限制
 
 实际命令和输出见[验证记录](../testing/iss084-t03-verification.md)。本说明只对应合成数据与本地验证；未覆盖真实 RAGFlow、真实内网模型、生产 MySQL、Word/WPS 人工打开后的视觉复核，以及 Wave 2 全链路联调。
+
+## rc3 Part 2 补充记录（2026-12-28）
+
+正文/账本/人工状态联合提炼偏离表与内审稿回执。实现及定向、集成门禁详见 [rc3 Part 2 验证记录](../testing/iss084-rc3-part2-verification.md)；状态保持 in-review，不代表正式上线验收。

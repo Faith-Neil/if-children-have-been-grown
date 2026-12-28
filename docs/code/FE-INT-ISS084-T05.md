@@ -129,3 +129,7 @@
 - 本地验证使用合成数据与内存/测试仓储；未连接真实 RAGFlow、内网 Qwen、生产 MySQL。
 - 浏览器 E2E 只跑核心 `iss064-workflow-qc.spec.ts`；并未跑全部 Playwright spec。
 - 三行业真机终验必须在合并发版后进行，本卡不提前声称生产达标。
+
+## rc3 Part 2 补充记录（2026-12-28）
+
+恢复深链接期间项目骨架、技术单卷形式要求共用展示。实现及定向、集成门禁详见 [rc3 Part 2 验证记录](../testing/iss084-rc3-part2-verification.md)；状态保持 in-review，不代表正式上线验收。

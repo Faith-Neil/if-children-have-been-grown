@@ -429,6 +429,7 @@ def build_global_fact_sheet(state: Any, project_id: str, workflow: dict) -> dict
     # 不进人工更新白名单，避免手工篡改后与招标原文口径脱节。
     try:
         from icg.domain.metric_slots import cadence_slots, headcount_slots, sla_slots
+        source_sentences = {str(item or "").strip() for item in list(prefill.get("sla_sentences") or []) if str(item or "").strip()}
         sla_sources: list[str] = []
         for item in list(prefill.get("sla_sentences") or []) + [fact_value(sheet.get("sla_response"))]:
             text = str(item or "").strip()
@@ -438,7 +439,13 @@ def build_global_fact_sheet(state: Any, project_id: str, workflow: dict) -> dict
             text = str(value or "").strip()
             if text and text not in sla_sources:
                 sla_sources.append(text)
-        slots = sla_slots("。".join(sla_sources)) + headcount_slots(fact_value(sheet.get("on_site_staff"))) + cadence_slots("；".join(str(x) for x in (sheet.get("scoring_decisions") or {}).values()))
+        source_slots = sla_slots("。".join(item for item in sla_sources if item in source_sentences), source_context=True)
+        other_slots = sla_slots("。".join(item for item in sla_sources if item not in source_sentences))
+        # A fact-sheet summary can repeat a source clause, stripped of its context.
+        # Preserve the source-derived scope and avoid duplicating its partial shadow.
+        identities = {(slot.dimension, slot.value.low, slot.value.high, slot.value.unit) for slot in source_slots if slot.severity != "unknown"}
+        other_slots = [slot for slot in other_slots if slot.severity != "unknown" or (slot.dimension, slot.value.low, slot.value.high, slot.value.unit) not in identities]
+        slots = source_slots + other_slots + headcount_slots(fact_value(sheet.get("on_site_staff"))) + cadence_slots("；".join(str(x) for x in (sheet.get("scoring_decisions") or {}).values()))
         sheet["sla_slots"] = [
             {
                 "kind": slot.kind, "dimension": slot.dimension, "severity": slot.severity,

@@ -112,3 +112,9 @@ export function commitAddress(history: { pathname: string; push(path: string): v
   else history.replace(next);
   return next;
 }
+
+// A stored session can already have user/token while global/project data are still loading.
+// Do not mount a workbench between restoration and a project deep link.
+export function projectBootPending(route: AppRoute, sessionBoot: boolean, loading: boolean, hasWorkspace: boolean): boolean {
+  return route.kind === 'project' && (sessionBoot || (loading && !hasWorkspace));
+}

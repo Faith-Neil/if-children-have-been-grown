@@ -64,7 +64,7 @@ def test_scoring_required_phrase_visible_in_any_anchor_is_not_buried():
     cases = [
         ("title", "监控告警体系方案", "本节先写总体安排。\n后续补充实施细节。\n"),
         ("subheading", "运维服务方案", "1.1.1 监控告警体系实施方案\n本节先写总体安排。\n"),
-        ("first160", "运维服务方案", "监控告警体系作为核心能力，本节说明监测、告警与闭环处置。\n"),
+        ("first160", "运维服务方案", "**监控告警体系**作为核心能力，本节说明监测、告警与闭环处置。\n"),
         ("top_table", "运维服务方案", "| 要素 | 实施安排 |\n| --- | --- |\n| 监控告警体系 | 统一监测与闭环处置 |\n"),
     ]
     for name, title, body in cases:
@@ -155,8 +155,8 @@ def test_commitment_letter_four_elements_are_one_section_group():
 
     groups = _groups(board, "technical_redline", "form_compliance_invalid")
     letter_group = next(group for group in groups if group["fact_key"] == "form.form-letter" and group["section"] == "1")
-    assert letter_group["count"] == 4
-    assert {item["quote"] for item in letter_group["items"]} == {"称呼", "承诺正文", "特此承诺结语", "签署盖章栏"}
+    assert letter_group["count"] == 5
+    assert {item["quote"] for item in letter_group["items"]} == {"称呼", "承诺正文", "承诺分条", "特此承诺结语", "签署盖章栏"}
     assert not any(group["section"] == "2" for group in groups if group["fact_key"] == "form.form-letter")
 
 

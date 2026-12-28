@@ -75,6 +75,7 @@ def technical_scoring_items(digest: dict) -> list[dict]:
 
 def _sub_items(group: dict) -> list[dict]:
     """只读取 T01 预冻结的显式 sub_items；points 是得分要点证据，不冒充评分子项层级。"""
+    from icg.domain.scoring_table import subitem_required_phrases
     raw = _obj_get(group, "sub_items", []) or []
     out: list[dict] = []
     for index, item in enumerate(raw, start=1):
@@ -86,6 +87,7 @@ def _sub_items(group: dict) -> list[dict]:
             group_id = str(group.get("id") or "").strip()
             copied["id"] = raw_sub_id if not group_id or raw_sub_id.startswith(group_id) else f"{group_id}.{raw_sub_id}"
         copied.setdefault("title", copied.get("item") or copied.get("text") or copied.get("id"))
+        copied["required_phrases"] = subitem_required_phrases(copied) or list(copied.get("required_phrases") or [])
         out.append(copied)
     return out
 
@@ -383,7 +385,7 @@ def build_scoring_mirror_tree(workflow: dict, digest: dict, model: Any = None) -
                     "refs": _refs_from_sub_item(sub),
                     "sub": sub,
                     "score": sub_score,
-                    "required_phrases": list(sub.get("required_phrases") or group.get("required_phrases") or []),
+                    "required_phrases": list(sub.get("required_phrases") or []),
                     "grading_rubric": sub.get("grading_rubric") if sub.get("grading_rubric") not in (None, "") else group.get("grading_rubric"),
                 }
                 leaf_specs.append(spec)

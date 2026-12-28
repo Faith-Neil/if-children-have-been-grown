@@ -11,7 +11,7 @@ import { LazyAppShell as AppShell } from './lazy-routes';
 import { companyCollectionMutationVersion, companyReadSessionMatches, visibleCompanyCollection, type CompanyCollectionSnapshot, type CompanyOwnedSnapshot, type LibraryReadState, type LibraryWriteVersion } from '../library/library-review';
 import type { TemplateReadState } from '../library/template-review';
 import { readAuthorizedCompanyData, readAuthorizedProject, readSessionCollection, readTrustedSession, requireSessionAction, requireSessionRoute, sessionAllowsAction, sessionAllowsRoute, sessionHomeRoute, workspaceWithSessionPermissions } from './session-navigation';
-import { commitAddress, globalPath, normalizePath, parseAppPath, projectPath, routeAfterLogin, type HistoryMode } from './app-route'; import { applyBeforeUnload, decideNavigation, historyStep, leaveCopy, readHistoryIndex } from './leave-guard';
+import { commitAddress, globalPath, normalizePath, parseAppPath, projectBootPending, projectPath, routeAfterLogin, type HistoryMode } from './app-route'; import { applyBeforeUnload, decideNavigation, historyStep, leaveCopy, readHistoryIndex } from './leave-guard';
 import { Forbidden403, SkeletonView } from '../status/StatusViews'; import { canCreateProject, checkRoutePermission, formatForbiddenReason, getSystemRoleLabel, normalizeSystemRole } from '../shell/route-guard';
 import { deriveBreadcrumbs, onEnterProjectCollapse, readStoredSidebarCollapsed, resolveInitialSidebarCollapsed, writeStoredSidebarCollapsed } from '../shell/responsive.ts';
 import { Can, CanProvider } from '../shell/Can'; import { LoginScreen } from './LoginScreen'; import { passwordLogin, revokeSession, type PasswordPolicy } from './login-auth-core';
@@ -455,7 +455,11 @@ export default function App() {
   }
 
   const currentRoute = parseAppPath(typeof window !== 'undefined' ? window.location.pathname : '/');
-  if (sessionBoot && (!token || !user)) return <BootScreen error={bootError} onRetry={retrySessionBoot} />;
+  const projectBoot = projectBootPending(currentRoute, sessionBoot, loading, Boolean(workspace));
+  if (sessionBoot) {
+    if (projectBoot && !bootError) return <main className="workspace-content project-boot" data-testid="project-boot-skeleton"><SkeletonView variant="page" rows={8} tip="正在打开项目…" timeoutSeconds={0} /></main>;
+    return <BootScreen error={bootError} onRetry={retrySessionBoot} />;
+  }
   if (pendingChange) return <PasswordChangeScreen token={pendingChange.token} username={pendingChange.username} policy={pendingChange.policy} onChanged={async () => { const next = pendingChange.token; setPendingChange(null); await loginWithToken(next); }} onCancel={() => { void revokeSession(pendingChange.token); setPendingChange(null); }} />;
   if (!token || !user) return <LoginScreen onPasswordLogin={loginWithPassword} busy={busy} errorMessage={loginNotice} />;
   const menu = [
@@ -463,10 +467,10 @@ export default function App() {
     ...(sessionAllowsRoute(applicationSession, 'jobs') ? [{ path: globalPath('jobs'), name: '后台任务', icon: <CheckSquareOutlined /> }] : []),
   ];
   const menuPath = missing ? '/missing' : globalPath(nav); const breadcrumbs = deriveBreadcrumbs({ pathname: addressRef.current, nav, tab, workspace, missing });
-  const openingProject = !workspace && loading && nav === 'workbench' && addressRef.current.startsWith('/projects/');
+  const openingProject = projectBoot;
 
   return (
-    <Suspense fallback={<BootScreen title="正在打开工作台" note="加载页面组件…" />}>
+    <Suspense fallback={<BootScreen title={currentRoute.kind === 'project' ? '正在打开项目' : '正在打开工作台'} note="加载页面组件…" />}>
       <CanProvider value={{ session: applicationSession, workspace, role: applicationSession?.user.primary_role || applicationSession?.user.role, userId: applicationSession?.user.id }}>
         <AppShell collapsed={collapsed} onCollapsed={handleCollapseChange} menuPath={menuPath} menu={menu} onNavigate={requestPath} breadcrumbs={breadcrumbs} actions={AppHeaderActions({ session: applicationSession, user, jobs, search, onSearchChange: setSearch, onSearchSubmit: () => requestPath(globalPath('workbench')), onOpenTaskDrawer: () => setTaskDrawer(true), onLogout: () => requestDiscard(signOut), onOpenModelConfig: () => setModelConfigModalOpen(true), onOpenRagflowConfig: () => setRagflowConfigModalOpen(true), token, onNavigate: requestPath, companyDisplayName, onStopSession: handleCancelJob, onOpenSession: task => requestPath(projectPath(task.project_id, 'editor')), onSessionSettled: () => { void (workspace ? reload() : refreshGlobal()).catch(() => undefined); } })}>
           {missing && <main className="workspace-content"><Result status="404" title="页面不存在" subTitle={`没有与 ${missing} 对应的页面。`} extra={<Button onClick={() => requestPath(globalPath(applicationSession ? sessionHomeRoute(applicationSession) : 'workbench'))}>返回可访问首页</Button>} /></main>}

@@ -49,10 +49,12 @@ class ScoringSubItem:
     criteria: str = ""
 
     def as_dict(self) -> dict:
-        return {
+        result = {
             "sub_id": self.sub_id, "marker": self.marker, "title": self.title,
             "score": self.score, "criteria": self.criteria,
         }
+        result["required_phrases"] = subitem_required_phrases(result)
+        return result
 
 
 @dataclass
@@ -496,6 +498,8 @@ def _clean_phrase(text: str) -> str:
     phrase = re.sub(r"[（(]\s*\d+(?:\.\d+)?\s*分\s*[）)]", "", str(text or ""))
     phrase = re.sub(r"\d+(?:\.\d+)?\s*[-~～—]\s*\d+(?:\.\d+)?\s*分", "", phrase)
     phrase = phrase.strip(" ，,；;。、：:（）()的")
+    phrase = re.sub(r"^(?:但不限于|不限于|至少包括|例如|如|以及|并且)\s*", "", phrase)
+    phrase = re.sub(r"^提供给[^，。；、]{1,24}?的(?=.{2,})", "", phrase)
     # 并列宾语尾部的评审动作词（评审/评价/考核）不是评标对象本体，剥掉保留名词主干。
     for tail in ("评审", "评价", "考核"):
         if phrase.endswith(tail) and len(phrase) - len(tail) >= 2:
@@ -522,13 +526,36 @@ def extract_required_phrases(parent_summary: str, sub_items: list[dict], criteri
             phrases.append(cleaned)
 
     for source in (parent_summary, criteria if not parent_summary else ""):
-        for matched in re.finditer(r"(?:围绕|包含|涵盖|针对|包括|主要包括)([^。；;：:\n]{2,120}?)(?:进行|开展|予以|等|，|。|；|：|$)", str(source or "")):
+        for matched in re.finditer(r"(?:围绕|包含|涵盖|针对|包括|主要包括)(?:但不限于)?([^。；;：:\n]{2,120}?)(?:进行|开展|予以|等|，|。|；|：|$)", str(source or "")):
             body = matched.group(1)
-            for piece in re.split(r"[、，,]|\s(?:和|及|与)\s", body):
+            for piece in re.split(r"[、，,]|\s*(?:以及|及)\s*|\s(?:和|与)\s", body):
                 add(piece)
     for item in sub_items or []:
-        add(str((item or {}).get("title") or ""))
+        for phrase in subitem_required_phrases(item):
+            add(phrase)
     return phrases[:12]
+
+
+
+def subitem_required_phrases(item: dict) -> list[str]:
+    """Only use the local sub-item's own title/criteria, never the parent's other tiers."""
+    fields = item or {}
+    criteria = str(fields.get("criteria") or "")
+    title = _clean_phrase(str(fields.get("title") or ""))
+    local = extract_required_phrases("", [], criteria)
+    context = re.sub(r"\s+", "", criteria + title)
+    for raw in fields.get("required_phrases") or []:
+        phrase = _clean_phrase(raw)
+        if phrase and _phrase_ok(phrase) and re.sub(r"\s+", "", phrase) in context and phrase not in local:
+            local.append(phrase)
+    if _phrase_ok(title) and title not in local:
+        local.insert(0, title)
+    # Bonus conditions include the operative duration; scoring syntax is not a visual anchor.
+    for match in re.finditer(r"增加\s*\d+(?:\.\d+)?\s*(?:个)?(?:月|年|天|日)(?:及以上|以上)?", criteria):
+        phrase = _clean_phrase(match.group())
+        if _phrase_ok(phrase) and phrase not in local:
+            local.append(phrase)
+    return local
 
 
 _TIER_LABEL = re.compile(r"(一档|二档|三档|四档|五档|第[一二三四五]档|优秀|良好|优|良|中|一般|合格|较差|差|不合格)")
@@ -702,6 +729,11 @@ def build_scoring_five_pack(row: ScoringRow) -> ScoringRow:
         row.parent_summary = hierarchy["parent_summary"]
     if not row.sub_items and hierarchy["sub_items"]:
         row.sub_items = hierarchy["sub_items"]
+    for sub in row.sub_items or []:
+        if isinstance(sub, dict):
+            local = subitem_required_phrases(sub)
+            if local or "required_phrases" not in sub:
+                sub["required_phrases"] = local
     if not row.required_phrases:
         row.required_phrases = extract_required_phrases(row.parent_summary, row.sub_items, criteria_text)
     if not row.grading_rubric:

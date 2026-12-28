@@ -90,3 +90,7 @@ T00～T05 已统一收口至 in-review。T00～T04 已分别经 PR #81～#85 合
 ## 治理同步缺口登记（如实记录，不在本卡修复）
 
 `issues/ISSUE-083.md`、`issues/index.md` 与 `docs/PROJECT_STATUS.md` 中 ISSUE-083 的合入状态仍记为"PR #80 open/in-review"，而权威查询确认 PR #80 已于 2026-12-21 合入 main（mergeCommit `4501d26`）。按本 Issue 红线"不动 ISSUE-073～083 状态"，该差异不在本卡修改，留待仓库所有者或 ISSUE-083 后续收口时同步。
+
+## rc3 Part 2 收口记录（2026-12-28）
+
+Part 1 已经 PR #89 合入 main（`4dc4086`）。Part 2 基于该基线在 `fix/iss-084-rc3-generation-and-gate` 独立推进，包含三处上游评审残余、A3 生成素材及事实准入、A4 偏离表精准提炼、A6/B 评分目视、证据门禁、导出与前端收口。范围不改 PRD、ROADMAP 的业务基线与排期，不引入新架构、持久化迁移或接口契约。关联任务保持 in-review，正式发布与真实四样本验收仍待 PM、QA、PD。详见 [rc3 Part 2 验证记录](../docs/testing/iss084-rc3-part2-verification.md)。

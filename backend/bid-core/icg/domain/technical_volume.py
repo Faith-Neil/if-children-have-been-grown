@@ -783,10 +783,12 @@ def _bullet_block(lines: list[str]) -> str:
     return "\n".join(f"- {line}" for line in kept)
 
 
-def _bold_first_free(line: str, phrase: str) -> str:
+def _bold_first_free(line: str, phrase: str, max_end: int | None = None) -> str:
     """把短语在行内的首个「自由」命中加粗；已在 **…** 或行内代码 `…` 里的命中不动。"""
     protected = [match.span() for match in re.finditer(r"\*\*[^*\n]+\*\*|`[^`\n]+`", line)]
     for match in re.finditer(re.escape(phrase), line):
+        if max_end is not None and len(re.sub(r"\*\*", "", line[:match.end()]).strip()) > max_end:
+            break
         if any(start <= match.start() < end for start, end in protected):
             continue
         return line[:match.start()] + "**" + phrase + "**" + line[match.end():]
@@ -808,7 +810,7 @@ def apply_minimal_bolding(body: str, phrases: Any) -> str:
             wanted.append(phrase)
     if not text.strip() or not wanted:
         return text
-    active = [phrase for phrase in sorted(wanted, key=len, reverse=True) if f"**{phrase}**" not in text]
+    active = sorted(wanted, key=len, reverse=True)
     if not active:
         return text
     lines = text.split("\n")
@@ -830,13 +832,17 @@ def apply_minimal_bolding(body: str, phrases: Any) -> str:
             out.append(line)
             continue
         in_zone = False
+        limit = None
         if not in_code and not stripped.startswith("|"):
-            if re.match(r"^(#{1,6}\s+|\d+(?:\.\d+){0,3}[、\s]\S)", stripped):
-                in_zone = True  # 内嵌小节标题行全文任何位置都算命中区
+            if re.match(r"^(#{1,6}\s+|\d+(?:\.\d+){1,5}\s*\S|[一二三四五六七八九十]+[、．.]\s*\S)", stripped):
+                in_zone = True
             elif not first_para_closed and para_budget > 0:
                 first_para_open = True
                 in_zone = True
-                para_budget -= len(stripped)
+                limit = para_budget
+                para_budget -= len(re.sub(r"\*\*", "", stripped))
+        elif not in_code and first_para_open:
+            first_para_closed = True
         if not in_zone or all(phrase in bolded for phrase in active):
             out.append(line)
             continue
@@ -844,7 +850,17 @@ def apply_minimal_bolding(body: str, phrases: Any) -> str:
         for phrase in active:
             if phrase in bolded or phrase not in new_line:
                 continue
-            replaced = _bold_first_free(new_line, phrase)
+            # Only a bold occurrence visible in this anchor zone suppresses another one.
+            visible_bold = any(
+                phrase in match.group(1) and (
+                    limit is None or len(re.sub(r"\*\*", "", new_line[:match.end()]).strip()) <= limit
+                )
+                for match in re.finditer(r"\*\*([^*\n]+)\*\*", new_line)
+            )
+            if visible_bold:
+                bolded.add(phrase)
+                continue
+            replaced = _bold_first_free(new_line, phrase, limit)
             if replaced != new_line:
                 new_line = replaced
                 bolded.add(phrase)
@@ -1317,7 +1333,7 @@ def produce_section(title: str, row: dict, model: Any, *, knowledge: str = "",
             cleaned = str(raw or "").strip()
             if cleaned and cleaned not in anchor_phrases:
                 anchor_phrases.append(cleaned)
-    for item in rows:
+    for item in ([] if isinstance(blueprint_entry, dict) and blueprint_entry.get("scoring_item_id") else rows):
         if not isinstance(item, dict):
             continue
         for raw in item.get("required_phrases") or []:
@@ -1325,7 +1341,7 @@ def produce_section(title: str, row: dict, model: Any, *, knowledge: str = "",
             if cleaned and cleaned not in anchor_phrases:
                 anchor_phrases.append(cleaned)
     if anchor_phrases:
-        text = apply_minimal_bolding(text, anchor_phrases[:8])
+        text = apply_minimal_bolding(text, anchor_phrases)
     if len(str(text or "").strip()) < 40:
         raise RuntimeError("本节不完整")
     return text

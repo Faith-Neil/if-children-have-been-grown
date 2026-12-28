@@ -187,7 +187,7 @@ def test_digest_mirror_blueprint_and_l2_prompt_carry_five_pack():
     document = build_document_blueprint(leaves, workflow["requirements"], tasks, total_words=6000, workflow=workflow)
     leaf = next(item for item in leaves if item.get("scoring_item_id") == "S-01-1")
     entry = document["sections"][leaf["task_id"]]
-    assert entry["required_phrases"] == ["巡检频次", "响应时限"]
+    assert entry["required_phrases"] == ["巡检安排"]
     assert entry["grading_rubric"]["excellent"] == "频次、时限与验收证据完整"
 
     prompt, _audit = build_section_prompt(
@@ -195,7 +195,7 @@ def test_digest_mirror_blueprint_and_l2_prompt_carry_five_pack():
         fact_sheet={}, entry=entry,
     )
     assert "【评分目视锚点】" in prompt
-    assert "巡检频次、响应时限" in prompt
+    assert "巡检安排" in prompt
     assert "频次、时限与验收证据完整" in prompt
 
 

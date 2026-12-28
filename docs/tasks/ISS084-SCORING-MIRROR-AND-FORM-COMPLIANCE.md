@@ -126,3 +126,7 @@
 2. 实跑 OpenAPI check、治理检查、治理测试、`git diff --check`；前端受影响时实跑 `pnpm --dir frontend/web test` 与 lint；本地定向单轮严格 5 分钟内，全量回归交 GitHub CI。
 3. 补齐 delivery/code/testing（覆写 PR-0 预建桩），最高 `in-review`。
 4. 普通推送并创建 PR，不自动合并；严禁触碰或部署 `192.168.35.17` / `192.168.35.19`。
+
+## rc3 Part 2 补充收口（2026-12-28）
+
+T01 上游回归；T02 生成素材/Prompt/承诺准入与子项锚点；T03 偏离表和内审稿回执；T04 红线台及 SLA 诊断；T05 深链接骨架与技术单卷形式要求。共用 [rc3 Part 2 验证记录](../testing/iss084-rc3-part2-verification.md)，保留原任务卡及交付状态 in-review。
