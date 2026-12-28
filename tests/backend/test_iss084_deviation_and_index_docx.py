@@ -88,7 +88,8 @@ def test_deviation_renderer_routes_columns_by_semantic_role_and_never_auto_negat
     assert "每月开展一次例行巡检" in tender_req
     assert "偏离说明" not in tender_req  # 显式 tender_req 不被长表头里的“偏离说明”误导
     assert "巡检报告" in response
-    assert "承诺按每月一次执行" in response  # commitment_ledger 冻结值单向并入本标响应
+    assert "每月" in response and "一次" in response  # 正文已体现冻结频次，无须机械拼接承诺
+    assert "承诺按" not in response
     assert status == "无偏离（资料缺口，须人工确认）"  # 核心条款绝不自动/直接填负偏离
     assert section_ref == "详见第 [[ref:task_1]] 节"
     assert "人工确认" in remark

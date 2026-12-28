@@ -549,18 +549,26 @@ class ExportServiceMixin(CheckOrchestratorMixin):
             }
             deviation_url = f"/api/v1/projects/{project_id}/exports/{identity}/deviation"
         content_sha = hashlib.sha256(parts["markdown"].encode("utf-8")).hexdigest()
+        fingerprint = self._fingerprint(state, project_id)
+        current_checks = [
+            check for check in (workflow.get("checks") or {}).values()
+            if check.get("fingerprint") == fingerprint and check.get("volume") in ("technical", "all")
+        ]
+        selected_check = (workflow.get("checks") or {}).get(payload.get("check_id"))
+        current_check = selected_check if selected_check in current_checks else max(current_checks, key=lambda c: c.get("created_at") or "", default=None)
+        has_blockers = any(issue.get("severity") == "blocker" for issue in (current_check or {}).get("issues", []))
         record = {
             "id": identity,
             "kind": payload.get("kind") or "internal",
-            "check_id": payload.get("check_id") or "technical-internal",
-            "fingerprint": self._fingerprint(state, project_id),
+            "check_id": (current_check or {}).get("id") or "technical-internal",
+            "fingerprint": fingerprint,
             "created_at": iso_time(now),
             "excludes_drafts": True,
             "volumes": [entry],
             "documents": documents,
-            "has_blockers": False,
+            "has_blockers": has_blockers,
             "compliance_notice": completion_message(
-                parts["note"] or "仅供内部评审，不可作为正式递交文件。",
+                ("当前检查存在递交阻断；" if has_blockers else "") + (parts["note"] or "仅供内部评审，不可作为正式递交文件。"),
                 workflow.get("constraint_check"),
             ),
             "sha256": content_sha,

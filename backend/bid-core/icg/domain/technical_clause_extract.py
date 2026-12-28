@@ -398,6 +398,7 @@ _SCORING_HINT = re.compile(r"评分|得分|分值|评分标准|评分因素|评�
 SCORING_REVIEW_HINT = re.compile(r"独立评审|横向对比|得\s*\d+(?:\.\d+)?\s*分")
 _SCORING_TABLE_HEAD = re.compile(r"评分因素|评审因素|评分标准|评审标准|评分表|评审表|评标办法前附表|前附表|详细评审|打分")
 _PART_CONTEXT = re.compile(r"(技术部分|商务部分|价格部分)")
+_PART_VOLUMES = {"技术部分": "technical", "商务部分": "business", "价格部分": "price"}
 _PART_TOTAL = re.compile(r"^[\d.\s、．()（）]*(技术部分|商务部分|价格部分)[（(]?\s*\d+(?:\.\d+)?\s*分?\s*[）)]?$")
 _SUBJECTIVE_HINT = re.compile(r"详尽|合理|针对|完善|优劣|方案|保障|承诺|措施|理解|巡检|应急|服务")
 _OBJECTIVE_ONLY = re.compile(r"投标报价|价格分|报价得分|资质|业绩|证书|社保|纳税|财务")
@@ -674,7 +675,7 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
     单元格语义：部分总分格（技术部分（30分））与条款号格（2.2.4(1)）不是评分项，
     评分项取该行第一个跳过分值格之后的分值承载格，其余长格并入评分标准。
     """
-    from icg.domain.scoring_table import explicit_price_item, part_hint_from_heading
+    from icg.domain.scoring_table import detect_header, explicit_price_item, extract_remarks_constraints, part_hint_from_heading
     found: list[TechnicalClause] = []
     in_scoring = False
     part_context = ""
@@ -685,7 +686,8 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
     parent_score: float | None = None
     mixed_entries = _embedded_mixed_entries(pages)
     mixed_lines = {(page, original) for page, original, _line, _hits, _part in mixed_entries}
-    structured_items: dict[tuple[int, str], tuple[str, float, str]] = {}
+    header_layout: tuple[int, dict[str, int]] | None = None
+    structured_items: dict[tuple[int, str], tuple[str, float, str, tuple[int, dict[str, int]] | None]] = {}
 
     def part_total_cell(cell: str):
         return _PART_TOTAL.match(re.sub(r"[\s|]+", "", cell))
@@ -704,6 +706,7 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
                 continue
             if _non_scoring_area_heading(line):
                 in_scoring = False
+                header_layout = None
                 parent_item = ""
                 parent_score = None
                 continue
@@ -722,7 +725,14 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
                     parent_item = ""
                     parent_score = None
                 part_context = heading_part
-            if _SCORING_TABLE_HEAD.search(line) and ("|" in line or len(compact) <= 30):
+            header_text = line[1:] if line.startswith("|") else line
+            header_text = header_text[:-1] if header_text.endswith("|") else header_text
+            header_cells = [cell.strip() for cell in header_text.split("|")] if "|" in line else []
+            header_map = detect_header(header_cells) if header_cells and not SCORE_VALUE.search(line) else None
+            if header_map or (_SCORING_TABLE_HEAD.search(line) and ("|" in line or len(compact) <= 30)):
+                # Only a recognized factor/standard header authorizes repeated
+                # OCR row geometry. Width includes any optional/empty columns.
+                header_layout = (len(header_cells), header_map) if header_map and "factor" in header_map and "criteria" in header_map else None
                 table_number += 1
                 in_scoring = True
                 idle = 0
@@ -737,6 +747,7 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
                     idle += 1
                     if idle >= 4:
                         in_scoring = False
+                        header_layout = None
                         parent_item = ""
                         parent_score = None
                 if not hit_value:
@@ -776,7 +787,7 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
             # ISSUE-084 终验 P0-2：商务/价格分区行不再解析即丢——无分值列评分表按分工红线
             # 整体让位状态机，若此处再跳过，商务资质/业绩行将没有任何解析器覆盖（结构性漏行）。
             # 行携带准确 volume 完整保留；技术挂载由下游 volume 门禁统一拦截。
-            part_volume = {"商务部分": "business", "价格部分": "price"}.get(part_context, "")
+            part_volume = _PART_VOLUMES.get(part_context, "")
             # 单元格归类：跳过分值格/条款号格/部分总分格；首个分值承载格为评分项。
             score_cells: list[tuple[str, float, object]] = []
             rest: list[str] = []
@@ -887,7 +898,7 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
             criteria = "；".join(piece for piece in rest if piece)[:400]
             if explicit_price_item(label):
                 part_volume = "price"
-            if _objective_row(label) and not part_volume:
+            if _objective_row(label) and part_volume not in {"business", "price"}:
                 continue
             is_sub = bool(_SCORE_RANGE.search(label_cell)) and score <= 4
             physical_row = {
@@ -901,7 +912,17 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
             } if "|" in line else None
             row_volume = part_volume or "technical"
             if physical_row:
-                structured_items[(page_no, original_line)] = (_matter_key(label), score, part_context)
+                structured_items[(page_no, original_line)] = (_matter_key(label), score, part_context, header_layout)
+                # The detached long-line scan intentionally ignores short pipe
+                # rows. A repeated active header also proves short concatenated
+                # rows, without reopening ordinary short award-condition cells.
+                if header_layout and (page_no, original_line) not in mixed_lines and embedded_hits:
+                    width, roles = header_layout
+                    repeated_factor = len(embedded_hits) > 1 and len(cells) > width + roles["factor"]
+                    standard_missing = ("remark" in roles and
+                                        (roles["criteria"] >= len(cells) or not cells[roles["criteria"]].strip()))
+                    if repeated_factor or standard_missing:
+                        mixed_entries.append((page_no, original_line, normalized_line, embedded_hits, part_context))
             if score >= 3 and len(label) <= 24 and not is_sub:
                 parent_item = label
                 parent_score = score
@@ -929,19 +950,66 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
     for page_no, original_line, line, hits, part in mixed_entries:
         structured = structured_items.get((page_no, original_line))
         if structured:
-            label, score, part = structured
-            # A second criterion must start a new table cell. Scored phrases
-            # inside explanatory prose remain part of the original criterion.
+            label, score, part, layout = structured
             covered = (_matter_key(label), score)
-            hits = [
-                hit for hit in hits
-                if (_matter_key(hit["item"]), hit["score"]) == covered
-                or not line[line.rfind("|", 0, hit["start"]) + 1:hit["start"]].strip()
-            ]
-            found.extend(
-                row for row in _embedded_rows_from_entries([(page_no, original_line, line, hits, part)])
-                if (_matter_key(row.text), row.extra["score"]) != covered
-            )
+            primary = next((hit for hit in hits if (_matter_key(hit["item"]), hit["score"]) == covered), None)
+            accepted = []
+            primary_aligned = False
+            cells = line.split("|")
+            # Split only at repeated factor positions. A scoring standard or
+            # remark which starts with a full-score award condition remains
+            # inside that row. For unlabelled OCR retain the conservative
+            # two-cell item/standard pair fallback.
+            if primary is not None:
+                primary_cell = line.count("|", 0, primary["start"])
+                offset = 1 if line.startswith("|") else 0
+                width = layout[0] if layout else 2
+                roles = layout[1] if layout else {"factor": 0, "criteria": 1}
+                primary_aligned = not layout or primary_cell == offset + roles["factor"]
+                criteria_delta = roles["criteria"] - roles["factor"]
+                accepted = [primary]
+                expected_cell = primary_cell + width
+                for hit in hits:
+                    cell = line.count("|", 0, hit["start"])
+                    criteria_cell = cell + criteria_delta
+                    # The active header proves the factor role even when
+                    # the final row's standard cell is missing. Headerless
+                    # fallback still needs a nonempty following standard.
+                    standard_proven = 0 <= criteria_cell < len(cells) and cells[criteria_cell].strip()
+                    if (primary_aligned and cell == expected_cell and not hit["item"].startswith("的")
+                            and (layout is not None or standard_proven)
+                            and not line[line.rfind("|", 0, hit["start"]) + 1:hit["start"]].strip()):
+                        accepted.append(hit)
+                        expected_cell += width
+            recovered = _embedded_rows_from_entries([(page_no, original_line, line, accepted, part)])
+            if len(recovered) > 1 or (layout and primary_aligned and recovered):
+                if layout and primary_aligned:
+                    # Only the standard column belongs to criteria. Preserve
+                    # formal remark constraints separately rather than parsing
+                    # a remark's award score as an extra scoring item.
+                    for row, hit in zip(recovered, accepted):
+                        row_start = line.count("|", 0, hit["start"]) - roles["factor"]
+                        criteria_idx = row_start + roles["criteria"]
+                        # OCR can omit a trailing standard cell (and even its
+                        # delimiter). Retain the proven scoring factor, without
+                        # borrowing the neighbouring remark as its standard.
+                        row.extra["criteria"] = (
+                            cells[criteria_idx].strip()[:400] if 0 <= criteria_idx < len(cells) else ""
+                        )
+                        remark_idx = row_start + roles["remark"] if "remark" in roles else len(cells)
+                        if 0 <= remark_idx < len(cells) and cells[remark_idx].strip():
+                            constraints = extract_remarks_constraints(row.extra["criteria"] + "\n" + cells[remark_idx].strip())
+                            if constraints:
+                                row.extra["remarks_constraints"] = constraints
+                # The structured primary's rest cells originally included all
+                # concatenated rows. Rebind to the proven primary standard.
+                for existing in found:
+                    if (existing.page == page_no and existing.quote == original_line.strip()[:400]
+                            and (_matter_key(existing.text), existing.extra["score"]) == covered):
+                        existing.extra["criteria"] = recovered[0].extra["criteria"]
+                        if recovered[0].extra.get("remarks_constraints"):
+                            existing.extra["remarks_constraints"] = recovered[0].extra["remarks_constraints"]
+            found.extend(row for row in recovered if (_matter_key(row.text), row.extra["score"]) != covered)
         else:
             found.extend(_embedded_rows_from_entries([(page_no, original_line, line, hits, part)]))
     return found
@@ -985,6 +1053,8 @@ def _embedded_score_hits(line: str):
 
 def _embedded_mixed_entries(pages: list[str]) -> list[tuple[int, str, str, list[dict], str]]:
     """返回混排抽取实际接收的物理行，供状态机只在确认接收后让位。"""
+    from icg.domain.scoring_table import part_hint_from_heading
+
     entries: list[tuple[int, str, str, list[dict], str]] = []
     in_scoring_area = False
     part_context = ""
@@ -996,13 +1066,16 @@ def _embedded_mixed_entries(pages: list[str]) -> list[tuple[int, str, str, list[
                 continue
             if _scoring_area_start(original):
                 in_scoring_area = True
-                part = _part_total_context(original)
-                if part:
-                    part_context = part
             elif _non_scoring_area_heading(original):
                 in_scoring_area = False
                 part_context = ""
                 continue
+            part = _part_total_context(original) or part_hint_from_heading(original)
+            compact = re.sub(r"[\s|]+", "", original)
+            if not part and _PART_CONTEXT.fullmatch(compact):
+                part = compact
+            if part:
+                part_context = part
             # ISSUE-084 终验 P0-2：商务/价格分区行不再丢弃，携带分区上下文入行；
             # 否则混排长行表中的商务资质/业绩评分项没有任何解析器覆盖（结构性漏行）。
             if not in_scoring_area or len(original) < 20:
@@ -1032,10 +1105,11 @@ def _embedded_rows_from_entries(entries: list[tuple[int, str, str, list[dict], s
             if criteria_end <= match.end():
                 criteria_end = len(line)
             criteria = line[match.end():criteria_end].strip(" ，,；;|：:")[:400]
+            part_volume = _PART_VOLUMES.get(part_context, "")
             found.append(TechnicalClause(
                 text=item, page=page_no, quote=quote, kind="scoring", extract_source="scoring_rule",
                 extra={"score_item": item, "score": score, "criteria": criteria,
-                       "volume": {"商务部分": "business", "价格部分": "price"}.get(part_context, "technical")},
+                       "volume": part_volume or "technical", "volume_defaulted": not part_volume},
             ))
     return found
 

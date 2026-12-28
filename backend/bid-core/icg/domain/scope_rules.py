@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 import time
 from datetime import date, datetime, timezone
-from typing import Any, Iterable
+from typing import Any, Iterable, NamedTuple
 
 # ---------------------------------------------------------------------------
 # 文本归一与指纹
@@ -218,25 +218,168 @@ def check_r29(state: Any, project: Any, workflow: dict, volume: str = "all", now
 # ---------------------------------------------------------------------------
 
 _NUMBER_UNIT = re.compile(
-    r"(?<![0-9.])(\d+(?:\.\d+)?)\s*(分钟|小时|个工作日|工作日|自然日|天|日|周|个月|月|年|次|人|名|%|％|课时)")
+    r"(?<![0-9.])(\d+(?:\.\d+)?)\s*(毫秒|秒|分钟|小时|个工作日|工作日|自然日|天|日|周|个月|月|年|次|人|名|%|％|课时)")
 _UNIT_NORMAL = {"个工作日": "工作日", "自然日": "日", "天": "日", "个月": "月", "名": "人", "％": "%"}
 # 数字后面跟这些字说明不是承诺（日期、章节号、产品型号）
 _NON_COMMITMENT_AFTER = re.compile(r"^(?:月\d|年\d|年度|年版|月份|日\d)")
 _YEAR = re.compile(r"^(19|20)\d\d$")
 
 
-def commitments_in(text: str) -> list[tuple[str, str, str]]:
-    """抽取正文中的“数值＋单位”承诺：[(数值, 归一单位, 原样片段)]。"""
+class NumericCommitment(NamedTuple):
+    value: str
+    unit: str
+    raw: str
+    semantic: str
+    start: int
+    end: int
+
+
+_HARD_PROMISE = re.compile(r"承诺|保证|保障.*达到|确保.*达到|赔偿|不少于|不低于|不超过|最长|最短|须在|必须在|免费")
+_ENGINEERING = re.compile(r"阈值|告警|水位|CPU|内存|磁盘|存储空间|使用率|利用率|缓存|队列|连接池|采样|重试|轮询|超时参数|慢查询|锁等待|日志保留|监控指标|负载|压测|配置项|可配置|参考值|示例", re.I)
+_EXAMPLE = re.compile(r"示例|例如|举例|假设|模拟|样例|仅供参考|参考值")
+_BACKGROUND = re.compile(r"历史平均|过往记录|背景数据|现状|既有|招标原文|采购要求|上年度")
+_SLA = re.compile(r"SLA|响应|受理|应答|到场|抵达|恢复(?:服务|业务|系统|运行)?|排除故障|故障修复", re.I)
+_STAFF = re.compile(r"驻场|驻点|人员|人数|团队|工程师|项目经理|技术员|人力|派遣|工作人员")
+_WARRANTY = re.compile(r"质保|保修|维保期|保固")
+_DURATION = re.compile(r"服务期|服务期限|工期|履约期|服务周期|交付|交货|完工|上线|验收|驻场|驻点")
+_FREQUENCY = re.compile(r"巡检|巡查|培训|演练|备份|会议|回访|报告|检查|服务|考核")
+_PERCENT_COMMITMENT = re.compile(r"可用率|可用性|满意度|成功率|通过率|达成率|合格率|修复率|履约率|完成率|赔偿|违约")
+
+
+def _number_semantic(context: str, unit: str) -> str:
+    hard = bool(_HARD_PROMISE.search(context))
+    if unit == "人" and _STAFF.search(context):
+        return "staff"
+    if _WARRANTY.search(context) and unit in ("日", "工作日", "周", "月", "年"):
+        return "warranty"
+    if unit in ("毫秒", "秒", "分钟", "小时", "工作日", "日", "周", "月", "年"):
+        if _DURATION.search(context) and not _SLA.search(context):
+            return "duration"
+        if _SLA.search(context):
+            if _ENGINEERING.search(context) and not hard and not re.search(r"SLA|服务响应|故障响应|到场|抵达|故障恢复|业务恢复", context, re.I):
+                return "engineering_reference"
+            if _EXAMPLE.search(context) and not hard and not re.search(r"履约|服务承诺|必须|须在", context):
+                return "engineering_reference"
+            return "sla"
+    if unit == "%" and _PERCENT_COMMITMENT.search(context):
+        return "performance"
+    if unit in ("次", "课时") and _FREQUENCY.search(context):
+        if _ENGINEERING.search(context) and not hard and not re.search(r"每(?:日|天|周|月|季度|年)|定期", context):
+            return "engineering_reference"
+        return "frequency"
+    if re.search(r"赔偿|违约|罚款", context):
+        return "commercial"
+    if _ENGINEERING.search(context) and not re.search(r"对外承诺|履约承诺|SLA", context, re.I):
+        return "engineering_reference"
+    if (_EXAMPLE.search(context) or _BACKGROUND.search(context)) and not hard:
+        return "background"
+    return "other_commitment" if hard else "unknown"
+
+
+_PERIOD_ROLE = (
+    ("warranty", re.compile(r"(?:质保|保修|保固|维保)(?:服务期限|服务期|期限|期|服务)?")),
+    ("duration", re.compile(r"服务期限|服务期|服务周期|工期|履约期|交付|交货|完工|上线|验收|驻场|驻点")),
+)
+_PERIOD_COORDINATOR = re.compile(r"且|并|以及|同时|另外|另行|或|及|和|与")
+
+
+def _near_period_role(left: str, right: str) -> str:
+    """For mixed unpunctuated obligations, bind each quantity to its nearest role.
+
+    A label between another quantity and this one is a possible local label; a
+    label beyond a competing number belongs to that other quantity. Coordination
+    words penalize an attachment across the joined obligation. Prefix wins ties.
+    """
+    previous = list(_NUMBER_UNIT.finditer(left))
+    if previous:
+        left = left[previous[-1].end():]
+    next_number = _NUMBER_UNIT.search(right)
+    if next_number:
+        right = right[:next_number.start()]
+    candidates = []
+
+    def labels(text: str):
+        # "质保服务期" is one warranty role, not a nested generic service period.
+        warranty_spans = [match.span() for match in _PERIOD_ROLE[0][1].finditer(text)]
+        for role, pattern in _PERIOD_ROLE:
+            for match in pattern.finditer(text):
+                if role == "duration" and any(match.start() < end and start < match.end() for start, end in warranty_spans):
+                    continue
+                yield role, match
+
+    for role, match in labels(left):
+        gap = left[match.end():]
+        candidates.append((bool(_PERIOD_COORDINATOR.search(gap)), len(gap), 0, role))
+    for role, match in labels(right):
+        gap = right[:match.start()]
+        candidates.append((bool(_PERIOD_COORDINATOR.search(gap)), len(gap), 1, role))
+    return min(candidates)[-1] if candidates else ""
+
+
+def numeric_commitments(text: str, *, admission_sla: bool = False) -> list[NumericCommitment]:
+    """Keep original offsets and distinguish actual promises from engineering references.
+
+    The generation SLA admission also understands the shared metric parser's Chinese
+    numerals. Keep ordinary R30 extraction's existing public number vocabulary.
+    """
+    raw = str(text or "")
+    clean = _VARIABLE.sub(lambda m: " " * len(m.group(0)), raw)
+    clean = re.sub(r"\[(?:待人工补充|待商务确认|资质占位符|标:)[^\]]*\]", lambda m: " " * len(m.group(0)), clean)
     found = []
-    clean = _VARIABLE.sub(" ", text or "")
-    for match in _NUMBER_UNIT.finditer(clean):
+    pattern = _NUMBER_UNIT
+    if admission_sla:
+        from icg.domain.metric_slots import _NUM, _CN_NUM
+        # Arabic numbers can follow 一 in ordinary prose (“统一60分钟”), while
+        # Chinese tokens must not be partial suffixes of mixed numeral runs.
+        cn = re.escape("".join(_CN_NUM))
+        boundary = r"(?:(?<![0-9.])(?=\d)|(?<![0-9." + cn + r"])(?=[" + cn + r"]))"
+        pattern = re.compile(boundary + r"(" + _NUM + r")\s*"
+                             r"(毫秒|秒|分钟|小时|钟头|个工作日|工作日|自然日|天|日|周|个月|月|年|次|人|名|%|％|课时)")
+    for match in pattern.finditer(clean):
         value, unit = match.group(1), match.group(2)
         if unit == "年" and _YEAR.match(value):
-            continue  # 2025年 是日期
+            continue
         if _NON_COMMITMENT_AFTER.match(clean[match.end(1):match.end(1) + 3].lstrip()):
             continue
-        found.append((value.rstrip("0").rstrip(".") if "." in value else value, _UNIT_NORMAL.get(unit, unit), match.group(0)))
+        prefix, suffix = clean[:match.start()], clean[match.end():]
+        left = re.split(r"[。；;，,！？!?\n|]", prefix)[-1]
+        right = re.split(r"[。；;，,！？!?\n|]", suffix, maxsplit=1)[0]
+        context = left[-36:] + match.group(0) + right[:36]
+        if not (left + right).strip():
+            cells = prefix.rsplit("\n", 1)[-1].split("|")
+            if len(cells) >= 2 and not _NUMBER_UNIT.search(cells[-2]):
+                context = cells[-2].strip() + " " + context
+        normalized_unit = _UNIT_NORMAL.get(unit, unit)
+        if unit == "钟头":
+            normalized_unit = "小时"
+        semantic = _number_semantic(context, normalized_unit)
+        if admission_sla:
+            # Admission only: do not change R30's public classification semantics.
+            # A combined clause can specify both a warranty and service period.
+            if (normalized_unit in ("日", "工作日", "周", "月", "年")
+                    and semantic in ("warranty", "duration")
+                    and _WARRANTY.search(context) and _DURATION.search(context)):
+                semantic = _near_period_role(left[-36:], right[:36]) or semantic
+            # SLA_DIMENSIONS also covers incident reports, patch implementation and
+            # remediation plans; their exact slot/grade is checked by sla_context.
+            if semantic in ("unknown", "other_commitment") and normalized_unit in ("毫秒", "秒", "分钟", "小时", "工作日", "日"):
+                from icg.domain.metric_slots import SLA_DIMENSIONS
+                if any(word in context for words in SLA_DIMENSIONS.values() for word in words):
+                    semantic = "sla"
+        normalized_value = value.rstrip("0").rstrip(".") if "." in value else value
+        if admission_sla and not re.fullmatch(r"\d+(?:\.\d+)?", value):
+            from icg.domain.metric_slots import _num
+            number = _num(value)
+            if semantic not in ("sla", "unknown") or number is None:
+                continue
+            normalized_value = f"{number:g}"
+        found.append(NumericCommitment(normalized_value, normalized_unit, raw[match.start():match.end()], semantic, match.start(), match.end()))
     return found
+
+
+def commitments_in(text: str, *, include_reference: bool = False) -> list[tuple[str, str, str]]:
+    return [(item.value, item.unit, item.raw) for item in numeric_commitments(text)
+            if include_reference or item.semantic not in ("engineering_reference", "background")]
 
 
 def tender_number_basis(state: Any, project: Any, workflow: dict) -> set[tuple[str, str]]:

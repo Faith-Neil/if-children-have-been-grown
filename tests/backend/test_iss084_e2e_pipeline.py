@@ -54,7 +54,7 @@ TENDER_PAGES = [
     """第七章 评标办法
 技术部分（60分）
 | 评审因素 | 评分标准 | 分值 | 备注 |
-| 运维服务方案 | 方案含（1）日常巡检（2）故障处理（3）应急保障，内容完整得满分 | 20 | 须提供运维服务承诺函，否则不得分 |
+| 运维服务方案 | 方案含（1）日常巡检（2）故障处理：涵盖故障记录、升级通报清单；（3）应急保障，内容完整得满分 | 20 | 须提供运维服务承诺函，否则不得分 |
 | 培训转移方案 | 培训对象、频次、材料与考核方式完整 | 10 |  |
 商务部分（20分）
 | 评审因素 | 评分标准 | 分值 |
@@ -309,7 +309,8 @@ def test_iss084_cross_industry_pipeline_end_to_end():
         fact_sheet={}, entry=narrative_entry,
     )
     assert "【评分目视锚点】" in visual_prompt
-    assert "日常巡检" in visual_prompt and "故障处理" in visual_prompt and "应急保障" in visual_prompt
+    assert narrative_entry["required_phrases"] == ["日常巡检"]
+    assert "日常巡检" in visual_prompt
     letter_prompt, _ = build_section_prompt(
         bound_letter["title"], rows=[], task=workflow["response_tasks"][bound_letter["task_id"]],
         fact_sheet={}, entry=letter_entry,
@@ -326,8 +327,8 @@ def test_iss084_cross_industry_pipeline_end_to_end():
     form_invalid = _groups(board, "technical_redline", "form_compliance_invalid")
     seal_packaging = _groups(board, "manual_completion", "form_seal_packaging")
     assert missing and buried and form_invalid and seal_packaging
-    assert any(group["quote"] == "应急保障" for group in missing)
-    assert any(group["quote"] == "日常巡检" for group in buried)
+    assert any(group["quote"] == "升级通报清单" for group in missing)
+    assert any(group["quote"] == "故障记录" for group in buried)
     visual_sections = {group.get("section") for group in missing + buried}
     assert all("承诺函" not in str(section) for section in visual_sections)
     assert any((group.get("action") or {}).get("target") == "document:preamble" for group in form_invalid)

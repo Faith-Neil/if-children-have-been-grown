@@ -12,7 +12,7 @@ from typing import Any
 # 其余为 warning（可逐条审计放行），正式递交稿未放行即不过。
 INTERNAL_HARD_CATEGORIES = frozenset({"legal_t3", "sla_deviation"})
 GATE_ISSUE_CODE = "EVIDENCE_GATE"
-_TENDER_QUOTE = re.compile(r"\[标:[^\]\n]*\][^\n]*")
+_TENDER_QUOTE = re.compile(r"\[标:[^\]\n]*\][^\n|]*")
 _QUOTED = re.compile(r"[「『\"“][^」』\"”\n]{0,400}[」』\"”]")
 _PERCENT = re.compile(r"\d+(?:\.\d+)?\s*[%％]")
 _PLACEHOLDER = re.compile(r"\[(?:资质占位符[^\]]*|待人工补充[^\]]*|待商务确认[^\]]*)\]")
@@ -233,6 +233,7 @@ def enterprise_materials_view(state: Any, project_id: str, workflow: dict | None
         holder = str(item.get("holder_name") or item.get("certificate_holder") or item.get("holder") or "").strip()
         material_items.append({
             "id": key,
+            "type": str(item.get("type") or ""),
             "source_tier": str(item.get("source_tier") or "own"),
             "partner_entity_id": str(item.get("partner_entity_id") or ""),
             "holder": holder,
@@ -268,11 +269,83 @@ def _tender_corpus(workflow: dict | None) -> str:
     files = wf.get("files") or {}
     records = files.values() if isinstance(files, dict) else files
     for record in records or []:
-        if not isinstance(record, dict) or record.get("file_role") not in ("tender", "tech_spec"):
+        if not isinstance(record, dict) or _file_superseded(record) or record.get("file_role", "tender") not in ("tender", "tech_spec", "clarification", "addendum"):
             continue
         for page in record.get("pages") or []:
             parts.append(str(page.get("text") if isinstance(page, dict) else page or ""))
     return "\n".join(parts)
+
+
+
+def _deviation_cell_roles(text: str) -> list[tuple[int, int, str]]:
+    """Recognize deviation-table column roles from headers, preserving body offsets."""
+    from icg.domain.deviation_renderer import infer_column_semantic_role
+    roles: list[str] = []
+    cells_out = []
+    offset = 0
+    for line in str(text or "").splitlines(keepends=True):
+        if "|" not in line:
+            roles = []
+            offset += len(line)
+            continue
+        spans = []
+        cursor = 0
+        for match in re.finditer(r"(?<!\\)\|", line):
+            spans.append((cursor, match.start()))
+            cursor = match.end()
+        spans.append((cursor, len(line.rstrip("\r\n"))))
+        if spans and not line[spans[0][0]:spans[0][1]].strip():
+            spans.pop(0)
+        if spans and not line[spans[-1][0]:spans[-1][1]].strip():
+            spans.pop()
+        def role_for(header: str) -> str:
+            compact = re.sub(r"\s+", "", header)
+            if re.search(r"(?:采购|招标)(?:文件)?(?:原文|条文|条款|要求)", compact):
+                return "tender_req"
+            if re.search(r"(?:我方|供应商)(?:的)?(?:响应|应答)", compact):
+                return "bid_response"
+            return infer_column_semantic_role(header)
+        headers = [role_for(line[a:b].strip()) for a, b in spans]
+        if not roles and "tender_req" in headers and "bid_response" in headers:
+            roles = headers
+        elif roles and len(spans) == len(roles):
+            cells_out.extend((offset + a, offset + b, role) for (a, b), role in zip(spans, roles))
+        elif roles:
+            # malformed row: keep it in the strict scanner rather than exempting the wrong cells
+            roles = []
+        offset += len(line)
+    return cells_out
+
+
+def _verified_tender_spans(text: str, workflow: dict | None) -> list[tuple[int, int]]:
+    """Only a verbatim, traceable active tender excerpt is exempt, never just a header label."""
+    def normalized(value: str) -> str:
+        return re.sub(r"[\s*|]", "", value).strip("。；;")
+    corpus = normalized(_tender_corpus(workflow))
+    if not corpus:
+        return []
+    out = []
+    for start, end, role in _deviation_cell_roles(text):
+        if role != "tender_req":
+            continue
+        excerpt = normalized(re.sub(r"\[标:[^\]]*\]", "", text[start:end]))
+        if len(excerpt) >= 4 and excerpt in corpus:
+            out.append((start, end))
+    return out
+
+
+def _sla_scan_text(text: str, workflow: dict | None) -> str:
+    # preserve exact character offsets for diagnostics and leave the table delimiters intact
+    chars = list(text)
+    for start, end in _verified_tender_spans(text, workflow):
+        chars[start:end] = " " * (end - start)
+    return "".join(chars)
+
+
+def _hit_location(text: str, start: int, end: int) -> dict:
+    role = next((role for a, b, role in _deviation_cell_roles(text) if a <= start and end <= b), "")
+    headings = list(re.finditer(r"(?m)^[ \t]*(?:#{1,6}\s*)?(\d+(?:\.\d+){0,5})[ \t]+\S", text[:start]))
+    return {"span": [start, end], "column_role": role, "section_no": headings[-1].group(1) if headings else ""}
 
 
 # ---------------------------------------------------------------- 各类别检测
@@ -282,13 +355,19 @@ def legal_t3_hits(body: str, *, workflow: dict | None = None) -> list[dict]:
     from icg.domain.taxonomy_data import t3_legal_terms
     text = str(body or "")
     spans = _protected_spans(text)
+    verified = _verified_tender_spans(text, workflow)
+    table_cells = [(a, b) for a, b, _role in _deviation_cell_roles(text)]
     hits: list[dict] = []
     for term in t3_legal_terms():
         for match in re.finditer(re.escape(term), text):
-            if _in_protected(spans, match.start(), match.end()):
+            if _in_protected(verified, match.start(), match.end()):
                 continue
+            if _in_protected(spans, match.start(), match.end()) and not _in_protected(table_cells, match.start(), match.end()):
+                continue
+            cell = next((text[a:b].strip() for a, b, _ in _deviation_cell_roles(text) if a <= match.start() and match.end() <= b), "")
             hits.append({"category": "legal_t3", "excerpt": term,
-                         "span": [match.start(), match.end()],
+                         "sentence": (cell or _statement_span(text, match.start(), match.end()).strip())[:200],
+                         **_hit_location(text, match.start(), match.end()),
                          "missing_evidence": "tender_quote",
                          "message": f"T3 越权法律/资金措辞「{term}」：只允许出现在招标原文引用内"})
     return hits
@@ -390,7 +469,7 @@ def _slot_from_payload(payload: dict):
             return None
         interval = Interval(value.get("low"), value.get("high"), unit, str(value.get("raw") or ""))
         return Slot(
-            str(payload.get("kind") or "sla"), dimension, str(payload.get("severity") or "general"),
+            str(payload.get("kind") or "sla"), dimension, str(payload.get("severity") or "unknown"),
             interval, str(payload.get("raw") or ""), scope=str(payload.get("scope") or ""),
             direction=str(payload.get("direction") or ""),
         )
@@ -434,7 +513,7 @@ def sla_baseline_slots(workflow: dict | None) -> list:
                 out.extend(sla_slots(mandatory_only(text)))
         return prefer_specific_severity(out)
 
-    slots = list(sla_slots(_sla_file_corpus(workflow)))
+    slots = list(sla_slots(_sla_file_corpus(workflow), source_context=True))
     for entry in _active_ledger_entries(workflow):
         payloads = [item for item in (entry.get("metric_slots") or []) if isinstance(item, dict)]
         explicit_slots = [item for item in (_slot_from_payload(payload) for payload in payloads) if item is not None]
@@ -472,28 +551,83 @@ def sla_baseline_slots(workflow: dict | None) -> list:
 
 
 def sla_deviation_hits(body: str, *, workflow: dict | None = None) -> list[dict]:
-    """正文 SLA 与强约束基准（生效招标义务 + 已生效/已批准账本承诺）同维度槽位冲突
-    （负偏离）——内部稿也硬阻断。辅助上传文件与未决/拒决承诺不参与基准。"""
+    """Compare like-for-like obligations and report unresolved severity separately."""
+    from dataclasses import replace
     from icg.domain.metric_slots import compare, memoized_sla_slots
     fact_slots = sla_baseline_slots(workflow)
     if not fact_slots:
         return []
+    text = str(body or "")
+    masked = _sla_scan_text(text, workflow)
     hits: list[dict] = []
-    seen: set[str] = set()
-    for slot in memoized_sla_slots(body):
-        for fact in fact_slots:
-            verdict = compare(fact, slot)
+    seen: set[tuple] = set()
+    for slot in memoized_sla_slots(masked):
+        compatible = [fact for fact in fact_slots if fact.dimension == slot.dimension and fact.value.unit == slot.value.unit]
+        quote = slot.quote.strip()
+        start = masked.find(quote)
+        end = start + len(quote)
+        location = _hit_location(text, start, end) if start >= 0 else {}
+        actual = {"low": slot.value.low, "high": slot.value.high, "unit": slot.value.unit, "raw": slot.value.raw}
+        if slot.severity == "unknown":
+            # Recover a unique severity only if this exact source excerpt can be located;
+            # a coincidental numeric value alone is not a reliable grade attribution.
+            local = re.sub(r"\s+", "", quote).strip("。；;")
+            # A bare number plus action is too weak to infer which source grade was meant.
+            discriminator = re.sub(r"\d+(?:\.\d+)?|分钟|小时|天|日|之?内|故障|响应|到场|到达|恢复|修复|处理|不超过|时间|时限", "", local)
+            candidates = {
+                fact.severity for fact in compatible
+                if fact.severity not in ("unknown", "general")
+                and len(discriminator) >= 3 and local in re.sub(r"\s+", "", fact.quote)
+            }
+            if len(candidates) == 1:
+                slot = replace(slot, severity=next(iter(candidates)))
+        matched = False
+        ambiguous = []
+        for fact in compatible:
+            if slot.severity == "unknown" and fact.severity not in ("unknown", "general"):
+                ambiguous.append(fact)
+                continue
+            effective_fact = fact
+            # An unqualified source obligation is the fallback for this grade/scope,
+            # not a global exception whenever any graded SLA exists. A matching grade
+            # can supersede the default only in the scope it actually covers.
+            if fact.severity == "unknown" and slot.severity not in ("unknown", "general"):
+                if any(
+                    item.severity == slot.severity
+                    and (not item.scope or item.scope == slot.scope)
+                    and (not fact.scope or not item.scope or item.scope == fact.scope)
+                    for item in compatible
+                ):
+                    continue
+                effective_fact = replace(fact, severity="general")
+            verdict = compare(effective_fact, slot)
+            if verdict != "disjoint":
+                matched = True
             if verdict != "weaker":
                 continue
-            excerpt = str(getattr(slot, "raw", "") or "")[:60] or f"{slot.dimension}/{slot.severity}"
-            key = f"{slot.dimension}:{slot.severity}:{excerpt}"
+            key = (slot.dimension, slot.severity, slot.value.low, slot.value.high, quote)
             if key in seen:
                 continue
             seen.add(key)
-            hits.append({"category": "sla_deviation", "excerpt": excerpt,
-                         "missing_evidence": "tender_or_ledger",
-                         "message": f"SLA 负偏离：正文承诺弱于招标/冻结账本基线（{slot.dimension}）"})
+            baseline = {"low": fact.value.low, "high": fact.value.high, "unit": fact.value.unit, "raw": fact.value.raw}
+            hits.append({
+                "category": "sla_deviation", "excerpt": quote[:200], "sentence": quote[:200],
+                "dimension": slot.dimension, "severity_scope": slot.severity,
+                "actual": actual, "baseline": baseline, "source_clause": fact.quote,
+                **location,
+                "missing_evidence": "tender_or_ledger",
+                "message": f"SLA 负偏离：正文「{quote[:80]}」弱于基线「{fact.quote[:80]}」（{slot.dimension}）",
+            })
             break
+        if ambiguous and not matched:
+            # Unknown/truncated grade is a review risk, not a fabricated hard SLA verdict.
+            hits.append({
+                "category": "sla_severity_unknown", "excerpt": quote[:200], "sentence": quote[:200],
+                "dimension": slot.dimension, "severity_scope": "unknown", "actual": actual,
+                "source_clause": "；".join(dict.fromkeys(fact.quote for fact in ambiguous))[:400],
+                **location, "missing_evidence": "severity_context",
+                "message": f"SLA 待核验：正文「{quote[:80]}」未明确适用故障等级，请核对来源条款。",
+            })
     return hits
 
 
@@ -979,8 +1113,11 @@ def gate_issues_for_body(body: str, *, workflow: dict | None = None,
             "chapter_id": chapter_id or None,
             "details": {
                 "gate_category": category,
-                "section_no": section_no,
+                "section_no": section_no or str(hit.get("section_no") or ""),
                 "quote": str(hit.get("excerpt") or "")[:200],
+                **{field: hit[field] for field in (
+                    "sentence", "column_role", "actual", "baseline", "source_clause", "dimension", "severity_scope"
+                ) if field in hit},
                 "hit_key": hit_key,
                 "missing_evidence": str(hit.get("missing_evidence") or ""),
             },

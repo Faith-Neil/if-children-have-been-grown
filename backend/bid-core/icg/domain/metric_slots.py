@@ -10,6 +10,10 @@ SLA_DIMENSIONS = {
     "response": ("响应", "受理", "回应", "电话支持"),
     "arrival": ("到场", "到达现场", "到达", "赶到", "上门"),
     "recovery": ("恢复", "解决", "修复", "排除", "处理完毕"),
+    "patch": ("漏洞修补", "漏洞修复", "修补漏洞", "修复漏洞", "补丁实施", "实施补丁", "安装补丁", "补丁安装", "打补丁"),
+    "remediation_plan": ("修复方案", "解决方案", "制定方案"),
+    "incident_report": ("提交事故报告", "提交故障报告", "提交RCA报告", "提交 RCA 报告", "提交根因分析报告", "完成根因分析", "提交事故/RCA报告"),
+
 }
 SEVERITY = {
     "critical": ("一级", "严重", "重大", "紧急", "特急", "P1"),
@@ -18,6 +22,7 @@ SEVERITY = {
 }
 DIRECTIONS = {
     "response": "upper", "arrival": "upper", "recovery": "upper",
+    "patch": "upper", "remediation_plan": "upper", "incident_report": "upper",
     "log_retention": "lower", "total_team_size": "lower", "onsite_staff_count": "lower",
     "inspection": "lower", "backup": "lower", "drill": "lower",
     "service_period": "lower", "warranty_period": "lower",
@@ -161,10 +166,12 @@ def parse_frequency(text: str) -> Interval | None:
 
 
 def _severity(text: str) -> str:
+    if re.search(r"所有(?:级别|等级)?的?(?:故障|事件)|各(?:级|级别|等级|类)的?(?:故障|事件)|任意(?:等级)?的?(?:故障|事件)|不分(?:等级|级别)|全部(?:等级|级别)(?:故障|事件)|全等级", text):
+        return "general"
     for severity, words in SEVERITY.items():
         if any(word in text for word in words):
             return severity
-    return "general"
+    return "unknown"
 
 
 def _dimension(text: str, table: dict[str, tuple[str, ...]]) -> str:
@@ -178,22 +185,44 @@ def _clauses(text: str) -> list[str]:
     return [part.strip() for part in re.split(r"(?<=[。；;])|\n+|，|,", str(text or "")) if part.strip()]
 
 
-def sla_slots(text: str) -> list[Slot]:
+def _duration_dedup_calendar(value: Interval) -> str:
+    """Preserve distinct calendar evidence without changing the minute comparison axis.
+
+    工作日 is a business-calendar duration, while hours/natural days are elapsed.
+    Consumers needing semantic SLA comparison can interpret the retained raw unit.
+    """
+    return "business_day" if "工作日" in value.raw else "elapsed"
+
+
+def sla_slots(text: str, *, source_context: bool = False) -> list[Slot]:
     """抽取严重度 × 响应/到场/恢复 SLA 槽位。
 
     同一句内可以出现多个动作与多个时长（如「30分钟内响应并于2小时内到场」）：
     每个时长只按字符邻近关系绑定一个动作，禁止跨越其他动作边界复用同一时间。
     """
     out: list[Slot] = []
-    seen: set[tuple[str, str, float | None, float | None, str]] = set()
+    seen: set[tuple[str, str, float | None, float | None, str, str]] = set()
     duration_units = r"分钟|分|小时|钟头|个工作日|工作日|自然日|天|日"
     duration_re = re.compile(
         r"(?:不少于|不低于|至少|以上|不超过|以内|至多|最多)?\s*"
         + _NUM + r"\s*(?:[-–—~～至]\s*" + _NUM + r")?\s*(?:" + duration_units + r")"
     )
     sentences = [part.strip() for part in re.split(r"(?<=[。；;])|" + chr(10) + r"+", str(text or "")) if part.strip()]
+    section_severity = "unknown"
     for sentence in sentences:
-        inherited = "general"
+        # Explicit standalone headings/local labels are a reliable context for the
+        # following indented/line-wrapped obligations until the next section.
+        heading = bool(re.match(r"^(?:#{1,6}\s+|\d+(?:\.\d+){1,5}\s+)", sentence))
+        label = len(sentence) <= 14 and bool(re.fullmatch(r"(?:一级|二级|三级|四级|重大|严重|一般|P[1-4])(?:故障|事件)?[：:]?", sentence))
+        if heading or label:
+            section_severity = _severity(sentence)
+        inherited = section_severity
+        # Only a complete source obligation with its unqualified service trigger can
+        # establish a common baseline. A generated/truncated bare duration remains unknown.
+        if source_context and inherited == "unknown" and _severity(sentence) == "unknown" and re.search(
+            r"(?:接到|收到|受理)(?:[^。；;，,|]{0,10}?)(?:报修|故障通知|服务请求|故障报告|告警|通知)", sentence
+        ):
+            inherited = "general"
         # 表格管道符是硬单元格边界：纯时长单元格不得隔着 `|` 盲绑相邻单元格的动作词；
         # severity 仍按行内单元格顺序继承，保留「一级故障 | … | 40分钟到场」的等级上下文。
         parts = [part.strip() for part in re.split(r"，|,|、|\|", sentence) if part.strip()]
@@ -220,7 +249,7 @@ def sla_slots(text: str) -> list[Slot]:
                     parts.append(second + first)
         for part in parts:
             detected = _severity(part)
-            if detected != "general":
+            if detected != "unknown":
                 inherited = detected
             severity = inherited
             actions: list[dict[str, object]] = []
@@ -231,25 +260,50 @@ def sla_slots(text: str) -> list[Slot]:
                     word_items.append((len(word), word, dimension))
             for _length, word, dimension in sorted(word_items, reverse=True):
                 for hit in re.finditer(re.escape(word), part):
-                    if dimension == "recovery" and word == "解决" and part[hit.end():hit.end() + 2] == "方案":
-                        continue
+                    recovery_followup = False
+                    if dimension == "recovery":
+                        after = part[hit.end():]
+                        if after.startswith("方案"):
+                            continue
+                        followup = re.match(r"^\s*(?:完毕|完成|成功)?\s*之?后", after)
+                        # 「恢复后的系统」是名词修饰语，不是带履约时限的动作，
+                        # 也不是时长与后续真正动作之间的边界。
+                        if followup and re.match(r"^\s*的", after[followup.end():]):
+                            continue
+                        # 「8小时内恢复后进入监控」仍保留真实恢复动作，只准向前
+                        # 取时长；恢复后的独立监控/报告时距不能反绑到恢复。
+                        recovery_followup = bool(followup)
+                        # A recovery action modifies the outage itself, not a patch/report or plan.
+                        if re.search(r"(?:漏洞|补丁)\s*$", part[max(0, hit.start()-8):hit.start()]):
+                            dimension_for_hit = "patch"
+                        else:
+                            dimension_for_hit = dimension
+                    else:
+                        dimension_for_hit = dimension
                     span = (hit.start(), hit.end())
                     if any(not (span[1] <= used[0] or span[0] >= used[1]) for used in occupied):
                         continue
                     occupied.append(span)
-                    actions.append({"start": hit.start(), "end": hit.end(), "dimension": dimension, "word": word})
+                    actions.append({"start": hit.start(), "end": hit.end(), "dimension": dimension_for_hit, "word": word,
+                                    "recovery_followup": recovery_followup})
             actions.sort(key=lambda item: int(item["start"]))
             if not actions:
                 continue
             durations: list[dict[str, object]] = []
             for hit in duration_re.finditer(part):
                 prefix = part[max(0, hit.start() - 8):hit.start()]
+                suffix = part[hit.end():]
                 if re.search(r"\d+\s*(?:天\s*)?[×xX*]\s*$", prefix):
+                    continue
+                if not re.match(r"\s*(?:之?内|以内)", suffix) and (
+                    re.search(r"(?:每天|每日|全天|每周|每月)\s*$", prefix)
+                    or re.match(r"\s*(?:不间断|连续)?(?:值守|在线|服务(?:覆盖)?|支持(?:服务)?|热线)", suffix)
+                ):
                     continue
                 interval = parse_interval(hit.group(0), "duration")
                 if interval is not None:
                     durations.append({"start": hit.start(), "end": hit.end(), "interval": interval, "raw": hit.group(0)})
-            candidates: list[tuple[int, int, int]] = []
+            candidates: list[tuple[int, int, int, int]] = []
             for duration_index, duration in enumerate(durations):
                 ds, de = int(duration["start"]), int(duration["end"])
                 for action_index, action in enumerate(actions):
@@ -261,10 +315,28 @@ def sla_slots(text: str) -> list[Slot]:
                     else:
                         distance = 0
                     if distance <= 16:
-                        candidates.append((distance, duration_index, action_index))
+                        between = part[de:astart] if de <= astart else part[aend:ds]
+                        raw_duration = str(duration["raw"])
+                        explicit_forward = de <= astart and bool(re.match(r"\s*(?:之?内|以内)", between))
+                        if action["recovery_followup"] and not explicit_forward:
+                            continue
+                        explicit_backward = aend <= ds and (
+                            bool(re.search(r"不超过|至多|最多|限于", raw_duration))
+                            or bool(re.search(r"(?:时限|时间|不超过|至多|最多|限于)\s*$", between))
+                        )
+                        # Explicit syntax outranks mere distance, e.g. immediately phone support
+                        # followed by 40 minutes to site. Never bind across another action token.
+                        if any(
+                            int(other["start"]) >= min(de, aend)
+                            and int(other["end"]) <= max(ds, astart)
+                            for i, other in enumerate(actions) if i != action_index
+                        ):
+                            continue
+                        priority = 0 if explicit_forward or explicit_backward else 1
+                        candidates.append((priority, distance, duration_index, action_index))
             used_durations: set[int] = set()
             used_actions: set[int] = set()
-            for _distance, duration_index, action_index in sorted(candidates):
+            for _priority, _distance, duration_index, action_index in sorted(candidates):
                 if duration_index in used_durations or action_index in used_actions:
                     continue
                 used_durations.add(duration_index)
@@ -274,25 +346,27 @@ def sla_slots(text: str) -> list[Slot]:
                 interval = duration["interval"]
                 assert isinstance(interval, Interval)
                 dimension = str(action["dimension"])
-                key = (dimension, severity, interval.low, interval.high, interval.unit)
+                key = (dimension, severity, interval.low, interval.high, interval.unit, _duration_dedup_calendar(interval))
                 if key in seen:
                     continue
                 seen.add(key)
                 left = min(int(duration["start"]), int(action["start"]))
                 right = max(int(duration["end"]), int(action["end"]))
-                quote = part[max(0, left - 8): min(len(part), right + 8)]
+                quote = part
                 out.append(Slot("sla", dimension, severity, interval, quote.strip(), direction="upper"))
     return out
 
 
 def prefer_specific_severity(slots: list[Slot]) -> list[Slot]:
     """同一义务被完整句/截断片段重复解析时，显式等级优先于 general 影子槽位。"""
-    value_keys = {(slot.dimension, slot.value.low, slot.value.high, slot.value.unit) for slot in slots if slot.severity != "general"}
+    def identity(slot: Slot) -> tuple[str, float | None, float | None, str, str]:
+        return (slot.dimension, slot.value.low, slot.value.high, slot.value.unit, _duration_dedup_calendar(slot.value))
+    value_keys = {identity(slot) for slot in slots if slot.severity not in {"general", "unknown"}}
     out: list[Slot] = []
-    seen: set[tuple[str, float | None, float | None, str, str]] = set()
+    seen: set[tuple[str, float | None, float | None, str, str, str]] = set()
     for slot in slots:
-        value_key = (slot.dimension, slot.value.low, slot.value.high, slot.value.unit)
-        if slot.severity == "general" and value_key in value_keys:
+        value_key = identity(slot)
+        if slot.severity == "unknown" and value_key in value_keys:
             continue
         key = (*value_key, slot.severity)
         if key in seen:
@@ -449,7 +523,7 @@ def format_interval(value: Interval | tuple[float | None, float | None, str]) ->
 
 def compare(fact: Slot, body: Slot) -> str:
     """比较招标事实槽位与正文承诺槽位：ok/stricter/weaker/disjoint。"""
-    if fact.dimension != body.dimension or fact.value.unit != body.value.unit:
+    if fact.dimension != body.dimension or fact.value.unit != body.value.unit or (fact.scope and body.scope and fact.scope != body.scope):
         return "disjoint"
     if fact.severity != body.severity and fact.severity != "general" and body.severity != "general":
         return "disjoint"
@@ -461,9 +535,15 @@ def compare(fact: Slot, body: Slot) -> str:
         singleton = point.low is not None and point.high is not None and point.low == point.high
         return singleton and _inside(point, container)
 
+    direction = fact.normalized_direction()
+    if direction == "upper" and fact.kind == "sla":
+        # Compare guaranteed maximums, not interval intersection.
+        fact_high = left.high if left.high is not None else left.low
+        body_high = right.high if right.high is not None else right.low
+        if fact_high is not None and body_high is not None:
+            return "stricter" if body_high < fact_high else "weaker" if body_high > fact_high else "ok"
     if point_inside(left, right) or point_inside(right, left):
         return "ok"
-    direction = fact.normalized_direction()
     if direction == "exact":
         if right.low == left.low and right.high is None:
             return "ok"

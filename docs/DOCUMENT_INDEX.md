@@ -1648,26 +1648,27 @@
 | D-1293 | 2026-12-21 | [BE-ISS083-T03 交付说明](delivery/BE-ISS083-T03.md) | 交付 | pr3-state-machine-ssot-redline-board-r1 | in-review | ISSUE-083 / BE-ISS083-T03 | PR-3 状态机、SSOT 回流、上游三分流、红线台、质量 8 条用户面退役与 PR #80 封板修补交付记录 |
 | D-1294 | 2026-12-21 | [BE-ISS083-T03 代码说明](code/BE-ISS083-T03.md) | 代码 | pr3-state-machine-ssot-redline-board-r1 | in-review | ISSUE-083 / BE-ISS083-T03 | workflow_guards/redline_board/SSOT/前端红线台与 PR #80 封板实现说明 |
 | D-1295 | 2026-12-21 | [ISSUE-083 PR-3 验证记录](testing/iss083-pr3-state-machine-ssot-redline-board-2026-12-21.md) | 测试 | pr3-state-machine-ssot-redline-board-r1 | in-review | ISSUE-083 | 新增 22 例合成/静态测试、13 例 PR #80 封板回归、154 例定向套件、全量后端回归与全套门禁实跑记录 |
-| D-1296 | 2026-12-21 | [ISSUE-084](../issues/ISSUE-084.md) | Issue | contracts-and-stubs-r1 | in-review | ISSUE-084 / CONTRACT-ISS084-T00～FE-INT-ISS084-T05 | 评分镜像结构、评委纸质翻阅目视可达性与招标形式要求三段管线登记 |
-| D-1297 | 2026-12-21 | [ISS084 任务卡](tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md) | 任务 | contracts-and-stubs-r1 | in-review | ISSUE-084 / CONTRACT-ISS084-T00～FE-INT-ISS084-T05 | PR-0～PR-5 六卡范围、共享热点禁令、文件互斥边界与依赖 |
+| D-1296 | 2026-12-28 | [ISSUE-084](../issues/ISSUE-084.md) | Issue | rc3-part2 | in-review | ISSUE-084 / CONTRACT-ISS084-T00～FE-INT-ISS084-T05 | 评分镜像结构、评委纸质翻阅目视可达性与招标形式要求三段管线登记 |
+| D-1297 | 2026-12-28 | [ISS084 任务卡](tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md) | 任务 | rc3-part2 | in-review | ISSUE-084 / CONTRACT-ISS084-T00～FE-INT-ISS084-T05 | PR-0～PR-5 六卡范围、共享热点禁令、文件互斥边界与依赖 |
 | D-1298 | 2026-12-21 | [ISSUE-084 架构设计与多智能体并行实施计划（定稿）](superpowers/specs/2026-12-21-iss084-architecture-design.md) | 设计 | contracts-and-stubs-r1 | 已确认 | ISSUE-084 | 只读核查定稿：7 节架构、SSOT 收口、DAG 与文件互斥矩阵、三行业真机终验指标 |
 | D-1299 | 2026-12-21 | [CONTRACT-ISS084-T00 交付说明](delivery/CONTRACT-ISS084-T00.md) | 交付 | contracts-and-stubs-r1 | in-review | ISSUE-084 / CONTRACT-ISS084-T00 | PR-0 契约冻结、锚点底座与治理预注册交付记录 |
 | D-1300 | 2026-12-21 | [CONTRACT-ISS084-T00 代码说明](code/CONTRACT-ISS084-T00.md) | 代码 | contracts-and-stubs-r1 | in-review | ISSUE-084 / CONTRACT-ISS084-T00 | 契约读时兼容设计、锚点解析与紧邻豁免实现说明 |
 | D-1301 | 2026-12-21 | [ISSUE-084 PR-0 验证记录](testing/iss084-t00-verification.md) | 测试 | contracts-and-stubs-r1 | in-review | ISSUE-084 / CONTRACT-ISS084-T00 | 20 例锚点单测与全套极速门禁实跑记录 |
-| D-1302 | 2026-12-21 | [BE-ISS084-T01 交付说明](delivery/BE-ISS084-T01.md) | 交付 | contracts-and-stubs-r1 | in-review | ISSUE-084 / BE-ISS084-T01 | PR-1 评分五件套层级树、形式模板语义分流与评分边界收口交付记录 |
-| D-1303 | 2026-12-21 | [BE-ISS084-T01 代码说明](code/BE-ISS084-T01.md) | 代码 | contracts-and-stubs-r1 | in-review | ISSUE-084 / BE-ISS084-T01 | PR-1 评分解析、形式模板识别与 digest 桥接实现说明 |
+| D-1302 | 2026-12-28 | [BE-ISS084-T01 交付说明](delivery/BE-ISS084-T01.md) | 交付 | rc3-part2 | in-review | ISSUE-084 / BE-ISS084-T01 | PR-1 评分五件套层级树、形式模板语义分流与评分边界收口交付记录 |
+| D-1303 | 2026-12-28 | [BE-ISS084-T01 代码说明](code/BE-ISS084-T01.md) | 代码 | rc3-part2 | in-review | ISSUE-084 / BE-ISS084-T01 | PR-1 评分解析、形式模板识别与 digest 桥接实现说明 |
 | D-1304 | 2026-12-21 | [BE-ISS084-T01 验证记录](testing/iss084-t01-verification.md) | 测试 | contracts-and-stubs-r1 | in-review | ISSUE-084 / BE-ISS084-T01 | PR-1 评分五件套与形式模板合成验证记录 |
-| D-1305 | 2026-12-21 | [BE-ISS084-T02 交付说明](delivery/BE-ISS084-T02.md) | 交付 | contracts-and-stubs-r1 | in-review | ISSUE-084 / BE-ISS084-T02 | PR-2 评分镜像大纲、蓝图体裁预算与 L2 分体裁 Prompt 交付记录 |
-| D-1306 | 2026-12-21 | [BE-ISS084-T02 代码说明](code/BE-ISS084-T02.md) | 代码 | contracts-and-stubs-r1 | in-review | ISSUE-084 / BE-ISS084-T02 | PR-2 镜像树生成、体裁元数据与预算/提示词贯通实现说明 |
+| D-1305 | 2026-12-28 | [BE-ISS084-T02 交付说明](delivery/BE-ISS084-T02.md) | 交付 | rc3-part2 | in-review | ISSUE-084 / BE-ISS084-T02 | PR-2 评分镜像大纲、蓝图体裁预算与 L2 分体裁 Prompt 交付记录 |
+| D-1306 | 2026-12-28 | [BE-ISS084-T02 代码说明](code/BE-ISS084-T02.md) | 代码 | rc3-part2 | in-review | ISSUE-084 / BE-ISS084-T02 | PR-2 镜像树生成、体裁元数据与预算/提示词贯通实现说明 |
 | D-1307 | 2026-12-21 | [BE-ISS084-T02 验证记录](testing/iss084-t02-verification.md) | 测试 | contracts-and-stubs-r1 | in-review | ISSUE-084 / BE-ISS084-T02 | PR-2 镜像大纲与分体裁生成合成验证记录 |
-| D-1308 | 2026-12-21 | [BE-ISS084-T03 交付说明](delivery/BE-ISS084-T03.md) | 交付 | contracts-and-stubs-r1 | in-review | ISSUE-084 / BE-ISS084-T03 | PR-3 确定性偏离表、评标索引、PAGEREF 与导出 QA 交付记录 |
-| D-1309 | 2026-12-21 | [BE-ISS084-T03 代码说明](code/BE-ISS084-T03.md) | 代码 | contracts-and-stubs-r1 | in-review | ISSUE-084 / BE-ISS084-T03 | PR-3 偏离表渲染、卷首索引、锚点书签与导出结构 QA 实现说明 |
+| D-1308 | 2026-12-28 | [BE-ISS084-T03 交付说明](delivery/BE-ISS084-T03.md) | 交付 | rc3-part2 | in-review | ISSUE-084 / BE-ISS084-T03 | PR-3 确定性偏离表、评标索引、PAGEREF 与导出 QA 交付记录 |
+| D-1309 | 2026-12-28 | [BE-ISS084-T03 代码说明](code/BE-ISS084-T03.md) | 代码 | rc3-part2 | in-review | ISSUE-084 / BE-ISS084-T03 | PR-3 偏离表渲染、卷首索引、锚点书签与导出结构 QA 实现说明 |
 | D-1310 | 2026-12-21 | [BE-ISS084-T03 验证记录](testing/iss084-t03-verification.md) | 测试 | contracts-and-stubs-r1 | in-review | ISSUE-084 / BE-ISS084-T03 | PR-3 偏离表与 Word 导出结构合成验证记录 |
-| D-1311 | 2026-12-21 | [BE-ISS084-T04 交付说明](delivery/BE-ISS084-T04.md) | 交付 | contracts-and-stubs-r1 | in-review | ISSUE-084 / BE-ISS084-T04 | PR-4 红线台目视/形式/断链扩展与 PR #80 尾项收口交付记录 |
-| D-1312 | 2026-12-21 | [BE-ISS084-T04 代码说明](code/BE-ISS084-T04.md) | 代码 | contracts-and-stubs-r1 | in-review | ISSUE-084 / BE-ISS084-T04 | PR-4 红线台聚合、证据门禁与核验缓存实现说明 |
+| D-1311 | 2026-12-28 | [BE-ISS084-T04 交付说明](delivery/BE-ISS084-T04.md) | 交付 | rc3-part2 | in-review | ISSUE-084 / BE-ISS084-T04 | PR-4 红线台目视/形式/断链扩展与 PR #80 尾项收口交付记录 |
+| D-1312 | 2026-12-28 | [BE-ISS084-T04 代码说明](code/BE-ISS084-T04.md) | 代码 | rc3-part2 | in-review | ISSUE-084 / BE-ISS084-T04 | PR-4 红线台聚合、证据门禁与核验缓存实现说明 |
 | D-1313 | 2026-12-21 | [BE-ISS084-T04 验证记录](testing/iss084-t04-verification.md) | 测试 | contracts-and-stubs-r1 | in-review | ISSUE-084 / BE-ISS084-T04 | PR-4 红线台与 PR #80 尾项合成验证记录 |
-| D-1314 | 2026-12-21 | [FE-INT-ISS084-T05 交付说明](delivery/FE-INT-ISS084-T05.md) | 交付 | contracts-and-stubs-r1 | in-review | ISSUE-084 / FE-INT-ISS084-T05 | PR-5 前端集成、共享契约升级与全链路合龙交付记录 |
-| D-1315 | 2026-12-21 | [FE-INT-ISS084-T05 代码说明](code/FE-INT-ISS084-T05.md) | 代码 | contracts-and-stubs-r1 | in-review | ISSUE-084 / FE-INT-ISS084-T05 | PR-5 前端目录模式/形式要求展示与端到端集成修复实现说明 |
+| D-1314 | 2026-12-28 | [FE-INT-ISS084-T05 交付说明](delivery/FE-INT-ISS084-T05.md) | 交付 | rc3-part2 | in-review | ISSUE-084 / FE-INT-ISS084-T05 | PR-5 前端集成、共享契约升级与全链路合龙交付记录 |
+| D-1315 | 2026-12-28 | [FE-INT-ISS084-T05 代码说明](code/FE-INT-ISS084-T05.md) | 代码 | rc3-part2 | in-review | ISSUE-084 / FE-INT-ISS084-T05 | PR-5 前端目录模式/形式要求展示与端到端集成修复实现说明 |
 | D-1316 | 2026-12-21 | [FE-INT-ISS084-T05 验证记录](testing/iss084-t05-verification.md) | 测试 | contracts-and-stubs-r1 | in-review | ISSUE-084 / FE-INT-ISS084-T05 | PR-5 前后端、浏览器 E2E、smoke、OpenAPI 与治理门禁实跑记录 |
 | D-1317 | 2026-12-22 | [ISSUE-084 真机终验 hotfix 验证记录](testing/iss084-live-hotfix-verification.md) | 测试 | contracts-and-stubs-r1 | in-review | ISSUE-084 | 三行业真机终验 P0/P1/P2 hotfix 四笔提交根因、门禁实跑与未复演边界记录 |
 | D-1318 | 2026-12-28 | [ISSUE-084 rc3 Part 1 验证记录](testing/iss084-rc3-part1-verification.md) | 测试 | rc3-part1 | in-review | ISSUE-084 | 条款完整性、评分归属、模型目录恢复与确认门禁验证 |
+| D-1319 | 2026-12-28 | [ISSUE-084 rc3 Part 2 验证记录](testing/iss084-rc3-part2-verification.md) | 测试 | rc3-part2 | in-review | ISSUE-084 / BE-ISS084-T01～T04 / FE-INT-ISS084-T05 | 三处上游回归、生成素材与事实准入、偏离表、证据门禁与前端收口验证；PR #90 七项 Devin 评审及 E2E 封板复测；PR #90 第二轮 Devin Review 回归。 |

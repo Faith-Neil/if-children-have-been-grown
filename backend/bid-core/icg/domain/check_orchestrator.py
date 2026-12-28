@@ -122,6 +122,44 @@ class CheckOrchestratorMixin(ComplianceRulesMixin):
         return {"id": new_id("issue"), "code": code, "severity": severity, "message": message, **links}
 
     @staticmethod
+    def _aggregate_matrix_hints(issues: list[dict], requirements: dict) -> list[dict]:
+        """One issue per requirement/section/type; retain originating blocker links and details."""
+        grouped: dict[tuple[str, str, str], dict] = {}
+        result = []
+        matrix_codes = {"MATRIX_MAPPING_MISSING", "MATRIX_RESPONSE_MISSING"}
+        ranks = {"warning": 0, "blocking": 1, "blocker": 2}
+        for issue in issues:
+            code = issue.get("code")
+            rid = issue.get("requirement_id")
+            if code not in matrix_codes or not rid:
+                result.append(issue)
+                continue
+            chapter = issue.get("chapter_id") or (requirements.get(rid) or {}).get("chapter_id") or ""
+            key = (code, rid, chapter)
+            previous = grouped.get(key)
+            if previous is None:
+                grouped[key] = issue
+                result.append(issue)
+                continue
+            # Keep the root issue identity stable but preserve all evidence and original IDs.
+            details = previous.setdefault("details", {}) or {}
+            previous["details"] = details
+            original = details.setdefault("matrix_issue_links", [])
+            if not original:
+                original.append({k: previous.get(k) for k in ("id", "rule_id", "requirement_id", "chapter_id", "message", "severity")})
+            original.append({k: issue.get(k) for k in ("id", "rule_id", "requirement_id", "chapter_id", "message", "severity")})
+            for k, value in (issue.get("details") or {}).items():
+                details.setdefault(k, value)
+            if ranks.get(issue.get("severity"), -1) > ranks.get(previous.get("severity"), -1):
+                previous["severity"] = issue["severity"]
+                previous["message"] = issue.get("message") or previous.get("message")
+            if not previous.get("chapter_id") and issue.get("chapter_id"):
+                previous["chapter_id"] = issue["chapter_id"]
+            if issue.get("rule_id"):
+                previous.setdefault("rule_id", issue["rule_id"])
+        return result
+
+    @staticmethod
     def aggregate_blockers(issues: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """从缺陷清单中过滤并汇聚所有废标/阻断级缺陷。"""
         return [i for i in issues if i.get("severity") in ("blocker", "critical") or i.get("is_blocker") is True]
@@ -278,11 +316,14 @@ class CheckOrchestratorMixin(ComplianceRulesMixin):
 
             for r in rule_results:
                 for rule_issue in r.issues:
-                    duplicate = next((existing for existing in issues if same(existing, rule_issue)), None)
+                    # Matrix duplicates are collected first, so links and strongest severity
+                    # survive the aggregation rather than silently dropping R23 evidence.
+                    duplicate = None if rule_issue.get("code") in ("MATRIX_MAPPING_MISSING", "MATRIX_RESPONSE_MISSING") else next((existing for existing in issues if same(existing, rule_issue)), None)
                     if duplicate is None:
                         issues.append(rule_issue)
                     else:
                         duplicate["rule_id"] = r.rule_id
+            issues = self._aggregate_matrix_hints(issues, workflow["requirements"])
             releases = workflow.get("check_releases", {})
             for issue in issues:
                 if issue.get("severity") in RELEASABLE:

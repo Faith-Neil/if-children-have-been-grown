@@ -138,3 +138,7 @@
 ### 6.6 `tests/backend/test_iss076_review_closeout.py`：5 例断言 volume 语义升级（授权文件）
 
 - 分区继承行为本身不变，断言表示层从「行被丢弃」升级为「行保留且 `volume` 归属正确」；新增离开分区后恢复内容推断（`质量保障方案` 回到 `technical`）的补强断言。
+
+## rc3 Part 2 补充记录（2026-12-28）
+
+清零评分卷别、OCR 评分项与截断折行三处上游回归。实现及定向、集成门禁详见 [rc3 Part 2 验证记录](../testing/iss084-rc3-part2-verification.md)；状态保持 in-review，不代表正式上线验收。

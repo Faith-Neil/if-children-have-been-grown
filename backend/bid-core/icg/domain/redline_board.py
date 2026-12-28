@@ -561,20 +561,19 @@ def _scoring_context_for_heading(workflow: dict, heading: dict) -> dict[str, Any
         matched = bool(wanted and wanted in {re.sub(r"[^0-9A-Za-z]", "", item.upper()) for item in candidates if item})
         if not matched:
             continue
-        phrases = list(heading_phrases)
-        if not phrases:
-            phrases = _phrase_list(_obj_get(matched_sub, "required_phrases", []) if matched_sub is not None else [])
-        if matched_sub is not None and not phrases:
-            phrases = _phrase_list([_obj_get(matched_sub, "title", "") or ""])
-        if not phrases:
-            phrases = _phrase_list(_obj_get(row, "required_phrases", []) or [])
-        if not phrases:
-            basis = "\n".join(str(part or "") for part in (
-                _obj_get(matched_sub, "criteria", "") if matched_sub is not None else "",
-                _obj_get(row, "parent_summary", ""),
-                _obj_get(row, "criteria", ""),
-            ))
-            phrases = _derive_required_phrases(basis)
+        if matched_sub is not None:
+            from icg.domain.scoring_table import subitem_required_phrases
+            local = {
+                "title": _obj_get(matched_sub, "title", ""),
+                "criteria": _obj_get(matched_sub, "criteria", ""),
+                "required_phrases": _obj_get(matched_sub, "required_phrases", []),
+            }
+            phrases = _phrase_list(subitem_required_phrases(local) or _obj_get(matched_sub, "required_phrases", []) or [])
+        else:
+            phrases = list(heading_phrases) or _phrase_list(_obj_get(row, "required_phrases", []) or [])
+            if not phrases:
+                basis = "\n".join(str(part or "") for part in (_obj_get(row, "parent_summary", ""), _obj_get(row, "criteria", "")))
+                phrases = _derive_required_phrases(basis)
         return {
             "id": scoring_id,
             "row": row,
@@ -630,18 +629,27 @@ def _leading_table_first_column(body: str) -> list[str]:
 
 
 def _first_paragraph_prefix(body: str, limit: int = 160) -> str:
+    """First paragraph, excluding headings and tables; strip Markdown bold in character count."""
+    lines = []
     for line in str(body or "").splitlines():
         stripped = line.strip()
-        if not stripped or _table_cells(stripped) is not None or _is_numbered_subheading(stripped):
+        if not stripped or _table_cells(stripped) is not None or _is_numbered_subheading(stripped) or stripped.startswith("#"):
+            if lines:
+                break
             continue
-        return stripped[:limit]
-    return ""
+        lines.append(stripped)
+    return "\n".join(lines)
 
 
 def _visual_anchor_blob(section: dict) -> str:
     body = str(section.get("body") or "")
-    subheadings = [line.strip() for line in body.splitlines() if _is_numbered_subheading(line)]
-    pieces = [str(section.get("title") or ""), *subheadings, _first_paragraph_prefix(body), *_leading_table_first_column(body)]
+    subheadings = [line.strip() for line in body.splitlines() if _is_numbered_subheading(line) or re.match(r"^\s*#{1,6}\s+", line)]
+    para = _first_paragraph_prefix(body)
+    bold_prefix = [
+        match.group(1) for match in re.finditer(r"\*\*([^*\n]+)\*\*", para)
+        if len(re.sub(r"\*\*", "", para[:match.end()])) <= 160
+    ]
+    pieces = [str(section.get("title") or ""), *subheadings, *bold_prefix, *_leading_table_first_column(body)]
     return "\n".join(piece for piece in pieces if piece)
 
 
@@ -682,7 +690,7 @@ def _collect_scoring_visual(workflow: dict, sections: list[dict], groups: dict) 
                 groups,
                 category="manual_completion", root_cause="scoring_visual_buried", fact_key=fact_key,
                 section=section, quote=phrase,
-                detail=f"评分要素「{phrase}」仅在正文后部出现，未在标题、编号子标题、首段前 160 字或节首顶置表首列露出",
+                detail=f"评分要素「{phrase}」仅在正文后部出现，未在标题、编号子标题、首段前 160 字加粗核心句或节首顶置表首列露出",
                 action=_action("jump_section", "跳到该节提炼目视锚点", str(section.get("key") or "")),
                 identity=f"score-buried|{section.get('key')}|{_normalize_phrase_text(phrase)}",
                 item_section=str(section.get("title") or ""), task_id=str(heading.get("task_id") or ""),
@@ -742,6 +750,8 @@ def _commitment_missing_elements(body: str, form: Any) -> list[str]:
         missing.append("称呼")
     if not has_body:
         missing.append("承诺正文")
+    if not any(re.match(r"^(?:[一二三四五六七八九十]+|\d+)[、．.]\s*\S", line) for line in lines):
+        missing.append("承诺分条")
     if not has_closing:
         missing.append("特此承诺结语")
     if not has_signature:

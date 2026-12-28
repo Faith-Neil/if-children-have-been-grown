@@ -10,6 +10,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
+from icg.domain.metric_slots import _NUM as _METRIC_NUM
 from icg.domain.technical_constraint_context import row_is_non_tech
 from icg.domain.technical_clause_extract import SERVICE
 from icg.domain.text_normalization import collapse_cjk_spaces
@@ -294,11 +295,99 @@ def is_fragment_text(text: str) -> bool:
 
 
 _SENTENCE_BOUNDARY_CHARS = "。；;！!？?|()（）[]【】<>《》 \t\r\n0123456789.．-—–"
+# A number at the end of a fragment can be the start of a quantity,
+# not a sentence boundary (e.g. "不少于2" -> "不少于2次。").
+_TAIL_BOUNDARY_CHARS = "。；;！!？?|()（）[]【】<>《》.．"
+_NEW_CLAUSE_START = re.compile(
+    r"^(?:[★●○■]|\||第[0-9一二三四五六七八九十百千]+[条章节篇]|"
+    r"[一二三四五六七八九十]+[、.．]|[（(][0-9一二三四五六七八九十]+[）)]|"
+    r"\d+[、.．](?!\d)|\d+(?:\.\d+)+(?=[^\d.])|"
+    r"[^。；;！？?：:|]{1,12}(?:要求|条款|标准|事项|说明|范围|资格|责任|义务|部分)[：:])"
+)
+
+
+# A line wrap is only soft when the text itself provides affirmative
+# continuation evidence: an unfinished connective/verb, a following connective,
+# or a quantity split from its unit. The absence of sentence punctuation alone
+# is not sufficient; PDF tables frequently omit punctuation on complete rows.
+_WRAP_OBJECT_TAIL = re.compile(
+    r"(?:提供|提交|完成|执行|采用|配备|部署|覆盖|包含|包括|达到|符合|满足|制定|建立|实施|"
+    r"出具|编写|确保|保证|承担|负责|支持|进行|需要|不得|必须|应当|须|应|需)$"
+)
+_WRAP_CONNECTOR_HEAD = re.compile(r"^(?:[，,、]|以及|并且|并|且|或者|或|及|和)")
+_INDEPENDENT_ACTION_HEAD = re.compile(
+    r"^(?:提供|提交|完成|执行|实施|配备|部署|出具|编写|制定|建立|采用|确保|保证|承担|必须|应当|不得)"
+)
+_WRAP_DEADLINE_TAIL = re.compile(
+    rf"{_METRIC_NUM}(?:个?工作日|秒(?:钟)?|分钟|小时|天|日|周|个月|月|年)(?:以内|之内|内)$"
+)
+_WRAP_DEADLINE_ACTION_HEAD = re.compile(
+    r"^(?:应当?|必须|须|需)?(?:响应|到场|到达|恢复|修复|处置|处理|解决|通知|反馈|登记|记录|确认|完成|提交|"
+    r"提供|执行|实施|排除|排查|上报|启动|回访|联系|出具|交付|补齐|更换|落实|开展|进行|采取)"
+)
+_COMPLETE_DEADLINE_PREDICATE = re.compile(
+    r"(?:控制|限制|限定|保持|维持|压缩|缩短|设置|设定)(?:在|为)$"
+    r"|(?<!在)(?<!于)(?:不超过|不得超过|不大于|不高于|不长于|不迟于|上限为|最长为|为)$"
+    r"|(?:时间|时限|期限|时长|周期|间隔|耗时|用时|工期|延迟)(?:应当?|必须|须|需)?在$"
+)
+
+
+def _open_deadline(text: str) -> bool:
+    """A duration modifier awaits an action; a complete time predicate does not."""
+    match = _WRAP_DEADLINE_TAIL.search(text)
+    return bool(match and not _COMPLETE_DEADLINE_PREDICATE.search(text[:match.start()]))
+
+
+def _positive_line_continuation(previous: str, current: str) -> bool:
+    # Explicit dangling syntax outranks the next line's independent verb:
+    # "完成巡检并\n提交记录" is a genuinely broken phrase.
+    if _TRAILING_INCOMPLETE_WORD.search(previous) or _TRAILING_DANGLING.search(previous):
+        return True
+    # A quantified deadline ending in 内 is an unfinished time adverbial
+    # when the following physical line supplies the required action. Do this
+    # before the independent-action guard (which may match 提交/完成).
+    if _open_deadline(previous) and _WRAP_DEADLINE_ACTION_HEAD.match(current):
+        return True
+    if _INDEPENDENT_ACTION_HEAD.match(current) or _BIDDER_OBLIGATION.match(current):
+        return False
+    quantity = re.search(r"\d+(?:\.\d+)?$", previous)
+    if quantity and _NUMBER_UNIT.match(quantity.group() + current):
+        return True
+    return bool(
+        _WRAP_OBJECT_TAIL.search(previous) or _WRAP_CONNECTOR_HEAD.match(current)
+    )
+
+
+def _truncation_source(page_text: str) -> str:
+    """Preserve physical clause boundaries unless a PDF wrap has positive evidence."""
+    source = ""
+    previous = ""
+    for line in str(page_text or "").splitlines():
+        compact = _compact(line)
+        if not compact:
+            # An empty physical line is an explicit break, not a soft wrap.
+            if source and not source.endswith("\n"):
+                source += "\n"
+            previous = ""
+            continue
+        if (source and previous and
+                (previous[-1] in _TAIL_BOUNDARY_CHARS or previous.endswith(("：", ":"))
+                 or _NEW_CLAUSE_START.match(compact)
+                 or _ORDINAL_HEADING.match(previous) or _CHINESE_SECTION_HEADING.match(previous)
+                 or previous in _GENERIC_HEADINGS
+                 or not _positive_line_continuation(previous, compact))):
+            source += "\n"
+        source += compact
+        previous = compact
+    return source
 
 
 def _match_needle(fragment: str) -> str:
     """条款抽取残句开头的编号噪音不参与原文定位，避免锚点落到编号中间。"""
     needle = _compact(fragment)
+    if _WRAP_DEADLINE_TAIL.fullmatch(needle):
+        # A bare quantified deadline is not a leading list number.
+        return needle
     needle = re.sub(r"^[（(]\s*\d+\s*[）)]", "", needle)
     needle = re.sub(r"^\d+(?:\.\d+)*[、.．]?", "", needle)
     return needle.strip("()（）,，、;；:：|\\")
@@ -310,8 +399,15 @@ def source_truncation_signals(fragment: str, page_text: str) -> list[str]:
     该信号只触发回溯补全；补不上时才按残句过滤，避免误丢合法的短名词型技术范围项。
     """
     needle = _match_needle(fragment)
-    source = "\n".join(_compact(line) for line in str(page_text or "").splitlines())
-    if len(needle) < 6 or not source:
+    source = _truncation_source(page_text)
+    if not source:
+        return []
+    if _WRAP_DEADLINE_TAIL.fullmatch(needle):
+        # Short deadline-only anchors can be recovered if unambiguous; never
+        # use a repeated duration as evidence for an arbitrary action.
+        if len(needle) < 4 or source.count(needle) != 1:
+            return []
+    elif len(needle) < 6:
         return []
     index = source.find(needle)
     if index < 0:
@@ -322,7 +418,7 @@ def source_truncation_signals(fragment: str, page_text: str) -> list[str]:
     signals: list[str] = []
     if before and before not in _SENTENCE_BOUNDARY_CHARS and ("\u4e00" <= before <= "\u9fff" or before.isalpha()):
         signals.append("truncated_head")
-    if (needle[-1] not in _SENTENCE_BOUNDARY_CHARS and after and after not in _SENTENCE_BOUNDARY_CHARS
+    if (needle[-1] not in _TAIL_BOUNDARY_CHARS and after and after not in _SENTENCE_BOUNDARY_CHARS
             and ("\u4e00" <= after <= "\u9fff" or after.isalpha())):
         signals.append("truncated_tail")
     return signals
@@ -634,6 +730,28 @@ def complete_fragment_text(fragment: str, quote: str, page_text: str) -> str:
     序号标题类残句（ordinal_heading，如「第一条 服务内容与范围」）的跨行拼接在
     _best_span 内被禁用：它本身就是完整的一行标题而不是被截断的句子，
     拼接下一行只会编出弗兰肯斯坦句——宁过滤不编造（ISSUE-060）。"""
+    if _open_deadline(_compact(fragment)):
+        # The positive continuation detector establishes hard vs. soft line
+        # boundaries. Limit deadline recovery to that logical source line so
+        # a neighbouring unpunctuated requirement cannot leak into the result.
+        needle = _match_needle(fragment)
+
+        def deadline_completion(source_text: str) -> str:
+            candidates = set()
+            for logical_line in _truncation_source(source_text).splitlines():
+                if needle not in logical_line:
+                    continue
+                completed = _completion_by_anchor(fragment, logical_line)
+                if not completed:
+                    continue
+                compact = _compact(completed)
+                index = compact.find(needle)
+                if index >= 0 and _WRAP_DEADLINE_ACTION_HEAD.match(compact[index + len(needle):]):
+                    candidates.add(completed)
+            return next(iter(candidates)) if len(candidates) == 1 else ""
+
+        return deadline_completion(str(quote or "")) or deadline_completion(str(page_text or ""))
+
     quote_completed = _best_span(fragment, str(quote or ""), min_needle=2)
     if quote_completed:
         return quote_completed

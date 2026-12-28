@@ -80,3 +80,7 @@
 - 旧 `technical_volume.export_parts` 文件本身未按互斥红线修改；本卡在 `export_service.py` 使用新单轨装配。并行 T02 的鸭子类型软接入口已验证可调用 `render_deviation_section_markdown`，最终合龙由 Wave 2 检验。
 - 全部为合成数据、本地单元 / 集成与 smoke 验证；未连接真实 RAGFlow、真实内网模型或生产 MySQL；未进行三行业真机终验。
 - 本卡最高 in-review，不建议 PM 标 done；待 QA 签署、PD 产品验收、CI 与 Wave 2 联调复核。
+
+## rc3 Part 2 补充记录（2026-12-28）
+
+正文/账本/人工状态联合提炼偏离表与内审稿回执。实现及定向、集成门禁详见 [rc3 Part 2 验证记录](../testing/iss084-rc3-part2-verification.md)；状态保持 in-review，不代表正式上线验收。

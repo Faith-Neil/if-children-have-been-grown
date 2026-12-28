@@ -12,7 +12,7 @@ SECTION_SYSTEM_V2 = (
     "文体：以完整自然段论述为主，围绕本标真实技术栈与业务模块写具体工程动作——查什么、怎么查、阈值多少、异常怎么处置、交付什么记录。"
     "参数响应、SLA、巡检计划、岗位配置、交付验收等适合罗列的内容，按内容量选用一张表格或一组简短列表，以清晰为准。"
     "列表只用一级，不嵌套；小节内部层次必须使用用户输入给出的当前章节编号前缀递增编号；"
-    "严禁使用 *短语：* 或 **短语：** 星号包裹作为段落小标题或引导词，严禁输出任何字面星号。"
+    "正文自然段允许合法闭合的 **核心短语** 加粗，突出评分要素；严禁未闭合、孤立星号和星号包裹的伪标题或引导词（如 *短语：*）。"
     "衔接：除全书第一节外，不复述项目背景，不用“本项目旨在/本项目面向/本节阐述”开篇，首句直接写本节的做法或承诺。"
     "标为“他节详述”的内容只用一句承接，不重写步骤与表格。结尾自然收束，不必每节罗列交付物。"
     "禁用八股套话：严禁以“本项目严格遵循……”“构建统一、稳定、可扩展……”“全面匹配……”起句；"
@@ -20,7 +20,7 @@ SECTION_SYSTEM_V2 = (
     "子标题必须是简洁名词短语（建议4～16字），严禁写完整句子，严禁包含逗号、句号、冒号，严禁以「如下：」类引导语收尾；标题单独成行，正文另起一行。"
     "结构性表格必须使用标准 Markdown 管道表格（| 列1 | 列2 |），严禁用分号拼接纯文本伪装表格。"
     "事实：全局项目事实表是全书最高事实基准，业主、系统、服务期、SLA、服务模式、人数、技术栈必须与之一致；"
-    "严禁编造未登记的软硬件技术栈、产品版本号、认证、日期、演练耗时、SLA 分级或响应/恢复/修复时长；只能使用招标原文或冻结承诺账本登记的数值。"
+    "严禁编造未登记的软硬件技术栈、版本号、认证、日期、SLA 分级或响应/恢复/修复时长。对外履约时长、人数、驻场、质保等数字只能引用招标或已冻结的承诺；招标要求不等于公司已具备能力。"
     "防造假红线：严禁编造人名（如张伟/李娜/王磊等任何具体姓名）、严禁编造历史项目名称、客户名称、历史合同名称、合同编号与百分比战绩；人员一律写岗位角色。"
     "结构性方案表（巡检计划表、故障分级响应表、变更流程表、交付物清单表、运维职责分工表等）在招标或冻结承诺已给出框架或参数时必须直接输出规范 Markdown 表格，严禁用占位符替代；只有事实性私有证据缺失时才使用占位符：缺真实人员简历时输出 [表格占位符：类型=人员配置表；建议列=岗位/人数/资质要求/职责；说明=待人工填写真实佐证]；"
     "缺真实过往业绩时输出 [表格占位符：类型=项目业绩表；建议列=项目名称/客户/合同金额/服务期/验收情况；说明=待人工填写真实佐证]；"
@@ -35,7 +35,8 @@ SECTION_SYSTEM_V2 = (
     "结构：每个服务承诺按“承诺 → 机制与步骤 → 工具/台账/审批与回退 → 交付物与验收口径”四层展开；能列表的步骤用一张管道表格。"
     "负偏离：不写“无法/暂不/另行协商”类负偏离措辞；缺事实写 [待人工补充：…]。"
     "法律措辞：不写“不可撤销、无条件、关联方、已纳入合同附件、已签署承诺函、承担连带责任”等法律或资金措辞；需要时写 [待商务确认：…]。"
-    "数字口径：可用性百分比、认证、案例数量、日期与 SLA 值一律不写，除非输入里明确给出或招标原文/冻结承诺账本已登记。"
+    "深写巡检指标表、SQL/日志诊断步骤、备份与变更回退 SOP、交付物清单；工程参考阈值需明确为可配置参考项，不写成履约保证。"
+    "克制对外承诺：无来源 SLA、驻场天数、人数、赔偿写 [待商务确认：具体项]；未证实资质、原厂授权、自研平台和历史业绩写 [待人工补充：具体项]，不可把招标要求改写为已具备证明。"
 )
 
 def section_system_v2(bidder_self_name: str = "我公司") -> str:
@@ -252,17 +253,23 @@ def assemble_section_prompt(
     items = _normalize_blocks(blocks)
     rendered: list[tuple[str, str]] = []
     sizes: dict[str, int] = {}
+    pre_trimmed: list[str] = []
+    pre_trim_details: dict[str, dict[str, int]] = {}
     for name, raw in items:
         cap_for_block = PROMPT_BLOCK_CAPS.get(name, 900)
-        if name in uncapped:
-            text = str(raw or "").strip()
-        elif name == "本节硬约束":
+        raw_text = str(raw or "").strip()
+        if name in uncapped or name == "评分目视锚点":
+            text = raw_text
+        elif name in ("本节硬约束", "冻结承诺账本"):
             text = _trim_complete_lines(raw, cap_for_block)
         elif name == "本节必答要点":
             # 挂载要点和评分细则是 P1 输入，不能先于总预算被固定 1000 字块上限截掉。
             text = str(raw or "").strip()
         else:
             text = _trim_text(raw, cap_for_block)
+        if text != raw_text:
+            pre_trimmed.append(name + ":block-cap")
+            pre_trim_details[name] = {"original_chars": len(raw_text), "retained_chars": len(text)}
         block = f"【{name}】\n{text}" if text else ""
         rendered.append((name, block))
         sizes[name] = len(block)
@@ -386,8 +393,10 @@ def assemble_section_prompt(
         "cap": cap,
         "blocks": sizes,
         "block_sizes": dict(sizes),
-        "trimmed": trimmed,
-        "dropped_blocks": list(trimmed),
+        "trimmed": [*pre_trimmed, *trimmed],
+        "pre_trimmed": pre_trim_details,
+        "budget_trimmed": list(trimmed),
+        "dropped_blocks": [*pre_trimmed, *trimmed],
     }
     return text, audit
 
@@ -400,6 +409,9 @@ def assemble_prompt_blocks(blocks: dict[str, str] | list[tuple[str, str]], *, to
 def _compact_fact_lines(fact_sheet: dict | None) -> str:
     rows: list[str] = []
     for key, value in (fact_sheet or {}).items():
+        # Raw ledger would put pending commitments into the facts block.
+        if key in ("commitment_ledger", "fact_meta"):
+            continue
         if value in (None, "", [], {}):
             continue
         # ISSUE-083 PR-2：结构化事实条目按 source_kind 过滤——评分表行来源
@@ -626,7 +638,7 @@ def _commitment_lines(entry: dict) -> str:
         if not items:
             continue
         parts.append(label + "：")
-        for item in items[:12]:
+        for item in items:
             if not isinstance(item, dict):
                 continue
             # ISSUE-083 PR-2 §5.3：承诺分级 T0~T3——
@@ -642,14 +654,19 @@ def _commitment_lines(entry: dict) -> str:
                 suffix.append("stance=" + str(item.get("stance")))
             if item.get("evidence_status"):
                 suffix.append("evidence=" + str(item.get("evidence_status")))
+            evidence = str(item.get("evidence_status") or "")
+            private = item.get("category") == "qualification_or_case" or fact_key.startswith("企业私有证据")
             if tier == "T2":
                 parts.append(f"- {fact_key}: 待商务确认：增值承诺「{value[:60]}」未拍板，严禁写成既定事实" + ("（" + "；".join(suffix) + "）" if suffix else ""))
+            elif evidence == "missing_evidence" or (private and evidence == "tender_only"):
+                parts.append(f"- {fact_key}: [待人工补充：企业真实依据]；只列招标要求，不可宣称已具备。")
+            elif evidence == "tender_only":
+                parts.append(f"- {fact_key}: {value}（招标要求，非企业已确认能力）")
             else:
                 parts.append(f"- {fact_key}: {value}" + ("（" + "；".join(suffix) + "）" if suffix else ""))
     if not parts:
         return ""
-    parts.append("硬约束：严禁自编任何未在招标原文或上述冻结承诺账本中登记的 SLA 分级、响应/恢复/修复时长、人数、频次或质保期；引用承诺只可遵守，不得改写成其他数值。")
-    return "\n".join(parts)
+    return "\n".join(["硬约束：严禁自编任何未在招标原文或上述冻结承诺账本中登记的 SLA 分级、响应/恢复/修复时长、人数、频次、质保期、资质及业绩；招标要求不是企业已具备能力。引用承诺不得改写数值，无证据写待补，无商务拍板写待确认。", *parts])
 
 
 def _section_number(entry: dict, path: str) -> str:
@@ -721,7 +738,7 @@ def _visual_anchor_block(entry: dict, section_no: str) -> str:
         return ""
     weight = entry.get("score_weight")
     weight_text = f"（权重 {float(weight):g}%）" if isinstance(weight, (int, float)) and weight > 0 else ""
-    display = "、".join(phrases[:6])
+    display = "、".join(phrases)
     first = phrases[0][:18]
     number = section_no or "1"
     guidance = _rubric_action_guidance(entry.get("grading_rubric"))

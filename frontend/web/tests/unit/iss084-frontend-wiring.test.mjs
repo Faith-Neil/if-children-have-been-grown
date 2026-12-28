@@ -26,12 +26,17 @@ test('directory save path preserves mirror genre and scoring anchors', () => {
   assert.ok((source.match(/headings: generatedDirectory\.headings\.map\(outlineHeadingPayload\)/g) ?? []).length >= 3);
 });
 
-test('parse page wires the readonly form requirements fold group', () => {
-  const source = read('../../src/project/ParseTab.tsx');
-  assert.ok(source.includes("import { formRequirementSummaries } from './form-requirements-core.ts'"));
-  assert.ok(source.includes('data-testid="form-requirements-group"'));
-  assert.ok(source.includes('形式与格式要求'));
-  assert.ok(source.includes('签章/封装'));
+test('both parsed-project routes reuse the same form requirement disclosures', () => {
+  const parse = read('../../src/project/ParseTab.tsx');
+  const workspace = read('../../src/app/ProjectWorkspaceContent.tsx');
+  const group = read('../../src/project/FormRequirementsGroup.tsx');
+  assert.ok(parse.includes('<FormRequirementsGroup requirements={workspace.form_requirements} />'));
+  assert.match(workspace, /technicalOnly\(workspace\) \? \(\s*<>\s*<FormRequirementsGroup requirements=\{workspace.form_requirements\} \/>\s*<MatrixPage/);
+  assert.ok(group.includes("import { formRequirementSummaries } from './form-requirements-core.ts'"));
+  assert.ok(group.includes('<details open'));
+  assert.ok(group.includes('data-testid="form-requirements-group"'));
+  assert.ok(group.includes('形式与格式要求'));
+  assert.ok(group.includes('签章/封装'));
 });
 
 test('preamble redline jumps carry locate hint and editor scrolls to document start', () => {

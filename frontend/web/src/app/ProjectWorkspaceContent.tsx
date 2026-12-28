@@ -21,6 +21,7 @@ import {
 import type { Account, ApplicationSession, Evidence, SlaTemplate, Workspace } from '../shared/types';
 import type { AppRoute } from './app-route';
 import { technicalOnly } from '../project/project-volumes.ts';
+import { FormRequirementsGroup } from '../project/FormRequirementsGroup.tsx';
 
 export interface ProjectWorkspaceContentProps {
   workspace: Workspace;
@@ -110,7 +111,10 @@ export function ProjectWorkspaceContent({
                 {tab === 'tender' && <TenderPage />}
                 {tab === 'analyze' && (
                   technicalOnly(workspace) ? (
-                    <MatrixPage />
+                    <>
+                      <FormRequirementsGroup requirements={workspace.form_requirements} />
+                      <MatrixPage />
+                    </>
                   ) : (
                     <>
                       <ParsePage />

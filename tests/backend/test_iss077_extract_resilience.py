@@ -197,3 +197,135 @@ def test_conditional_exemption_respects_remote_signal_and_hard_on_site_requireme
     hard = {"files": {"f": {"file_role": "tender", "pages": ["投标人须安排2名工程师驻场。" + clause]}}}
     assert exempted_conditional_segments(remote)
     assert exempted_conditional_segments(hard) == []
+
+
+def test_source_truncation_joins_pdf_line_wrap_not_explicit_next_clause():
+    from icg.domain.technical_clause_cleaning import clean_requirement_row, source_truncation_signals
+
+    clause = "每月完成巡检并提交"
+    page = f"{clause}\n巡检记录。"
+    assert source_truncation_signals(clause, page) == ["truncated_tail"]
+    patch = clean_requirement_row({"text": clause, "source": {"quote": clause, "page": 1}, "status": "pending"}, page)
+    assert patch.get("text") == "每月完成巡检并提交巡检记录。"
+    assert patch["fragment_completed"] is True
+    assert patch["clause_fragment"] is False
+
+    # A physical line is not always a soft wrap.
+    assert not source_truncation_signals(clause, f"{clause}\n商务要求：提供资质证明。")
+
+
+def test_source_truncation_keeps_numeric_tail_for_completion():
+    from icg.domain.technical_clause_cleaning import clean_requirement_row, source_truncation_signals
+
+    clause = "每月完成巡检不少于2"
+    page = f"{clause}次。"
+    assert source_truncation_signals(clause, page) == ["truncated_tail"]
+    patch = clean_requirement_row({"text": clause, "source": {"quote": clause, "page": 1}, "status": "pending"}, page)
+    assert patch.get("text") == "每月完成巡检不少于2次。"
+    assert patch["fragment_completed"] is True
+    assert patch["clause_fragment"] is False
+
+
+def test_independent_unpunctuated_pdf_requirements_keep_physical_lines():
+    from icg.domain.technical_clause_cleaning import clean_requirement_row, source_truncation_signals
+
+    clauses = ("提供数据库巡检服务", "提供服务器告警监控服务")
+    page = "\n".join(clauses)
+    for clause in clauses:
+        assert source_truncation_signals(clause, page) == []
+        row = {"text": clause, "source": {"quote": clause, "page": 1}, "status": "pending"}
+        patch = clean_requirement_row(row, page)
+        assert patch.get("text", clause) == clause
+        assert patch["clause_fragment"] is False
+        assert not patch.get("fragment_completed")
+
+
+def test_source_truncation_accepts_quantity_across_physical_line():
+    from icg.domain.technical_clause_cleaning import clean_requirement_row, source_truncation_signals
+
+    clause = "每月完成巡检不少于2"
+    page = f"{clause}\n次。"
+    assert source_truncation_signals(clause, page) == ["truncated_tail"]
+    patch = clean_requirement_row({"text": clause, "source": {"quote": clause, "page": 1}, "status": "pending"}, page)
+    assert patch.get("text") == "每月完成巡检不少于2次。"
+    assert patch["fragment_completed"] is True
+    assert patch["clause_fragment"] is False
+
+
+def test_source_truncation_dangling_connective_can_join_following_action():
+    from icg.domain.technical_clause_cleaning import clean_requirement_row, source_truncation_signals
+
+    clause = "每月完成巡检并"
+    page = f"{clause}\n提交巡检记录。"
+    assert source_truncation_signals(clause, page) == ["truncated_tail"]
+    row = {"text": clause, "source": {"quote": clause, "page": 1}, "status": "pending"}
+    patch = clean_requirement_row(row, page)
+    assert patch.get("text") == "每月完成巡检并提交巡检记录。"
+    assert patch["fragment_completed"] is True
+
+
+def test_source_truncation_joins_wrapped_deadline_and_required_action():
+    from icg.domain.technical_clause_cleaning import clean_requirement_row, source_truncation_signals
+
+    clause = "服务方应在收到报障后30分钟内"
+    page = f"{clause}\n响应并登记工单。"
+    assert source_truncation_signals(clause, page) == ["truncated_tail"]
+    row = {"text": clause, "source": {"quote": clause, "page": 1}, "status": "pending"}
+    patch = clean_requirement_row(row, page)
+    assert patch.get("text") == clause + "响应并登记工单。"
+    assert patch["fragment_completed"] is True
+    assert patch["clause_fragment"] is False
+
+
+def test_wrapped_deadline_completion_does_not_absorb_independent_prior_requirement():
+    from icg.domain.technical_clause_cleaning import clean_requirement_row, source_truncation_signals
+
+    previous = "提供数据库巡检服务"
+    clause = "故障报告送达后应在30分钟内"
+    page = f"{previous}\n{clause}\n响应并登记工单。"
+    assert source_truncation_signals(previous, page) == []
+    assert source_truncation_signals(clause, page) == ["truncated_tail"]
+    row = {"text": clause, "source": {"quote": clause, "page": 1}, "status": "pending"}
+    patch = clean_requirement_row(row, page)
+    assert patch.get("text") == clause + "响应并登记工单。"
+    assert patch["fragment_completed"] is True
+
+
+def test_short_deadline_fragment_preserves_number_and_requires_unique_source_anchor():
+    from icg.domain.technical_clause_cleaning import clean_requirement_row, source_truncation_signals
+
+    clause = "30分钟内"
+    page = f"{clause}\n必须提交巡检记录。"
+    assert source_truncation_signals(clause, page) == ["truncated_tail"]
+    row = {"text": clause, "source": {"quote": clause, "page": 1}, "status": "pending"}
+    patch = clean_requirement_row(row, page)
+    assert patch.get("text") == clause + "必须提交巡检记录。"
+    assert patch["fragment_completed"] is True
+    assert not source_truncation_signals(clause, page + "\n30分钟内恢复服务。")
+
+
+def test_wrapped_deadline_accepts_chinese_numeric_duration_variants():
+    from icg.domain.technical_clause_cleaning import clean_requirement_row, source_truncation_signals
+
+    for clause in ("三十分钟内", "一个工作日内"):
+        page = f"{clause}\n提交故障报告。"
+        assert source_truncation_signals(clause, page) == ["truncated_tail"]
+        row = {"text": clause, "source": {"quote": clause, "page": 1}, "status": "pending"}
+        patch = clean_requirement_row(row, page)
+        assert patch.get("text") == clause + "提交故障报告。"
+        assert patch["fragment_completed"] is True
+
+
+def test_complete_time_predicate_does_not_merge_following_requirement():
+    from icg.domain.technical_clause_cleaning import clean_requirement_row, source_truncation_signals
+
+    for clause in ("故障响应时间控制在三十分钟内", "故障处理时限应在一个工作日内", "事件响应时限不超过30分钟内"):
+        next_clause = "提供数据库巡检服务"
+        page = f"{clause}\n{next_clause}"
+        for text in (clause, next_clause):
+            assert not source_truncation_signals(text, page)
+            row = {"text": text, "source": {"quote": text, "page": 1}, "status": "pending"}
+            patch = clean_requirement_row(row, page)
+            assert patch.get("text", text) == text
+            assert patch["clause_fragment"] is False
+            assert not patch.get("fragment_completed")

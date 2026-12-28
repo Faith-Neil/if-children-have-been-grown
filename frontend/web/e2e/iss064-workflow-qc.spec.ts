@@ -18,8 +18,8 @@ test.describe.configure({ mode: 'serial' });
 test.setTimeout(300_000);
 
 // ---------------------------------------------------------------- 假模型服务
-// 生成正文保留可辨识套话与占位符；故障响应节故意使用 60 分钟，
-// 让技术红线、跨章数值冲突与人工补录三类红线台聚合都能稳定出现。
+// 生成正文保留可辨识套话与占位符；故障响应节故意使用无依据的 60 分钟，
+// 先验证生成准入拦截，再用人工编辑链路独立构造真实的跨章冲突。
 function generationBody(user: string): string {
   // 生成提示会在“全卷写作章节规划”中列出兄弟章节标题；只能按首行当前章节标题分流，不能全文 includes。
   const firstLine = (user.split(String.fromCharCode(10))[0] || '').trim();
@@ -284,6 +284,57 @@ test('生成完成后覆盖视图展示三栏红线台，跳章节动作预填�
   await generateButton.click();
   await expect(page.getByTestId('main-path-generate')).toBeVisible({ timeout: 180_000 });
   await expect(paper(page)).toContainText('完全满足招标全部要求', { timeout: 60_000 });
+
+  // rc3 事实准入：假模型的 60 分钟没有招标依据，必须在正式正文写回前被替成待确认。
+  // 不再要求生成链路故意漏过它来制造跨章冲突。通过真实 API 读取已提交正文，而非流式预览。
+  const commitmentGap = '重大故障响应不超过[待商务确认：服务时限]';
+  const validCommitment = '重大故障响应不超过30分钟';
+  const unsupportedCommitment = '重大故障响应不超过60分钟';
+  const readTechnical = async () => {
+    const workspace = await workspaceOf(request, sharedProjectId, sharedAuth);
+    const chapterId = workspace.technical_outline?.chapter_id as string;
+    expect(chapterId).toBeTruthy();
+    const response = await request.get(`/api/chapters/${chapterId}`, { headers: sharedAuth });
+    expect(response.ok(), await response.text()).toBeTruthy();
+    return { workspace, chapterId, detail: await response.json() };
+  };
+  await expect.poll(async () => (await readTechnical()).detail.content, { timeout: 120_000 }).toContain(commitmentGap);
+  const generated = await readTechnical();
+  expect(generated.detail.content).toContain(validCommitment);
+  expect(generated.detail.content).not.toContain(unsupportedCommitment);
+
+  // 手工编辑是真实风险入口：用户可录入数值，本次仍走编辑锁、revision、输入指纹与普通版本提交。
+  // 这与生成准入是独立契约，不 Mock 红线台，也不篡改仓储。进入覆盖视图前保留其他节的 30 分钟。
+  await page.goto(`/projects/${sharedProjectId}/analyze`);
+  const lock = await request.post(`/api/v1/chapters/${generated.chapterId}/lock`, {
+    headers: { ...sharedAuth, 'Idempotency-Key': crypto.randomUUID() },
+    data: { same_account_only: true },
+  });
+  expect(lock.ok(), await lock.text()).toBeTruthy();
+  const leaseToken = (await lock.json()).lease_token as string;
+  try {
+    const current = await readTechnical();
+    expect(current.detail.content).toContain(commitmentGap);
+    const manuallyEdited = current.detail.content.replace(commitmentGap, unsupportedCommitment);
+    const commit = await request.post(`/api/chapters/${current.chapterId}/versions`, {
+      headers: sharedAuth,
+      data: {
+        lease_token: leaseToken, base_revision: current.detail.revision,
+        input_fingerprint: current.workspace.input_fingerprint,
+        content: manuallyEdited, idempotency_key: crypto.randomUUID(),
+      },
+    });
+    expect(commit.ok(), await commit.text()).toBeTruthy();
+    const saved = (await readTechnical()).detail.content;
+    expect(saved).toContain(unsupportedCommitment);
+    expect(saved).toContain(validCommitment);
+  } finally {
+    const released = await request.post(`/api/v1/chapters/${generated.chapterId}/lock/release`, {
+      headers: { ...sharedAuth, 'Idempotency-Key': crypto.randomUUID() },
+      data: { lease_token: leaseToken },
+    });
+    expect(released.ok(), await released.text()).toBeTruthy();
+  }
 
   // 进入覆盖视图：红线台取代质量 8 条控制台，固定三栏都在。
   await page.goto(`/projects/${sharedProjectId}/analyze`);

@@ -179,8 +179,9 @@ def _effective_status(row: dict, task: dict, body: str, workflow: dict, labels: 
     return labels["comply"], notes
 
 
-def _ledger_commitments(workflow: dict, row: dict) -> list[str]:
+def _ledger_commitments(workflow: dict, row: dict, body: str) -> list[str]:
     from icg.domain.commitment_ledger import ledger_entries
+    from icg.domain.technical_response_distill import _commitment_satisfied
     rid = str(row.get("id") or "")
     if not rid:
         return []
@@ -192,21 +193,25 @@ def _ledger_commitments(workflow: dict, row: dict) -> list[str]:
             continue
         if str(entry.get("tier") or "") == "T2" and str(entry.get("decision") or "") != "approve":
             continue
-        if str(entry.get("stance") or "") == "missing_evidence" or str(entry.get("evidence_status") or "") == "missing_evidence":
+        if str(entry.get("stance") or "") == "missing_evidence" or str(entry.get("evidence_status") or "") not in {"ready", "company_profile", "history_backed"}:
+            continue
+        if not _commitment_satisfied(entry, row, body):
             continue
         frozen = str(entry.get("frozen_value") or "").strip().strip("。；;，,")
-        if frozen and frozen not in values:
+        # 无正文对应的事实不得靠账本拼接冒充已写入。
+        if frozen and re.sub(r"\s+", "", frozen) in re.sub(r"\s+", "", body) and frozen not in values:
             values.append(frozen)
     return values[:3]
 
 
 def _commitment_sentence(value: str) -> str:
+    # 已确认事实的引用，不把任意残句强行改写成对外承诺。
     compact = str(value or "").strip().strip("。；;，,")
-    if not compact:
+    if not compact or re.match(r"^(?:从而|因而|以便|并且|以及|的|为|在|由)", compact):
         return ""
-    if len(compact) <= 32 and (re.search(r"\d", compact) or len(compact) <= 24):
-        return f"承诺按{compact}执行。"
-    return compact + "。"
+    if not re.search(r"\d", compact) and len(compact) < 5:
+        return ""
+    return f"已确认的履约依据：{compact}。"
 
 
 def _merge_commitments(response: str, commitments: list[str]) -> str:
@@ -251,8 +256,8 @@ def _effective_template(form_template: Any) -> Any:
 def deviation_table_rows(workflow: dict, content: str, form_template: Any, *, model: Any = None) -> list[list[str]]:
     """按列语义角色输出数据行（不含表头）。只有未命中正文的兜底子集调用既有 LLM 缓存保护链。"""
     from icg.domain.knowledge_anonymize import scrub_names
-    from icg.domain.technical_response_distill import effective_response_type
-    from icg.domain.technical_volume import _content_response_detail, complete_clause_text, critical, outline_heading_markers
+    from icg.domain.technical_response_distill import effective_response_type, qualification_evidence_pending
+    from icg.domain.technical_volume import _content_response_detail, _core_response_match, critical, outline_heading_markers
 
     form_template = _effective_template(form_template)
     columns = template_columns(form_template)
@@ -275,17 +280,27 @@ def deviation_table_rows(workflow: dict, content: str, form_template: Any, *, mo
         effective_type = effective_response_type(row, task, body, workflow)
         if deviations_only and not critical(row) and effective_type not in {"exceed", "deviate"}:
             continue
-        response, source = _content_response_detail(content or "", heading, row, markers)
-        commitments = _ledger_commitments(workflow, row)
+        if effective_type == "not_applicable":
+            response = str(row.get("deviation_reason") or "").strip() or "不适用（待人工确认说明）"
+            source = "manual"
+        elif qualification_evidence_pending(workflow, row):
+            response, source = "待人工核验（资质或业绩依据待补）", "unavailable"
+        else:
+            response, source = _content_response_detail(content or "", heading, row, markers)
+        commitments = _ledger_commitments(workflow, row, body) if source == "matched" else []
         response = _merge_commitments(response, commitments)
         status, notes = _effective_status(row, task, body, workflow, labels)
+        if row.get("response_type"):
+            notes.append("响应状态依据人工/矩阵确认")
+        if source in {"fallback", "unavailable"}:
+            notes.append("本节响应依据待人工核验")
         rid = str(row.get("id") or "")
         prepared.append({
             "ordinal": ordinal, "heading": heading, "row": row, "clause_text": clause_text,
             "task": task, "body": body, "response": response, "response_source": source,
             "commitments": commitments, "status": status, "notes": notes, "rid": rid,
         })
-        if source == "fallback":
+        if source == "fallback" and _core_response_match(clause_text, body):
             fallback_pool.append({
                 "id": rid,
                 "clause": clause_text,
@@ -293,6 +308,7 @@ def deviation_table_rows(workflow: dict, content: str, form_template: Any, *, mo
                 "section_number": str(heading.get("number") or ""),
                 "section_title": str(heading.get("title") or ""),
                 "body": body,
+                "require_source_grounding": True,
             })
 
     for ordinal, item in enumerate(prepared, start=1):
@@ -319,7 +335,7 @@ def deviation_table_rows(workflow: dict, content: str, form_template: Any, *, mo
         heading = item["heading"]
         reason = str(row.get("deviation_reason") or row.get("reason") or "").strip()
         notes = list(item["notes"])
-        if reason and reason not in notes and item["status"] != labels["comply"]:
+        if reason and reason not in notes and (row.get("response_type") or item["status"] != labels["comply"]):
             notes.append(reason)
         values: list[str] = []
         for column in columns:

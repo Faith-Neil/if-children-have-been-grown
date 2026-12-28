@@ -91,3 +91,7 @@ PM 拍板采用选项 1，授权最小化更新 `tests/backend/test_iss076_revie
 - 定向门禁五文件：**194 passed / 0 failed**；`export_openapi.py --check` 零漂移；`check-project-governance.cjs`、`node --test tests/governance`、 `git diff --check` 全部 exit 0。
 - 广域影响面：解析/后处理批 14 套件 139 passed / 0 failed（`parse_postprocess` 共享基础设施重点抽查）；技术卷/编排批 9 套件 93 passed / 0 failed。
 - 逐例证据与测试清单：`docs/testing/iss084-t01-verification.md` 第六节。
+
+## rc3 Part 2 补充记录（2026-12-28）
+
+清零评分卷别、OCR 评分项与截断折行三处上游回归。实现及定向、集成门禁详见 [rc3 Part 2 验证记录](../testing/iss084-rc3-part2-verification.md)；状态保持 in-review，不代表正式上线验收。

@@ -783,10 +783,12 @@ def _bullet_block(lines: list[str]) -> str:
     return "\n".join(f"- {line}" for line in kept)
 
 
-def _bold_first_free(line: str, phrase: str) -> str:
+def _bold_first_free(line: str, phrase: str, max_end: int | None = None) -> str:
     """把短语在行内的首个「自由」命中加粗；已在 **…** 或行内代码 `…` 里的命中不动。"""
     protected = [match.span() for match in re.finditer(r"\*\*[^*\n]+\*\*|`[^`\n]+`", line)]
     for match in re.finditer(re.escape(phrase), line):
+        if max_end is not None and len(re.sub(r"\*\*", "", line[:match.end()]).strip()) > max_end:
+            break
         if any(start <= match.start() < end for start, end in protected):
             continue
         return line[:match.start()] + "**" + phrase + "**" + line[match.end():]
@@ -808,7 +810,7 @@ def apply_minimal_bolding(body: str, phrases: Any) -> str:
             wanted.append(phrase)
     if not text.strip() or not wanted:
         return text
-    active = [phrase for phrase in sorted(wanted, key=len, reverse=True) if f"**{phrase}**" not in text]
+    active = sorted(wanted, key=len, reverse=True)
     if not active:
         return text
     lines = text.split("\n")
@@ -830,13 +832,17 @@ def apply_minimal_bolding(body: str, phrases: Any) -> str:
             out.append(line)
             continue
         in_zone = False
+        limit = None
         if not in_code and not stripped.startswith("|"):
-            if re.match(r"^(#{1,6}\s+|\d+(?:\.\d+){0,3}[、\s]\S)", stripped):
-                in_zone = True  # 内嵌小节标题行全文任何位置都算命中区
+            if re.match(r"^(#{1,6}\s+|\d+(?:\.\d+){1,5}\s*\S|[一二三四五六七八九十]+[、．.]\s*\S)", stripped):
+                in_zone = True
             elif not first_para_closed and para_budget > 0:
                 first_para_open = True
                 in_zone = True
-                para_budget -= len(stripped)
+                limit = para_budget
+                para_budget -= len(re.sub(r"\*\*", "", stripped))
+        elif not in_code and first_para_open:
+            first_para_closed = True
         if not in_zone or all(phrase in bolded for phrase in active):
             out.append(line)
             continue
@@ -844,7 +850,17 @@ def apply_minimal_bolding(body: str, phrases: Any) -> str:
         for phrase in active:
             if phrase in bolded or phrase not in new_line:
                 continue
-            replaced = _bold_first_free(new_line, phrase)
+            # Only a bold occurrence visible in this anchor zone suppresses another one.
+            visible_bold = any(
+                phrase in match.group(1) and (
+                    limit is None or len(re.sub(r"\*\*", "", new_line[:match.end()]).strip()) <= limit
+                )
+                for match in re.finditer(r"\*\*([^*\n]+)\*\*", new_line)
+            )
+            if visible_bold:
+                bolded.add(phrase)
+                continue
+            replaced = _bold_first_free(new_line, phrase, limit)
             if replaced != new_line:
                 new_line = replaced
                 bolded.add(phrase)
@@ -1048,6 +1064,294 @@ def is_model_infra_failure(exc: BaseException) -> bool:
     return False
 
 
+_COMMITMENT_LABEL = {
+    "sla": "服务时限", "staff": "人员配置", "duration": "服务期限",
+    "warranty": "质保期限", "performance": "履约指标", "commercial": "商务责任",
+    "other_commitment": "履约数值",
+}
+_PRIVATE_CAPABILITY_CLAIM = re.compile(
+    r"(?:已(?:经|正式)?(?:获得|取得|通过|持有|具备|拥有|获|有)|具备|持有|拥有|取得|获得|获)"
+    r"[^。；;，,|\n]{0,12}?(?:原厂(?:服务|产品|技术)?授权|自研(?:平台|系统|产品)|(?:专业|服务|实施|运维|行业|企业)资质)"
+)
+
+
+_CAPABILITY_PREFIX = re.compile(r"^(?:已(?:经|正式)?)?(?:获得|取得|通过|持有|具备|拥有|获|有)")
+_CAPABILITY_NON_EVIDENCE = re.compile(
+    r"招标|采购|要求|须|应当|需|待|拟|计划|假设|历史|曾经|过往|示例|模板|样本|空白|申请|不具备|未取得|未获得|无授权|不持有|失效|过期|合作方|其他公司"
+)
+
+
+def _verified_capability_evidence(workflow: dict, materials: str) -> list[tuple[str, str]]:
+    """Only confirmed own qualification/product records, never untyped prompt snippets."""
+    from icg.domain.evidence_gate import EvidenceMaterials, _external_org_holder
+    evidence: list[tuple[str, str]] = []
+    aliases = list(getattr(materials, "company_aliases", []) or [])
+    if isinstance(materials, EvidenceMaterials):
+        # enterprise_materials_view has already checked tenant, confirmation, expiry and
+        # mount eligibility. A history/snippet entry is still not capacity evidence.
+        for item in materials.material_items:
+            lines = str(item.get("text") or "").splitlines()
+            if (
+                item.get("source_tier") != "own" or _external_org_holder(str(item.get("holder") or ""), aliases)
+                or not any(line.strip() in ("qualification", "product") for line in lines[:3])
+            ):
+                continue
+            evidence.append((lines[0] if lines else "", "\n".join(lines[2:])))
+    for field in ("certificate_library", "registered_products", "product_registry"):
+        raw = workflow.get(field) or []
+        if isinstance(raw, dict):
+            raw = [raw] if any(key in raw for key in ("name", "title", "content", "status")) else list(raw.values())
+        if not isinstance(raw, (list, tuple)):
+            continue
+        for item in raw:
+            if not isinstance(item, dict) or str(item.get("status") or "") not in ("confirmed", "approved", "active", "valid"):
+                continue
+            if (str(item.get("source_tier") or "own") != "own"
+                    or str(item.get("source_kind") or "") in ("tender_clause", "scoring_row", "model_candidate", "history")
+                    or str(item.get("type") or "") in ("history", "snippet")
+                    or _external_org_holder(str(item.get("holder_name") or item.get("holder") or ""), aliases)):
+                continue
+            title = str(item.get("name") or item.get("title") or item.get("certificate_name") or "")
+            evidence.append((title, " ".join(str(item.get(k) or "") for k in ("content", "description", "value"))))
+    return evidence
+
+
+def _capability_supported(capability: str, evidence: list[tuple[str, str]]) -> bool:
+    capability = re.sub(r"\s+", "", capability)
+    if not capability:
+        return False
+    for title, content in evidence:
+        # Specific title can be primary evidence for an authorization letter, actual
+        # qualification certificate or registered self-developed product.
+        clean_title = re.sub(r"\s+", "", title)
+        if (capability in clean_title and not _CAPABILITY_NON_EVIDENCE.search(clean_title)
+                and (re.search(r"授权书|授权证明|资质证书|资质证明|登记证书|登记证明", clean_title)
+                     or clean_title == capability)):
+            return True
+        # Otherwise require an affirmative statement, not mere mention of the desired
+        # certificate or product in a requirement/reference/negative sentence.
+        for sentence in re.split(r"[。；;，,\n]", content):
+            if _CAPABILITY_NON_EVIDENCE.search(sentence):
+                continue
+            for claimed in _PRIVATE_CAPABILITY_CLAIM.finditer(sentence):
+                normalized = re.sub(r"\s+", "", _CAPABILITY_PREFIX.sub("", claimed.group(0)))
+                if normalized == capability:
+                    return True
+    return False
+
+
+def _admit_generated_facts(body: str, rows: list[dict], workflow: dict | None,
+                           materials: str) -> tuple[str, list[dict]]:
+    """Only actual contractual figures require source; preserve engineering method and table structure."""
+    from icg.domain.commitment_ledger import ledger_entries
+    from icg.domain.scope_rules import numeric_commitments
+    from icg.domain.technical_fact_sheet import is_scoring_row_text, prompt_fact_sheet_json
+    from icg.domain.evidence_gate import _protected_spans, _in_protected
+    wf = workflow or {}
+    from icg.domain.metric_slots import parse_interval, sla_slots, SLA_DIMENSIONS, _NUM, _num, _severity
+    allowed = set()
+    allowed_sla: set[tuple] = set()
+
+    def elapsed_key(raw: str):
+        """Shared duration parser; working days stay in a distinct calendar domain."""
+        interval = parse_interval(raw, "duration")
+        if interval is not None:
+            amount = interval.high if interval.high is not None else interval.low
+            if amount is None:
+                return None
+            # metric_slots normalizes workdays as minutes for comparison. This local
+            # admission cannot assert equivalence to elapsed hours without a calendar.
+            if "工作日" in raw:
+                # Compatible if shared parser later represents workdays directly.
+                return ("workday", round(amount / 1440 if interval.unit == "minute" else amount, 8))
+            return (interval.unit, round(amount, 8))
+        # Existing scope scanner supports seconds/milliseconds, which the shared
+        # parser does not yet expose. Preserve their existing precise elapsed scale.
+        short = re.fullmatch("(" + _NUM + r")\s*(毫秒|秒)", str(raw or ""))
+        if short:
+            amount = _num(short.group(1))
+            if amount is not None:
+                return ("minute", round(amount / (60000 if short.group(2) == "毫秒" else 60), 8))
+        return None
+
+    def sla_context(text, item, items, *, source=False, forced_dimension="", forced_grade=""):
+        number = elapsed_key(item.raw)
+        if number is None:
+            return None
+        # Bind one number at a time to its action/grade using the shared parser.
+        # Mask other quantities without changing clause structure or heading context.
+        masked = text
+        for other in sorted(items, key=lambda value: value.start, reverse=True):
+            if other.start == item.start:
+                continue
+            masked = masked[:other.start] + (" " * (other.end - other.start)) + masked[other.end:]
+        # Share the parser's action/grade semantics even for seconds/milliseconds:
+        # express them as equivalent fractional minutes before parsing the sentence.
+        # Do not reintroduce a raw keyword action when the shared parser has
+        # intentionally rejected an attributive or follow-up recovery phrase.
+        if item.unit in ("秒", "毫秒") and number[0] == "minute":
+            duration = f"{number[1]:.8f}".rstrip("0").rstrip(".") + "分钟"
+            masked = masked[:item.start] + duration + masked[item.end:]
+        matches = [slot for slot in sla_slots(masked, source_context=source)
+                   if elapsed_key(slot.value.raw) == number]
+        if len(matches) == 1:
+            slot = matches[0]
+            return (number, slot.dimension, slot.severity)
+        # Scalar facts may not repeat the action. Only these action-less scalars
+        # can inherit the field dimension; an ambiguous source clause must never
+        # borrow another action or grade from the ledger row.
+        clause = re.split(r"[。；;，,！？!?\n|]", text[:item.start])[-1] + item.raw + re.split(r"[。；;，,！？!?\n|]", text[item.end:], maxsplit=1)[0]
+        dimensions = {dimension for dimension, words in SLA_DIMENSIONS.items() if any(word in clause for word in words)}
+        if not dimensions and forced_dimension in SLA_DIMENSIONS:
+            return (number, forced_dimension, forced_grade or "unknown")
+        return None
+
+    def supported_sla(candidate):
+        if candidate is None:
+            return False
+        number, dimension, severity = candidate
+        return any(
+            value == number and source_dimension == dimension
+            # Bare authoritative facts and complete unqualified obligations can
+            # support the same action at unspecified severity, but never borrow
+            # the numeric value from a different explicit fault grade.
+            and (source_grade == severity or source_grade == "general")
+            for value, source_dimension, source_grade in allowed_sla
+        )
+
+    def add(text, forced="", forced_dimension="", forced_grade="", *, only_sla=False):
+        text = str(text or "")
+        items = numeric_commitments(text, admission_sla=True)
+        has_sla = False
+        for item in items:
+            semantic = item.semantic
+            if forced:
+                # Typed scalar fields can supply a missing role, not change an
+                # explicitly different role (e.g. 服务期 into 质保期).
+                if semantic in ("unknown", "other_commitment"):
+                    semantic = forced
+                elif semantic != forced:
+                    continue
+            if only_sla and semantic != "sla":
+                continue
+            if semantic == "sla":
+                candidate = sla_context(text, item, items, source=True,
+                                        forced_dimension=forced_dimension, forced_grade=forced_grade)
+                if candidate is not None:
+                    has_sla = True
+                    allowed_sla.add(candidate)
+            elif semantic in _COMMITMENT_LABEL:
+                allowed.add((item.value, item.unit, semantic))
+        return has_sla
+
+    def matching_scalar_quote(quote: str, baseline_value: str) -> bool:
+        # A bare typed SLA scalar may use its key when the source contains exactly
+        # that same duration and no named action or conflicting numeric role.
+        # Do not fall back from any quote mentioning an actual different action.
+        if any(word in quote for words in SLA_DIMENSIONS.values() for word in words):
+            return False
+        quote_items = numeric_commitments(quote, admission_sla=True)
+        value_items = numeric_commitments(baseline_value, admission_sla=True)
+        if len(quote_items) != 1 or len(value_items) != 1:
+            return False
+        if quote_items[0].semantic not in ("unknown", "other_commitment", "sla"):
+            return False
+        if value_items[0].semantic not in ("unknown", "other_commitment", "sla"):
+            return False
+        number = elapsed_key(quote_items[0].raw)
+        return number is not None and number == elapsed_key(value_items[0].raw)
+
+    reqs = {**(wf.get("requirements") or {}), **{str(row.get("id") or i): row for i, row in enumerate(rows or [])}}
+    for row in reqs.values():
+        if not isinstance(row, dict) or row.get("superseded_by") or row.get("merged_into") or row.get("status") == "rejected":
+            continue
+        if row.get("score_item") or row.get("is_bonus") or str(row.get("category") or "") == "scoring":
+            continue
+        value = str(row.get("text") or row.get("extracted_summary") or "")
+        if not is_scoring_row_text(value):
+            add(value)
+    for record in (wf.get("files") or {}).values():
+        if not isinstance(record, dict) or record.get("superseded_by") or str(record.get("file_role") or "tender") not in ("tender", "tech_spec", "clarification", "addendum"):
+            continue
+        for page in record.get("pages") or []:
+            for line in str(page.get("text") if isinstance(page, dict) else page or "").splitlines():
+                if not is_scoring_row_text(line):
+                    add(line)
+    for entry in ledger_entries(wf):
+        if entry.get("stance") == "missing_evidence" or entry.get("evidence_status") == "missing_evidence" or entry.get("decision") == "reject":
+            continue
+        category = str(entry.get("category") or "")
+        forced = {"sla": "sla", "headcount": "staff", "warranty": "warranty"}.get(category, "")
+        if category == "qualification_or_case":
+            continue
+        baseline = entry.get("tender_baseline") or {}
+        commitment = str(entry.get("commitment_key") or "").split(".")
+        dimension = commitment[1] if len(commitment) > 1 and commitment[0] == "sla" else ""
+        grade = commitment[2] if len(commitment) > 2 and commitment[2] in ("general", "critical", "major", "minor", "unknown") else ""
+        quote = str(baseline.get("quote") or "")
+        baseline_value = str(baseline.get("value") or "")
+        # Non-SLA quantities come from the clause-specific baseline, not the wider
+        # source quote (which may include adjacent obligations with different roles).
+        # For actual SLA slots, the full quote provides action/grade context; extract
+        # these independently of the enclosing ledger category, with no forced role.
+        quote_has_sla = False
+        if quote and not is_scoring_row_text(quote):
+            quote_has_sla = add(quote, only_sla=True)
+        if category != "sla" or not quote:
+            add(baseline_value, forced, dimension, grade)
+        elif (not quote_has_sla and dimension in SLA_DIMENSIONS and not is_scoring_row_text(quote)
+              and matching_scalar_quote(quote, baseline_value)):
+            quote_grade = _severity(quote)
+            if not grade or quote_grade in ("unknown", grade):
+                add(baseline_value, forced, dimension, grade if quote_grade == "unknown" else quote_grade)
+        if str(entry.get("tier") or "T1") in ("T0", "T1"):
+            frozen = str(entry.get("frozen_value") or "")
+            # A clipped duplicate SLA baseline must not re-introduce its lost
+            # grade when a complete quote was available.
+            if category != "sla" or not quote or re.sub(r"\s+", "", frozen) != re.sub(r"\s+", "", baseline_value):
+                add(frozen, forced, dimension, grade)
+    fields = {"sla_response": "sla", "on_site_staff": "staff", "service_period": "duration", "warranty_period": "warranty"}
+    sheet = prompt_fact_sheet_json(wf)
+    for field, semantic in fields.items():
+        source = ((sheet.get("fact_meta") or {}).get(field) or {}).get("source_kind")
+        # Ledger-derived fact-sheet scalars fold multiple actions/grades into a
+        # display value. They are not an independent source; the structured ledger
+        # above has already admitted each verified numeric slot with its own role.
+        if source not in ("scoring_row", "model_candidate", "ledger"):
+            add(sheet.get(field), semantic, "response" if field == "sla_response" else "")
+    for fact in (wf.get("facts") or {}).values():
+        if isinstance(fact, dict) and fact.get("status") == "confirmed" and fact.get("source_kind") not in ("scoring_row", "model_candidate"):
+            add(str(fact.get("key") or "") + " " + str(fact.get("value") or ""))
+
+    findings = []
+    protected = _protected_spans(body)
+    body_items = numeric_commitments(body, admission_sla=True)
+    for item in body_items:
+        if item.semantic not in _COMMITMENT_LABEL or _in_protected(protected, item.start, item.end):
+            continue
+        if item.semantic == "sla":
+            if supported_sla(sla_context(body, item, body_items)):
+                continue
+        elif (item.value, item.unit, item.semantic) in allowed:
+            continue
+        findings.append({"span": [item.start, item.end], "excerpt": item.raw, "semantic": item.semantic,
+                         "replacement": f"[待商务确认：{_COMMITMENT_LABEL[item.semantic]}]"})
+    evidence = _verified_capability_evidence(wf, materials)
+    for match in _PRIVATE_CAPABILITY_CLAIM.finditer(body):
+        if _in_protected(protected, *match.span()):
+            continue
+        phrase = match.group(0)
+        capability = _CAPABILITY_PREFIX.sub("", phrase)
+        if _capability_supported(capability, evidence):
+            continue
+        findings.append({"span": list(match.span()), "excerpt": phrase, "semantic": "private_capability",
+                         "replacement": "[待人工补充：企业资质或能力材料]"})
+    for finding in sorted(findings, key=lambda item: item["span"][0], reverse=True):
+        start, end = finding["span"]
+        body = body[:start] + finding["replacement"] + body[end:]
+    return body, findings
+
+
 def produce_section(title: str, row: dict, model: Any, *, knowledge: str = "",
                     task: dict | None = None, requirements: list[dict] | None = None,
                     workflow: dict | None = None, on_delta: Callable[[str], None] | None = None,
@@ -1149,6 +1453,10 @@ def produce_section(title: str, row: dict, model: Any, *, knowledge: str = "",
             task["evidence_gate"] = gate_report
     except Exception:
         pass
+    if _local_model(model):
+        text, admission = _admit_generated_facts(text, rows, workflow, materials)
+        if isinstance(task, dict) and admission:
+            task.setdefault("evidence_gate", {})["fact_admission"] = admission
     # ISSUE-084 终验 P1-4：确定性最小加粗兜底放在全部自愈/门禁之后、返回之前，
     # 避免加粗标记干扰上游规则匹配；蓝图中无 required_phrases 时原文不动。
     anchor_phrases: list[str] = []
@@ -1157,7 +1465,7 @@ def produce_section(title: str, row: dict, model: Any, *, knowledge: str = "",
             cleaned = str(raw or "").strip()
             if cleaned and cleaned not in anchor_phrases:
                 anchor_phrases.append(cleaned)
-    for item in rows:
+    for item in ([] if isinstance(blueprint_entry, dict) and blueprint_entry.get("scoring_item_id") else rows):
         if not isinstance(item, dict):
             continue
         for raw in item.get("required_phrases") or []:
@@ -1165,7 +1473,7 @@ def produce_section(title: str, row: dict, model: Any, *, knowledge: str = "",
             if cleaned and cleaned not in anchor_phrases:
                 anchor_phrases.append(cleaned)
     if anchor_phrases:
-        text = apply_minimal_bolding(text, anchor_phrases[:8])
+        text = apply_minimal_bolding(text, anchor_phrases)
     if len(str(text or "").strip()) < 40:
         raise RuntimeError("本节不完整")
     return text
@@ -2021,7 +2329,6 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
             raise DomainError(409, "NO_FAILED_SECTIONS", "没有失败章节需要重试。")
     # 写前自动冻结承诺账本；人工事实表修改由账本构建逻辑优先采用。
     from icg.domain.commitment_ledger import freeze_commitment_ledger, ledger_entries
-    freeze_commitment_ledger(workflow)
     # 终修 #4：企业资料视图（矩阵已绑定证据 + 拟派人员 + 适用公司证书/产品材料），
     # 生成期 Evidence Gate 与检查/定稿/导出使用完全一致的资料口径。
     try:
@@ -2029,6 +2336,7 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
         gate_materials = enterprise_materials_view(state, project_id, workflow)
     except Exception:
         gate_materials = ""
+    freeze_commitment_ledger(workflow, materials=gate_materials)
     # 写作规划卡：按确认目录全量确定性重算。主责表格分配依赖同章兄弟节，
     # 因此不能沿用早期按单节独立推断的旧卡，否则会把“每节必写表”的矛盾指令继续传给模型。
     all_outline_leaves = _leaves(outline)
@@ -2403,13 +2711,6 @@ _CLAUSE_FRAGMENT_START = re.compile(
     r"^(?:[a-z]{1,4}(?=[\u4e00-\u9fff])|件|为|在|但仍|仅|才能|月|标活动|息中心|质量以|服务中|保障|协商|升级|做相应|加\d)"
 )
 _CLAUSE_FRAGMENT_END = re.compile(r"(?:\*|内|中|的|、|，|：|;|；)$")
-_TOKEN = re.compile(r"[A-Za-z0-9]+|[\u4e00-\u9fff]{2,}")
-# ISSUE-076 T02：停用词表只保留通用语言成分，严禁样本专名与单一项目领域词
-# （原「昆明/航空」为样本过拟合专名、「数据库/一体机」为单一项目领域词，已清除）。
-_TOKEN_STOP = {
-    "项目", "服务", "要求", "招标", "投标", "文件", "内容", "提供", "进行", "相关", "本方", "甲方", "乙方",
-    "有限公司",
-}
 
 
 def _plain_text(text: str) -> str:
@@ -2495,14 +2796,49 @@ def complete_clause_text(row: dict) -> str:
     return (best or text or quote)[:200]
 
 
+# 保留通用停用词契约；业务对象、产品和行业专名不列入停用词。
+_TOKEN_STOP = {
+    "项目", "服务", "要求", "招标", "投标", "文件", "内容", "提供", "进行",
+    "相关", "本方", "甲方", "乙方", "有限公司",
+}
+
+# 仅用业务核心词判定是否存在候选证据；通用套话、时间单位、数字不能单独成立。
+_CORE_STOP = re.compile(
+    r"投标人|供应商|服务商|承包人|招标方|招标人|我司|我方|本公司|我公司|本项目|项目|本节|"
+    r"技术要求|服务要求|招标文件|投标文件|要求|提供|进行|相关|能够|必须|应当|需要|确保|"
+    r"不少于|不低于|不超过|每季度|每月|每周|每天|每年|小时|分钟|服务|内容|措施|方案|"
+    r"一项|一份|一次|一套|一名|一个|按期|持续"
+)
+_GENERIC_ACTIONS = {"覆盖", "支持", "实施", "完成", "交付", "记录", "报告"}
+
+
 def _query_tokens(text: str) -> set[str]:
-    tokens = set()
-    for token in _TOKEN.findall(str(text or "")):
-        token = token.strip().lower()
-        if len(token) < 2 or token in _TOKEN_STOP:
-            continue
-        tokens.add(token)
+    from icg.domain.technical_constraint_coverage import action_hits, feature_tokens
+    clean = _CORE_STOP.sub(" ", str(text or ""))
+    # 数值和单位不是业务对象；去掉完整量化跨度，避免“1年质保”被切成“年质保”。
+    clean = re.sub(
+        r"\d+(?:\.\d+)?\s*(?:个工作日|工作日|自然日|分钟|小时|钟头|个月|周|月|年|天|日|人|名|次|台|套|项|%|％)",
+        " ", clean,
+    )
+    tokens = {str(item["key"]).lower() for item in feature_tokens(clean)}
+    for run in re.findall(r"[\u4e00-\u9fff]+", clean):
+        if len(run) >= 2 and run not in _TOKEN_STOP:
+            tokens.add(run)
+        # 仅去掉通用测量属性后缀，不扩成任意两字重合：质保期/质保共享同一业务对象。
+        entity = re.sub(r"(?:时限|期限|时间|频次|频率|数量|周期|期)$", "", run)
+        if len(entity) >= 2 and entity not in _TOKEN_STOP:
+            tokens.add(entity)
+        tokens.update(run[i:i + 3] for i in range(len(run) - 2)
+                      if run[i:i + 3] not in _TOKEN_STOP)
+    tokens.update(
+        "action:" + str(hit["canonical"]) for hit in action_hits(clean)
+        if hit["canonical"] not in _GENERIC_ACTIONS
+    )
     return tokens
+
+
+def _core_response_match(clause: str, candidate: str) -> bool:
+    return bool(_query_tokens(clause) & _query_tokens(candidate))
 
 
 def _response_units(body: str) -> list[dict]:
@@ -2592,6 +2928,8 @@ def _anchor_mismatch(clause: str, candidate: str) -> bool:
 
 
 def _match_response_unit(clause: str, units: list[str]) -> str:
+    from icg.domain.technical_response_distill import qualification_requirement
+    requires_qualification = qualification_requirement({"text": clause})
     q_tokens = _query_tokens(clause)
     q_numbers = set(re.findall(r"\d+(?:\.\d+)?", clause))
     best = ""
@@ -2600,8 +2938,12 @@ def _match_response_unit(clause: str, units: list[str]) -> str:
         plain = _plain_text(unit.get("text") or "")
         if len(plain) < 10 or _anchor_mismatch(clause, plain):
             continue
-        score = _overlap(clause, plain)
         c_tokens = _query_tokens(plain)
+        if not q_tokens & c_tokens:
+            continue
+        if requires_qualification and not qualification_requirement({"text": plain}):
+            continue
+        score = _overlap(clause, plain)
         if q_tokens and c_tokens:
             common = q_tokens & c_tokens
             score += min(0.32, 0.08 * len(common))
@@ -2627,7 +2969,7 @@ def _match_response_unit(clause: str, units: list[str]) -> str:
             score -= 0.08
         if score > best_score:
             best, best_score = str(unit.get("response") or plain), score
-    return best if best_score >= 0.16 else ""
+    return best if best_score >= 0.22 else ""
 
 
 def _truncate_complete_sentence(text: str, limit: int = 160) -> str:
@@ -2674,13 +3016,8 @@ def _shape_response_sentence(text: str, clause: str) -> str:
 
 
 def _fallback_clause_response(clause: str) -> str:
-    raw_short = _strip_list_prefix(clause)
-    short = raw_short[:58].rstrip("，。；; ")
-    if len(raw_short) > 58:
-        short += "等要求"
-    if not short:
-        short = "对应招标条款"
-    return f"我司已针对“{short}”制定专项响应措施，明确执行流程、责任分工、时限要求与交付记录，详见对应章节正文。"
+    # 没有本标正文证据的应答不是技术响应。
+    return "待人工核验（本节正文未找到对应响应）"
 
 
 def _content_response_detail(content: str, heading: dict, row: dict, markers: frozenset | None = None) -> tuple[str, str]:
@@ -2697,7 +3034,8 @@ def _content_response_detail(content: str, heading: dict, row: dict, markers: fr
         #    直接保持 unavailable，避免拿别节内容冒充本节响应；
         marker = f"{number} {title}".strip()
         section_exists = bool(number) and any(normalize_heading_line(line) == normalize_heading_line(marker) for line in content.splitlines())
-        if section_exists:
+        structured = bool(number) and any(_boundary(line, markers) for line in content.splitlines())
+        if section_exists or structured:
             return "待生成后回填", "unavailable"
         # b) 无小节结构的扁平正文（编辑台直写/短章）：按整章正文提炼。
         body = content
@@ -2706,9 +3044,7 @@ def _content_response_detail(content: str, heading: dict, row: dict, markers: fr
         return "待生成后回填", "unavailable"
     clause = complete_clause_text(row)
     picked = _match_response_unit(clause, _response_units(body))
-    if not picked:
-        # 目录挂载偶发偏节时，先在整章正文找同一事实句；找不到再走条款兜底，避免错配成无关SLA。
-        picked = _match_response_unit(clause, _response_units(content))
+    # 章节引用必须与响应同源。本节没命中不能借另一节的句段填进本节。
     if not picked:
         if flat_retreat:
             # 扁平整章回退也未命中实质内容：诚实 unavailable——严禁用
@@ -2740,6 +3076,9 @@ def _cell(header: str, heading: dict, row: dict, sample: dict, *, content: str =
         # 必须先按条款列填充，不能被其中“偏离”两字带偏到偏离列。
         return complete_clause_text(row)
     if "偏离说明" in header:
+        if row.get("response_type") == "not_applicable":
+            reason = str(row.get("deviation_reason") or "").strip()
+            return "不适用" + (f"：{reason}" if reason else "")
         # 五列样表只有合并的「偏离说明」列，不能只写原因而省掉偏离结论；
         # 否则评委看到的是空偏离列。核心项资料不足仍严禁负偏离。
         label = "无偏离" if ((row.get("response_type") or "comply") == "comply" or (critical(row) and row.get("response_type") == "deviate")) else TABLE_LABEL.get(row.get("response_type") or "", "")
@@ -2754,6 +3093,8 @@ def _cell(header: str, heading: dict, row: dict, sample: dict, *, content: str =
             return ""
         return str(row.get("deviation_reason") or "")
     if "偏离" in header:
+        if row.get("response_type") == "not_applicable":
+            return "不适用"
         # 核心实质性条款严禁负偏离：资料不足默认无偏离并附人工确认标记（说明列）
         if critical(row) and row.get("response_type") == "deviate":
             return "无偏离"
@@ -2848,25 +3189,34 @@ def table_rows(sample: dict, workflow: dict, *, content: str = "", model: Any = 
     entries = _deviation_entries(sample, workflow)
     foreign = list(workflow.get("foreign_entity_names") or [])
 
-    # 先跑确定性主干。只有落入通用兜底模板的条款进入 LLM 兜底池，高置信度命中不重复调用模型。
+    # 确定性主干优先；只有正文存在同一业务核心但未成功提炼的条款进入 LLM 兜底池。
     deterministic: dict[str, str] = {}
     fallback_pool: list[dict] = []
     # 偏离表节正文定位必须传目录真实标题行（Devin Review 终板修复2）：
     # 否则 `1.1 巡检安排` 下紧接的内嵌编号小标题 `1.1.1 巡检步骤` 会被误切为节边界，
     # 本节正文被判空并输出「待生成后回填」。
     tr_markers = outline_heading_markers(workflow.get("technical_outline") or {})
+    from icg.domain.technical_response_distill import qualification_evidence_pending
     for heading, row, clause_text in entries:
         rid = str(row.get("id") or "")
+        if row.get("response_type") == "not_applicable":
+            deterministic[rid] = str(row.get("deviation_reason") or "").strip() or "不适用（待人工确认说明）"
+            continue
+        if qualification_evidence_pending(workflow, row):
+            deterministic[rid] = "待人工核验（资质或业绩依据待补）"
+            continue
         response, source = _content_response_detail(content, heading, row, tr_markers)
         deterministic[rid] = response
-        if source == "fallback":
+        body = section_body(content, str(heading.get("number") or ""), str(heading.get("title") or ""), tr_markers)
+        if source == "fallback" and _core_response_match(clause_text, body):
             fallback_pool.append({
                 "id": rid,
                 "clause": clause_text,
                 "section_key": _leaf_key(heading),
                 "section_number": str(heading.get("number") or ""),
                 "section_title": str(heading.get("title") or ""),
-                "body": section_body(content, str(heading.get("number") or ""), str(heading.get("title") or ""), tr_markers),
+                "body": body,
+                "require_source_grounding": True,
             })
 
     llm_responses: dict[str, str] = {}
