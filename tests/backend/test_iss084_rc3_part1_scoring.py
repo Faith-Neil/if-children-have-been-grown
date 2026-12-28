@@ -42,3 +42,36 @@ def test_distinct_physical_scoring_rows_can_share_a_label():
     ])
     assert [row.extra["volume"] for row in rows] == ["technical", "business"]
     assert rows[0].extra["scoring_physical_row"] != rows[1].extra["scoring_physical_row"]
+
+
+def test_long_ocr_row_retains_a_second_independent_score():
+    from icg.domain.technical_clause_extract import extract_scoring_rows
+
+    criteria = "按评审细则核验巡检计划的完整性和可执行性。" * 24 + "完整提供应急联络清单（3分），一般（1分）"
+    page = f"|评分因素|评分标准|\n|巡检方案（4分）|{criteria}|应急预案（5分）|按预案可执行性评分|"
+    rows = extract_scoring_rows([page])
+    assert [(row.text, row.extra["score"]) for row in rows] == [
+        ("巡检方案", 4), ("应急预案", 5)
+    ]
+    assert rows[1].extra["criteria"] == "按预案可执行性评分"
+
+
+def test_same_physical_row_keeps_model_volume_when_rule_volume_is_defaulted():
+    from icg.domain.technical_clause_extract import apply_technical_extract
+
+    quote = "|人员服务组织（4分）|按服务团队证明材料评分|"
+    page = "|评分因素|评分标准|\n" + quote
+    extracted = _extract_scoring_rows_state_machine([page])
+    assert len(extracted) == 1
+    assert extracted[0].extra["volume_defaulted"] is True
+    assert extracted[0].extra["volume"] == "technical"
+
+    workflow = {"requirements": {}, "files": {}}
+    payload = {"items": [{
+        "text": "人员服务组织", "score_item": "人员服务组织", "kind": "scoring",
+        "score": 4, "page": 1, "quote": quote, "volume": "business",
+    }]}
+    apply_technical_extract(workflow, "synthetic", [page], set(), model_payload=payload)
+    rows = [row for row in workflow["requirements"].values() if row.get("score_item") == "人员服务组织"]
+    assert len(rows) == 1
+    assert rows[0]["volume"] == "business"

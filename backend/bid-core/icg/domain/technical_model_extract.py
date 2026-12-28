@@ -915,15 +915,27 @@ def clauses_from_model(payload: dict[str, Any]) -> list[TechnicalClause]:
 
 def miss_patch(regex_clauses: list[TechnicalClause], model_clauses: list[TechnicalClause]) -> list[TechnicalClause]:
     """正则只补模型没抽到的要点，不覆盖模型主路径。"""
+    source_points: dict[tuple[int, str], set[str]] = {}
+    for clause in regex_clauses:
+        anchor = (clause.page, _matter_key(clause.quote))
+        source_points.setdefault(anchor, set()).add(_matter_key(clause.text))
+
     patched: list[TechnicalClause] = []
     for clause in regex_clauses:
         key = _matter_key(clause.text)
+        anchor = (clause.page, _matter_key(clause.quote))
+        shared_source = len(source_points[anchor]) > 1
         candidates = [
             item for item in model_clauses
-            if item.kind == clause.kind and item.role == clause.role
+            if item.role == clause.role
+            and (
+                item.kind == clause.kind
+                or (clause.kind == "spec" and item.kind == "scoring")
+            )
             and (
                 _same(key, _matter_key(item.text))
-                or (item.page == clause.page and _same(_matter_key(item.quote), _matter_key(clause.quote)))
+                or (not shared_source and item.page == clause.page
+                    and _same(_matter_key(item.quote), anchor[1]))
             )
         ]
         if len(candidates) == 1:

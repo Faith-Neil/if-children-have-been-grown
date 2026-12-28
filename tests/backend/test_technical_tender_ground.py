@@ -456,3 +456,14 @@ def test_retrieve_tender_without_document_id_never_queries_remote():
     hits, audit = retrieve_tender(workflow, "数据库巡检", kb=KB(), company_id="alpha")
     assert hits and "本标本地索引" in hits[0]["content"]
     assert audit["skip_reason"] in ("DomainErrorFreeIsolation", "") or audit["tender_hits"] == len(hits)
+
+
+def test_regex_patches_only_missing_point_in_shared_source():
+    quote = "服务方案应包括巡检计划、应急预案。"
+    model = clauses_from_model({
+        "items": [{"text": "巡检计划", "quote": quote, "page": 1,
+                   "kind": "scoring", "role": "response_mount"}],
+    })
+    patched = miss_patch(extract_technical_clauses([quote]), model)
+    assert [item.text for item in patched] == ["应急预案"]
+    assert patched[0].quote == quote

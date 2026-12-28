@@ -1,8 +1,13 @@
+from types import SimpleNamespace
+
 import pytest
 
+from icg.domain import technical_outline
 from icg.domain.domain import DomainError
 from icg.domain.technical_outline import confirm_directory
 from icg.domain.technical_volume import _apply_one, assert_ready
+from test_reference_flow import client  # noqa: F401
+from test_technical_only import TechFlow
 
 
 def test_failed_model_cannot_confirm_or_generate_using_old_outline():
@@ -36,10 +41,6 @@ def test_no_requirement_is_reported_in_terminal_failure_list():
     assert failed == ["未挂载章节"]
     assert task["generation_status"] == "skipped"
 
-from types import SimpleNamespace
-
-from icg.domain import technical_outline
-
 
 def test_confirmation_removes_leaf_with_only_rejected_requirements(monkeypatch):
     active = {"id": "active", "technical_clause": True, "status": "confirmed"}
@@ -71,3 +72,62 @@ def test_confirmation_removes_leaf_with_only_rejected_requirements(monkeypatch):
     monkeypatch.setattr(technical_outline, "unassigned_pool", verify_pool)
     with pytest.raises(ReachedAssignmentCheck):
         confirm_directory(SimpleNamespace(chapters={"chapter": chapter}), None, "project", workflow, now=0)
+
+
+def test_saving_and_confirming_an_outline_prunes_rejected_leaf(client):
+    flow = TechFlow(client)
+    chapter_id = flow.state()["chapters"][0]["id"]
+    chapters = [{"id": chapter_id, "title": "技术方案", "volume": "technical"}]
+    inspection = {"id": "req-inspection", "text": "每月巡检并提交记录", "status": "confirmed"}
+    discarded = {"id": "req-discarded", "text": "提交专项记录", "status": "rejected"}
+    inspection_leaf = {
+        "level": 1, "title": "巡检安排", "task_id": "task-inspection",
+        "requirement_ids": [inspection["id"]],
+    }
+    discarded_leaf = {
+        "level": 1, "title": "专项记录", "task_id": "task-discarded",
+        "requirement_ids": [discarded["id"]],
+    }
+    headings = [inspection_leaf, discarded_leaf]
+
+    def seed(state):
+        workflow = state.workflows[flow.id]
+        workflow["parse_confirmed"] = True
+        workflow["requirements"] = {
+            row["id"]: {
+                **row, "technical_clause": True, "chapter_id": chapter_id, "volume": "technical",
+                "category": "technical", "response": "", "reason": "", "evidence_ids": [],
+                "source": {"file_id": "synthetic-tender", "page": 1, "quote": row["text"]},
+                "references": [], "reference_status": "none",
+            }
+            for row in (inspection, discarded)
+        }
+        workflow["technical_outline"] = {
+            "title": "技术方案", "chapter_id": chapter_id,
+            "headings": [{**heading, "number": str(index)} for index, heading in enumerate(headings, 1)],
+        }
+        workflow["response_tasks"] = {
+            heading["task_id"]: {**heading, "generation_status": "pending"} for heading in headings
+        }
+
+    client.app.state.service.repository.transaction(seed)
+    response = flow.write("/plan", {"scope": "technical", "chapters": chapters, "outline_headings": headings,
+                                     "confirm_outline": True})
+    assert response["plan_confirmed"] is True
+    workspace = flow.state()
+    assert [heading["title"] for heading in workspace["technical_outline"]["headings"]] == ["巡检安排"]
+    assert {task["task_id"] for task in workspace["response_tasks"]} == {"task-inspection"}
+
+    # An originally unassigned task does not qualify for obsolete-leaf cleanup.
+    def seed_unassigned(state):
+        workflow = state.workflows[flow.id]
+        workflow["response_tasks"]["task-empty"] = {"task_id": "task-empty", "title": "未挂载安排", "requirement_ids": []}
+
+    client.app.state.service.repository.transaction(seed_unassigned)
+    error = flow.write(
+        "/plan",
+        {"scope": "technical", "chapters": chapters, "confirm_outline": True,
+         "outline_headings": [inspection_leaf, {"level": 1, "title": "未挂载安排", "task_id": "task-empty"}]},
+        expected=409,
+    )
+    assert error["code"] == "MATRIX_MAPPING_MISSING"

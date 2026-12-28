@@ -596,6 +596,19 @@ def _sync_response_tasks(workflow: dict, headings: list[dict], chapter_id: str) 
     workflow["response_tasks"] = next_tasks
 
 
+def _obsolete_narrative_leaf(heading: dict, next_heading: dict | None, active_ids: set[str]) -> bool:
+    if next_heading is not None and int(next_heading.get("level") or 0) > int(heading["level"]):
+        return False
+    attached_ids = set(heading.get("requirement_ids") or [])
+    if heading.get("requirement_id"):
+        attached_ids.add(heading["requirement_id"])
+    return bool(
+        attached_ids and attached_ids.isdisjoint(active_ids)
+        and heading.get("rendering_genre", "narrative") == "narrative"
+        and not heading.get("form_template_id") and not heading.get("scoring_item_id")
+    )
+
+
 def replace_outline(state: Any, project_id: str, workflow: dict, headings: list[dict], title: str | None = None) -> Chapter:
     """按页面上的顺序和级别重排目录（1～4 级），同步更新 response_tasks 与未挂载池。已确认的目录改过之后要重新确认。"""
     outline = workflow.get("technical_outline") or {}
@@ -614,7 +627,7 @@ def replace_outline(state: Any, project_id: str, workflow: dict, headings: list[
     }
     metadata_keys = ("rendering_genre", "form_template_id", "scoring_item_id", "score_weight", "word_budget", "required_phrases", "grading_rubric")
     drafted: list[dict] = []
-    for item in headings:
+    for index, item in enumerate(headings):
         text = str(item.get("title") or "").strip()
         source = previous_by_task.get(str(item.get("task_id") or "")) or previous_by_title.get(text) or {}
         inherited: dict[str, Any] = {}
@@ -629,6 +642,9 @@ def replace_outline(state: Any, project_id: str, workflow: dict, headings: list[
         level = int(item.get("level") or 0)
         if level not in (1, 2, 3, 4):
             raise DomainError(422, "VALIDATION_ERROR", "目录级别只能是一至四级。")
+        next_heading = headings[index + 1] if index + 1 < len(headings) else None
+        if _obsolete_narrative_leaf({**item, **inherited}, next_heading, known):
+            continue
         requirement_id = item.get("requirement_id") or None
         if requirement_id not in known:
             requirement_id = None
@@ -769,15 +785,12 @@ def confirm_directory(
 
     headings = list(outline.get("headings") or [])
     active_ids = {row["id"] for row in _clauses(workflow)}
-    retained = []
-    for index, heading in enumerate(headings):
-        is_leaf = index + 1 == len(headings) or headings[index + 1]["level"] <= heading["level"]
-        ids = heading.get("requirement_ids") or ([heading["requirement_id"]] if heading.get("requirement_id") else [])
-        if (is_leaf and ids and not active_ids.intersection(ids)
-                and heading.get("rendering_genre", "narrative") == "narrative"
-                and not heading.get("form_template_id") and not heading.get("scoring_item_id")):
-            continue
-        retained.append(heading)
+    retained = [
+        heading for index, heading in enumerate(headings)
+        if not _obsolete_narrative_leaf(
+            heading, headings[index + 1] if index + 1 < len(headings) else None, active_ids,
+        )
+    ]
     if len(retained) < len(headings):
         chapter = replace_outline(state, project_id, workflow, retained, outline.get("title"))
         outline = workflow.get("technical_outline") or {}

@@ -685,7 +685,7 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
     parent_score: float | None = None
     mixed_entries = _embedded_mixed_entries(pages)
     mixed_lines = {(page, original) for page, original, _line, _hits, _part in mixed_entries}
-    structured_lines = set()
+    structured_items: dict[tuple[int, str], tuple[str, float, str]] = {}
 
     def part_total_cell(cell: str):
         return _PART_TOTAL.match(re.sub(r"[\s|]+", "", cell))
@@ -901,7 +901,7 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
             } if "|" in line else None
             row_volume = part_volume or "technical"
             if physical_row:
-                structured_lines.add((page_no, original_line))
+                structured_items[(page_no, original_line)] = (_matter_key(label), score, part_context)
             if score >= 3 and len(label) <= 24 and not is_sub:
                 parent_item = label
                 parent_score = score
@@ -926,9 +926,24 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
                        "volume_defaulted": not part_volume, "scoring_physical_row": physical_row},
             ))
 
-    found.extend(_embedded_rows_from_entries([
-        entry for entry in mixed_entries if entry[:2] not in structured_lines
-    ]))
+    for page_no, original_line, line, hits, part in mixed_entries:
+        structured = structured_items.get((page_no, original_line))
+        if structured:
+            label, score, part = structured
+            # A second criterion must start a new table cell. Scored phrases
+            # inside explanatory prose remain part of the original criterion.
+            covered = (_matter_key(label), score)
+            hits = [
+                hit for hit in hits
+                if (_matter_key(hit["item"]), hit["score"]) == covered
+                or not line[line.rfind("|", 0, hit["start"]) + 1:hit["start"]].strip()
+            ]
+            found.extend(
+                row for row in _embedded_rows_from_entries([(page_no, original_line, line, hits, part)])
+                if (_matter_key(row.text), row.extra["score"]) != covered
+            )
+        else:
+            found.extend(_embedded_rows_from_entries([(page_no, original_line, line, hits, part)]))
     return found
 
 def _normalized_embedded_score_text(line: str) -> str:
@@ -1612,7 +1627,8 @@ def apply_technical_extract(
         target = None
         if len(same_row_candidates) == 1:
             target = same_row_candidates[0]
-            target.extra["volume"] = clause.extra["volume"]
+            if not clause.extra.get("volume_defaulted"):
+                target.extra["volume"] = clause.extra["volume"]
         elif exact_candidates:
             target = next(
                 (c for c in exact_candidates if c.kind == "scoring" or c.extra.get("score_item")),
