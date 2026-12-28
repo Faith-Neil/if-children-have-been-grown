@@ -255,7 +255,10 @@ def writable(row: dict) -> bool:
 def assert_ready(state: Any, project_id: str, workflow: dict) -> None:
     """确认目录是进入生成的唯一强制闸门；矩阵确认不挡。"""
     from icg.domain.workflow_guards import require_parse_confirmed
+    from icg.domain.technical_outline import require_model_outline_ready
+
     require_parse_confirmed(workflow)
+    require_model_outline_ready(workflow)
     if not workflow.get("plan_confirmed") or not workflow.get("technical_outline"):
         raise DomainError(409, "REQUIREMENT_NOT_READY", "目录还没确认。")
     if workflow.get("technical_retrieval") == "running":
@@ -1440,6 +1443,8 @@ def _apply_one(patch: dict, bodies: dict[str, str], failed: list[str], audits: l
             if not bodies.get(patch["key"]):
                 bodies[patch["key"]] = patch["body"]
         else:
+            if (patch.get("audit") or {}).get("skipped") == "no_requirement":
+                failed.append(patch["title"])
             bodies[patch["key"]] = patch["body"]
     else:
         bodies[patch["key"]] = patch["body"]
@@ -1640,9 +1645,10 @@ def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dic
         body = "待补\n【待确认】本节未挂接招标要求。"
         if emit is not None:
             emit({"event": "section.started", "section_id": key, "title": title})
-            emit({"event": "section.done", "section_id": key, "text": body})
+            emit({"event": "section.failed", "section_id": key, "message": "本节未挂接招标要求"})
         return {
             "key": key, "title": title, "body": body, "skipped": True,
+            "task": task, "task_patch": {"generation_status": "skipped", "failure_reason": "no_requirement"},
             "audit": dict(retrieved.get("audit") or {"section": title, "task_id": key, "skipped": "no_requirement"}),
         }
     if emit is not None:

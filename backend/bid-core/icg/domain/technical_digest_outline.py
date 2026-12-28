@@ -382,20 +382,22 @@ def _normalize_mounts(raw_mounts: Any, skeleton: list[dict], index: dict[str, li
                 problems.append("non_leaf_node")
             continue
         refs: list[str] = []
-        for ref in _expand_refs(entry.get("refs"), index):
-            if ref in used:
-                duplicate_refs.add(ref)
-                continue
-            refs.append(ref)
+        raw_refs = entry.get("refs")
+        for raw_ref in raw_refs if isinstance(raw_refs, list) else [raw_refs]:
+            for ref in _expand_refs(raw_ref, index):
+                if ref in used:
+                    duplicate_refs.add(ref)
+                    continue
+                used.add(ref)
+                refs.append(ref)
         if not refs:
             continue
-        used.update(refs)
         bucket = mounts.setdefault(key, [])
         for ref in refs:
             if ref not in bucket:
                 bucket.append(ref)
     if duplicate_refs:
-        problems.append("duplicate_refs:" + "、".join(sorted(duplicate_refs)[:20]))
+        problems.append("duplicate_refs:" + "、".join(sorted(duplicate_refs)))
     return mounts, sorted(set(problems))
 
 
@@ -738,12 +740,22 @@ def _stage_skeleton(workflow: dict, digest: dict, model: Any) -> tuple[list[dict
     last_error: dict[str, Any] | None = None
     invalid = False
     last_raw = ""
+    diagnostics: list[dict[str, Any]] = []
     for attempt in range(1, MAX_ATTEMPTS + 1):
+        audit = {
+            "stage": "skeleton", "round": attempt, "batch_index": None,
+            "missing_refs": [], "duplicate_refs": [], "overloaded_leaves": {},
+            "coverage_ratio": 0.0, "raw_output_excerpt": "",
+        }
+        diagnostics.append(audit)
         try:
             raw = _call_json(model, SKELETON_SYSTEM, user, profile=SKELETON_CALL)
             last_raw = raw
+            audit["raw_output_excerpt"] = _raw_output_excerpt(raw)
         except Exception as exc:
+            last_raw = ""
             last_error = _error_detail(exc)
+            audit["error"] = last_error
             continue
         payload = repair_json_payload(raw)
         skeleton = _normalize_skeleton(payload.get("nodes") or payload.get("outline") or [])
@@ -751,7 +763,9 @@ def _stage_skeleton(workflow: dict, digest: dict, model: Any) -> tuple[list[dict
             return skeleton, None
         invalid = True
         last_error = None
-    return [], _failure_record("skeleton", MAX_ATTEMPTS, last_error, invalid, _raw_output_excerpt(last_raw))
+    failure = _failure_record("skeleton", MAX_ATTEMPTS, last_error, invalid, _raw_output_excerpt(last_raw))
+    failure["diagnostics"] = diagnostics
+    return [], failure
 
 
 def _mount_batches(expected: list[str]) -> list[list[str]]:
@@ -765,92 +779,148 @@ def _stage_mount(
     workflow: dict, digest: dict, model: Any, skeleton: list[dict], index: dict[str, list[str]],
     *, discrete_share_cap: bool = False,
 ) -> tuple[dict[str, list[str]], dict[str, Any] | None]:
-    expected = _expected_refs(digest)
-    feedback = ""
-    last_error: dict[str, Any] | None = None
-    invalid = False
-    candidates: list[dict[str, list[str]]] = []
-    last_raw = ""
-    weights = _ref_weights(digest)
+    expected = list(dict.fromkeys(_expected_refs(digest)))
+    if not expected:
+        return {}, None
     batches = _mount_batches(expected)
-    batched = len(batches) > 1
-    for attempt in range(1, MAX_ATTEMPTS + 1):
-        # 每次尝试把全部批次跑完再统一合并：单批失败记错误但不中断整次尝试，
-        # 覆盖与均衡校验始终针对合并后的全量挂载，防止分批间互相挤占同一叶子。
-        combined: dict[str, list[str]] = {}
-        combined_used: set[str] = set()
-        batch_problems: list[str] = []
-        batch_failed = False
-        for batch_index, batch in enumerate(batches, start=1):
-            note = ""
-            batch_refs = set(batch)
-            if batched:
-                note = f"本批为第 {batch_index}/{len(batches)} 批，只挂载本批列出的 {len(batch)} 条编号，其他编号不在本批输出。"
-            user = mount_user(workflow, digest, skeleton, feedback=feedback,
-                              only_refs=batch_refs if batched else None, batch_note=note)
-            try:
-                raw = _call_json(model, MOUNT_SYSTEM, user)
-                last_raw = raw
-            except Exception as exc:
-                last_error = _error_detail(exc)
-                batch_failed = True
-                continue
+    leaf_count = sum(1 for node in skeleton if node.get("leaf"))
+    cap = leaf_share_cap(leaf_count)
+    limit = _discrete_share_limit(len(expected), cap) if discrete_share_cap else math.floor(len(expected) * cap)
+    diagnostics: list[dict[str, Any]] = []
+    candidates: list[dict[str, list[str]]] = []
+    last_error: dict[str, Any] | None = None
+    last_excerpt = ""
+
+    def overloaded(mounts: dict[str, list[str]]) -> dict[str, int]:
+        return {node: len(refs) for node, refs in mounts.items() if len(refs) > limit}
+
+    def merge(target: dict[str, list[str]], incoming: dict[str, list[str]]) -> None:
+        assigned = {ref for refs in target.values() for ref in refs}
+        for node, refs in incoming.items():
+            fresh = [ref for ref in refs if ref not in assigned]
+            if fresh:
+                target.setdefault(node, []).extend(fresh)
+                assigned.update(fresh)
+
+    def request(refs: list[str], round_no: int, batch_index: int | None, phase: str,
+                feedback: str = "") -> tuple[dict[str, list[str]], list[str], list[str]]:
+        nonlocal last_error, last_excerpt
+        user = mount_user(workflow, digest, skeleton, only_refs=set(refs), feedback=feedback,
+                          batch_note=f"本批只挂载本批列出的 {len(refs)} 条编号。")
+        last_error = None
+        last_excerpt = ""
+        problems: list[str] = []
+        mounts: dict[str, list[str]] = {}
+        try:
+            raw = _call_json(model, MOUNT_SYSTEM, user)
+            last_excerpt = _raw_output_excerpt(raw)
             payload = repair_json_payload(raw)
-            mounts, problems = _normalize_mounts(payload.get("mounts") or payload.get("nodes"), skeleton, index)
-            batch_problems.extend(problems)
-            for node, refs in mounts.items():
-                bucket = combined.setdefault(node, [])
-                for ref in refs:
-                    # 跨批重复挂载只保留首次位置，保证一编号一节。
-                    if ref in combined_used or ref in bucket:
-                        continue
-                    combined_used.add(ref)
-                    bucket.append(ref)
-        mounts = {node: refs for node, refs in combined.items() if refs}
-        if not mounts and expected:
-            invalid = True
-            if not batch_failed:
-                last_error = None
-            feedback = "上一次输出无法解析或没有有效挂载，必须按指定 JSON 格式输出。"
-            continue
-        mounted = {ref for refs in mounts.values() for ref in refs}
+            entries = payload.get("mounts") or payload.get("nodes")
+            allowed = set(refs)
+            bounded_index = {key: value for key, value in index.items()
+                             if key in allowed or any(ref in allowed for ref in _expand_refs(key, index))}
+            mounts, problems = _normalize_mounts(entries, skeleton, bounded_index)
+            used_refs = {key for keys in mounts.values() for key in keys}
+            if not mounts:
+                problems.append("no_valid_mounts")
+            for entry in entries if isinstance(entries, list) else []:
+                if not isinstance(entry, dict):
+                    continue
+                raw_refs = entry.get("refs")
+                for ref in raw_refs if isinstance(raw_refs, list) else [raw_refs] if raw_refs else []:
+                    if not _expand_refs(ref, bounded_index):
+                        problems.append("unknown_or_out_of_batch_ref")
+        except Exception as exc:
+            last_error = _error_detail(exc)
+            problems.append("model_call_failed")
+            used_refs = set()
+        missing = [ref for ref in refs if ref not in used_refs]
+        duplicates = sorted({ref for problem in problems if problem.startswith("duplicate_refs:")
+                             for ref in problem.split(":", 1)[1].split("、")})
+        diagnostics.append({
+            "stage": "mount", "round": round_no, "batch_index": batch_index, "phase": phase,
+            "missing_refs": missing, "duplicate_refs": duplicates, "overloaded_leaves": overloaded(mounts),
+            "coverage_ratio": len(used_refs) / len(refs), "raw_output_excerpt": last_excerpt,
+            "problems": sorted(set(problems)), "error": last_error,
+        })
+        return mounts, missing, problems
+
+    feedback = ""
+    for round_no in range(1, MAX_ATTEMPTS + 1):
+        combined: dict[str, list[str]] = {}
+        for batch_index, batch in enumerate(batches, start=1):
+            mounts, missing, problems = request(batch, round_no, batch_index, "batch", feedback)
+            if len(batches) > 1 and (missing or problems):
+                # Keep valid assignments. Invalid entries can only displace refs from this batch.
+                retry_refs = missing or batch
+                guidance = {
+                    "non_leaf_node": "输出中的节点不存在，请使用骨架已有叶子编号",
+                    "no_valid_mounts": "没有可接受的挂载，请输出 JSON mounts 数组",
+                    "unknown_or_out_of_batch_ref": "输出中含非法或本批以外的编号",
+                    "model_call_failed": "上一请求没有可用回包，请按本批清单重试",
+                }
+                reasons = "；".join(
+                    "重复挂载 " + item.split(":", 1)[1] if item.startswith("duplicate_refs:") else guidance[item]
+                    for item in dict.fromkeys(problems)
+                )
+                correction = f"本批错误：{reasons or '遗漏编号'}。待修复编号：{'、'.join(retry_refs)}。"
+                repaired, _, retry_problems = request(retry_refs, round_no, batch_index, "batch_retry", correction)
+                if missing:
+                    merge(mounts, repaired)
+                elif repaired and not retry_problems:
+                    mounts = repaired
+            merge(combined, mounts)
+        mounted = {ref for refs in combined.values() for ref in refs}
         missing = [ref for ref in expected if ref not in mounted]
-        leaf_count = sum(1 for node in skeleton if node.get("leaf"))
-        max_count = max((len(refs) for refs in mounts.values()), default=0)
-        max_share = max_count / max(1, len(expected))
-        cap = leaf_share_cap(leaf_count)
-        if discrete_share_cap:
-            # 镜像增量挂载：编号量小（常仅剩 1～2 条），比例上限在数学上不可满足，
-            # 按 ceil 离散上限判定——1 条编号合法落进 3+ 叶子之一不再被误拒。
-            concentrated = max_count > _discrete_share_limit(len(expected), cap)
-        else:
-            concentrated = max_share > cap
-        candidates.append(mounts)
-        problems = sorted(set(batch_problems))
-        problems_text = "；".join(
-            item for item in [
-                f"未挂载编号 {len(missing)} 个：{'、'.join(missing[:30])}，必须全部挂到叶子节点" if missing else "",
-                "node 必须是叶子节点编号" if "non_leaf_node" in problems else "",
-                "同一编号重复挂载：" + next((item.split(":", 1)[1] for item in problems if item.startswith("duplicate_refs:")), "") if any(item.startswith("duplicate_refs:") for item in problems) else "",
-                f"挂载过度集中在同一节（占 {max_share:.0%}，上限 {leaf_share_cap(leaf_count):.0%}），请按语义均衡分散到各章节" if concentrated else "",
-            ] if item
-        )
-        if not problems_text:
-            return mounts, None
-        invalid = True
-        if not batch_failed:
-            last_error = None
-        feedback = "上一次挂载有问题：" + problems_text + "。请重新输出完整 mounts。"
+        if missing and len(missing) <= max(2, min(6, len(expected) // 10)):
+            patch, _, _ = request(
+                missing, round_no, None, "tail",
+                "主体挂载已经完成。只补挂以下未挂载编号：" + "、".join(missing),
+            )
+            merge(combined, patch)
+
+        excess = overloaded(combined)
+        if excess:
+            moving = [ref for node in excess for ref in combined[node]]
+            retained = {node: refs[:] for node, refs in combined.items() if node not in excess}
+            redistribution = (
+                f"以下超载叶子必须局部重平衡：{excess}。每一叶最多 {limit} 条。"
+                f"其余叶子保留的既有挂载数：{ {node: len(refs) for node, refs in retained.items()} }。"
+                "只能重分配本次列出的编号，不动其他编号。"
+            )
+            for offset, batch in enumerate(_mount_batches(moving), start=1):
+                occupancy = {node: len(refs) for node, refs in retained.items()}
+                patch, _, _ = request(batch, round_no, offset, "rebalance", redistribution
+                                      + f"计入本轮已修复各批后的实时占用：{occupancy}。")
+                merge(retained, patch)
+            restored = {ref for refs in retained.values() for ref in refs}
+            if all(ref in restored for ref in moving) and not overloaded(retained):
+                combined = retained
+
+        mounted = {ref for refs in combined.values() for ref in refs}
+        missing = [ref for ref in expected if ref not in mounted]
+        excess = overloaded(combined)
+        diagnostics.append({
+            "stage": "mount", "round": round_no, "batch_index": None, "phase": "round",
+            "missing_refs": missing, "duplicate_refs": [], "overloaded_leaves": excess,
+            "coverage_ratio": len(mounted) / len(expected), "raw_output_excerpt": "",
+        })
+        if combined:
+            candidates.append(combined)
+        if not missing and not excess:
+            return combined, None
+        feedback = f"上轮遗留：遗漏编号 {'、'.join(missing)}，超载叶子 {excess}。请按本批清单重跑挂载。"
+
     if candidates:
-        # 重试耗尽仍少量漏挂：只要存在有效候选，统一交合并仲裁。
-        # 不再用单次最高挂载数作前置门禁——单次高权低覆盖候选不应阻断合并；
-        # 最低覆盖率与单节上限由 _select_merged_mounts 作为双硬约束统一执行。
-        leaf_count = sum(1 for node in skeleton if node.get("leaf"))
-        merged = _select_merged_mounts(candidates, expected, weights, leaf_count, discrete_share_cap=discrete_share_cap)
+        merged = _select_merged_mounts(
+            candidates, expected, _ref_weights(digest), leaf_count, discrete_share_cap=discrete_share_cap,
+        )
         if merged is not None:
             return merged, None
-        invalid = True
-    return {}, _failure_record("mount", MAX_ATTEMPTS, last_error, invalid, _raw_output_excerpt(last_raw))
+    failure = _failure_record("mount", MAX_ATTEMPTS, last_error, True, last_excerpt)
+    failure["diagnostics"] = diagnostics
+    return {}, failure
+
 
 def outline_two_stage(workflow: dict, digest: dict, model: Any) -> dict[str, Any] | None:
     """两阶段模型目录规划。任何阶段重试耗尽仍失败返回 None，失败细节写入 workflow['_outline_model_error']。"""
@@ -890,6 +960,17 @@ def _failure_reason(record: dict[str, Any] | None) -> str:
     )
 
 
+def _failed_plan(workflow: dict, failure: dict[str, Any] | None) -> dict[str, Any]:
+    # Keep the visible tree for reference. It cannot be confirmed while this failure is active.
+    workflow["outline_source"] = workflow.get("outline_source") or ""
+    workflow["tree_model_failed"] = True
+    workflow["outline_reason"] = _failure_reason(failure)
+    workflow["outline_model_error"] = failure or {}
+    validation = {"passed": False, "issues": [workflow["outline_reason"]]}
+    workflow["plan_validation"] = validation
+    return {"tasks": [], "headings": [], "validation": validation}
+
+
 def plan_technical_outline(workflow: dict, model: Any = None) -> dict[str, Any]:
     """主路径：三张清单 → 模型两阶段拟目录。
 
@@ -900,16 +981,24 @@ def plan_technical_outline(workflow: dict, model: Any = None) -> dict[str, Any]:
     from icg.domain.technical_response_plan import apply_response_plan
 
     digest = build_digest(workflow)
-    model = model or workflow.get("tree_model")
+    if model is None:
+        model = workflow.get("tree_model")
     from icg.domain.scoring_mirror_outline import build_scoring_mirror_tree, select_outline_mode
     requested_mode = workflow.get("outline_mode_preference") or workflow.get("requested_outline_mode")
     selection = select_outline_mode(workflow, requested_mode)
     workflow["outline_mode"] = selection["outline_mode"]
     workflow["outline_mode_reason"] = selection["outline_mode_reason"]
+    if model is not None and not usable_local_model(model):
+        failure = _failure_record("skeleton", 0, {"type": "ModelUnavailable", "message": "本地目录模型不可用"}, False)
+        failure["diagnostics"] = []
+        return _failed_plan(workflow, failure)
     if selection["outline_mode"] == "scoring_mirror":
         # 评分镜像的骨架由评分表确定性锁定，不要求模型可用；模型只用于 T-xx 归类，
         # 无模型时 build_from_mounts 的确定性自动挂载仍保证目录可先进入人工确认闸门。
-        plan = build_scoring_mirror_tree(workflow, digest, model if usable_local_model(model) else None)
+        plan = build_scoring_mirror_tree(workflow, digest, model)
+        mirror_failure = workflow.pop("scoring_mirror_mount_fallback", None)
+        if mirror_failure:
+            return _failed_plan(workflow, mirror_failure)
         if plan.get("headings"):
             workflow.pop("_outline_model_error", None)
             workflow.pop("outline_model_error", None)
@@ -919,18 +1008,11 @@ def plan_technical_outline(workflow: dict, model: Any = None) -> dict[str, Any]:
             workflow["tree_model_failed"] = False
             workflow["outline_reason"] = ""
             return plan
-    if not usable_local_model(model):
+    if model is None:
         return apply_response_plan(workflow, model=None)
     plan = outline_two_stage(workflow, digest, model)
     if plan is None or not plan.get("headings"):
-        failure = workflow.pop("_outline_model_error", None)
-        # 失败语义：outline_source 反映「当前可见目录是什么」。已有模型目录重跑失败时保留 model
-        # （旧目录未被覆盖）；首次解析期可见的是规则草稿，标 rule_fallback。绝不新写规则树冒充结果。
-        workflow["outline_source"] = workflow.get("outline_source") or "rule_fallback"
-        workflow["tree_model_failed"] = True
-        workflow["outline_reason"] = _failure_reason(failure)
-        workflow["outline_model_error"] = failure or {}
-        return {"tasks": [], "headings": [], "validation": {"passed": False, "issues": [workflow["outline_reason"]]}}
+        return _failed_plan(workflow, workflow.pop("_outline_model_error", None))
     workflow.pop("_outline_model_error", None)
     workflow.pop("outline_model_error", None)
     workflow["response_tasks"] = {task["task_id"]: task for task in plan["tasks"]}

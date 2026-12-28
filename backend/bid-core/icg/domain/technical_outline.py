@@ -722,6 +722,19 @@ def replace_outline(state: Any, project_id: str, workflow: dict, headings: list[
     return chapter
 
 
+def require_model_outline_ready(workflow: dict) -> None:
+    from icg.domain.technical_chapter_tree import TREE_PENDING
+
+    outline = workflow.get("technical_outline") or {}
+    if (workflow.get("tree_model_failed") or outline.get("tree_model_failed")
+            or workflow.get("outline_reason") == TREE_PENDING or workflow.get("outline_mode_refresh_token")):
+        raise DomainError(
+            409, "REQUIREMENT_NOT_READY", "模型目录尚未成功生成，请等待编排完成或重新运行模型目录。",
+            {"outline_reason": workflow.get("outline_reason") or outline.get("outline_reason") or "",
+             "outline_model_error": workflow.get("outline_model_error") or {}},
+        )
+
+
 def confirm_directory(
     state: Any,
     principal: Any,
@@ -735,6 +748,7 @@ def confirm_directory(
 ) -> Chapter:
     from icg.domain.workflow_guards import require_parse_confirmed
     require_parse_confirmed(workflow)
+    require_model_outline_ready(workflow)
     if not _clauses(workflow):
         raise DomainError(409, "REQUIREMENTS_EMPTY", "还没有抽出技术条款，不能确认目录。")
     outline = workflow.get("technical_outline") or {}
@@ -752,6 +766,23 @@ def confirm_directory(
             "原文含评标/评分章节但评分项未能抽出（已尝试模型定向兜底），请重新解析或显式确认后继续。",
             {"signal_pages": list(audit.get("signal_pages") or []), "scoring_extract_audit": audit},
         )
+
+    headings = list(outline.get("headings") or [])
+    active_ids = {row["id"] for row in _clauses(workflow)}
+    retained = []
+    for index, heading in enumerate(headings):
+        is_leaf = index + 1 == len(headings) or headings[index + 1]["level"] <= heading["level"]
+        ids = heading.get("requirement_ids") or ([heading["requirement_id"]] if heading.get("requirement_id") else [])
+        if (is_leaf and ids and not active_ids.intersection(ids)
+                and heading.get("rendering_genre", "narrative") == "narrative"
+                and not heading.get("form_template_id") and not heading.get("scoring_item_id")):
+            continue
+        retained.append(heading)
+    if len(retained) < len(headings):
+        chapter = replace_outline(state, project_id, workflow, retained, outline.get("title"))
+        outline = workflow.get("technical_outline") or {}
+    if any(issue.startswith("空任务 ") for issue in (outline.get("plan_validation") or workflow.get("plan_validation") or {}).get("issues", [])):
+        raise DomainError(409, "MATRIX_MAPPING_MISSING", "目录仍包含空挂载技术任务，请重新生成目录或修正挂载。")
 
     pool = unassigned_pool(workflow, outline.get("headings") or [])
     if pool:
@@ -883,12 +914,13 @@ def reconcile_outline_state(state: Any, project_id: str, workflow: dict) -> dict
         latest_error = str((latest.get("error") or {}).get("message") or "")
     detail = f"（{latest_error[:80]}）" if latest_error else ""
     return {
-        "outline_reason": f"模型目录编排已失败{detail}，当前目录是规则草稿；请点击「重新生成目录」重试。",
+        "outline_reason": f"模型目录编排已失败{detail}，请点击「重新生成目录」重试。",
     }
 
 
 def workspace_fields(state: Any, project_id: str, workflow: dict) -> dict[str, Any]:
     from icg.domain.technical_sources import technical_only
+    from icg.domain.technical_chapter_tree import TREE_PENDING
     from icg.domain.technical_fact_sheet import build_global_fact_sheet
     if not technical_only(state, project_id):
         effective_confirmed = bool(workflow.get("parse_confirmed")) and plan_is_current(state, project_id)
@@ -927,7 +959,11 @@ def workspace_fields(state: Any, project_id: str, workflow: dict) -> dict[str, A
             "tree_model_failed": bool(stored.get("tree_model_failed") or workflow.get("tree_model_failed") or stale_failed),
             "outline_reason": str((stale_failed or {}).get("outline_reason") or stored.get("outline_reason") or workflow.get("outline_reason") or ""),
         }
-    confirmed = bool(workflow.get("parse_confirmed")) and bool(workflow.get("plan_confirmed")) and outline is not None
+    confirmed = bool(
+        workflow.get("parse_confirmed") and workflow.get("plan_confirmed") and outline is not None
+        and not outline.get("tree_model_failed") and not workflow.get("outline_mode_refresh_token")
+        and workflow.get("outline_reason") != TREE_PENDING
+    )
     from icg.domain.technical_volume import deviation_note, review_titles
     from icg.domain.technical_rag import dataset_presence
     from icg.domain.technical_fact_sheet import build_global_fact_sheet
@@ -994,6 +1030,7 @@ def workspace_fields(state: Any, project_id: str, workflow: dict) -> dict[str, A
         "outline_source": (stored or {}).get("outline_source") or workflow.get("outline_source") or "",
         "tree_model_failed": bool((stored or {}).get("tree_model_failed") or workflow.get("tree_model_failed") or stale_failed),
         "outline_reason": str((stale_failed or {}).get("outline_reason") or (stored or {}).get("outline_reason") or workflow.get("outline_reason") or ""),
+        "outline_model_error": dict(workflow.get("outline_model_error") or {}),
         # ISSUE-083 PR-2 §5.3：承诺账本（含 tier）进工作区载荷，供拍板抽屉展示。
         "commitment_ledger": ((workflow.get("technical_facts") or {}).get("commitment_ledger") or {}),
         # ISSUE-084 终验 P1-2：形式与格式要求数据本就解析入库（form_requirements），

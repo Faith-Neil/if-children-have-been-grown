@@ -1335,6 +1335,7 @@ class Workspace(ResponseBody):
     outline_source: str = Field(default="", description="目录来源：model、rule 或 rule_fallback")
     tree_model_failed: bool = Field(default=False, description="编排目录的模型失败，目录为规则兜底")
     outline_reason: str = Field(default="", description="目录不是模型编的原因：模型编排中、未调用或失败；模型目录为空")
+    outline_model_error: dict[str, Any] = Field(default_factory=dict, description="模型目录失败及逐批挂载诊断")
     technical_outline: TechnicalOutline | None = Field(default=None, description="技术分册的单章目录；创建时的技术方案不是这份目录")
     global_fact_sheet: GlobalFactSheet | None = Field(default=None, description="全书统一口径的全局项目事实表")
     technical_deviation_note: str = Field(default="", description="没有偏离表样表时的说明；有样表则为空")
