@@ -224,3 +224,41 @@ def test_source_truncation_keeps_numeric_tail_for_completion():
     assert patch.get("text") == "每月完成巡检不少于2次。"
     assert patch["fragment_completed"] is True
     assert patch["clause_fragment"] is False
+
+
+def test_independent_unpunctuated_pdf_requirements_keep_physical_lines():
+    from icg.domain.technical_clause_cleaning import clean_requirement_row, source_truncation_signals
+
+    clauses = ("提供数据库巡检服务", "提供服务器告警监控服务")
+    page = "\n".join(clauses)
+    for clause in clauses:
+        assert source_truncation_signals(clause, page) == []
+        row = {"text": clause, "source": {"quote": clause, "page": 1}, "status": "pending"}
+        patch = clean_requirement_row(row, page)
+        assert patch.get("text", clause) == clause
+        assert patch["clause_fragment"] is False
+        assert not patch.get("fragment_completed")
+
+
+def test_source_truncation_accepts_quantity_across_physical_line():
+    from icg.domain.technical_clause_cleaning import clean_requirement_row, source_truncation_signals
+
+    clause = "每月完成巡检不少于2"
+    page = f"{clause}\n次。"
+    assert source_truncation_signals(clause, page) == ["truncated_tail"]
+    patch = clean_requirement_row({"text": clause, "source": {"quote": clause, "page": 1}, "status": "pending"}, page)
+    assert patch.get("text") == "每月完成巡检不少于2次。"
+    assert patch["fragment_completed"] is True
+    assert patch["clause_fragment"] is False
+
+
+def test_source_truncation_dangling_connective_can_join_following_action():
+    from icg.domain.technical_clause_cleaning import clean_requirement_row, source_truncation_signals
+
+    clause = "每月完成巡检并"
+    page = f"{clause}\n提交巡检记录。"
+    assert source_truncation_signals(clause, page) == ["truncated_tail"]
+    row = {"text": clause, "source": {"quote": clause, "page": 1}, "status": "pending"}
+    patch = clean_requirement_row(row, page)
+    assert patch.get("text") == "每月完成巡检并提交巡检记录。"
+    assert patch["fragment_completed"] is True

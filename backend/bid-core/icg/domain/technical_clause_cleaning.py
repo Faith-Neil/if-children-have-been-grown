@@ -305,8 +305,37 @@ _NEW_CLAUSE_START = re.compile(
 )
 
 
+# A line wrap is only soft when the text itself provides affirmative
+# continuation evidence: an unfinished connective/verb, a following connective,
+# or a quantity split from its unit. The absence of sentence punctuation alone
+# is not sufficient; PDF tables frequently omit punctuation on complete rows.
+_WRAP_OBJECT_TAIL = re.compile(
+    r"(?:提供|提交|完成|执行|采用|配备|部署|覆盖|包含|包括|达到|符合|满足|制定|建立|实施|"
+    r"出具|编写|确保|保证|承担|负责|支持|进行|需要|不得|必须|应当|须|应|需)$"
+)
+_WRAP_CONNECTOR_HEAD = re.compile(r"^(?:[，,、]|以及|并且|并|且|或者|或|及|和)")
+_INDEPENDENT_ACTION_HEAD = re.compile(
+    r"^(?:提供|提交|完成|执行|实施|配备|部署|出具|编写|制定|建立|采用|确保|保证|承担|必须|应当|不得)"
+)
+
+
+def _positive_line_continuation(previous: str, current: str) -> bool:
+    # Explicit dangling syntax outranks the next line's independent verb:
+    # "完成巡检并\n提交记录" is a genuinely broken phrase.
+    if _TRAILING_INCOMPLETE_WORD.search(previous) or _TRAILING_DANGLING.search(previous):
+        return True
+    if _INDEPENDENT_ACTION_HEAD.match(current) or _BIDDER_OBLIGATION.match(current):
+        return False
+    quantity = re.search(r"\d+(?:\.\d+)?$", previous)
+    if quantity and _NUMBER_UNIT.match(quantity.group() + current):
+        return True
+    return bool(
+        _WRAP_OBJECT_TAIL.search(previous) or _WRAP_CONNECTOR_HEAD.match(current)
+    )
+
+
 def _truncation_source(page_text: str) -> str:
-    """Keep hard physical boundaries; join only possible PDF line wraps."""
+    """Preserve physical clause boundaries unless a PDF wrap has positive evidence."""
     source = ""
     previous = ""
     for line in str(page_text or "").splitlines():
@@ -321,7 +350,8 @@ def _truncation_source(page_text: str) -> str:
                 (previous[-1] in _TAIL_BOUNDARY_CHARS or previous.endswith(("：", ":"))
                  or _NEW_CLAUSE_START.match(compact)
                  or _ORDINAL_HEADING.match(previous) or _CHINESE_SECTION_HEADING.match(previous)
-                 or previous in _GENERIC_HEADINGS)):
+                 or previous in _GENERIC_HEADINGS
+                 or not _positive_line_continuation(previous, compact))):
             source += "\n"
         source += compact
         previous = compact

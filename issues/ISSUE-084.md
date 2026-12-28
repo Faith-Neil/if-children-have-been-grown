@@ -94,3 +94,8 @@ T00～T05 已统一收口至 in-review。T00～T04 已分别经 PR #81～#85 合
 ## rc3 Part 2 收口记录（2026-12-28）
 
 Part 1 已经 PR #89 合入 main（`4dc4086`）。Part 2 基于该基线在 `fix/iss-084-rc3-generation-and-gate` 独立推进，包含三处上游评审残余、A3 生成素材及事实准入、A4 偏离表精准提炼、A6/B 评分目视、证据门禁、导出与前端收口。范围不改 PRD、ROADMAP 的业务基线与排期，不引入新架构、持久化迁移或接口契约。关联任务保持 in-review，正式发布与真实四样本验收仍待 PM、QA、PD。详见 [rc3 Part 2 验证记录](../docs/testing/iss084-rc3-part2-verification.md)。
+
+
+## PR #90 Devin Review 封板修复（2026-12-28）
+
+以 `5812afc` 为基线；[首次 CI](https://github.com/Faith-Neil/if-children-have-been-grown/actions/runs/52287872451) 四项通过、E2E 单例失败。新增七项评审回归：无标点独立 PDF 条款、OCR 备注列/拼接评分项、已关联且有效的企业证据、恢复前后时限、默认 SLA 与分级例外、偏离表动作-数值绑定、等价 SLA 单位与中文数字。E2E 独立验证生成准入与人工录入冲突，保留红线台消警、跳转和正式提交门禁。修复和实跑证据统一追加至 [rc3 Part 2 验证记录](../docs/testing/iss084-rc3-part2-verification.md)，既有任务和 Issue 状态保持 in-review；不合并、不发布。

@@ -120,3 +120,42 @@ def test_capability_admission_rejects_tender_and_untyped_history_even_if_phrase_
     assert _admit_generated_facts(body, [row], wf, approved) == (body, [])
     wf["certificate_library"][0]["status"] = "confirmed"
     assert _admit_generated_facts(body, [row], wf, "") == (body, [])
+
+
+def test_sla_generation_admission_normalizes_elapsed_days_and_chinese_numerals(monkeypatch):
+    from icg.domain.technical_volume import produce_section
+    cases = [
+        ("一级故障1天内恢复", "一级故障24小时内恢复", False),
+        ("故障响应时间不得超过三十分钟", "故障30分钟内响应", False),
+        ("故障响应时间不得超过30分钟", "故障三十分钟内响应", False),
+        ("故障30秒内响应", "故障三十秒内响应", False),
+        ("一级故障1天内恢复", "一级故障48小时内恢复", True),
+        ("故障响应时间不得超过三十分钟", "故障四十分钟内响应", True),
+        ("一级故障1个工作日内恢复", "一级故障24小时内恢复", True),
+        ("一级故障1天内恢复", "一级故障1工作日内恢复", True),
+        ("一级故障1个工作日内恢复", "一级故障一工作日内恢复", False),
+        ("一级故障30分钟内响应", "一级故障30分钟内到场", True),
+        ("一级故障30分钟内响应", "二级故障30分钟内响应", True),
+    ]
+    for source, generated, rejected in cases:
+        body = "我公司承诺" + generated + "，并按要求记录工单及处置过程。及时组织相关职责人员复核结果并归档。"
+        monkeypatch.setattr("icg.domain.technical_volume._complete_section", lambda *args, body=body, **kwargs: body)
+        model = SimpleNamespace(is_real_model=True, is_local=True, last_finish_reason="stop")
+        row = {"id": "r", "text": source, "technical_clause": True}
+        task = {"task_id": "t", "title": "服务方法"}
+        text = produce_section("服务方法", row, model, workflow={"requirements": {"r": row}}, task=task)
+        assert ("[待商务确认：服务时限]" in text) is rejected, (source, generated, text)
+        findings = task.get("evidence_gate", {}).get("fact_admission", [])
+        assert bool(findings) is rejected
+        if not rejected:
+            assert generated in text
+
+
+def test_sla_admission_respects_explicit_general_basis_and_authoritative_scalar():
+    from icg.domain.technical_volume import _admit_generated_facts
+    row = {"id": "r", "text": "所有故障三十分钟内响应", "technical_clause": True}
+    body = "二级故障30分钟内响应。"
+    assert _admit_generated_facts(body, [row], {"requirements": {"r": row}}, "") == (body, [])
+    sheet = {"global_fact_sheet_snapshot": {"sla_response": {"value": "三十分钟", "source_kind": "manual"}}}
+    body = "故障30分钟内响应。"
+    assert _admit_generated_facts(body, [], sheet, "") == (body, [])

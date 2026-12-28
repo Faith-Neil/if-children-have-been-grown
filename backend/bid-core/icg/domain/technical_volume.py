@@ -1148,18 +1148,85 @@ def _admit_generated_facts(body: str, rows: list[dict], workflow: dict | None,
     from icg.domain.technical_fact_sheet import is_scoring_row_text, prompt_fact_sheet_json
     from icg.domain.evidence_gate import _protected_spans, _in_protected
     wf = workflow or {}
+    from icg.domain.metric_slots import parse_interval, sla_slots, SLA_DIMENSIONS, _NUM, _num
     allowed = set()
+    allowed_sla: set[tuple] = set()
 
-    def key(value, unit, semantic):
-        if semantic == "sla" and unit in ("毫秒", "秒", "分钟", "小时"):
-            return (round(float(value) * {"毫秒": 0.001, "秒": 1, "分钟": 60, "小时": 3600}[unit], 8), "秒", semantic)
-        return value, unit, semantic
+    def elapsed_key(raw: str):
+        """Shared duration parser; working days stay in a distinct calendar domain."""
+        interval = parse_interval(raw, "duration")
+        if interval is not None:
+            amount = interval.high if interval.high is not None else interval.low
+            if amount is None:
+                return None
+            # metric_slots normalizes workdays as minutes for comparison. This local
+            # admission cannot assert equivalence to elapsed hours without a calendar.
+            if "工作日" in raw:
+                # Compatible if shared parser later represents workdays directly.
+                return ("workday", round(amount / 1440 if interval.unit == "minute" else amount, 8))
+            return (interval.unit, round(amount, 8))
+        # Existing scope scanner supports seconds/milliseconds, which the shared
+        # parser does not yet expose. Preserve their existing precise elapsed scale.
+        short = re.fullmatch("(" + _NUM + r")\s*(毫秒|秒)", str(raw or ""))
+        if short:
+            amount = _num(short.group(1))
+            if amount is not None:
+                return ("minute", round(amount / (60000 if short.group(2) == "毫秒" else 60), 8))
+        return None
 
-    def add(text, forced=""):
-        for item in numeric_commitments(str(text or "")):
+    def sla_context(text, item, items, *, source=False, forced_dimension="", forced_grade=""):
+        number = elapsed_key(item.raw)
+        if number is None:
+            return None
+        # Bind one number at a time to its action/grade using the shared parser.
+        # Mask other quantities without changing clause structure or heading context.
+        masked = text
+        for other in sorted(items, key=lambda value: value.start, reverse=True):
+            if other.start == item.start:
+                continue
+            masked = masked[:other.start] + (" " * (other.end - other.start)) + masked[other.end:]
+        matches = [slot for slot in sla_slots(masked, source_context=source)
+                   if elapsed_key(slot.value.raw) == number]
+        if len(matches) == 1:
+            slot = matches[0]
+            return (number, slot.dimension, slot.severity)
+        # Scalar facts may not repeat the action; callers can supply the field's
+        # explicit SLA dimension. Never infer a different dimension from its unit.
+        if forced_dimension in SLA_DIMENSIONS:
+            return (number, forced_dimension, forced_grade or "unknown")
+        # Millisecond/second slots currently lack shared parser support. Preserve
+        # legacy equivalent exact figures only when the local clause identifies one action.
+        clause = re.split(r"[。；;，,！？!?\n|]", text[:item.start])[-1] + item.raw + re.split(r"[。；;，,！？!?\n|]", text[item.end:], maxsplit=1)[0]
+        dimensions = {dimension for dimension, words in SLA_DIMENSIONS.items() if any(word in clause for word in words)}
+        if len(dimensions) == 1:
+            return (number, next(iter(dimensions)), "unknown")
+        return (number, "", "unknown")
+
+    def supported_sla(candidate):
+        if candidate is None:
+            return False
+        number, dimension, severity = candidate
+        return any(
+            value == number and source_dimension == dimension
+            # Bare authoritative facts and complete unqualified obligations can
+            # support the same action at unspecified severity, but never borrow
+            # the numeric value from a different explicit fault grade.
+            and (source_grade == severity or source_grade == "general")
+            for value, source_dimension, source_grade in allowed_sla
+        )
+
+    def add(text, forced="", forced_dimension="", forced_grade=""):
+        text = str(text or "")
+        items = numeric_commitments(text, admission_sla=True)
+        for item in items:
             semantic = forced or item.semantic
-            if semantic in _COMMITMENT_LABEL:
-                allowed.add(key(item.value, item.unit, semantic))
+            if semantic == "sla":
+                candidate = sla_context(text, item, items, source=True,
+                                        forced_dimension=forced_dimension, forced_grade=forced_grade)
+                if candidate is not None:
+                    allowed_sla.add(candidate)
+            elif semantic in _COMMITMENT_LABEL:
+                allowed.add((item.value, item.unit, semantic))
 
     reqs = {**(wf.get("requirements") or {}), **{str(row.get("id") or i): row for i, row in enumerate(rows or [])}}
     for row in reqs.values():
@@ -1184,23 +1251,34 @@ def _admit_generated_facts(body: str, rows: list[dict], workflow: dict | None,
         forced = {"sla": "sla", "headcount": "staff", "warranty": "warranty"}.get(category, "")
         if category == "qualification_or_case":
             continue
-        add((entry.get("tender_baseline") or {}).get("value"), forced)
+        baseline = entry.get("tender_baseline") or {}
+        commitment = str(entry.get("commitment_key") or "").split(".")
+        dimension = commitment[1] if len(commitment) > 1 and commitment[0] == "sla" else ""
+        grade = commitment[2] if len(commitment) > 2 and commitment[2] in ("general", "critical", "major", "minor", "unknown") else ""
+        # The full quote carries action/grade lost by legacy clipped baseline values.
+        add(baseline.get("quote") or baseline.get("value"), forced, dimension, grade)
         if str(entry.get("tier") or "T1") in ("T0", "T1"):
-            add(entry.get("frozen_value"), forced)
+            add(entry.get("frozen_value"), forced, dimension, grade)
     fields = {"sla_response": "sla", "on_site_staff": "staff", "service_period": "duration", "warranty_period": "warranty"}
     sheet = prompt_fact_sheet_json(wf)
     for field, semantic in fields.items():
         source = ((sheet.get("fact_meta") or {}).get(field) or {}).get("source_kind")
         if source not in ("scoring_row", "model_candidate"):
-            add(sheet.get(field), semantic)
+            add(sheet.get(field), semantic, "response" if field == "sla_response" else "")
     for fact in (wf.get("facts") or {}).values():
         if isinstance(fact, dict) and fact.get("status") == "confirmed" and fact.get("source_kind") not in ("scoring_row", "model_candidate"):
             add(str(fact.get("key") or "") + " " + str(fact.get("value") or ""))
 
     findings = []
     protected = _protected_spans(body)
-    for item in numeric_commitments(body):
-        if item.semantic not in _COMMITMENT_LABEL or key(item.value, item.unit, item.semantic) in allowed or _in_protected(protected, item.start, item.end):
+    body_items = numeric_commitments(body, admission_sla=True)
+    for item in body_items:
+        if item.semantic not in _COMMITMENT_LABEL or _in_protected(protected, item.start, item.end):
+            continue
+        if item.semantic == "sla":
+            if supported_sla(sla_context(body, item, body_items)):
+                continue
+        elif (item.value, item.unit, item.semantic) in allowed:
             continue
         findings.append({"span": [item.start, item.end], "excerpt": item.raw, "semantic": item.semantic,
                          "replacement": f"[待商务确认：{_COMMITMENT_LABEL[item.semantic]}]"})
@@ -2197,7 +2275,6 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
             raise DomainError(409, "NO_FAILED_SECTIONS", "没有失败章节需要重试。")
     # 写前自动冻结承诺账本；人工事实表修改由账本构建逻辑优先采用。
     from icg.domain.commitment_ledger import freeze_commitment_ledger, ledger_entries
-    freeze_commitment_ledger(workflow)
     # 终修 #4：企业资料视图（矩阵已绑定证据 + 拟派人员 + 适用公司证书/产品材料），
     # 生成期 Evidence Gate 与检查/定稿/导出使用完全一致的资料口径。
     try:
@@ -2205,6 +2282,7 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
         gate_materials = enterprise_materials_view(state, project_id, workflow)
     except Exception:
         gate_materials = ""
+    freeze_commitment_ledger(workflow, materials=gate_materials)
     # 写作规划卡：按确认目录全量确定性重算。主责表格分配依赖同章兄弟节，
     # 因此不能沿用早期按单节独立推断的旧卡，否则会把“每节必写表”的矛盾指令继续传给模型。
     all_outline_leaves = _leaves(outline)

@@ -169,9 +169,13 @@ def _owner_chapter(workflow: dict, rid: str) -> str:
     return ""
 
 
-def _company_evidence(workflow: dict, sheet: dict, text: str) -> bool:
-    """Unrelated company/project facts and tender-side requirements are not qualification evidence."""
-    from icg.domain.evidence_gate import _cert_token_set
+def _company_evidence(workflow: dict, sheet: dict, text: str, *, row: dict | None = None,
+                      materials: Any = None) -> bool:
+    """Only registered enterprise records or validated, requirement-bound evidence support a qualification."""
+    from icg.domain.evidence_gate import _cert_token_set, _external_org_holder
+    linked_ids = {str(item) for item in ((row or {}).get("evidence_ids") or [])}
+    material_items = getattr(materials, "material_items", []) or []
+    company_aliases = getattr(materials, "company_aliases", []) or []
     blob = _compact(text)
     groups = []
     if re.search(r"项目经理|负责人|人员|团队|姓名|履历|社保", blob):
@@ -194,7 +198,28 @@ def _company_evidence(workflow: dict, sheet: dict, text: str) -> bool:
         candidates = [item for k in keys for item in records(workflow.get(k))]
         candidates.extend(item for item in records(workflow.get("facts")) if item.get("status") == "confirmed" and item.get("source_kind") in ("manual", "company_profile", "enterprise_registry"))
         eligible = False
+        if cert:
+            # The production library lives in state, not workflow. Reuse only the
+            # already-validated per-project material view, and only certificates bound
+            # to this requirement; a linked ID or a matching arbitrary snippet is not proof.
+            cert_tokens = _cert_token_set(text)
+            from icg.domain.technical_volume import _core_response_match
+            for item in material_items:
+                if (str(item.get("id") or "") not in linked_ids
+                        or item.get("type") not in {"certificate", "qualification"}
+                        or str(item.get("source_tier") or "") != "own"
+                        or _external_org_holder(str(item.get("holder") or ""), company_aliases)):
+                    continue
+                raw = str(item.get("text") or "")
+                # Named schemes/levels must match exactly; generic qualifications
+                # still require a corresponding business object rather than merely a certificate label.
+                if ((cert_tokens <= _cert_token_set(raw)) if cert_tokens
+                        else bool(re.search(pattern, raw) and _core_response_match(text, raw))):
+                    eligible = True
+                    break
         for item in candidates:
+            if eligible:
+                break
             if str(item.get("status") or "confirmed") not in ("confirmed", "approved", "active", "valid") or item.get("source_kind") in ("tender_clause", "scoring_row", "model_candidate") or str(item.get("source_tier") or "own") != "own":
                 continue
             raw = " ".join(str(item.get(k) or "") for k in ("key", "title", "name", "content", "value", "certificate_name", "certificate", "role", "position", "person_name", "project_name", "description"))
@@ -208,7 +233,7 @@ def _company_evidence(workflow: dict, sheet: dict, text: str) -> bool:
 
 
 
-def entries_from_workflow(workflow: dict) -> list[dict[str, Any]]:
+def entries_from_workflow(workflow: dict, *, materials: Any = None) -> list[dict[str, Any]]:
     sheet = workflow.get("global_fact_sheet_snapshot") or workflow.get("global_fact_sheet") or {}
     rows = []
     for row in (workflow.get("requirements") or {}).values():
@@ -239,7 +264,7 @@ def entries_from_workflow(workflow: dict) -> list[dict[str, Any]]:
         quote = str(row.get("history_quote") or "").strip()
         history_exceed = _history_exceeds(baseline, quote)
         needs_private = category == "qualification_or_case" or bool(_PRIVATE_FACT.search(_compact(text)))
-        has_company = _company_evidence(workflow, sheet, text)
+        has_company = _company_evidence(workflow, sheet, text, row=row, materials=materials)
         if manual:
             frozen = manual
             evidence_status = "company_profile"
@@ -338,9 +363,9 @@ def entries_from_workflow(workflow: dict) -> list[dict[str, Any]]:
     return entries
 
 
-def freeze_commitment_ledger(workflow: dict, *, now: float | None = None) -> dict[str, Any]:
+def freeze_commitment_ledger(workflow: dict, *, now: float | None = None, materials: Any = None) -> dict[str, Any]:
     """后台自动重算并冻结承诺账本；人工事实表值在每次重冻结时优先。"""
-    entries = entries_from_workflow(workflow)
+    entries = entries_from_workflow(workflow, materials=materials)
     facts = workflow.setdefault("technical_facts", {})
     previous = facts.get("commitment_ledger") if isinstance(facts.get("commitment_ledger"), dict) else {}
     stamp = iso_time(now) if now is not None else str(previous.get("frozen_at") or iso_time(0))

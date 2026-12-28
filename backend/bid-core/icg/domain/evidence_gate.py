@@ -233,6 +233,7 @@ def enterprise_materials_view(state: Any, project_id: str, workflow: dict | None
         holder = str(item.get("holder_name") or item.get("certificate_holder") or item.get("holder") or "").strip()
         material_items.append({
             "id": key,
+            "type": str(item.get("type") or ""),
             "source_tier": str(item.get("source_tier") or "own"),
             "partner_entity_id": str(item.get("partner_entity_id") or ""),
             "holder": holder,
@@ -587,10 +588,16 @@ def sla_deviation_hits(body: str, *, workflow: dict | None = None) -> list[dict]
                 ambiguous.append(fact)
                 continue
             effective_fact = fact
-            # An unqualified source obligation remains applicable where there is no separate
-            # grade-specific source for that action. It must not override a grade-specific row.
+            # An unqualified source obligation is the fallback for this grade/scope,
+            # not a global exception whenever any graded SLA exists. A matching grade
+            # can supersede the default only in the scope it actually covers.
             if fact.severity == "unknown" and slot.severity not in ("unknown", "general"):
-                if any(item.severity not in ("unknown", "general") for item in compatible):
+                if any(
+                    item.severity == slot.severity
+                    and (not item.scope or item.scope == slot.scope)
+                    and (not fact.scope or not item.scope or item.scope == fact.scope)
+                    for item in compatible
+                ):
                     continue
                 effective_fact = replace(fact, severity="general")
             verdict = compare(effective_fact, slot)

@@ -251,10 +251,14 @@ def sla_slots(text: str, *, source_context: bool = False) -> list[Slot]:
                     word_items.append((len(word), word, dimension))
             for _length, word, dimension in sorted(word_items, reverse=True):
                 for hit in re.finditer(re.escape(word), part):
+                    recovery_followup = False
                     if dimension == "recovery":
                         after = part[hit.end():hit.end() + 5]
-                        if after.startswith(("方案", "后", "后的")):
+                        if after.startswith("方案"):
                             continue
+                        # 恢复后的时距属于后续动作；但「8小时内恢复后进入监控」的
+                        # 恢复本身仍有显式前置时限。保留动作边界，只准向前取时长。
+                        recovery_followup = after.startswith("后")
                         # A recovery action modifies the outage itself, not a patch/report or plan.
                         if re.search(r"(?:漏洞|补丁)\s*$", part[max(0, hit.start()-8):hit.start()]):
                             dimension_for_hit = "patch"
@@ -266,7 +270,8 @@ def sla_slots(text: str, *, source_context: bool = False) -> list[Slot]:
                     if any(not (span[1] <= used[0] or span[0] >= used[1]) for used in occupied):
                         continue
                     occupied.append(span)
-                    actions.append({"start": hit.start(), "end": hit.end(), "dimension": dimension_for_hit, "word": word})
+                    actions.append({"start": hit.start(), "end": hit.end(), "dimension": dimension_for_hit, "word": word,
+                                    "recovery_followup": recovery_followup})
             actions.sort(key=lambda item: int(item["start"]))
             if not actions:
                 continue
@@ -299,6 +304,8 @@ def sla_slots(text: str, *, source_context: bool = False) -> list[Slot]:
                         between = part[de:astart] if de <= astart else part[aend:ds]
                         raw_duration = str(duration["raw"])
                         explicit_forward = de <= astart and bool(re.match(r"\s*(?:之?内|以内)", between))
+                        if action["recovery_followup"] and not explicit_forward:
+                            continue
                         explicit_backward = aend <= ds and (
                             bool(re.search(r"不超过|至多|最多|限于", raw_duration))
                             or bool(re.search(r"(?:时限|时间|不超过|至多|最多|限于)\s*$", between))

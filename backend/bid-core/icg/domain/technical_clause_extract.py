@@ -675,7 +675,7 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
     单元格语义：部分总分格（技术部分（30分））与条款号格（2.2.4(1)）不是评分项，
     评分项取该行第一个跳过分值格之后的分值承载格，其余长格并入评分标准。
     """
-    from icg.domain.scoring_table import explicit_price_item, part_hint_from_heading
+    from icg.domain.scoring_table import detect_header, explicit_price_item, extract_remarks_constraints, part_hint_from_heading
     found: list[TechnicalClause] = []
     in_scoring = False
     part_context = ""
@@ -686,7 +686,8 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
     parent_score: float | None = None
     mixed_entries = _embedded_mixed_entries(pages)
     mixed_lines = {(page, original) for page, original, _line, _hits, _part in mixed_entries}
-    structured_items: dict[tuple[int, str], tuple[str, float, str]] = {}
+    header_layout: tuple[int, dict[str, int]] | None = None
+    structured_items: dict[tuple[int, str], tuple[str, float, str, tuple[int, dict[str, int]] | None]] = {}
 
     def part_total_cell(cell: str):
         return _PART_TOTAL.match(re.sub(r"[\s|]+", "", cell))
@@ -705,6 +706,7 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
                 continue
             if _non_scoring_area_heading(line):
                 in_scoring = False
+                header_layout = None
                 parent_item = ""
                 parent_score = None
                 continue
@@ -723,7 +725,14 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
                     parent_item = ""
                     parent_score = None
                 part_context = heading_part
-            if _SCORING_TABLE_HEAD.search(line) and ("|" in line or len(compact) <= 30):
+            header_text = line[1:] if line.startswith("|") else line
+            header_text = header_text[:-1] if header_text.endswith("|") else header_text
+            header_cells = [cell.strip() for cell in header_text.split("|")] if "|" in line else []
+            header_map = detect_header(header_cells) if header_cells and not SCORE_VALUE.search(line) else None
+            if header_map or (_SCORING_TABLE_HEAD.search(line) and ("|" in line or len(compact) <= 30)):
+                # Only a recognized factor/standard header authorizes repeated
+                # OCR row geometry. Width includes any optional/empty columns.
+                header_layout = (len(header_cells), header_map) if header_map and "factor" in header_map and "criteria" in header_map else None
                 table_number += 1
                 in_scoring = True
                 idle = 0
@@ -738,6 +747,7 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
                     idle += 1
                     if idle >= 4:
                         in_scoring = False
+                        header_layout = None
                         parent_item = ""
                         parent_score = None
                 if not hit_value:
@@ -902,7 +912,14 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
             } if "|" in line else None
             row_volume = part_volume or "technical"
             if physical_row:
-                structured_items[(page_no, original_line)] = (_matter_key(label), score, part_context)
+                structured_items[(page_no, original_line)] = (_matter_key(label), score, part_context, header_layout)
+                # The detached long-line scan intentionally ignores short pipe
+                # rows. A repeated active header also proves short concatenated
+                # rows, without reopening ordinary short award-condition cells.
+                if header_layout and (page_no, original_line) not in mixed_lines and len(embedded_hits) > 1:
+                    width, roles = header_layout
+                    if len(cells) > width + max(roles["factor"], roles["criteria"]):
+                        mixed_entries.append((page_no, original_line, normalized_line, embedded_hits, part_context))
             if score >= 3 and len(label) <= 24 and not is_sub:
                 parent_item = label
                 parent_score = score
@@ -930,39 +947,55 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
     for page_no, original_line, line, hits, part in mixed_entries:
         structured = structured_items.get((page_no, original_line))
         if structured:
-            label, score, part = structured
-            # A second item requires a repeated item + standard cell pair,
-            # not simply a score at the start of any cell. OCR can place two
-            # logical rows on one physical line; the first standard cell may
-            # itself begin with an award condition carrying the full score.
+            label, score, part, layout = structured
             covered = (_matter_key(label), score)
             primary = next((hit for hit in hits if (_matter_key(hit["item"]), hit["score"]) == covered), None)
+            accepted = []
+            primary_aligned = False
+            cells = line.split("|")
+            # Split only at repeated factor positions. A scoring standard or
+            # remark which starts with a full-score award condition remains
+            # inside that row. For unlabelled OCR retain the conservative
+            # two-cell item/standard pair fallback.
             if primary is not None:
-                cells = line.split("|")
                 primary_cell = line.count("|", 0, primary["start"])
+                offset = 1 if line.startswith("|") else 0
+                width = layout[0] if layout else 2
+                roles = layout[1] if layout else {"factor": 0, "criteria": 1}
+                primary_aligned = not layout or primary_cell == offset + roles["factor"]
+                criteria_delta = roles["criteria"] - roles["factor"]
                 accepted = [primary]
-                expected_cell = primary_cell + 2
+                expected_cell = primary_cell + width
                 for hit in hits:
                     cell = line.count("|", 0, hit["start"])
-                    if (cell == expected_cell
-                            and cell + 1 < len(cells) and cells[cell + 1].strip()
+                    criteria_cell = cell + criteria_delta
+                    if (primary_aligned and cell == expected_cell and not hit["item"].startswith("的")
+                            and 0 <= criteria_cell < len(cells) and cells[criteria_cell].strip()
                             and not line[line.rfind("|", 0, hit["start"]) + 1:hit["start"]].strip()):
                         accepted.append(hit)
-                        expected_cell += 2
-                hits = accepted
-            else:
-                # Without the first item's cell anchor we cannot infer roles
-                # for additional cells reliably.
-                hits = []
-            recovered = _embedded_rows_from_entries([(page_no, original_line, line, hits, part)])
-            if len(recovered) > 1:
+                        expected_cell += width
+            recovered = _embedded_rows_from_entries([(page_no, original_line, line, accepted, part)])
+            if len(recovered) > 1 or (layout and primary_aligned and recovered):
+                if layout and primary_aligned:
+                    # Only the standard column belongs to criteria. Preserve
+                    # formal remark constraints separately rather than parsing
+                    # a remark's award score as an extra scoring item.
+                    for row, hit in zip(recovered, accepted):
+                        row_start = line.count("|", 0, hit["start"]) - roles["factor"]
+                        row.extra["criteria"] = cells[row_start + roles["criteria"]].strip()[:400]
+                        remark_idx = row_start + roles["remark"] if "remark" in roles else len(cells)
+                        if 0 <= remark_idx < len(cells) and cells[remark_idx].strip():
+                            constraints = extract_remarks_constraints(row.extra["criteria"] + "\n" + cells[remark_idx].strip())
+                            if constraints:
+                                row.extra["remarks_constraints"] = constraints
                 # The structured primary's rest cells originally included all
-                # concatenated rows. Once a repeated pair is confirmed, bound
-                # its standard to the next item's anchor as well.
+                # concatenated rows. Rebind to the proven primary standard.
                 for existing in found:
                     if (existing.page == page_no and existing.quote == original_line.strip()[:400]
                             and (_matter_key(existing.text), existing.extra["score"]) == covered):
                         existing.extra["criteria"] = recovered[0].extra["criteria"]
+                        if recovered[0].extra.get("remarks_constraints"):
+                            existing.extra["remarks_constraints"] = recovered[0].extra["remarks_constraints"]
             found.extend(row for row in recovered if (_matter_key(row.text), row.extra["score"]) != covered)
         else:
             found.extend(_embedded_rows_from_entries([(page_no, original_line, line, hits, part)]))

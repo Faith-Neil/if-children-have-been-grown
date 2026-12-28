@@ -117,3 +117,38 @@ def test_long_ocr_pair_keeps_primary_and_secondary_standards_separate():
     assert [(row.text, row.extra["score"]) for row in rows] == [("巡检方案", 4), ("应急预案", 5)]
     assert rows[0].extra["criteria"] == "完整提供巡检计划（4分），一般（1分）"
     assert rows[1].extra["criteria"] == criteria[:400]
+
+
+def test_long_ocr_rows_with_remark_column_use_header_width_and_roles():
+    from icg.domain.technical_clause_extract import extract_scoring_rows
+
+    first = "完整提供巡检计划（4分），一般（1分）"
+    second = "结合业务响应要求评估应急机制。" * 32
+    page = f"|评分因素|评分标准|备注|\n|巡检方案（4分）|{first}|无|应急预案（5分）|{second}|无|"
+    rows = extract_scoring_rows([page])
+    assert [(row.text, row.extra["score"]) for row in rows] == [("巡检方案", 4), ("应急预案", 5)]
+    assert rows[0].extra["criteria"] == first
+    assert rows[1].extra["criteria"] == second[:400]
+
+
+def test_short_ocr_rows_with_remark_column_and_score_bearing_remarks():
+    from icg.domain.technical_clause_extract import extract_scoring_rows
+
+    first = "完整提供巡检计划（4分），一般（1分）"
+    second = "核验应急演练内容"
+    page = f"|编号|评分因素|评分标准|备注|\n|1|巡检方案（4分）|{first}|提供原件（2分）|2|应急预案（5分）|{second}|无|"
+    rows = extract_scoring_rows([page])
+    assert [(row.text, row.extra["score"]) for row in rows] == [("巡检方案", 4), ("应急预案", 5)]
+    assert rows[0].extra["criteria"] == first
+    assert rows[1].extra["criteria"] == second
+
+
+def test_long_ocr_standard_and_remark_award_conditions_are_not_factors():
+    from icg.domain.technical_clause_extract import extract_scoring_rows
+
+    criteria = "完整提供巡检计划（4分），一般（1分）"
+    remark = "提供原件（2分）。" + "补充核验附件完整性和有效性。" * 36
+    page = f"|评分因素|评分标准|备注|\n|巡检方案（4分）|{criteria}|{remark}|"
+    rows = extract_scoring_rows([page])
+    assert [(row.text, row.extra["score"]) for row in rows] == [("巡检方案", 4)]
+    assert rows[0].extra["criteria"] == criteria

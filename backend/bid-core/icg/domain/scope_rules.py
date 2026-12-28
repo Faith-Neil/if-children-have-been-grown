@@ -276,13 +276,22 @@ def _number_semantic(context: str, unit: str) -> str:
     return "other_commitment" if hard else "unknown"
 
 
-def numeric_commitments(text: str) -> list[NumericCommitment]:
-    """Keep original offsets and distinguish actual promises from engineering references."""
+def numeric_commitments(text: str, *, admission_sla: bool = False) -> list[NumericCommitment]:
+    """Keep original offsets and distinguish actual promises from engineering references.
+
+    The generation SLA admission also understands the shared metric parser's Chinese
+    numerals. Keep ordinary R30 extraction's existing public number vocabulary.
+    """
     raw = str(text or "")
     clean = _VARIABLE.sub(lambda m: " " * len(m.group(0)), raw)
     clean = re.sub(r"\[(?:待人工补充|待商务确认|资质占位符|标:)[^\]]*\]", lambda m: " " * len(m.group(0)), clean)
     found = []
-    for match in _NUMBER_UNIT.finditer(clean):
+    pattern = _NUMBER_UNIT
+    if admission_sla:
+        from icg.domain.metric_slots import _NUM
+        pattern = re.compile(r"(?<![0-9.零一二两三四五六七八九十])(" + _NUM + r")\s*"
+                             r"(毫秒|秒|分钟|小时|钟头|个工作日|工作日|自然日|天|日|周|个月|月|年|次|人|名|%|％|课时)")
+    for match in pattern.finditer(clean):
         value, unit = match.group(1), match.group(2)
         if unit == "年" and _YEAR.match(value):
             continue
@@ -297,8 +306,16 @@ def numeric_commitments(text: str) -> list[NumericCommitment]:
             if len(cells) >= 2 and not _NUMBER_UNIT.search(cells[-2]):
                 context = cells[-2].strip() + " " + context
         normalized_unit = _UNIT_NORMAL.get(unit, unit)
+        if unit == "钟头":
+            normalized_unit = "小时"
         semantic = _number_semantic(context, normalized_unit)
         normalized_value = value.rstrip("0").rstrip(".") if "." in value else value
+        if admission_sla and not re.fullmatch(r"\d+(?:\.\d+)?", value):
+            from icg.domain.metric_slots import _num
+            number = _num(value)
+            if semantic not in ("sla", "unknown") or number is None:
+                continue
+            normalized_value = f"{number:g}"
         found.append(NumericCommitment(normalized_value, normalized_unit, raw[match.start():match.end()], semantic, match.start(), match.end()))
     return found
 
