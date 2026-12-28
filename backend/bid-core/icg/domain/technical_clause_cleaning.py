@@ -294,6 +294,38 @@ def is_fragment_text(text: str) -> bool:
 
 
 _SENTENCE_BOUNDARY_CHARS = "。；;！!？?|()（）[]【】<>《》 \t\r\n0123456789.．-—–"
+# A number at the end of a fragment can be the start of a quantity,
+# not a sentence boundary (e.g. "不少于2" -> "不少于2次。").
+_TAIL_BOUNDARY_CHARS = "。；;！!？?|()（）[]【】<>《》.．"
+_NEW_CLAUSE_START = re.compile(
+    r"^(?:[★●○■]|\||第[0-9一二三四五六七八九十百千]+[条章节篇]|"
+    r"[一二三四五六七八九十]+[、.．]|[（(][0-9一二三四五六七八九十]+[）)]|"
+    r"\d+[、.．](?!\d)|\d+(?:\.\d+)+(?=[^\d.])|"
+    r"[^。；;！？?：:|]{1,12}(?:要求|条款|标准|事项|说明|范围|资格|责任|义务|部分)[：:])"
+)
+
+
+def _truncation_source(page_text: str) -> str:
+    """Keep hard physical boundaries; join only possible PDF line wraps."""
+    source = ""
+    previous = ""
+    for line in str(page_text or "").splitlines():
+        compact = _compact(line)
+        if not compact:
+            # An empty physical line is an explicit break, not a soft wrap.
+            if source and not source.endswith("\n"):
+                source += "\n"
+            previous = ""
+            continue
+        if (source and previous and
+                (previous[-1] in _TAIL_BOUNDARY_CHARS or previous.endswith(("：", ":"))
+                 or _NEW_CLAUSE_START.match(compact)
+                 or _ORDINAL_HEADING.match(previous) or _CHINESE_SECTION_HEADING.match(previous)
+                 or previous in _GENERIC_HEADINGS)):
+            source += "\n"
+        source += compact
+        previous = compact
+    return source
 
 
 def _match_needle(fragment: str) -> str:
@@ -310,7 +342,7 @@ def source_truncation_signals(fragment: str, page_text: str) -> list[str]:
     该信号只触发回溯补全；补不上时才按残句过滤，避免误丢合法的短名词型技术范围项。
     """
     needle = _match_needle(fragment)
-    source = "\n".join(_compact(line) for line in str(page_text or "").splitlines())
+    source = _truncation_source(page_text)
     if len(needle) < 6 or not source:
         return []
     index = source.find(needle)
@@ -322,7 +354,7 @@ def source_truncation_signals(fragment: str, page_text: str) -> list[str]:
     signals: list[str] = []
     if before and before not in _SENTENCE_BOUNDARY_CHARS and ("\u4e00" <= before <= "\u9fff" or before.isalpha()):
         signals.append("truncated_head")
-    if (needle[-1] not in _SENTENCE_BOUNDARY_CHARS and after and after not in _SENTENCE_BOUNDARY_CHARS
+    if (needle[-1] not in _TAIL_BOUNDARY_CHARS and after and after not in _SENTENCE_BOUNDARY_CHARS
             and ("\u4e00" <= after <= "\u9fff" or after.isalpha())):
         signals.append("truncated_tail")
     return signals

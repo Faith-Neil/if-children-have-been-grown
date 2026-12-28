@@ -398,6 +398,7 @@ _SCORING_HINT = re.compile(r"评分|得分|分值|评分标准|评分因素|评�
 SCORING_REVIEW_HINT = re.compile(r"独立评审|横向对比|得\s*\d+(?:\.\d+)?\s*分")
 _SCORING_TABLE_HEAD = re.compile(r"评分因素|评审因素|评分标准|评审标准|评分表|评审表|评标办法前附表|前附表|详细评审|打分")
 _PART_CONTEXT = re.compile(r"(技术部分|商务部分|价格部分)")
+_PART_VOLUMES = {"技术部分": "technical", "商务部分": "business", "价格部分": "price"}
 _PART_TOTAL = re.compile(r"^[\d.\s、．()（）]*(技术部分|商务部分|价格部分)[（(]?\s*\d+(?:\.\d+)?\s*分?\s*[）)]?$")
 _SUBJECTIVE_HINT = re.compile(r"详尽|合理|针对|完善|优劣|方案|保障|承诺|措施|理解|巡检|应急|服务")
 _OBJECTIVE_ONLY = re.compile(r"投标报价|价格分|报价得分|资质|业绩|证书|社保|纳税|财务")
@@ -776,7 +777,7 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
             # ISSUE-084 终验 P0-2：商务/价格分区行不再解析即丢——无分值列评分表按分工红线
             # 整体让位状态机，若此处再跳过，商务资质/业绩行将没有任何解析器覆盖（结构性漏行）。
             # 行携带准确 volume 完整保留；技术挂载由下游 volume 门禁统一拦截。
-            part_volume = {"商务部分": "business", "价格部分": "price"}.get(part_context, "")
+            part_volume = _PART_VOLUMES.get(part_context, "")
             # 单元格归类：跳过分值格/条款号格/部分总分格；首个分值承载格为评分项。
             score_cells: list[tuple[str, float, object]] = []
             rest: list[str] = []
@@ -887,7 +888,7 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
             criteria = "；".join(piece for piece in rest if piece)[:400]
             if explicit_price_item(label):
                 part_volume = "price"
-            if _objective_row(label) and not part_volume:
+            if _objective_row(label) and part_volume not in {"business", "price"}:
                 continue
             is_sub = bool(_SCORE_RANGE.search(label_cell)) and score <= 4
             physical_row = {
@@ -930,18 +931,39 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
         structured = structured_items.get((page_no, original_line))
         if structured:
             label, score, part = structured
-            # A second criterion must start a new table cell. Scored phrases
-            # inside explanatory prose remain part of the original criterion.
+            # A second item requires a repeated item + standard cell pair,
+            # not simply a score at the start of any cell. OCR can place two
+            # logical rows on one physical line; the first standard cell may
+            # itself begin with an award condition carrying the full score.
             covered = (_matter_key(label), score)
-            hits = [
-                hit for hit in hits
-                if (_matter_key(hit["item"]), hit["score"]) == covered
-                or not line[line.rfind("|", 0, hit["start"]) + 1:hit["start"]].strip()
-            ]
-            found.extend(
-                row for row in _embedded_rows_from_entries([(page_no, original_line, line, hits, part)])
-                if (_matter_key(row.text), row.extra["score"]) != covered
-            )
+            primary = next((hit for hit in hits if (_matter_key(hit["item"]), hit["score"]) == covered), None)
+            if primary is not None:
+                cells = line.split("|")
+                primary_cell = line.count("|", 0, primary["start"])
+                accepted = [primary]
+                expected_cell = primary_cell + 2
+                for hit in hits:
+                    cell = line.count("|", 0, hit["start"])
+                    if (cell == expected_cell
+                            and cell + 1 < len(cells) and cells[cell + 1].strip()
+                            and not line[line.rfind("|", 0, hit["start"]) + 1:hit["start"]].strip()):
+                        accepted.append(hit)
+                        expected_cell += 2
+                hits = accepted
+            else:
+                # Without the first item's cell anchor we cannot infer roles
+                # for additional cells reliably.
+                hits = []
+            recovered = _embedded_rows_from_entries([(page_no, original_line, line, hits, part)])
+            if len(recovered) > 1:
+                # The structured primary's rest cells originally included all
+                # concatenated rows. Once a repeated pair is confirmed, bound
+                # its standard to the next item's anchor as well.
+                for existing in found:
+                    if (existing.page == page_no and existing.quote == original_line.strip()[:400]
+                            and (_matter_key(existing.text), existing.extra["score"]) == covered):
+                        existing.extra["criteria"] = recovered[0].extra["criteria"]
+            found.extend(row for row in recovered if (_matter_key(row.text), row.extra["score"]) != covered)
         else:
             found.extend(_embedded_rows_from_entries([(page_no, original_line, line, hits, part)]))
     return found
@@ -985,6 +1007,8 @@ def _embedded_score_hits(line: str):
 
 def _embedded_mixed_entries(pages: list[str]) -> list[tuple[int, str, str, list[dict], str]]:
     """返回混排抽取实际接收的物理行，供状态机只在确认接收后让位。"""
+    from icg.domain.scoring_table import part_hint_from_heading
+
     entries: list[tuple[int, str, str, list[dict], str]] = []
     in_scoring_area = False
     part_context = ""
@@ -996,13 +1020,16 @@ def _embedded_mixed_entries(pages: list[str]) -> list[tuple[int, str, str, list[
                 continue
             if _scoring_area_start(original):
                 in_scoring_area = True
-                part = _part_total_context(original)
-                if part:
-                    part_context = part
             elif _non_scoring_area_heading(original):
                 in_scoring_area = False
                 part_context = ""
                 continue
+            part = _part_total_context(original) or part_hint_from_heading(original)
+            compact = re.sub(r"[\s|]+", "", original)
+            if not part and _PART_CONTEXT.fullmatch(compact):
+                part = compact
+            if part:
+                part_context = part
             # ISSUE-084 终验 P0-2：商务/价格分区行不再丢弃，携带分区上下文入行；
             # 否则混排长行表中的商务资质/业绩评分项没有任何解析器覆盖（结构性漏行）。
             if not in_scoring_area or len(original) < 20:
@@ -1032,10 +1059,11 @@ def _embedded_rows_from_entries(entries: list[tuple[int, str, str, list[dict], s
             if criteria_end <= match.end():
                 criteria_end = len(line)
             criteria = line[match.end():criteria_end].strip(" ，,；;|：:")[:400]
+            part_volume = _PART_VOLUMES.get(part_context, "")
             found.append(TechnicalClause(
                 text=item, page=page_no, quote=quote, kind="scoring", extract_source="scoring_rule",
                 extra={"score_item": item, "score": score, "criteria": criteria,
-                       "volume": {"商务部分": "business", "价格部分": "price"}.get(part_context, "technical")},
+                       "volume": part_volume or "technical", "volume_defaulted": not part_volume},
             ))
     return found
 

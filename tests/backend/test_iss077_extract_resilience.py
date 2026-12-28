@@ -197,3 +197,30 @@ def test_conditional_exemption_respects_remote_signal_and_hard_on_site_requireme
     hard = {"files": {"f": {"file_role": "tender", "pages": ["投标人须安排2名工程师驻场。" + clause]}}}
     assert exempted_conditional_segments(remote)
     assert exempted_conditional_segments(hard) == []
+
+
+def test_source_truncation_joins_pdf_line_wrap_not_explicit_next_clause():
+    from icg.domain.technical_clause_cleaning import clean_requirement_row, source_truncation_signals
+
+    clause = "每月完成巡检并提交"
+    page = f"{clause}\n巡检记录。"
+    assert source_truncation_signals(clause, page) == ["truncated_tail"]
+    patch = clean_requirement_row({"text": clause, "source": {"quote": clause, "page": 1}, "status": "pending"}, page)
+    assert patch.get("text") == "每月完成巡检并提交巡检记录。"
+    assert patch["fragment_completed"] is True
+    assert patch["clause_fragment"] is False
+
+    # A physical line is not always a soft wrap.
+    assert not source_truncation_signals(clause, f"{clause}\n商务要求：提供资质证明。")
+
+
+def test_source_truncation_keeps_numeric_tail_for_completion():
+    from icg.domain.technical_clause_cleaning import clean_requirement_row, source_truncation_signals
+
+    clause = "每月完成巡检不少于2"
+    page = f"{clause}次。"
+    assert source_truncation_signals(clause, page) == ["truncated_tail"]
+    patch = clean_requirement_row({"text": clause, "source": {"quote": clause, "page": 1}, "status": "pending"}, page)
+    assert patch.get("text") == "每月完成巡检不少于2次。"
+    assert patch["fragment_completed"] is True
+    assert patch["clause_fragment"] is False

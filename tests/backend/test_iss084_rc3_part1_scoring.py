@@ -75,3 +75,45 @@ def test_same_physical_row_keeps_model_volume_when_rule_volume_is_defaulted():
     rows = [row for row in workflow["requirements"].values() if row.get("score_item") == "人员服务组织"]
     assert len(rows) == 1
     assert rows[0]["volume"] == "business"
+
+
+def test_explicit_technical_section_overrides_same_row_model_misclassification():
+    from icg.domain.technical_clause_extract import apply_technical_extract
+
+    quote = "|人员服务组织（4分）|按服务团队证明材料评分|"
+    page = "评分表\n技术部分（4分）\n|评分因素|评分标准|\n" + quote
+    extracted = _extract_scoring_rows_state_machine([page])
+    assert len(extracted) == 1
+    assert extracted[0].extra["volume_defaulted"] is False
+    assert extracted[0].extra["volume"] == "technical"
+
+    workflow = {"requirements": {}, "files": {}}
+    payload = {"items": [{
+        "text": "人员服务组织", "score_item": "人员服务组织", "kind": "scoring",
+        "score": 4, "page": 1, "quote": quote, "volume": "business",
+    }]}
+    apply_technical_extract(workflow, "synthetic", [page], set(), model_payload=payload)
+    rows = [row for row in workflow["requirements"].values() if row.get("score_item") == "人员服务组织"]
+    assert len(rows) == 1
+    assert rows[0]["volume"] == "technical"
+
+
+def test_long_ocr_row_does_not_split_full_score_condition_cell():
+    from icg.domain.technical_clause_extract import extract_scoring_rows
+
+    criteria = "完整提供巡检计划（4分），一般（1分）。" + "按评审细则核验巡检计划的完整性和可执行性。" * 24
+    page = f"|评分因素|评分标准|\n|巡检方案（4分）|{criteria}|"
+    rows = extract_scoring_rows([page])
+    assert [(row.text, row.extra["score"]) for row in rows] == [("巡检方案", 4)]
+    assert "完整提供巡检计划（4分）" in rows[0].extra["criteria"]
+
+
+def test_long_ocr_pair_keeps_primary_and_secondary_standards_separate():
+    from icg.domain.technical_clause_extract import extract_scoring_rows
+
+    criteria = "结合业务响应要求评估应急机制。" * 32
+    page = f"|评分因素|评分标准|\n|巡检方案（4分）|完整提供巡检计划（4分），一般（1分）|应急预案（5分）|{criteria}|"
+    rows = extract_scoring_rows([page])
+    assert [(row.text, row.extra["score"]) for row in rows] == [("巡检方案", 4), ("应急预案", 5)]
+    assert rows[0].extra["criteria"] == "完整提供巡检计划（4分），一般（1分）"
+    assert rows[1].extra["criteria"] == criteria[:400]
