@@ -1718,7 +1718,7 @@ RC5 2026-12-29：沿用 ISSUE-084、任务卡、看板、PRD/ROADMAP/ARCHITECTUR
 | D-1357 | 2026-12-29 | [BE-ISS084-RC5-T07 代码](code/BE-ISS084-RC5-T07.md) | 代码 | rc5-field | in-review | ISSUE-084 / BE-ISS084-RC5-T07 | 实际入口和职责 |
 | D-1358 | 2026-12-29 | [INT-ISS084-RC5-T08 交付](delivery/INT-ISS084-RC5-T08.md) | 交付 | rc5-field | in-review | ISSUE-084 / INT-ISS084-RC5-T08 | 问题读取热点及分阶段性能度量阶段交付与限制 |
 | D-1359 | 2026-12-29 | [INT-ISS084-RC5-T08 代码](code/INT-ISS084-RC5-T08.md) | 代码 | rc5-field | in-review | ISSUE-084 / INT-ISS084-RC5-T08 | 实际入口和职责 |
-| D-1360 | 2026-12-29 | [RC5 离线验证](testing/iss084-rc5-field-verification.md) | 测试 | rc5-field | in-review | ISSUE-084 / RC5 | 阶段定向测试和真实环境边界 |
+| D-1360 | 2026-12-29 | [RC5 离线验证](testing/iss084-rc5-field-verification.md) | 测试 | rc5-field | in-review | ISSUE-084 / RC5 | 阶段定向、PR #93 两批审查与 CI 回归、真实环境边界 |
 
 | D-1361 | 2026-12-29 | [RC5 QA 阶段](testing/iss084-rc5-qa-stage.md) | 测试 | rc5-field | in-review | ISSUE-084 / QA-ISS084-RC5-T09 | 离线签署边界和兼容性复跑 |
 | D-1362 | 2026-12-29 | [RC5 PD 阶段](testing/iss084-rc5-pd-review.md) | 产品验收 | rc5-field | in-review | ISSUE-084 / QA-ISS084-RC5-T09 | 独立产品部分通过、不放行 |

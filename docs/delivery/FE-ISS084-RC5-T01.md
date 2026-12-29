@@ -15,3 +15,5 @@
 - 限制：真实长文、MySQL 以及实际权限负载复验未完成。
 - 状态最高 in-review，不建议 PM 标 done。没有真实环境访问、部署或自动合并。
 - PRD/ROADMAP/ARCHITECTURE/Issue/任务卡/TASK_BOARD/PROJECT_STATUS/DOCUMENT_INDEX：已登记 RC5 业务质量收敛及阶段边界；不扩大业务范围，不关闭既有 Issue。
+
+2026-12-30 PR #93 CI 路由收口：快速历史导航返回项目时，旧全局会话读取不能覆盖新路由授权/页面；仅已完成并且具有当前项目权限的工作区可复用，普通同项目标签切换保留正在提交后的合法刷新，无冗余请求。原代码浏览器定向红灯，最终连续三轮四例共 12/12，含旧会话成功与 403、真实保存后的单次刷新。仍 in-review，见 [RC5 验证记录](../testing/iss084-rc5-field-verification.md)。

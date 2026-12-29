@@ -61,7 +61,7 @@ function harness() {
     currentAuthorization: { current: sessionFor('p-one') }, projectId: { current: 'p-one' },
     workspace: loaded, tab: 'editor', nav: 'workbench', collapsed: false,
     armedLeave: { current: false }, dirtyRef: { current: false }, editorDirty: false,
-    addressRef: { current: initialPath }, displayedPathRef: { current: initialPath }, indexRef: { current: 0 },
+    addressRef: { current: initialPath }, displayedPathRef: { current: initialPath }, pendingRoute: { current: false }, indexRef: { current: 0 },
     ignorePop: { current: false }, pendingLeave: { current: null }, prompting: { current: false },
     loading: false, missing: null, denied: null, deniedDetails: null, accessLost: false, companyDetailId: null,
     modal: { confirm() {} }, message: { error() {}, success() {}, warning() {} },
@@ -132,5 +132,38 @@ test('opening a different project still reads that project workspace', async () 
 test('reload still reads the workspace for the open project', async () => {
   const context = harness();
   await context.reload();
+  assert.deepEqual(workspaceReads(context.reads), ['/api/v1/projects/p-one/workspace']);
+});
+
+
+test('returning to a matching workspace while another route is pending revalidates and advances its epoch', async () => {
+  const context = harness();
+  context.pendingRoute.current = true;
+  context.addressRef.current = '/workbench';
+  const previousEpoch = context.epoch.current;
+  context.requestPath('/projects/p-one/analyze');
+  await settle();
+  assert.equal(context.epoch.current, previousEpoch + 1);
+  assert.deepEqual(workspaceReads(context.reads), ['/api/v1/projects/p-one/workspace']);
+  assert.equal(context.pendingRoute.current, false);
+  assert.equal(context.tab, 'analyze');
+});
+
+test('settled tab change does not invalidate a delayed authorized same-project reload', async () => {
+  const context = harness();
+  let resolve;
+  const held = new Promise(done => { resolve = done; });
+  context.request = async path => { context.reads.push(String(path)); return held; };
+  const currentEpoch = context.epoch.current;
+  const reload = context.reload();
+  await settle();
+  context.requestPath('/projects/p-one/analyze');
+  assert.equal(context.epoch.current, currentEpoch);
+  assert.equal(context.tab, 'analyze');
+  resolve({ ...workspaceFor('p-one'), revision: 5 });
+  const result = await reload;
+  assert.equal(result.revision, 5);
+  assert.equal(context.workspace.revision, 5);
+  assert.equal(context.tab, 'analyze');
   assert.deepEqual(workspaceReads(context.reads), ['/api/v1/projects/p-one/workspace']);
 });

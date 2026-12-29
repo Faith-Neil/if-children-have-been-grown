@@ -297,3 +297,88 @@ def test_negative_payment_ratio_preserves_sign_and_cannot_authorize_source_or_dr
     wf["requirements"]["r"]["text"] = partial
     with pytest.raises(DomainError):
         require_safe_artifact(partial, wf, "", "c", formal=True)
+
+
+def test_duplicate_payment_rows_in_one_table_are_not_independent_complete_plans():
+    from icg.domain.domain import DomainError
+    from icg.domain.export_service import require_safe_artifact
+
+    source = "付款方式：第三季度支付100%。"
+    wf = {"requirements": {"r": {"id": "r", "status": "confirmed", "text": source}}}
+    single = "| 付款节点 | 付款比例 |\n| --- | --- |\n| 第三季度 | 100% |"
+    duplicate = single + "\n| 第三季度 | 100% |"
+    assert len(payment_events(duplicate)) == 2
+    assert not require_safe_artifact(single, wf, "", "c", formal=True)
+    with pytest.raises(DomainError) as err:
+        require_safe_artifact(duplicate, wf, "", "c", formal=True)
+    assert err.value.details["reason"] == "PAYMENT_SCHEDULE_CONFLICT"
+    assert len(err.value.details["items"][0]["observed_events"]) == 2
+    # A genuinely separate section/table is not a double-sized single vector.
+    assert not require_safe_artifact(single + "\n\n## 付款计划复核\n" + single, wf, "", "c", formal=True)
+    duplicate_list = "付款计划：\n- 第三季度支付100%。\n- 第三季度支付100%。"
+    duplicate_plain = "第三季度支付100%。\n第三季度支付100%。"
+    duplicate_bare_table = "付款节点 | 付款比例\n--- | ---\n第三季度 | 100%\n第三季度 | 100%"
+    for invalid in (duplicate_list, duplicate_plain, duplicate_bare_table):
+        assert len(payment_events(invalid)) == 2
+        with pytest.raises(DomainError):
+            require_safe_artifact(invalid, wf, "", "c", formal=True)
+
+
+def test_inline_payment_reference_is_not_a_complete_plan_boundary():
+    from icg.domain.domain import DomainError
+    from icg.domain.export_service import require_safe_artifact
+
+    source = "付款方式：第一季度支付25%，第二季度支付75%。"
+    wf = {"requirements": {"r": {"id": "r", "status": "confirmed", "text": source}}}
+    inline = "付款方式：第一季度支付25%，按合同付款条件在第二季度支付75%。"
+    assert not require_safe_artifact(inline, wf, "", "c", formal=True)
+    assert not require_safe_artifact("根据合同付款方式，第二季度支付75%。", wf, "", "c", formal=True)
+    assert not require_safe_artifact("### 3.2 根据合同付款条件处理\n第二季度支付75%。", wf, "", "c", formal=True)
+    # Inline mention does not exempt an actually unsupported amount.
+    with pytest.raises(DomainError):
+        require_safe_artifact("根据合同付款方式，第二季度支付60%。", wf, "", "c", formal=True)
+    for declared in ("付款条件：第二季度支付75%。", "## 付款条件\n第二季度支付75%。",
+                     "付款计划\n第二季度支付75%。", "## 2.1 合同付款方式\n第二季度支付75%。",
+                     "2.1 付款计划\n第二季度支付75%。"):
+        with pytest.raises(DomainError) as err:
+            require_safe_artifact(declared, wf, "", "c", formal=True)
+        assert err.value.details["reason"] == "PAYMENT_SCHEDULE_CONFLICT"
+
+
+def test_ascii_spaced_payment_separator_does_not_change_explicit_negative_ratio():
+    from icg.domain.domain import DomainError
+    from icg.domain.export_service import require_safe_artifact
+
+    source = "付款方式：第一季度支付25%，第二季度支付75%。"
+    separated = "付款方式：第一季度 - 25%；第二季度 - 75%。"
+    wf = {"requirements": {"r": {"id": "r", "status": "confirmed", "text": source}}}
+    assert [event.percentage for event in payment_events(separated)] == [25, 75]
+    assert not require_safe_artifact(separated, wf, "", "c", formal=True)
+    wf["requirements"]["r"]["text"] = separated
+    assert not require_safe_artifact(source, wf, "", "c", formal=True)
+    for negative in ("第一季度 -25%", "第一季度- 25%", "第一季度 − 25%",
+                     "第一季度 －25%", "第一季度付款 - 25%"):
+        draft = "付款方式：" + negative + "；第二季度75%。"
+        assert payment_events(draft)[0].percentage == -25
+        with pytest.raises(DomainError) as err:
+            require_safe_artifact(draft, wf, "", "c", formal=True)
+        assert err.value.details["reason"] == "PAYMENT_SCHEDULE_CONFLICT"
+
+
+def test_quarterly_settlement_quality_measure_is_not_monetary_payment():
+    from icg.domain.export_service import require_safe_artifact
+
+    metric = "第一季度结算准确率达到99.9%。"
+    assert not payment_events(metric)
+    for nonmonetary in ("第一季度结算率达到99.9%。", "第一季度结算准确度99.9%。",
+                       "第一季度结算及时率99.9%。", "第一季度结算差错率0.1%。"):
+        assert not payment_events(nonmonetary)
+    wf = {"requirements": {"r": {"id": "r", "status": "confirmed", "text": metric}}}
+    assert not any(f["semantic"] == "payment_schedule" for f in evaluate_generated_claims(metric, [], wf))
+    assert not require_safe_artifact(metric, wf, "", "c", formal=True)
+    money = "结算方式：第一季度结算合同价款25%，第二季度结算合同价款75%。"
+    wf["requirements"]["r"]["text"] = money
+    assert [event.percentage for event in payment_events(money)] == [25, 75]
+    assert not require_safe_artifact(money, wf, "", "c", formal=True)
+    assert not require_safe_artifact("第一季度合同款结算率25%。", wf, "", "c", formal=True)
+    assert not require_safe_artifact("第二季度结算金额为75%。", wf, "", "c", formal=True)

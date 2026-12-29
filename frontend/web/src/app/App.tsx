@@ -10,8 +10,8 @@ import { freezeWorkspace, projectAccessLost } from '../project/project-team';
 import { LazyAppShell as AppShell } from './lazy-routes';
 import { companyCollectionMutationVersion, companyReadSessionMatches, visibleCompanyCollection, type CompanyCollectionSnapshot, type CompanyOwnedSnapshot, type LibraryReadState, type LibraryWriteVersion } from '../library/library-review';
 import type { TemplateReadState } from '../library/template-review';
-import { readAuthorizedCompanyData, readAuthorizedProject, readSessionCollection, readTrustedSession, requireSessionAction, requireSessionRoute, sessionAllowsAction, sessionAllowsRoute, sessionHomeRoute, workspaceWithSessionPermissions } from './session-navigation';
-import { commitAddress, globalPath, normalizePath, parseAppPath, projectBootPending, projectPath, routeAfterLogin, type HistoryMode } from './app-route'; import { applyBeforeUnload, decideNavigation, historyStep, leaveCopy, readHistoryIndex } from './leave-guard';
+import { readAuthorizedCompanyData, readAuthorizedProject, readSessionCollection, readTrustedSession, requireProjectTab, requireSessionAction, requireSessionRoute, sessionAllowsAction, sessionAllowsRoute, sessionAllowsProjectTab, sessionHomeRoute, workspaceWithSessionPermissions } from './session-navigation';
+import { commitAddress, globalPath, normalizePath, parseAppPath, projectBootPending, projectPath, routeAfterLogin, settledProjectWorkspace, type HistoryMode } from './app-route'; import { applyBeforeUnload, decideNavigation, historyStep, leaveCopy, readHistoryIndex } from './leave-guard';
 import { Forbidden403, SkeletonView } from '../status/StatusViews'; import { canCreateProject, checkRoutePermission, formatForbiddenReason, getSystemRoleLabel, normalizeSystemRole } from '../shell/route-guard';
 import { deriveBreadcrumbs, onEnterProjectCollapse, readStoredSidebarCollapsed, resolveInitialSidebarCollapsed, writeStoredSidebarCollapsed } from '../shell/responsive.ts';
 import { Can, CanProvider } from '../shell/Can'; import { LoginScreen } from './LoginScreen'; import { passwordLogin, revokeSession, type PasswordPolicy } from './login-auth-core';
@@ -52,6 +52,9 @@ export default function App() {
   const [modelConfigModalOpen, setModelConfigModalOpen] = useState(false); const [ragflowConfigModalOpen, setRagflowConfigModalOpen] = useState(false);
   const [editorDirty, setEditorDirty] = useState(false); const dirtyRef = useRef(false); const armedLeave = useRef(false);
   const addressRef = useRef(normalizePath(window.location.pathname)); const displayedPathRef = useRef(normalizePath(window.location.pathname));
+  // Route state must be synchronous at popstate boundaries; React's loading/workspace state
+  // can still describe the previous page when another history event immediately arrives.
+  const pendingRoute = useRef(false);
   const indexRef = useRef(readHistoryIndex(window.history.state) ?? 0); const ignorePop = useRef(false); const pendingLeave = useRef<{ path: string; step: number; fromIndex: number } | null>(null); const prompting = useRef(false);
   const [accessLost, setAccessLost] = useState(false); const [createForm] = Form.useForm();
   const epoch = useRef(0); const sessionRequest = useRef(0); const projectId = useRef<string | null>(null); const activeToken = useRef<string | null>(null);
@@ -88,7 +91,7 @@ export default function App() {
     clearStoredToken();
     setBootError(null);
     epoch.current++; currentSession.current = { company_id: '', account_id: '' }; clearCompanyData();
-    dirtyRef.current = false; armedLeave.current = false; displayedPathRef.current = normalizePath(window.location.pathname);
+    dirtyRef.current = false; armedLeave.current = false; pendingRoute.current = false; displayedPathRef.current = normalizePath(window.location.pathname);
     activeToken.current = null; currentAuthorization.current = null; setApplicationSession(null); setDenied(null);
     if (typeof setDeniedDetails === 'function') setDeniedDetails(null);
     setToken(null); setUser(null); setWorkspace(null); setEditorDirty(false); projectId.current = null; setCreateOpen(false); setTaskDrawer(false);
@@ -128,11 +131,14 @@ export default function App() {
   async function loadSession(currentToken = activeToken.current, selectedProject?: string) {
     if (!currentToken) throw new ApiError(401, 'SESSION_REQUIRED', '请重新登录。');
     const start = epoch.current; const generation = ++sessionRequest.current; let result: ApplicationSession;
+    const isCurrent = () => start === epoch.current && generation === sessionRequest.current && currentToken === activeToken.current;
     try {
-      result = await readTrustedSession(() => request<ApplicationSession>(`/api/v1/session${selectedProject ? `?project_id=${encodeURIComponent(selectedProject)}` : ''}`, currentToken),
-        () => start === epoch.current && generation === sessionRequest.current && currentToken === activeToken.current);
+      result = await readTrustedSession(() => request<ApplicationSession>(`/api/v1/session${selectedProject ? `?project_id=${encodeURIComponent(selectedProject)}` : ''}`, currentToken), isCurrent);
+      // Recheck at adoption, not only inside the async reader: another history intent can
+      // start between its resolution and this continuation.
+      if (!isCurrent()) throw new Error('读取期间登录会话或页面已变化，旧权限未载入。');
     } catch (error) {
-      if (start === epoch.current && generation === sessionRequest.current && currentToken === activeToken.current) {
+      if (isCurrent()) {
         if (error instanceof ApiError && error.status === 401) report(error);
         else if (projectAccessLost(error)) {
           currentAuthorization.current = null; setWorkspace(previous => previous ? freezeWorkspace(previous) : previous);
@@ -143,7 +149,7 @@ export default function App() {
       throw error;
     }
     if (currentSession.current.account_id && (currentSession.current.account_id !== result.user.id || currentSession.current.company_id !== result.user.company_id)) {
-      epoch.current++; clearCompanyData(); setWorkspace(null); setAccessLost(false); projectId.current = null; setEditorDirty(false);
+      epoch.current++; pendingRoute.current = false; clearCompanyData(); setWorkspace(null); setAccessLost(false); projectId.current = null; setEditorDirty(false);
     }
     currentSession.current = { company_id: result.user.company_id, account_id: result.user.id };
     if (selectedProject || currentAuthorization.current?.user.role !== result.user.role || !sessionAllowsRoute(result, 'workbench')) {
@@ -231,7 +237,7 @@ export default function App() {
     else setSessionBoot(false);
   }, []);
   function reportDirty(value: boolean) { if (armedLeave.current) return; dirtyRef.current = value; setEditorDirty(value); }
-  function arrived(keepEditor: boolean, path: string) { armedLeave.current = false; displayedPathRef.current = normalizePath(path); if (!keepEditor) { dirtyRef.current = false; setEditorDirty(false); } }
+  function arrived(keepEditor: boolean, path: string) { armedLeave.current = false; pendingRoute.current = false; displayedPathRef.current = normalizePath(path); if (!keepEditor) { dirtyRef.current = false; setEditorDirty(false); } }
   function writeAddress(path: string, mode: HistoryMode) {
     const currentIdx = readHistoryIndex(window.history.state) ?? indexRef.current;
     addressRef.current = commitAddress({
@@ -249,12 +255,23 @@ export default function App() {
     if (typeof checkRoutePermission === 'function' && currentAuthorization.current) {
       const guard = checkRoutePermission({ session: currentAuthorization.current, targetPath: pathname, workspace });
       if (!guard.allowed && guard.code !== 'UNAUTHENTICATED') {
-        writeAddress(pathname, mode); setDenied(guard.reason || '抱歉，您无权访问此页面。');
+        writeAddress(pathname, mode); epoch.current += 1; setMissing(null); setDenied(guard.reason || '抱歉，您无权访问此页面。');
         if (typeof setDeniedDetails === 'function') setDeniedDetails({ role: guard.role, roleLabel: guard.roleLabel, path: pathname, reason: guard.reason, projectName: workspace?.project?.name });
         setLoading(false); arrived(false, pathname); return;
       }
     }
-    if (route.kind === 'project') { setCompanyDetailId(null); if (projectId.current === route.projectId && workspace) loadTab(route.tab, mode); else void openProject(route.projectId, route.tab, mode); return; }
+    if (route.kind === 'project') {
+      setCompanyDetailId(null);
+      const canReuse = !denied && !accessLost
+        && settledProjectWorkspace({
+          navigationPending: pendingRoute.current, addressedPath: addressRef.current, displayedPath: displayedPathRef.current,
+          targetProjectId: route.projectId, activeProjectId: projectId.current, workspaceProjectId: workspace?.project.id,
+        })
+        && sessionAllowsProjectTab(currentAuthorization.current, route.projectId, route.tab);
+      if (canReuse) loadTab(route.tab, mode);
+      else void openProject(route.projectId, route.tab, mode);
+      return;
+    }
     if (route.kind === 'company_detail') { loadCompanyDetail(route.companyId, route.path, mode); return; }
     if (route.kind === 'global') { setCompanyDetailId(null); loadNav(route.routeId, mode); return; }
     if (route.kind === 'home') { setCompanyDetailId(null); loadNav(currentAuthorization.current ? sessionHomeRoute(currentAuthorization.current) : 'workbench', mode === 'none' ? 'replace' : mode); return; }
@@ -268,7 +285,7 @@ export default function App() {
     if (typeof checkRoutePermission === 'function' && currentAuthorization.current) {
       const guard = checkRoutePermission({ session: currentAuthorization.current, targetPath });
       if (!guard.allowed && guard.code !== 'UNAUTHENTICATED') {
-        writeAddress(targetPath, mode); setDenied(guard.reason || '抱歉，您无权访问此页面。');
+        writeAddress(targetPath, mode); epoch.current += 1; setMissing(null); setDenied(guard.reason || '抱歉，您无权访问此页面。');
         if (typeof setDeniedDetails === 'function') setDeniedDetails({ role: guard.role, roleLabel: guard.roleLabel, path: targetPath, reason: guard.reason });
         setLoading(false); arrived(false, targetPath); return;
       }
@@ -277,10 +294,10 @@ export default function App() {
       const nextCollapsed = onEnterProjectCollapse(collapsed, typeof readStoredSidebarCollapsed === 'function' ? readStoredSidebarCollapsed() : null);
       if (nextCollapsed !== collapsed) setCollapsed(nextCollapsed);
     }
-    writeAddress(targetPath, mode); const start = ++epoch.current; projectId.current = id; setWorkspace(null); setLoading(true); setAccessLost(false); setNav('workbench'); setTab(nextTab); setDenied(null); setMissing(null);
+    writeAddress(targetPath, mode); const start = ++epoch.current; pendingRoute.current = true; projectId.current = id; setWorkspace(null); setLoading(true); setAccessLost(false); setNav('workbench'); setTab(nextTab); setDenied(null); setMissing(null);
     try {
       const data = await readAuthorizedProject(id, nextTab, { session: s => loadSession(activeToken.current, s), workspace: s => { if (start !== epoch.current) throw new Error('读取期间页面已变化，旧项目未载入。'); return request<Workspace>(`/api/v1/projects/${encodeURIComponent(s)}/workspace`, activeToken.current); }, isCurrent: a => start === epoch.current && id === projectId.current && currentAuthorization.current === a });
-      if (start === epoch.current) { setWorkspace(workspaceWithSessionPermissions(data.workspace, data.session, true)); arrived(false, targetPath); }
+      if (start === epoch.current && id === projectId.current && currentAuthorization.current === data.session) { setWorkspace(workspaceWithSessionPermissions(data.workspace, data.session, true)); arrived(false, targetPath); }
     } catch (error) {
       if (start === epoch.current && isRequestFailureCurrent(error, activeToken.current)) {
         armedLeave.current = false; setWorkspace(null);
@@ -291,14 +308,18 @@ export default function App() {
         }
         report(error);
       }
-    } finally { if (start === epoch.current || !activeToken.current) setLoading(false); }
+    } finally { if (start === epoch.current || !activeToken.current) { pendingRoute.current = false; setLoading(false); } }
   }
   async function reload(options: { projectOnly?: boolean } = {}) {
     const id = projectId.current; const start = epoch.current; if (!id) return;
     const previousAuthorization = currentAuthorization.current;
     try {
       const result = await readAuthorizedProject(id, tab, { session: s => loadSession(activeToken.current, s), workspace: s => { if (start !== epoch.current) throw new Error('读取期间页面已变化，旧项目未载入。'); return request<Workspace>(`/api/v1/projects/${encodeURIComponent(s)}/workspace`, activeToken.current); }, isCurrent: a => start === epoch.current && id === projectId.current && currentAuthorization.current === a });
-      if (start !== epoch.current || id !== projectId.current) return;
+      if (start !== epoch.current || id !== projectId.current || currentAuthorization.current !== result.session) return;
+      const visible = parseAppPath(displayedPathRef.current);
+      // Reloads may complete after a settled intra-project tab switch. Keep the valid
+      // persisted response, but validate the now-visible tab against the fresh authorization.
+      if (visible.kind === 'project' && visible.projectId === id) requireProjectTab(result.session, id, visible.tab);
       const next = workspaceWithSessionPermissions(result.workspace, result.session, true);
       setWorkspace(next); setAccessLost(false);
       // Editor-only writes cannot change the company collection themselves. Still refresh all data if authorization changed.
@@ -372,14 +393,14 @@ export default function App() {
     if (typeof checkRoutePermission === 'function' && currentAuthorization.current) {
       const guard = checkRoutePermission({ session: currentAuthorization.current, targetPath });
       if (!guard.allowed && guard.code !== 'UNAUTHENTICATED') {
-        writeAddress(targetPath, mode); setDenied(guard.reason || '抱歉，您无权访问此页面。');
+        writeAddress(targetPath, mode); epoch.current += 1; setMissing(null); setDenied(guard.reason || '抱歉，您无权访问此页面。');
         if (typeof setDeniedDetails === 'function') setDeniedDetails({ role: guard.role, roleLabel: guard.roleLabel, path: targetPath, reason: guard.reason });
         setLoading(false); arrived(false, targetPath); return;
       }
     }
-    writeAddress(targetPath, mode); const start = ++epoch.current; setLoading(true); setMissing(null);
+    writeAddress(targetPath, mode); const start = ++epoch.current; pendingRoute.current = true; setLoading(true); setMissing(null);
     void (async () => {
-      const approved = await loadSession(); requireSessionRoute(approved, value); if (start !== epoch.current) return;
+      const approved = await loadSession(); requireSessionRoute(approved, value); if (start !== epoch.current || currentAuthorization.current !== approved) return;
       setCompanyDetailId(null); setNav(value); setWorkspace(null); setAccessLost(false); projectId.current = null; setDenied(null); arrived(false, targetPath);
       await refreshGlobal(activeToken.current, approved);
     })().catch(error => {
@@ -393,20 +414,20 @@ export default function App() {
         }
         report(error);
       }
-    }).finally(() => { if (start === epoch.current || !activeToken.current) setLoading(false); });
+    }).finally(() => { if (start === epoch.current || !activeToken.current) { pendingRoute.current = false; setLoading(false); } });
   }
   function loadCompanyDetail(companyId: string, targetPath: string, mode: HistoryMode = 'push') {
     if (typeof checkRoutePermission === 'function' && currentAuthorization.current) {
       const guard = checkRoutePermission({ session: currentAuthorization.current, targetPath });
       if (!guard.allowed && guard.code !== 'UNAUTHENTICATED') {
-        writeAddress(targetPath, mode); setDenied(guard.reason || '抱歉，您无权访问此页面。');
+        writeAddress(targetPath, mode); epoch.current += 1; setMissing(null); setDenied(guard.reason || '抱歉，您无权访问此页面。');
         if (typeof setDeniedDetails === 'function') setDeniedDetails({ role: guard.role, roleLabel: guard.roleLabel, path: targetPath, reason: guard.reason });
         setLoading(false); arrived(false, targetPath); return;
       }
     }
-    writeAddress(targetPath, mode); const start = ++epoch.current; setLoading(true); setMissing(null);
+    writeAddress(targetPath, mode); const start = ++epoch.current; pendingRoute.current = true; setLoading(true); setMissing(null);
     void (async () => {
-      const approved = await loadSession(); requireSessionRoute(approved, 'admin.rules'); if (start !== epoch.current) return;
+      const approved = await loadSession(); requireSessionRoute(approved, 'admin.rules'); if (start !== epoch.current || currentAuthorization.current !== approved) return;
       setCompanyDetailId(companyId); setNav('admin.rules'); setWorkspace(null); setAccessLost(false); projectId.current = null; setDenied(null); arrived(false, targetPath);
       await refreshGlobal(activeToken.current, approved);
     })().catch(error => {
@@ -414,7 +435,7 @@ export default function App() {
         armedLeave.current = false;
         report(error);
       }
-    }).finally(() => { if (start === epoch.current || !activeToken.current) setLoading(false); });
+    }).finally(() => { if (start === epoch.current || !activeToken.current) { pendingRoute.current = false; setLoading(false); } });
   }
   function loadTab(value: string, mode: HistoryMode = 'push') {
     const id = projectId.current; if (!id) { setDenied('对象已不存在或你没有查看该页面的权限。'); return; }
@@ -422,7 +443,7 @@ export default function App() {
     if (typeof checkRoutePermission === 'function' && currentAuthorization.current) {
       const guard = checkRoutePermission({ session: currentAuthorization.current, targetPath, workspace });
       if (!guard.allowed && guard.code !== 'UNAUTHENTICATED') {
-        writeAddress(targetPath, mode); setDenied(guard.reason || '抱歉，您无权访问此页面。');
+        writeAddress(targetPath, mode); epoch.current += 1; setMissing(null); setDenied(guard.reason || '抱歉，您无权访问此页面。');
         if (typeof setDeniedDetails === 'function') setDeniedDetails({ role: guard.role, roleLabel: guard.roleLabel, path: targetPath, reason: guard.reason, projectName: workspace?.project?.name });
         setLoading(false); arrived(false, targetPath); return;
       }
@@ -432,18 +453,20 @@ export default function App() {
       if (nextCollapsed !== collapsed) setCollapsed(nextCollapsed);
     }
     if (workspace && workspace.project.id === id) {
+      // followPath admits this fast path only for the last fully authorized route. A
+      // settled intra-project tab switch must not cancel a legitimate project reload.
       writeAddress(targetPath, mode); setMissing(null); setTab(value); setNav('workbench'); setDenied(null);
       if (typeof setDeniedDetails === 'function') setDeniedDetails(null);
       arrived(value === 'editor', targetPath); return;
     }
-    writeAddress(targetPath, mode); const start = ++epoch.current; setLoading(true); setMissing(null);
+    writeAddress(targetPath, mode); const start = ++epoch.current; pendingRoute.current = true; setLoading(true); setMissing(null);
     void (async () => {
       const result = await readAuthorizedProject(id, value, {
         session: selected => loadSession(activeToken.current, selected),
         workspace: selected => request<Workspace>(`/api/v1/projects/${encodeURIComponent(selected)}/workspace`, activeToken.current),
         isCurrent: approved => start === epoch.current && id === projectId.current && currentAuthorization.current === approved,
       });
-      if (start === epoch.current && id === projectId.current) { setWorkspace(workspaceWithSessionPermissions(result.workspace, result.session, true)); setTab(value); setNav('workbench'); setDenied(null); setAccessLost(false); arrived(value === 'editor', targetPath); }
+      if (start === epoch.current && id === projectId.current && currentAuthorization.current === result.session) { setWorkspace(workspaceWithSessionPermissions(result.workspace, result.session, true)); setTab(value); setNav('workbench'); setDenied(null); setAccessLost(false); arrived(value === 'editor', targetPath); }
     })().catch(error => {
       if (start === epoch.current && isRequestFailureCurrent(error, activeToken.current)) {
         armedLeave.current = false;
@@ -455,7 +478,7 @@ export default function App() {
         }
         report(error);
       }
-    }).finally(() => { if (start === epoch.current || !activeToken.current) setLoading(false); });
+    }).finally(() => { if (start === epoch.current || !activeToken.current) { pendingRoute.current = false; setLoading(false); } });
   }
   function navigate(value: string) {
     const route = value.startsWith('/') ? parseAppPath(value) : null;

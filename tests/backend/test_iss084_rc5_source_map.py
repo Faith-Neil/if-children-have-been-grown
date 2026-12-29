@@ -504,3 +504,144 @@ def test_no_onsite_fact_does_not_exempt_actual_remote_service():
     assert by_number["6.1"]["status"] == "verified"
     assert not workflow["requirements"][by_number["6.1"]["requirement_ids"][0]].get("service_conditional_exempted")
     assert {a["number"] for a in active_anchors(digest)} == {"6.1", "6.2"}
+
+
+DETACHED_WARRANTY_AND_MODAL_PARENT = """技术要求
+6.1 每季度一次驻场维护。
+现场人员须登记出入记录。
+（未要求驻场的标段不含本条）
+质保期不少于一年。
+供应商应提交质保报告。
+6.2 须提供远程技术支持。
+1. 需支持离线部署
+1.1 须提供安装包。
+2. 部署需求
+2.1 须提交部署配置清单。
+"""
+
+
+def test_detached_warranty_cuts_onsite_exemption_but_own_continuation_stays_scoped():
+    from icg.domain.requirement_mirror_outline import active_anchors
+    from icg.domain.technical_digest_outline import plan_technical_outline
+
+    workflow = _workflow([DETACHED_WARRANTY_AND_MODAL_PARENT])
+    apply_technical_extract(workflow, "f", [DETACHED_WARRANTY_AND_MODAL_PARENT], set())
+    digest = build_digest(workflow)
+    by_number = {anchor["number"]: anchor for anchor in digest["requirement_anchors"] if anchor["number"]}
+    onsite = by_number["6.1"]
+    onsite_child = next(a for a in digest["requirement_anchors"] if "出入记录" in a["text"])
+    warranty = next(a for a in digest["requirement_anchors"] if "质保期" in a["text"])
+    warranty_child = next(a for a in digest["requirement_anchors"] if "质保报告" in a["text"])
+    assert onsite["status"] == onsite_child["status"] == "exempted"
+    assert onsite_child["parent_id"] == onsite["id"]
+    assert warranty["status"] == warranty_child["status"] == "verified"
+    assert not warranty["parent_id"] and warranty_child["parent_id"] == warranty["id"]
+    assert warranty["digest_ids"] and warranty_child["digest_ids"]
+    assert not any(workflow["requirements"][rid].get("service_conditional_exempted")
+                   for rid in warranty["requirement_ids"])
+    assert by_number["6.2"]["status"] == "verified"
+    active_ids = {a["id"] for a in active_anchors(digest)}
+    assert {warranty["id"], warranty_child["id"], by_number["6.2"]["id"]} <= active_ids
+    assert not {onsite["id"], onsite_child["id"]} & active_ids
+    plan = plan_technical_outline(workflow)
+    assert plan["validation"]["passed"], plan
+    mounted = {rid for h in plan["headings"] for rid in h.get("requirement_ids") or []}
+    assert mounted.issuperset(warranty["requirement_ids"])
+
+
+def test_modal_xu_parent_keeps_own_obligation_but_demand_heading_has_only_children():
+    page = """服务要求
+1. 需支持离线部署
+1.1 须提供安装包。
+2. 部署需求
+2.1 须提交部署配置清单。
+"""
+    workflow = _workflow([page])
+    apply_technical_extract(workflow, "f", [page], set())
+    digest = build_digest(workflow)
+    by_number = {anchor["number"]: anchor for anchor in digest["requirement_anchors"]}
+    modal = by_number["1"]
+    assert not modal["heading_only"]
+    own = set(modal["requirement_ids"]) - set(by_number["1.1"]["requirement_ids"])
+    assert len(own) == 1
+    assert workflow["requirements"][next(iter(own))]["text"] == "需支持离线部署"
+    assert by_number["1.1"]["digest_ids"]
+    neutral = by_number["2"]
+    assert neutral["heading_only"]
+    assert neutral["requirement_ids"] == by_number["2.1"]["requirement_ids"]
+    assert not any(row["text"] == "部署需求" for row in workflow["requirements"].values())
+
+
+def test_actual_parse_plan_confirmation_does_not_hide_warranty_or_modal_parent():
+    from io import BytesIO
+    from docx import Document
+    from fastapi.testclient import TestClient
+    from icg_demo.main import create_app
+    from test_reference_flow import ProjectFlow, synthetic_history
+
+    with TestClient(create_app()) as client:
+        flow = ProjectFlow(client)
+        repo = client.app.state.service.repository
+        repo.transaction(lambda state: state.project_teams[flow.id].update(volume_mode="technical_only"))
+        document = Document()
+        tender = ("合成招标文件\n招标编号：SYNTH-001\n投标截止时间：2026-12-31T17:00:00+08:00\n"
+                  "服务期限：12个月\n" + DETACHED_WARRANTY_AND_MODAL_PARENT)
+        for line in tender.splitlines():
+            document.add_paragraph(line)
+        artifact = BytesIO()
+        document.save(artifact)
+        flow.upload(artifact.getvalue(), "合成义务清单.docx")
+        with synthetic_history():
+            result = flow.write("/parse", {})
+        assert result["job"]["status"] == "completed"
+        for row in flow.state()["requirements"]:
+            flow.write("/requirements/" + row["id"], {"status": "confirmed", "response_type": "comply"}, "PATCH")
+        for fact in flow.state()["facts"]:
+            flow.write("/facts/" + fact["id"], {"status": "confirmed"}, "PATCH")
+        flow.write("/parse/confirm", {})
+        first = flow.state()
+        outline = first["technical_outline"]
+        assert outline is not None and outline["outline_source"] == "requirement_mirror"
+        assert outline["plan_validation"]["anchor_audit"]["passed"]
+        snapshot = repo.read().workflows[flow.id]["tender_digest"]
+        by_number = {anchor["number"]: anchor for anchor in snapshot["requirement_anchors"] if anchor["number"]}
+        warranty = next(a for a in snapshot["requirement_anchors"] if "质保期" in a["text"])
+        modal = by_number["1"]
+        own_ids = set(modal["requirement_ids"]) - set(by_number["1.1"]["requirement_ids"])
+        assert own_ids and warranty["status"] == "verified"
+        mounted = {rid for h in outline["headings"] for rid in h.get("requirement_ids") or []}
+        assert own_ids <= mounted and set(warranty["requirement_ids"]) <= mounted
+        assert not mounted.intersection(by_number["6.1"]["exempted_requirement_ids"])
+        chapter = next(c for c in first["chapters"] if c["volume"] == "technical")
+        payload = {"scope": "technical", "chapters": [{"id": chapter["id"], "title": chapter["title"], "volume": "technical"}],
+                   "outline_title": outline["title"], "outline_headings": [
+                       {"level": h["level"], "title": h["title"], "task_id": h.get("task_id"),
+                        "requirement_ids": h.get("requirement_ids") or []} for h in outline["headings"]],
+                   "confirm_outline": True}
+        flow.write("/plan", payload)
+        assert flow.state()["plan_confirmed"]
+
+
+def test_detached_warranty_before_nested_numbered_sibling_remains_active():
+    from icg.domain.requirement_mirror_outline import active_anchors
+
+    page = """技术要求
+6.1 运维保障
+6.1.1 每季度一次驻场维护。
+（未要求驻场的标段不含本条）
+质保期不少于一年。
+6.1.2 须提供远程技术支持。
+6.2 日志分析
+"""
+    workflow = _workflow([page])
+    apply_technical_extract(workflow, "f", [page], set())
+    digest = build_digest(workflow)
+    by_number = {a["number"]: a for a in digest["requirement_anchors"] if a["number"]}
+    warranty = next(a for a in digest["requirement_anchors"] if "质保期" in a["text"])
+    assert by_number["6.1.1"]["status"] == "exempted"
+    assert by_number["6.1.2"]["status"] == "verified"
+    assert by_number["6.1"]["status"] == "verified" and by_number["6.1"]["heading_only"]
+    assert warranty["status"] == "verified" and not warranty["parent_id"]
+    assert warranty["digest_ids"] and all(not workflow["requirements"][rid].get("service_conditional_exempted")
+                                            for rid in warranty["requirement_ids"])
+    assert warranty["id"] in {a["id"] for a in active_anchors(digest)}

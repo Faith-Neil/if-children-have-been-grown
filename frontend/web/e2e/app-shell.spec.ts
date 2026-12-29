@@ -222,6 +222,148 @@ test('back/forward routing across global and project pages', async ({ page }) =>
   await expect(page.getByRole('tab', { name: '覆盖视图', selected: true })).toBeVisible();
 });
 
+test('rapid history return to a project supersedes delayed global authorization and data', async ({ page }) => {
+  await login(page, '/workbench');
+  await expect(page.getByTestId('enter-project-btn-alpha-project')).toBeVisible();
+  const sider = page.locator('.ant-pro-sider').first();
+  if (await sider.evaluate(element => element.classList.contains('ant-layout-sider-collapsed'))) {
+    await page.getByRole('button', { name: '收起或展开导航' }).click();
+    await expect(sider).not.toHaveClass(/ant-layout-sider-collapsed/);
+  }
+  await page.locator('.ant-pro-sider a[href="/knowledge"]').click();
+  await expect(page).toHaveURL(/\/knowledge$/);
+  await page.locator('.ant-pro-sider a[href="/workbench"]').click();
+  await expect(page).toHaveURL(/\/workbench$/);
+  await page.getByTestId('enter-project-btn-alpha-project').click();
+  await tab(page, '覆盖视图');
+  await expect(page.getByRole('tab', { name: /覆盖视图$/, selected: true })).toBeVisible();
+
+  // Hold old global authorization requests at a known boundary; they are neither failed nor
+  // mocked and can return valid responses after browser history has moved to the project again.
+  let globalReads = 0;
+  let releasedGlobal = 0;
+  let releaseGlobal!: () => void;
+  const globalGate = new Promise<void>(resolve => { releaseGlobal = resolve; });
+  await page.route('**/api/v1/session', async route => {
+    globalReads += 1;
+    await globalGate;
+    const response = await route.fetch();
+    await route.fulfill({ response });
+    releasedGlobal += 1;
+  });
+  let projectReads = 0;
+  page.on('request', request => {
+    const address = new URL(request.url());
+    if (address.pathname === '/api/v1/session' && address.searchParams.get('project_id') === 'alpha-project') projectReads += 1;
+  });
+  try {
+    await page.goBack(); // project overview
+    await page.goBack(); // workbench (held)
+    await expect(page).toHaveURL(/\/workbench$/);
+    await expect.poll(() => globalReads).toBe(1);
+    await page.goBack(); // knowledge (held)
+    await expect(page).toHaveURL(/\/knowledge$/);
+    await expect.poll(() => globalReads).toBe(2);
+    await page.goForward(); // workbench (held)
+    await expect(page).toHaveURL(/\/workbench$/);
+    await expect.poll(() => globalReads).toBe(3);
+    await page.goForward(); // project overview
+    await page.goForward(); // project coverage
+    await expect(page).toHaveURL(/\/projects\/alpha-project\/analyze$/);
+  } finally {
+    releaseGlobal();
+  }
+  await expect.poll(() => releasedGlobal).toBe(3);
+  await page.waitForLoadState('networkidle');
+  await expect(page.getByRole('tab', { name: /覆盖视图$/, selected: true })).toBeVisible();
+  await expect(page.getByTestId('project-header')).toBeVisible();
+  await expect(page.getByTestId('enter-project-btn-alpha-project')).toHaveCount(0);
+  expect(projectReads, 'return from an interrupted global route must revalidate project authority').toBeGreaterThan(0);
+});
+
+test('a late forbidden global session cannot revoke a newly loaded project route', async ({ page }) => {
+  const target = '/projects/alpha-project/analyze';
+  await login(page, target);
+  await expect(page.getByRole('tab', { name: /覆盖视图$/, selected: true })).toBeVisible();
+  const sider = page.locator('.ant-pro-sider').first();
+  if (await sider.evaluate(element => element.classList.contains('ant-layout-sider-collapsed'))) {
+    await page.getByRole('button', { name: '收起或展开导航' }).click();
+    await expect(sider).not.toHaveClass(/ant-layout-sider-collapsed/);
+  }
+  let pending = 0;
+  let released = 0;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/v1/session', async route => {
+    pending += 1;
+    await gate;
+    await route.fulfill({ status: 403, json: { code: 'FORBIDDEN', message: '合成旧页面访问拒绝' } });
+    released += 1;
+  });
+  try {
+    await page.locator('.ant-pro-sider a[href="/workbench"]').click();
+    await expect(page).toHaveURL(/\/workbench$/);
+    await expect.poll(() => pending).toBe(1);
+    await page.goBack();
+    await expect(page).toHaveURL(new RegExp(`${target}$`));
+    await expect(page.getByRole('tab', { name: /覆盖视图$/, selected: true })).toBeVisible();
+  } finally {
+    release();
+  }
+  await expect.poll(() => released).toBe(1);
+  await page.waitForLoadState('networkidle');
+  await expect(page.getByRole('tab', { name: /覆盖视图$/, selected: true })).toBeVisible();
+  await expect(page.getByTestId('project-header')).toBeVisible();
+  await expect(page.getByText('合成旧页面访问拒绝')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '退出' })).toBeVisible();
+});
+
+test('a settled intra-project tab switch neither duplicates nor drops a pending persisted reload', async ({ page, request }) => {
+  const authResult = await request.post('/api/v1/auth/login', { data: { username: 'alpha-manager', password: 'X_2026' } });
+  expect(authResult.ok()).toBeTruthy();
+  const auth = { Authorization: `Bearer ${(await authResult.json()).access_token}` };
+  const suffix = String(Date.now()).slice(-6);
+  const original = `路由保存前${suffix}`;
+  const changed = `路由保存后${suffix}`;
+  const created = await request.post('/api/v1/projects', { headers: auth, data: { name: original } });
+  expect(created.ok()).toBeTruthy();
+  const id = (await created.json()).id;
+  await login(page, `/projects/${id}/settings`);
+  const name = page.locator('#project-setting-basic #name');
+  const breadcrumb = page.getByTestId('topbar-breadcrumb-nav');
+  await expect(name).toHaveValue(original);
+  await expect(breadcrumb).toContainText(original);
+
+  let workspaceReads = 0;
+  let projectSessionReads = 0;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  page.on('request', req => {
+    const address = new URL(req.url());
+    if (address.pathname === '/api/v1/session' && address.searchParams.get('project_id') === id) projectSessionReads += 1;
+  });
+  await page.route(`**/api/v1/projects/${id}/workspace`, async route => {
+    workspaceReads += 1;
+    const response = await route.fetch();
+    await gate;
+    await route.fulfill({ response });
+  });
+  try {
+    await name.fill(changed);
+    await page.getByRole('button', { name: '保存基本信息' }).click();
+    await expect.poll(() => workspaceReads).toBe(1);
+    await tab(page, '概览');
+    await expect(page.getByRole('tab', { name: /概览$/, selected: true })).toBeVisible();
+    await expect(breadcrumb).toContainText(original);
+  } finally {
+    release();
+  }
+  await expect(breadcrumb).toContainText(changed);
+  await expect(page.getByRole('tab', { name: /概览$/, selected: true })).toBeVisible();
+  expect(workspaceReads, 'settled tab switches must not re-read workspace').toBe(1);
+  expect(projectSessionReads, 'only the mutation reload should revalidate scope').toBe(1);
+});
+
 test('light content keeps readable card backgrounds', async ({ page }) => {
   await login(page, '/workbench');
   const bg = await page.locator('.ant-card').first().evaluate(e => getComputedStyle(e).backgroundColor);

@@ -29,7 +29,9 @@ _TABLE_HEADER = re.compile(r"^(?:技术|服务|功能|需求|维保)(?:要求|�
 _TABLE_TITLE = re.compile(r"^(?:技术|服务|功能|需求|维保)(?:项目|名称|事项|项|项目名称)$|^(?:项目|名称|事项)$")
 _TABLE_DESCRIPTION = re.compile(r"^(?:技术|服务|功能|需求|维保)?(?:要求|内容|描述|说明|规格|标准)$|^详细要求$")
 _ACTION = re.compile(r"应当|必须|须|需|不得|不允许|禁止|提供|开展|进行|提交|确保|实施|完成|支持|保障|验收|质保")
-_EXPLICIT_DUTY = re.compile(r"应当|必须|须|不得|不允许|禁止|提供|开展|提交|确保|完成|\d|每(?:日|周|月|季度|年)")
+_EXPLICIT_DUTY = re.compile(
+    r"应当|必须|须|(?<![必所])需(?!求|方)|不得|不允许|禁止|提供|开展|提交|确保|完成|\d|每(?:日|周|月|季度|年)"
+)
 _INDEPENDENT_THEMES = tuple(re.compile(pattern) for pattern in (
     r"质保|保修", r"付款|支付|结算", r"验收|交付", r"分包|转包",
     r"驻场|现场", r"服务期限|服务期|履约期限|实施周期|工期",
@@ -346,29 +348,46 @@ def proven_conditional_exemption_anchors(pages: list[str], file_id: str, anchors
                 bisect_left(positions, (anchor["page"], anchor["end"])))
 
     # The pre-RC5 conditional parser recognizes dotted clause numbers, not
-    # every explicit checklist root. Its segment can run from 1.1 over later
-    # standalone items 2 and 3. Physical source anchors supply the missing
-    # boundaries: a different root is not covered by a preceding tail note.
-    numbered = [(span(anchor)[0], anchor) for anchor in anchors if anchor.get("number")]
+    # every explicit checklist root or detached unnumbered hard duty. A broad
+    # numbered segment can run beyond its onsite note into a standalone
+    # warranty/payment/acceptance clause. Actual physical anchor roots supply
+    # the missing boundaries; their explanatory children remain in the branch.
+    def detached_independent(anchor: dict) -> bool:
+        return (anchor.get("kind") == "independent_obligation"
+                and not anchor.get("number") and not anchor.get("parent_id"))
+
+    source_boundaries = [(span(anchor)[0], anchor) for anchor in anchors
+                         if anchor.get("number") or detached_independent(anchor)]
     bounded: list[tuple[int, int]] = []
     for left, right in covered:
-        within = [(start, anchor) for start, anchor in numbered if left <= start < right]
-        first = within[0][1] if within and within[0][0] == left else None
+        within = [(start, anchor) for start, anchor in source_boundaries if left <= start < right]
+        first = within[0][1] if within and within[0][0] == left and within[0][1].get("number") else None
         if not first:
             bounded.append((left, right))
             continue
         root_number = str(first["number"])
-        boundaries = [left] + [start for start, anchor in within[1:]
-                               if not str(anchor["number"]).startswith(root_number + ".")] + [right]
-        if len(boundaries) == 2:
+        starts = [(left, first)] + [
+            (start, anchor) for start, anchor in within[1:]
+            if detached_independent(anchor) or not str(anchor["number"]).startswith(root_number + ".")
+        ]
+        if len(starts) == 1:
             bounded.append((left, right))
             continue
-        for begin, finish in zip(boundaries, boundaries[1:]):
+        ends = [start for start, _ in starts[1:]] + [right]
+        for (begin, owner), finish in zip(starts, ends):
             # In a divided segment, only the source subclause with the actual
             # exclusion marker remains proof. Do not carry its exemption into
             # neighboring active obligations.
-            if re.search(r"不含本条|不适用本条|未要求驻场", source[begin:finish]):
-                bounded.append((begin, finish))
+            clause = source[begin:finish]
+            if not re.search(r"不含本条|不适用本条|未要求驻场", clause):
+                continue
+            if detached_independent(owner) and "未要求驻场" in clause:
+                # An onsite-specific tail note is not evidence to exempt a
+                # detached warranty or other independent, non-onsite duty.
+                operative = re.sub(r"(?:未要求|不要求|无需|非)驻场", "", clause)
+                if not re.search(r"驻场|驻点|现场值守|现场值班|现场驻守|现场(?:服务|维护|巡检|支持)", operative):
+                    continue
+            bounded.append((begin, finish))
 
     # A plain statement that the project does not require onsite staff is
     # not itself a clause-exclusion instruction. In particular it must not

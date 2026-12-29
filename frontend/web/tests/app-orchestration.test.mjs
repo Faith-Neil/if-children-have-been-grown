@@ -54,9 +54,9 @@ function contextFor(names) {
     currentSession: { current: { company_id: 'alpha', account_id: account.id } }, currentAuthorization: { current: session() },
     currentLibrary: { current: {} }, currentTemplates: { current: {} }, projectId: { current: 'p-one' },
     workspace: workspace(), tab: 'editor', nav: 'workbench', armedLeave: { current: false }, dirtyRef: { current: true }, editorDirty: true,
-    addressRef: { current: initialPath }, displayedPathRef: { current: initialPath }, indexRef: { current: 0 },
+    addressRef: { current: initialPath }, displayedPathRef: { current: initialPath }, pendingRoute: { current: false }, indexRef: { current: 0 },
     ignorePop: { current: false }, pendingLeave: { current: null }, prompting: { current: false },
-    confirmations: [], errors: [], modal: {}, message: {}, loading: false, missing: null, denied: null, deniedDetails: null, refreshes: 0,
+    confirmations: [], errors: [], modal: {}, message: {}, loading: false, missing: null, denied: null, deniedDetails: null, accessLost: false, refreshes: 0,
   };
   context.modal.confirm = options => { context.confirmations.push(options); };
   context.message.error = value => { context.errors.push(value); };
