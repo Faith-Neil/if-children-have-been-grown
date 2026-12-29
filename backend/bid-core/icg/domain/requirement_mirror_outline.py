@@ -28,6 +28,12 @@ def active_anchors(digest: dict) -> list[dict]:
             continue
         if anchor.get("volume") not in (None, "", "technical"):
             continue
+        if (anchor.get("status") == "exempted" and anchor.get("exempted_requirement_ids")
+                and anchor.get("exemption_reason") in {"service_conditional_exempted",
+                                                       "all_child_obligations_conditionally_exempted"}):
+            # The current source projection proved the physical exemption;
+            # retain its audit record but never mount an inapplicable duty.
+            continue
         refs = set(str(ref) for ref in anchor.get("digest_ids") or []) & tech_refs
         refs.update(by_rid[rid] for rid in anchor.get("requirement_ids") or [] if rid in by_rid)
         # Don't let a nontechnical/constraint-only anchor become a writing leaf.

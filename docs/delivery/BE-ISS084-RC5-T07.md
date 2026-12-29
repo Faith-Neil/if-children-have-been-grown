@@ -15,3 +15,6 @@
 - 限制：Word 样式、真实评分可达性与人工重分页未现场复验；内部 trace 歧义显式待核，未声称全样本严格匹配。
 - 状态最高 in-review，不建议 PM 标 done。没有真实环境访问、部署或自动合并。
 - PRD/ROADMAP/ARCHITECTURE/Issue/任务卡/TASK_BOARD/PROJECT_STATUS/DOCUMENT_INDEX：已登记 RC5 业务质量收敛及阶段边界；不扩大业务范围，不关闭既有 Issue。
+
+
+2026-12-30 PR #93 评审收口：Devin Review：正式产物复用来源驱动付款核验，合法二/三季度等完整计划不误拒；未授权或不完整承诺仍按门禁拦截。 验证记录见 [RC5 验证](../testing/iss084-rc5-field-verification.md)，状态仍 in-review。

@@ -22,9 +22,9 @@ class PaymentEvent:
 
 _CN_ORDINAL = dict(zip("一二三四五六七八九", range(1, 10)))
 _EVENT = re.compile(r"(?:(?:第\s*)?([一二三四1234])\s*季度|(?i:Q)([1-4])\b|第\s*([一二三四五六七八九1-9])\s*期)")
-_PERCENT = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?)\s*[%％]")
-_PAYMENT_WORD = re.compile(r"付款|支付|款项|合同价款|合同金额|付清|支付比例")
-_PAYMENT_HEADING = re.compile(r"(?:分期付款|付款计划|付款方式|付款安排|付款比例|支付计划|支付方式|支付安排|支付比例|付款节点)")
+_PERCENT = re.compile(r"(?<![\d.])([+＋\-−－]?\s*\d+(?:\.\d+)?)\s*[%％]")
+_PAYMENT_WORD = re.compile(r"付款|支付|款项|合同价款|合同金额|付清|支付比例|结算")
+_PAYMENT_HEADING = re.compile(r"(?:分期付款|付款计划|付款方式|付款安排|付款比例|付款条件|支付计划|支付方式|支付安排|支付比例|支付条件|付款节点|结算方式|结算条件|结算计划)")
 _OTHER_PERCENT = re.compile(r"可用率|可用性|成功率|满意度|完成率|通过率|故障率|利用率|阈值|得分率")
 
 
@@ -72,14 +72,42 @@ def payment_events(text: str) -> list[PaymentEvent]:
             continue
         ratio = percentages[0]
         numeral = next(raw for raw in hit.groups() if raw)
+        # Preserve explicit signs (including typographic minus) rather than
+        # accidentally turning a negative source or draft ratio positive.
+        percentage = Decimal(re.sub(r"\s+", "", ratio.group(1)).translate(str.maketrans("＋−－", "+--")))
         events.append(PaymentEvent("installment" if hit.group(3) else "quarter",
-            _ordinal(numeral), Decimal(ratio.group(1)), (hit.start(), hit.end() + ratio.end())))
+            _ordinal(numeral), percentage, (hit.start(), hit.end() + ratio.end())))
     return events
 
 
+def _complete_vector(events: list[PaymentEvent]) -> tuple[str, tuple[tuple[int, Decimal], ...]] | None:
+    """A source plan is complete when its own ordered events total exactly 100%.
+
+    Calendar quarters are labels, not a compulsory four-payment year. A source
+    may legitimately pay once, or pay during only two or three quarters; it may
+    also skip a quarter. Installments remain sequential from first to last.
+    """
+    if not events:
+        return None
+    kind = events[0].period_kind
+    if any(e.period_kind != kind or not 0 <= e.percentage <= 100 for e in events):
+        return None
+    vector = tuple((e.number, e.percentage) for e in events)
+    periods = [number for number, _ in vector]
+    if periods != sorted(set(periods)) or sum(p for _, p in vector) != 100:
+        return None
+    if kind == "installment" and periods != list(range(1, len(vector) + 1)):
+        return None
+    return kind, vector
+
+
 def _payment_groups(text: str, events: list[PaymentEvent]) -> list[list[PaymentEvent]]:
-    """Keep repeated schedules distinct. A fresh period 1 or payment heading
-    starts another plan, never an eight-event extension of the first one.
+    """Separate genuinely repeated plans, not duplicate or reversed events.
+
+    A new explicit plan heading is a boundary. A restarted ordinal after a
+    complete schedule and a sentence/line boundary is also a new plan. Merely
+    encountering a second period 1 (or changing period kind) in the same plan
+    must not silently split an invalid vector into authorized individual events.
     """
     groups: list[list[PaymentEvent]] = []
     current: list[PaymentEvent] = []
@@ -87,9 +115,13 @@ def _payment_groups(text: str, events: list[PaymentEvent]) -> list[list[PaymentE
         if current:
             previous = current[-1]
             between = text[previous.span[1]:event.span[0]]
-            if (event.number == 1 or event.period_kind != previous.period_kind
-                    or (re.search(r"(?m)^\s*#{1,6}\s+[^\n]*(?:付款|支付)", between)
-                        and not re.search(r"(?m)^\s*\|", between))):
+            heading = bool(_PAYMENT_HEADING.search(between))
+            # A repeated payment column label in successive table rows is not
+            # proof of a new plan; a genuine separate heading is.
+            heading = heading and not re.search(r"(?m)^\s*\|", between)
+            restarted = (event.number == current[0].number and event.period_kind == current[0].period_kind
+                         and _complete_vector(current) is not None and re.search(r"[。；;\n]", between))
+            if heading or restarted:
                 groups.append(current)
                 current = []
         current.append(event)
@@ -107,34 +139,44 @@ def payment_findings(body: str, source_texts: Iterable[str], protected: list[tup
         for event in parsed:
             source_events.setdefault((event.period_kind, event.number), set()).add(event.percentage)
         for events in _payment_groups(text, parsed):
-            if len(events) < 2:
-                continue
-            kind = events[0].period_kind
-            if (kind == "quarter" and len(events) != 4) or any(e.period_kind != kind for e in events):
-                continue
-            vector = tuple((e.number, e.percentage) for e in events)
-            if [q for q, _ in vector] == list(range(1, len(vector) + 1)) and sum(p for _, p in vector) == 100:
-                vectors.add((kind, vector))
+            complete = _complete_vector(events)
+            if complete is not None:
+                vectors.add(complete)
     # Multiple distinct source vectors, or no complete one, are not authorization.
     expected_kind, expected = next(iter(vectors)) if len(vectors) == 1 else ("", ())
+    # A contradictory partial authoritative row must not silently disappear
+    # merely because another source contains a complete vector.
+    expected_events = {(expected_kind, number): {percentage} for number, percentage in expected}
+    # A further event beyond the complete 100% vector, including a conflicting
+    # period kind, also makes the authoritative schedule ambiguous. This
+    # evaluator supports only one unambiguous active payment plan; independently
+    # scoped schedules require explicit source scope, not a guessed allocation.
+    ambiguous_source = len(vectors) > 1 or (bool(expected) and source_events != expected_events)
+    if ambiguous_source:
+        expected_kind, expected = "", ()
     draft = [event for event in payment_events(body)
              if not any(a <= event.span[0] and event.span[1] <= b for a, b in protected)]
     findings = []
+    previous_end = 0
     for plan in _payment_groups(body, draft):
         periods = tuple((event.number, event.percentage) for event in plan)
         same_kind = bool(expected_kind) and all(event.period_kind == expected_kind for event in plan)
         start, end = plan[0].span[0], plan[-1].span[1]
-        context = body[max(0, start - 40):end]
-        complete_plan = (len(plan) >= 3 or (len(plan) >= 2 and bool(_PAYMENT_HEADING.search(context)))
-                         or bool(_PAYMENT_HEADING.search(context)
-                                 and re.search(r"分\s*[一二三四五六七八九\d]+\s*期", context)))
+        context = body[max(previous_end, start - 40):end]
+        previous_end = end
+        complete_plan = len(plan) >= 3 or bool(_PAYMENT_HEADING.search(context)) or _complete_vector(plan) is not None
+        # Even a partial list must retain the source order and contain each
+        # explicitly asserted event at most once.
+        ordered_unique = len(plan) == len({e.number for e in plan}) and [e.number for e in plan] == sorted(e.number for e in plan)
         if expected:
             # A partial event is still a real contractual assertion. "第一期"
             # cannot inherit the amount of "第一季度" merely because both are 1.
             wrong_value = not same_kind or any(dict(expected).get(event.number) != event.percentage for event in plan)
         else:
             wrong_value = any(source_events.get((event.period_kind, event.number)) != {event.percentage} for event in plan)
-        wrong_vector = complete_plan and (not same_kind or periods != expected)
+        wrong_value = wrong_value or any(not 0 <= event.percentage <= 100 for event in plan)
+        wrong_vector = ((complete_plan and (not same_kind or periods != expected))
+                        or not ordered_unique or ambiguous_source)
         if not (wrong_value or wrong_vector):
             continue
         findings.append({"span": [start, end], "excerpt": body[start:end], "semantic": "payment_schedule",

@@ -15,3 +15,6 @@
 - 限制：未执行真实模型大纲、制造高密度负载、实际源 8 项；未证语义或真正歧义仍阻断。
 - 状态最高 in-review，不建议 PM 标 done。没有真实环境访问、部署或自动合并。
 - PRD/ROADMAP/ARCHITECTURE/Issue/任务卡/TASK_BOARD/PROJECT_STATUS/DOCUMENT_INDEX：已登记 RC5 业务质量收敛及阶段边界；不扩大业务范围，不关闭既有 Issue。
+
+
+2026-12-30 PR #93 评审收口：Devin Review：双锚点目录及确认不挂载已核实的条件豁免锚，同时保留独立短清单叶子；其他未核实或未豁免的必答项继续阻断，无条件静默降级。 验证记录见 [RC5 验证](../testing/iss084-rc5-field-verification.md)，状态仍 in-review。

@@ -153,3 +153,9 @@ PRD/ROADMAP/ARCHITECTURE 影响：对既有生成、检验、编辑与输出主�
 设计依据：[RC5 现场质量与双锚点实施设计](../docs/superpowers/specs/2026-12-29-iss084-rc5-field-convergence.md)。
 
 阶段质量：八张开发卡 in-review。原 main 浏览器自动 dirty/草稿问题已有红绿对照，本章问题读取本地合成五次暖 GET 中位约 1189→91 ms；源、承诺、双锚点、检索、输出经过合成定向。独立 [QA](../docs/testing/iss084-rc5-qa-stage.md) 与 [PD](../docs/testing/iss084-rc5-pd-review.md) 不建议 PM done。完整 CI/MySQL、模型、四样本和 Word 真机尚不可放行。
+
+## RC5 PR #93 Devin Review 边界回归（2026-12-30）
+
+旧候选 `d46892e` 的远端 CI 5/5 完成（后端 2913 passed / 58 skipped、MySQL 47/47、前端 857/857、E2E 65 passed / 1 skipped）。同一候选随后收到三项审查：已按标段条件豁免的驻场义务因物理锚未同步豁免而阻断、无子项的短显性服务清单误认结构标题、合法二/三季度完整付款计划因固定四季度假设被正式门禁拒绝。登记在原 T03/T05 与 T04/T07；继续 in-review，修复后重新完整 CI。不得降低未豁免义务、来源歧义、付款一致性与正式导出门禁；没有现场部署授权。
+
+三项已在原任务内修复，来源独立组合 143/143、最终 Claim/正式门禁专项 50/50、完整 CI 待复跑；验收详见 [RC5 验证记录](../docs/testing/iss084-rc5-field-verification.md)。

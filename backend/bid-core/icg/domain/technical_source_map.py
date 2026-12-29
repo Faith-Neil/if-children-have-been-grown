@@ -6,6 +6,7 @@ the projection links current active requirement IDs and reports missing links.
 """
 from __future__ import annotations
 
+from bisect import bisect_left
 import hashlib
 import re
 from typing import Any
@@ -28,6 +29,11 @@ _TABLE_HEADER = re.compile(r"^(?:技术|服务|功能|需求|维保)(?:要求|�
 _TABLE_TITLE = re.compile(r"^(?:技术|服务|功能|需求|维保)(?:项目|名称|事项|项|项目名称)$|^(?:项目|名称|事项)$")
 _TABLE_DESCRIPTION = re.compile(r"^(?:技术|服务|功能|需求|维保)?(?:要求|内容|描述|说明|规格|标准)$|^详细要求$")
 _ACTION = re.compile(r"应当|必须|须|需|不得|不允许|禁止|提供|开展|进行|提交|确保|实施|完成|支持|保障|验收|质保")
+_EXPLICIT_DUTY = re.compile(r"应当|必须|须|不得|不允许|禁止|提供|开展|提交|确保|完成|\d|每(?:日|周|月|季度|年)")
+_INDEPENDENT_THEMES = tuple(re.compile(pattern) for pattern in (
+    r"质保|保修", r"付款|支付|结算", r"验收|交付", r"分包|转包",
+    r"驻场|现场", r"服务期限|服务期|履约期限|实施周期|工期",
+))
 _STRONG_OBLIGATION = re.compile(
     r"(?:不得|不允许|禁止|严禁).{0,24}(?:转包|分包)|(?:主体|主要|核心).{0,20}(?:不得|不允许|禁止|严禁).{0,10}(?:转包|分包)"
     r"|(?:验收|总结|交付).{0,24}(?:报告|记录|说明).{0,35}(?:应|须|需|必须|包含|说明|提交|载明)"
@@ -239,17 +245,41 @@ def scan_requirement_anchors(pages: list[str], file_id: str) -> list[dict]:
                                             title=title, text=description.strip() if sep and description.strip() else body,
                                             kind="explicit_requirement", parent_id=parent)
                     anchor["heading_only"] = bool(not sep and len(body) <= 32
-                                                  and not _ACTION.search(body) and not re.search(r"[，。；！?？]", body))
+                                                  and not _EXPLICIT_DUTY.search(body) and not re.search(r"[，。；！?？]", body))
                     result.extend(_split_mixed_subcontract(anchor))
                     parents[number] = anchor["id"]
                     active_anchor = anchor["id"]
                     continue
             is_child_prose = bool(in_requirements and active_anchor and len(line) >= 8 and _ACTION.search(line))
-            if (_STRONG_OBLIGATION.search(line) or _GLOBAL_DURATION.search(line) or is_child_prose) and not _OPTIONAL.search(line):
-                result.extend(_split_mixed_subcontract(_source_anchor(
-                    file_id, page_no, line_no, start, end, line, number="", title=line,
-                    text=line, kind="independent_obligation", parent_id=active_anchor if in_requirements else None,
-                )))
+            independent = bool(_STRONG_OBLIGATION.search(line) or _GLOBAL_DURATION.search(line))
+            if (independent or is_child_prose) and not _OPTIONAL.search(line):
+                parent = next((item for item in reversed(result) if item["id"] == active_anchor), None) if in_requirements else None
+                # A separate warranty/payment/subcontract/acceptance obligation
+                # does not turn the preceding short checklist item into a mere
+                # heading. Attach only where the source title names that theme.
+                if independent and parent and not any(pattern.search(line) and pattern.search(parent["title"])
+                                                        for pattern in _INDEPENDENT_THEMES):
+                    parent = None
+                child = _source_anchor(file_id, page_no, line_no, start, end, line, number="", title=line,
+                                       text=line, kind="independent_obligation", parent_id=parent["id"] if parent else None)
+                if parent and child["volume"] != parent["volume"]:
+                    child["parent_id"] = None
+                result.extend(_split_mixed_subcontract(child))
+                if in_requirements and not child.get("parent_id"):
+                    # A detached hard clause starts a new source context.
+                    # Subsequent prose may explain its scope, not revive the
+                    # preceding numbered checklist item as an empty heading.
+                    active_anchor = child["id"]
+    # A bare short label is only a heading when there is real source
+    # hierarchy beneath it. A numbered checklist such as “1. 数据库巡检”
+    # with the next item at the same level is itself an obligation.
+    anchor_by_id = {anchor["id"]: anchor for anchor in result}
+    parents_with_children = {anchor["parent_id"] for anchor in result if anchor.get("parent_id") in anchor_by_id
+                             and anchor["volume"] == anchor_by_id[anchor["parent_id"]]["volume"]
+                             and anchor["kind"] in {"explicit_requirement", "independent_obligation"}}
+    for anchor in result:
+        if anchor.get("heading_only") and anchor["id"] not in parents_with_children:
+            anchor["heading_only"] = False
     return result
 
 
@@ -266,9 +296,101 @@ def anchor_matches_source(anchor: dict, source: dict, pages: list[str]) -> bool:
     return _compact(pages[anchor["page"] - 1]).count(quote) == 1
 
 
-def _active(row: dict) -> bool:
+def _effective_row(row: dict) -> bool:
     return not (row.get("merged_into") or row.get("effective_status") == "superseded"
-                or row.get("status") == "rejected" or row.get("service_conditional_exempted"))
+                or row.get("status") == "rejected")
+
+
+def _active(row: dict) -> bool:
+    return _effective_row(row) and not row.get("service_conditional_exempted")
+
+
+_EXEMPT_IGNORE = re.compile(r"[\s，,、；;。()（）:：|]")
+
+
+def proven_conditional_exemption_anchors(pages: list[str], file_id: str, anchors: list[dict]) -> set[str]:
+    """Prove a physical anchor is inside a current source conditional exemption.
+
+    Reuse the existing conditional-coverage parser, but map its segments back
+    to unique occurrences in the active file after format-zone exclusion.
+    Identical words on another page or in another clause are not evidence.
+    """
+    from icg.domain.technical_clause_extract import format_zone_offsets
+    from icg.domain.technical_fact_prefill import exempted_conditional_segments
+
+    shim = {"files": {file_id: {"file_role": "tender", "pages": [{"text": page} for page in pages]}}}
+    segments = exempted_conditional_segments(shim)
+    if not segments or not anchors:
+        return set()
+    positions: list[tuple[int, int]] = []
+    chars: list[str] = []
+    zones = format_zone_offsets(pages)
+    for page_no, page in enumerate(pages, 1):
+        ranges = zones[page_no - 1]
+        for offset, char in enumerate(page):
+            if _EXEMPT_IGNORE.fullmatch(char) or any(start <= offset < end for start, end in ranges):
+                continue
+            positions.append((page_no, offset))
+            chars.append(char)
+    source = "".join(chars)
+    covered: list[tuple[int, int]] = []
+    for segment in segments:
+        key = _EXEMPT_IGNORE.sub("", segment)
+        if not key:
+            continue
+        start = source.find(key)
+        if start >= 0 and source.find(key, start + 1) < 0:
+            covered.append((start, start + len(key)))
+    def span(anchor: dict) -> tuple[int, int]:
+        return (bisect_left(positions, (anchor["page"], anchor["start"])),
+                bisect_left(positions, (anchor["page"], anchor["end"])))
+
+    # The pre-RC5 conditional parser recognizes dotted clause numbers, not
+    # every explicit checklist root. Its segment can run from 1.1 over later
+    # standalone items 2 and 3. Physical source anchors supply the missing
+    # boundaries: a different root is not covered by a preceding tail note.
+    numbered = [(span(anchor)[0], anchor) for anchor in anchors if anchor.get("number")]
+    bounded: list[tuple[int, int]] = []
+    for left, right in covered:
+        within = [(start, anchor) for start, anchor in numbered if left <= start < right]
+        first = within[0][1] if within and within[0][0] == left else None
+        if not first:
+            bounded.append((left, right))
+            continue
+        root_number = str(first["number"])
+        boundaries = [left] + [start for start, anchor in within[1:]
+                               if not str(anchor["number"]).startswith(root_number + ".")] + [right]
+        if len(boundaries) == 2:
+            bounded.append((left, right))
+            continue
+        for begin, finish in zip(boundaries, boundaries[1:]):
+            # In a divided segment, only the source subclause with the actual
+            # exclusion marker remains proof. Do not carry its exemption into
+            # neighboring active obligations.
+            if re.search(r"不含本条|不适用本条|未要求驻场", source[begin:finish]):
+                bounded.append((begin, finish))
+
+    # A plain statement that the project does not require onsite staff is
+    # not itself a clause-exclusion instruction. In particular it must not
+    # consume a real remote-support obligation that shares that sentence.
+    # Explicit “不含本条/不适用本条” directives and true onsite obligations
+    # remain governed by the existing conditional parser.
+    usable: list[tuple[int, int]] = []
+    for left, right in bounded:
+        clause = source[left:right]
+        if "未要求驻场" in clause and not re.search(r"不含本条|不适用本条", clause):
+            operative = re.sub(r"(?:未要求|不要求|无需|非)驻场", "", clause)
+            if not re.search(r"驻场|驻点|现场值守|现场值班|现场驻守|现场(?:服务|维护|巡检|支持)", operative):
+                continue
+        usable.append((left, right))
+
+    exempted: set[str] = set()
+    for anchor in anchors:
+        start, end = span(anchor)
+        if (start < end and source[start:end] == _EXEMPT_IGNORE.sub("", anchor["quote"])
+                and any(left <= start and end <= right for left, right in usable)):
+            exempted.add(anchor["id"])
+    return exempted
 
 
 _CONTEXTUAL_DURATION_LINE = re.compile(
@@ -327,7 +449,9 @@ def build_source_map(workflow: dict, digest: dict) -> dict:
     matrix rows. The source coordinates are rechecked on every projection.
     """
     files = workflow.get("files") or {}
-    rows = [row for row in (workflow.get("requirements") or {}).values() if isinstance(row, dict) and _active(row)]
+    effective_rows = [row for row in (workflow.get("requirements") or {}).values()
+                      if isinstance(row, dict) and _effective_row(row)]
+    rows = [row for row in effective_rows if _active(row)]
     from icg.domain.tender_files import order
     known_files = {identity: record for identity, record in files.items() if isinstance(record, dict)}
     file_order = order({"files": known_files})
@@ -347,30 +471,50 @@ def build_source_map(workflow: dict, digest: dict) -> dict:
     anchors: list[dict] = []
     unresolved: list[dict] = []
     candidates_by_page: dict[tuple[str, int], list[tuple[dict, dict]]] = {}
-    for row in rows:
+    for row in effective_rows:
         for source in [row.get("source") or {}, *(row.get("sources") or [])]:
             if isinstance(source, dict) and isinstance(source.get("page"), int):
                 key = (str(source.get("file_id") or ""), source["page"])
                 candidates_by_page.setdefault(key, []).append((row, source))
     for file_id, pages in pages_by_file.items():
-        for anchor in scan_requirement_anchors(pages, file_id):
+        source_anchors = scan_requirement_anchors(pages, file_id)
+        proven_exemptions = proven_conditional_exemption_anchors(pages, file_id, source_anchors)
+        for anchor in source_anchors:
             matched_by_id = {
                 row["id"]: row for row, source in candidates_by_page.get((file_id, anchor["page"]), [])
                 if anchor_matches_source(anchor, source, pages)
             }
-            matched = list(matched_by_id.values())
+            matched = [row for row in matched_by_id.values() if _active(row)]
+            exempted_ids = [row["id"] for row in matched_by_id.values()
+                            if row.get("service_conditional_exempted") and not row.get("source_stale")
+                            and not row.get("unreadable")]
             # Anchor title/number originate from the document, not model text.
             entry = {**anchor, "file_version": active_files[file_id].get("version_no", 1),
                      "requirement_ids": [row["id"] for row in matched],
                      "digest_ids": [digest_ids[str(row["id"])] for row in matched if str(row["id"]) in digest_ids],
                      "status": "verified" if matched and not anchor.get("unresolved_reason") else "unresolved"}
             if not matched:
-                fact_ids = _confirmed_contextual_fact_ids(anchor, workflow, pages)
-                if fact_ids:
-                    entry.update(status="verified", contextual_fact=True, fact_ids=fact_ids)
+                if exempted_ids and anchor["id"] in proven_exemptions and not anchor.get("unresolved_reason"):
+                    entry.update(status="exempted", exemption_reason="service_conditional_exempted",
+                                 exempted_requirement_ids=exempted_ids)
+                else:
+                    fact_ids = _confirmed_contextual_fact_ids(anchor, workflow, pages)
+                    if fact_ids:
+                        entry.update(status="verified", contextual_fact=True, fact_ids=fact_ids)
             anchors.append(entry)
     anchor_by_id = {anchor["id"]: anchor for anchor in anchors}
+    children: dict[str, list[dict]] = {}
+    for anchor in anchors:
+        if anchor.get("parent_id"):
+            children.setdefault(anchor["parent_id"], []).append(anchor)
     for child in reversed(anchors):
+        descendants = children.get(child["id"]) or []
+        if (child.get("heading_only") and not child["requirement_ids"] and not child.get("unresolved_reason")
+                and descendants and all(item["status"] == "exempted" for item in descendants)):
+            ids = list(dict.fromkeys(rid for item in descendants for rid in item.get("exempted_requirement_ids") or []))
+            if ids:
+                child.update(status="exempted", exemption_reason="all_child_obligations_conditionally_exempted",
+                             exempted_requirement_ids=ids)
         parent = anchor_by_id.get(child.get("parent_id"))
         if parent and child["status"] == "verified":
             for field in ("requirement_ids", "digest_ids"):

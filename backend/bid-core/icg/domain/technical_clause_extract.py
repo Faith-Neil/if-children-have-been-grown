@@ -2144,11 +2144,20 @@ def apply_technical_extract(
     shim = {"files": {file_id: {"file_role": "tender", "pages": [{"text": page} for page in pages]}}}
     exempted_segments = exempted_conditional_segments(shim)
     if exempted_segments:
+        from icg.domain.technical_source_map import proven_conditional_exemption_anchors
+        proven = proven_conditional_exemption_anchors(pages, file_id, source_anchors)
         compact_segments = [re.sub(r"[\s，,、；;。()（）:：|]+", "", seg) for seg in exempted_segments]
         for row in workflow["requirements"].values():
-            if not row.get("technical_clause") or row.get("service_conditional_exempted"):
+            source = row.get("source") or {}
+            if (not row.get("technical_clause") or row.get("service_conditional_exempted")
+                    or str(source.get("file_id") or "") != str(file_id)):
                 continue
-            quote = str((row.get("source") or {}).get("quote") or row.get("text") or "")
+            source_anchor = source.get("requirement_anchor")
+            if isinstance(source_anchor, dict):
+                if source_anchor.get("id") in proven:
+                    row["service_conditional_exempted"] = True
+                continue
+            quote = str(source.get("quote") or row.get("text") or "")
             needle = re.sub(r"[\s，,、；;。()（）:：|]+", "", quote)
             if len(needle) < 6:
                 continue

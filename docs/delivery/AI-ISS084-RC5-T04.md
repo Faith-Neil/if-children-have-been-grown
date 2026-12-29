@@ -15,3 +15,6 @@
 - 限制：语义判定仍需实际原文与模型复验，不能把空扫描或未接真实模型认定成功。
 - 状态最高 in-review，不建议 PM 标 done。没有真实环境访问、部署或自动合并。
 - PRD/ROADMAP/ARCHITECTURE/Issue/任务卡/TASK_BOARD/PROJECT_STATUS/DOCUMENT_INDEX：已登记 RC5 业务质量收敛及阶段边界；不扩大业务范围，不关闭既有 Issue。
+
+
+2026-12-30 PR #93 评审收口：Devin Review：付款完整计划依实际来源的事件种类、顺序、比例及合计 100% 判定，而非固定四季度。重复/漏项/错序/矛盾来源仍阻断。 验证记录见 [RC5 验证](../testing/iss084-rc5-field-verification.md)，状态仍 in-review。

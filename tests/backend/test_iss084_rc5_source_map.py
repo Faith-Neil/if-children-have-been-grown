@@ -290,3 +290,217 @@ def test_actual_legacy_plan_route_keeps_confirmed_duration_fact_context():
         assert contextual["status"] == "verified" and contextual["contextual_fact"]
         assert contextual["fact_ids"] and not contextual["requirement_ids"] and not contextual["digest_ids"]
         assert workflow["technical_outline"]["outline_mode"] == "scoring_mirror"
+
+
+CONDITIONAL_AND_CHECKLIST = """技术要求
+6.1 数据库巡检
+6.2 现场支持：每季度一次驻场维护。
+（未要求驻场的标段不含本条）
+6.3 现场支持：每季度一次驻场维护。
+6.4 设备调优
+6.5 实施前须提供远程技术支持并提交记录。
+"""
+
+
+def test_conditional_source_exempts_only_exact_physical_duty_not_same_name_sibling():
+    from icg.domain.requirement_mirror_outline import active_anchors
+    from icg.domain.technical_digest_outline import plan_technical_outline
+
+    workflow = _workflow([CONDITIONAL_AND_CHECKLIST])
+    apply_technical_extract(workflow, "f", [CONDITIONAL_AND_CHECKLIST], set())
+    digest = build_digest(workflow)
+    by_number = {anchor["number"]: anchor for anchor in digest["requirement_anchors"]}
+    exempt = by_number["6.2"]
+    active = by_number["6.3"]
+    assert exempt["status"] == "exempted" and exempt["exemption_reason"] == "service_conditional_exempted"
+    assert exempt["exempted_requirement_ids"] and not exempt["digest_ids"] and not exempt["requirement_ids"]
+    exempted_row = workflow["requirements"][exempt["exempted_requirement_ids"][0]]
+    assert exempted_row["service_conditional_exempted"]
+    assert exempted_row["source"]["quote"] == exempt["quote"]
+    assert active["status"] == "verified" and active["requirement_ids"] and active["digest_ids"]
+    active_row = workflow["requirements"][active["requirement_ids"][0]]
+    assert not active_row.get("service_conditional_exempted")
+    assert by_number["6.1"]["text"] == "数据库巡检" and by_number["6.1"]["digest_ids"]
+    assert by_number["6.4"]["text"] == "设备调优" and by_number["6.4"]["digest_ids"]
+    assert all(item["number"] != "6.2" for item in active_anchors(digest))
+    assert not any(item.get("anchor_id") == exempt["id"] for item in digest["source_map"]["unresolved"])
+    plan = plan_technical_outline(workflow)
+    assert plan["validation"]["passed"], plan
+    assert exempted_row["id"] not in {rid for h in plan["headings"] for rid in h.get("requirement_ids") or []}
+    assert active_row["id"] in {rid for h in plan["headings"] for rid in h.get("requirement_ids") or []}
+
+    # A stale, unproven flag on the same-name active row is NOT a verified
+    # exemption and may not suppress its source anchor from confirmation.
+    active_row["service_conditional_exempted"] = True
+    digest = build_digest(workflow)
+    assert next(a for a in digest["requirement_anchors"] if a["number"] == "6.3")["status"] == "unresolved"
+    failed = plan_technical_outline(workflow)
+    assert not failed["headings"] and workflow["outline_model_error"]["stage"] == "anchors"
+
+
+def test_actual_parent_heading_requires_real_hierarchy_and_mixed_exempt_children():
+    from icg.domain.requirement_mirror_outline import active_anchors
+
+    page = """技术要求
+1. 数据库巡检
+2. 现场保障任务
+2.1 现场支持：每季度一次驻场维护。
+（未要求驻场的标段不含本条）
+2.2 远程支持：须提供远程维护并提交记录。
+3. 设备调优
+"""
+    workflow = _workflow([page])
+    apply_technical_extract(workflow, "f", [page], set())
+    digest = build_digest(workflow)
+    by_number = {anchor["number"]: anchor for anchor in digest["requirement_anchors"]}
+    assert not by_number["1"]["heading_only"] and not by_number["3"]["heading_only"]
+    assert by_number["1"]["digest_ids"] and by_number["3"]["digest_ids"]
+    assert by_number["2"]["heading_only"] and by_number["2"]["status"] == "verified"
+    assert by_number["2.1"]["status"] == "exempted" and by_number["2.2"]["status"] == "verified"
+    assert by_number["2"]["requirement_ids"] == by_number["2.2"]["requirement_ids"]
+    assert {a["number"] for a in active_anchors(digest)} == {"1", "2", "2.2", "3"}
+
+
+def test_all_exempt_structural_parent_keeps_audit_but_no_empty_outline_leaf():
+    from icg.domain.requirement_mirror_outline import active_anchors
+
+    page = """技术要求
+1. 现场值守
+1.1 每季度一次驻场维护。
+（未要求驻场的标段不含本条）
+2. 数据库巡检
+3. 须提供远程技术支持。
+"""
+    workflow = _workflow([page])
+    apply_technical_extract(workflow, "f", [page], set())
+    digest = build_digest(workflow)
+    by_number = {anchor["number"]: anchor for anchor in digest["requirement_anchors"]}
+    assert by_number["1"]["heading_only"] and by_number["1"]["status"] == "exempted"
+    assert by_number["1"]["exemption_reason"] == "all_child_obligations_conditionally_exempted"
+    assert by_number["1"]["exempted_requirement_ids"] == by_number["1.1"]["exempted_requirement_ids"]
+    assert {a["number"] for a in active_anchors(digest)} == {"2", "3"}
+
+
+def test_actual_parse_and_confirm_preserves_short_checklist_excludes_conditional_duty():
+    from io import BytesIO
+    from docx import Document
+    from fastapi.testclient import TestClient
+    from icg_demo.main import create_app
+    from test_reference_flow import ProjectFlow, synthetic_history
+
+    with TestClient(create_app()) as client:
+        flow = ProjectFlow(client)
+        repo = client.app.state.service.repository
+        repo.transaction(lambda state: state.project_teams[flow.id].update(volume_mode="technical_only"))
+        document = Document()
+        tender = ("合成招标文件\n招标编号：SYNTH-001\n投标截止时间：2026-12-31T17:00:00+08:00\n"
+                  "服务期限：12个月\n" + CONDITIONAL_AND_CHECKLIST)
+        for line in tender.splitlines():
+            document.add_paragraph(line)
+        artifact = BytesIO()
+        document.save(artifact)
+        flow.upload(artifact.getvalue(), "合成巡检清单.docx")
+        with synthetic_history():
+            result = flow.write("/parse", {})
+        assert result["job"]["status"] == "completed"
+        for row in flow.state()["requirements"]:
+            flow.write("/requirements/" + row["id"], {"status": "confirmed", "response_type": "comply"}, "PATCH")
+        for fact in flow.state()["facts"]:
+            flow.write("/facts/" + fact["id"], {"status": "confirmed"}, "PATCH")
+        flow.write("/parse/confirm", {})
+        first = flow.state()
+        outline = first["technical_outline"]
+        assert outline is not None and outline["outline_source"] == "requirement_mirror"
+        assert outline["plan_validation"]["anchor_audit"]["passed"]
+        snapshot = repo.read().workflows[flow.id]["tender_digest"]
+        by_number = {anchor["number"]: anchor for anchor in snapshot["requirement_anchors"]}
+        assert by_number["6.2"]["status"] == "exempted"
+        assert by_number["6.3"]["status"] == "verified"
+        titles = [h["title"] for h in outline["headings"]]
+        assert "数据库巡检" in titles and "设备调优" in titles
+        ids = {rid for heading in outline["headings"] for rid in heading.get("requirement_ids") or []}
+        assert not ids.intersection(by_number["6.2"]["exempted_requirement_ids"])
+        assert ids.issuperset(by_number["6.3"]["requirement_ids"])
+        chapter = next(c for c in first["chapters"] if c["volume"] == "technical")
+        payload = {"scope": "technical", "chapters": [{"id": chapter["id"], "title": chapter["title"], "volume": "technical"}],
+                   "outline_title": outline["title"], "outline_headings": [
+                       {"level": h["level"], "title": h["title"], "task_id": h.get("task_id"),
+                        "requirement_ids": h.get("requirement_ids") or []} for h in outline["headings"]],
+                   "confirm_outline": True}
+        flow.write("/plan", payload)
+        assert flow.state()["plan_confirmed"]
+
+
+def test_independent_warranty_or_business_duty_does_not_erase_preceding_short_leaf():
+    page = """服务要求
+1. 数据库巡检
+质保期不少于一年。
+2. 设备调优
+供应商不得转包或分包。
+3. 安全配置
+实施前须形成配置基线并提交审批。
+"""
+    workflow = _workflow([page])
+    apply_technical_extract(workflow, "f", [page], set())
+    digest = build_digest(workflow)
+    by_number = {anchor["number"]: anchor for anchor in digest["requirement_anchors"] if anchor["number"]}
+    assert by_number["1"]["digest_ids"] and by_number["2"]["digest_ids"]
+    assert not by_number["1"]["heading_only"] and not by_number["2"]["heading_only"]
+    warranty = next(anchor for anchor in digest["requirement_anchors"] if "质保期" in anchor["text"])
+    subcontract = next(anchor for anchor in digest["requirement_anchors"] if "分包" in anchor["text"])
+    assert not warranty["parent_id"] and not subcontract["parent_id"]
+    assert warranty["digest_ids"] and subcontract["volume"] == "business"
+    assert by_number["3"]["heading_only"] and by_number["3"]["digest_ids"]
+
+
+def test_stale_or_inactive_exemption_row_is_not_proof():
+    from copy import deepcopy
+
+    workflow = _workflow([CONDITIONAL_AND_CHECKLIST])
+    apply_technical_extract(workflow, "f", [CONDITIONAL_AND_CHECKLIST], set())
+    digest = build_digest(workflow)
+    exempt = next(a for a in digest["requirement_anchors"] if a["number"] == "6.2")
+    rid = exempt["exempted_requirement_ids"][0]
+    assert exempt["status"] == "exempted"
+    for patch in ({"source_stale": "changed source"}, {"unreadable": True},
+                  {"status": "rejected"}, {"effective_status": "superseded"}, {"merged_into": "other"}):
+        candidate = deepcopy(workflow)
+        candidate["requirements"][rid].update(patch)
+        projection = build_digest(candidate)
+        anchor = next(a for a in projection["requirement_anchors"] if a["id"] == exempt["id"])
+        assert anchor["status"] == "unresolved", patch
+        assert not anchor.get("exempted_requirement_ids")
+
+
+def test_detached_independent_warranty_continuation_does_not_reattach_old_leaf():
+    page = """技术要求
+1. 数据库巡检
+质保期不少于一年。
+供应商应提交质保报告。
+2. 日志分析
+"""
+    workflow = _workflow([page])
+    apply_technical_extract(workflow, "f", [page], set())
+    digest = build_digest(workflow)
+    inspection = next(a for a in digest["requirement_anchors"] if a["number"] == "1")
+    warranty = next(a for a in digest["requirement_anchors"] if "质保期" in a["text"])
+    continuation = next(a for a in digest["requirement_anchors"] if "质保报告" in a["text"])
+    assert inspection["digest_ids"] and not inspection["heading_only"]
+    assert continuation["parent_id"] == warranty["id"] and warranty["digest_ids"]
+    assert inspection["id"] not in {warranty["parent_id"], continuation["parent_id"]}
+
+
+def test_no_onsite_fact_does_not_exempt_actual_remote_service():
+    from icg.domain.requirement_mirror_outline import active_anchors
+
+    page = """服务要求
+6.1 本项目未要求驻场，须提供远程技术支持。
+6.2 数据库巡检
+"""
+    workflow = _workflow([page])
+    apply_technical_extract(workflow, "f", [page], set())
+    digest = build_digest(workflow)
+    by_number = {anchor["number"]: anchor for anchor in digest["requirement_anchors"]}
+    assert by_number["6.1"]["status"] == "verified"
+    assert not workflow["requirements"][by_number["6.1"]["requirement_ids"][0]].get("service_conditional_exempted")
+    assert {a["number"] for a in active_anchors(digest)} == {"6.1", "6.2"}

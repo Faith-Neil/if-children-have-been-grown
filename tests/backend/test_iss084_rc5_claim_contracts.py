@@ -188,3 +188,112 @@ def test_admission_placeholder_is_unresolved_not_r30_pass():
     assert not result.passed
     assert result.details["chapter_scans"][0]["pending_claims"] == 1
     assert any(issue["code"] == "CLAIM_CONFIRMATION_PENDING" and issue["severity"] == "blocker" for issue in result.issues)
+
+
+@pytest.mark.parametrize("source", [
+    "付款方式：第三季度支付100%。",
+    "付款方式：第一季度支付40%，第二季度支付60%。",
+    "付款方式：第一季度支付0%，第二季度支付100%。",
+    "付款方式：第二季度支付40%，第四季度支付60%。",
+    "付款方式：第一季度支付20%，第二季度支付30%，第三季度支付50%。",
+    "付款方式：第一季度支付20%，第二季度支付30%，第三季度支付20%，第四季度支付30%。",
+    "付款方式：第一期支付40%，第二期支付60%。",
+])
+def test_source_count_governs_complete_payment_schedule_r30_and_formal_artifact(source):
+    from icg.domain.export_service import require_safe_artifact
+
+    workflow = {"requirements": {"r": {"id": "r", "status": "confirmed", "chapter_id": "c", "text": source}}}
+    assert evaluate_generated_claims(source, [], workflow) == []
+    assert not require_safe_artifact(source, workflow, "", "c", formal=True)
+    # Repeating one complete, source-verified plan in a new section does not
+    # turn it into a duplicate or double-sized payment schedule.
+    repeated = source + "\n## 付款计划复核\n" + source
+    assert not require_safe_artifact(repeated, workflow, "", "c", formal=True)
+    state, project = _state(source)
+    checked = check_r30(state, project, workflow)
+    assert checked.passed and checked.details["checked_chapters"] == 1
+    assert not any(issue["code"] == "PAYMENT_SCHEDULE_CONFLICT" for issue in checked.issues)
+
+
+@pytest.mark.parametrize("draft", [
+    # A declared complete plan must include both source events.
+    "付款方式：第一季度支付40%。",
+    "付款条件：第一季度支付40%。",
+    "结算方式：第一季度结算40%。",
+    "付款方式：第一季度支付30%，第二季度支付70%。",
+    # The same amounts are not authorization for other period labels or kinds.
+    "付款方式：第二季度支付40%，第三季度支付60%。",
+    "付款方式：第一期支付40%，第二期支付60%。",
+    # A repeated/reversed event within a single plan cannot be split into two
+    # independently supported partial claims to evade the formal artifact gate.
+    "付款方式：第一季度支付40%，第一季度支付40%，第二季度支付60%。",
+    "付款方式：第二季度支付60%，第一季度支付40%。",
+    "第二季度支付60%，第一季度支付40%。",
+    "付款方式：第一季度支付40%，第一季度支付40%。",
+    "第一期支付40%。",
+])
+def test_short_source_payment_schedule_invalid_draft_remains_formally_blocked(draft):
+    from icg.domain.domain import DomainError
+    from icg.domain.export_service import require_safe_artifact
+
+    source = "付款方式：第一季度支付40%，第二季度支付60%。"
+    workflow = {"requirements": {"r": {"id": "r", "status": "confirmed", "chapter_id": "c", "text": source}}}
+    findings = evaluate_generated_claims(draft, [], workflow)
+    assert findings and findings[0]["semantic"] == "payment_schedule" and findings[0]["status"] == "conflict"
+    with pytest.raises(DomainError) as err:
+        require_safe_artifact(draft, workflow, "", "c", formal=True)
+    assert err.value.details["reason"] == "PAYMENT_SCHEDULE_CONFLICT"
+    assert len(err.value.details["items"][0]["expected_events"]) == 2
+
+
+def test_short_payment_schedule_allows_supported_partial_but_blocks_conflicting_source():
+    from icg.domain.domain import DomainError
+    from icg.domain.export_service import require_safe_artifact
+
+    source = "付款方式：第一季度支付40%，第二季度支付60%。"
+    wf = {"requirements": {"r": {"id": "r", "status": "confirmed", "text": source}}}
+    # Partial context must not be invented to require a full vector.
+    assert not require_safe_artifact("第二季度支付60%。", wf, "", "c", formal=True)
+    wf["requirements"]["other"] = {"id": "other", "status": "confirmed", "text": "第一季度支付30%。"}
+    with pytest.raises(DomainError) as err:
+        require_safe_artifact(source, wf, "", "c", formal=True)
+    assert err.value.details["reason"] == "PAYMENT_SCHEDULE_CONFLICT"
+    assert err.value.details["items"][0]["status"] == "missing_evidence"
+    assert not err.value.details["items"][0]["expected_events"]
+
+@pytest.mark.parametrize("extra", ["第三季度支付20%。", "第一期支付40%。"])
+def test_complete_short_source_does_not_hide_an_extra_conflicting_authoritative_event(extra):
+    from icg.domain.domain import DomainError
+    from icg.domain.export_service import require_safe_artifact
+
+    source = "付款方式：第一季度支付40%，第二季度支付60%。"
+    wf = {"requirements": {
+        "r": {"id": "r", "status": "confirmed", "text": source},
+        "other": {"id": "other", "status": "confirmed", "text": extra},
+    }}
+    with pytest.raises(DomainError) as err:
+        require_safe_artifact(source, wf, "", "c", formal=True)
+    assert err.value.details["reason"] == "PAYMENT_SCHEDULE_CONFLICT"
+    assert err.value.details["items"][0]["status"] == "missing_evidence"
+
+
+@pytest.mark.parametrize("sign", ["-", "−", "－"])
+def test_negative_payment_ratio_preserves_sign_and_cannot_authorize_source_or_draft(sign):
+    from icg.domain.domain import DomainError
+    from icg.domain.export_service import require_safe_artifact
+
+    source = "付款方式：第二季度付款40%；第四季度付款60%。"
+    negative = f"付款方式：第二季度付款{sign}40%；第四季度付款60%。"
+    assert payment_events(negative)[0].percentage == -40
+    wf = {"requirements": {"r": {"id": "r", "status": "confirmed", "text": source}}}
+    with pytest.raises(DomainError) as err:
+        require_safe_artifact(negative, wf, "", "c", formal=True)
+    assert err.value.details["reason"] == "PAYMENT_SCHEDULE_CONFLICT"
+    wf["requirements"]["r"]["text"] = negative
+    with pytest.raises(DomainError) as err:
+        require_safe_artifact(source, wf, "", "c", formal=True)
+    assert err.value.details["items"][0]["status"] == "missing_evidence"
+    partial = f"第二季度付款{sign}40%。"
+    wf["requirements"]["r"]["text"] = partial
+    with pytest.raises(DomainError):
+        require_safe_artifact(partial, wf, "", "c", formal=True)

@@ -15,3 +15,6 @@
 - 限制：同源旧版本受保护的重新解析尚不自动启用；现有解析重建矩阵路径需先设计事务化留存，真实四样本 gold 仍待。
 - 状态最高 in-review，不建议 PM 标 done。没有真实环境访问、部署或自动合并。
 - PRD/ROADMAP/ARCHITECTURE/Issue/任务卡/TASK_BOARD/PROJECT_STATUS/DOCUMENT_INDEX：已登记 RC5 业务质量收敛及阶段边界；不扩大业务范围，不关闭既有 Issue。
+
+
+2026-12-30 PR #93 评审收口：Devin Review 三项收口：物理显性服务锚点先完成层级判断再区分结构标题与独立短条款；与当前原文位置及实际矩阵条件豁免同时匹配的驻场义务保留审计状态，不伪造有效义务。 验证记录见 [RC5 验证](../testing/iss084-rc5-field-verification.md)，状态仍 in-review。
