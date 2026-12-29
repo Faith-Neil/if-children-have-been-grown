@@ -153,12 +153,12 @@ def test_procedural_criteria_sentence_does_not_duplicate_canonical_scoring_item(
     monkeypatch.setattr(
         scoring_table_module,
         "parse_scoring_tables",
-        lambda pages: ([ScoringRow("服务方案", 15.0, "根据方案完整性评审", "technical", 1, long_item)], {}),
+        lambda pages, **kwargs: ([ScoringRow("服务方案", 15.0, "根据方案完整性评审", "technical", 1, long_item)], {}),
     )
     monkeypatch.setattr(
         extract_module,
         "_extract_scoring_rows_state_machine",
-        lambda pages: [TechnicalClause(
+        lambda pages, **kwargs: [TechnicalClause(
             text=long_item, page=1, quote=long_item, kind="scoring", extract_source="scoring_rule",
             extra={"score_item": long_item, "score": 15.0},
         )],

@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from copy import deepcopy
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable
 
@@ -36,7 +37,108 @@ def evidence_gate_error(items: list[dict]) -> DomainError:
     )
 
 
-def require_safe_artifact(body: str, workflow: dict, materials, chapter_id: str, *, formal: bool = False, release_fingerprint: str | None = None) -> list[dict]:
+def _artifact_issue_signature(issue: dict) -> tuple:
+    details = {key: value for key, value in (issue.get("details") or {}).items()
+               if key not in ("span", "hit_key", "section_no")}
+    return (issue.get("code"), issue.get("severity"), issue.get("message"),
+            json.dumps(details, ensure_ascii=False, sort_keys=True))
+
+
+def _released_artifact_occurrences(source: str, workflow: dict, materials, chapter_id: str,
+                                   fingerprint: str, artifacts: dict[str, str],
+                                   replay: Callable[[str], dict[str, str]]) -> dict[str, set[tuple]]:
+    """Transport exact committed occurrence provenance through deterministic assembly.
+
+    A current release authorizes one committed span, not a phrase or artifact
+    offset. Probe the *same* pure deterministic pipeline with unique ephemeral
+    boundary tags; after removing the tags, every artifact must be byte-for-byte
+    identical to the real artifact. Unprovable transforms, lost/copied tags,
+    overlapping ambiguity and unpositioned aggregate warnings fail closed.
+    No tags or replay output enter the actual export record.
+    """
+    from icg.domain.check_orchestrator import release_record_for
+    from icg.domain.evidence_gate import gate_issues_for_body, _statement_span
+    releases = workflow.get("check_releases") or {}
+    if not releases:
+        return {}
+    candidates = []
+    try:
+        committed_issues = gate_issues_for_body(source, workflow=workflow, chapter_id=chapter_id, materials=materials)
+    except Exception as exc:
+        raise DomainError(409, "EVIDENCE_GATE_BLOCKED", "证据门禁未完成，不能导出，请重新检查。",
+                          {"reason": "EVIDENCE_GATE_UNAVAILABLE"}) from exc
+    for issue in committed_issues:
+        span = (issue.get("details") or {}).get("span")
+        if not (issue.get("severity") == "warning" and isinstance(span, list) and len(span) == 2
+                and 0 <= span[0] < span[1] <= len(source)
+                and release_record_for(issue, releases, fingerprint=fingerprint)):
+            continue
+        candidates.append((issue, tuple(span)))
+    if not candidates:
+        return {}
+    # Private-use tags are deliberately not syntax, HTML, citations or numbers.
+    # The nonce is checked against every real input/output to prevent collision.
+    nonce = new_id("origin").translate(str.maketrans("0123456789abcdef", "ghijklmnopqrstuv"))
+    prefix = "\ue000" + nonce + ":"
+    if prefix in source or any(prefix in value for value in artifacts.values()):
+        return {}
+    tokens = {}
+    insertions: dict[int, list[str]] = {}
+    for index, (issue, (start, end)) in enumerate(candidates):
+        left, right = prefix + str(index) + "L\ue001", prefix + str(index) + "R\ue001"
+        tokens[left] = (index, "L")
+        tokens[right] = (index, "R")
+        insertions.setdefault(start, []).append(left)
+        insertions.setdefault(end, []).append(right)
+    tagged = source
+    for offset, marks in sorted(insertions.items(), reverse=True):
+        tagged = tagged[:offset] + "".join(marks) + tagged[offset:]
+    token_pattern = re.compile(re.escape(prefix) + r"\d+[LR]\ue001")
+    try:
+        probed = replay(tagged)
+    except Exception:
+        # An unsupported transform must never allow a warning by approximate
+        # matching. The real assembly has already succeeded independently.
+        return {}
+    positions: dict[str, dict[tuple[int, str], list[int]]] = {}
+    for key, actual in artifacts.items():
+        text = probed.get(key)
+        if not isinstance(text, str) or token_pattern.sub("", text) != actual:
+            return {}
+        seen: dict[tuple[int, str], list[int]] = {}
+        clipped = 0
+        for match in token_pattern.finditer(text):
+            token = tokens.get(match.group())
+            if token is None:
+                return {}
+            seen.setdefault(token, []).append(match.start() - clipped)
+            clipped += len(match.group())
+        positions[key] = seen
+
+    proofs: dict[str, set[tuple]] = {}
+    for index, (issue, (source_start, source_end)) in enumerate(candidates):
+        # Each stage comprises main body and attachment. An inserted/copy of a
+        # released source cannot consume the same grant twice in one artifact stage.
+        for stage in (("raw_markdown", "raw_attachment"), ("markdown", "attachment"), ("body",)):
+            keys = [key for key in stage if key in artifacts]
+            left = [(key, pos) for key in keys for pos in positions[key].get((index, "L"), [])]
+            right = [(key, pos) for key in keys for pos in positions[key].get((index, "R"), [])]
+            if len(left) != 1 or len(right) != 1 or left[0][0] != right[0][0]:
+                continue
+            key, start = left[0]
+            _, end = right[0]
+            actual = artifacts[key]
+            if end <= start or actual[start:end] != source[source_start:source_end]:
+                continue
+            # Do not carry approval into a changed statement/holder context.
+            if _statement_span(actual, start, end).strip() != _statement_span(source, source_start, source_end).strip():
+                continue
+            proofs.setdefault(key, set()).add((start, end, _artifact_issue_signature(issue)))
+    return proofs
+
+
+def require_safe_artifact(body: str, workflow: dict, materials, chapter_id: str, *, formal: bool = False,
+                          released_occurrences: set[tuple] | None = None) -> list[dict]:
     from icg.domain.evidence_gate import gate_issues_for_body, internal_hard_blockers
     try:
         issues = gate_issues_for_body(body, workflow=workflow, chapter_id=chapter_id, materials=materials)
@@ -46,9 +148,12 @@ def require_safe_artifact(body: str, workflow: dict, materials, chapter_id: str,
     if hard:
         raise evidence_gate_error(hard)
     if formal:
-        from icg.domain.check_orchestrator import release_record_for
-        releases = workflow.get("check_releases") or {}
-        unresolved = [issue for issue in issues if not release_record_for(issue, releases, fingerprint=release_fingerprint)]
+        allowed = released_occurrences or set()
+        unresolved = []
+        for issue in issues:
+            span = (issue.get("details") or {}).get("span") or []
+            if (len(span) != 2 or (span[0], span[1], _artifact_issue_signature(issue)) not in allowed):
+                unresolved.append(issue)
         if unresolved:
             raise evidence_gate_error(unresolved)
     return issues
@@ -452,13 +557,20 @@ class ExportServiceMixin(CheckOrchestratorMixin):
                         # The outline chapter is exactly the SSOT used by internal
                         # export. Formal output uses deterministic assembly, no model.
                         if formal and c.id == workflow["technical_outline"].get("chapter_id"):
-                            parts = technical_export_parts(workflow, self._mask(c.title),
-                                self._mask(resolve_fact_variables(state, project_id, c.content)), formal=True)
-                            require_safe_artifact(parts["raw_markdown"], workflow, materials, c.id, formal=True, release_fingerprint=check["fingerprint"])
-                            require_safe_artifact(parts["raw_attachment"], workflow, materials, c.id, formal=True, release_fingerprint=check["fingerprint"])
+                            # Probe on a disposable workflow: renderer audits must
+                            # never mutate or overwrite live project state.
+                            def assemble(source, probe=False):
+                                return technical_export_parts(deepcopy(workflow) if probe else workflow, self._mask(c.title),
+                                    self._mask(resolve_fact_variables(state, project_id, source)), formal=True)
+                            parts = assemble(c.content)
+                            artifacts = {key: parts[key] for key in ("raw_markdown", "raw_attachment", "markdown", "attachment")}
+                            proofs = _released_artifact_occurrences(c.content, workflow, materials, c.id,
+                                check["fingerprint"], artifacts, lambda source: assemble(source, probe=True))
+                            require_safe_artifact(parts["raw_markdown"], workflow, materials, c.id, formal=True, released_occurrences=proofs.get("raw_markdown"))
+                            require_safe_artifact(parts["raw_attachment"], workflow, materials, c.id, formal=True, released_occurrences=proofs.get("raw_attachment"))
                             block = parts["markdown"]
                             if parts["attachment"]:
-                                require_safe_artifact(parts["attachment"], workflow, materials, c.id, formal=True, release_fingerprint=check["fingerprint"])
+                                require_safe_artifact(parts["attachment"], workflow, materials, c.id, formal=True, released_occurrences=proofs.get("attachment"))
                                 deviation_entry = {"volume": "deviation", "filename": "技术偏离表.docx"}
                                 documents["deviation"] = {
                                     "title": "技术偏离表", "project_name": self._mask(project.name),
@@ -468,9 +580,12 @@ class ExportServiceMixin(CheckOrchestratorMixin):
                                               "dark_bid": blind == volume,
                                               "date": datetime.fromtimestamp(now, SHANGHAI).strftime("%Y年%m月%d日").replace("年0", "年").replace("月0", "月")},
                                 }
-                            require_safe_artifact(block, workflow, materials, c.id, formal=True, release_fingerprint=check["fingerprint"])
+                            require_safe_artifact(block, workflow, materials, c.id, formal=True, released_occurrences=proofs.get("markdown"))
                         else:
-                            require_safe_artifact(chapter_body, workflow, materials, c.id, formal=formal, release_fingerprint=check["fingerprint"])
+                            proofs = _released_artifact_occurrences(c.content, workflow, materials, c.id,
+                                check["fingerprint"], {"body": chapter_body},
+                                lambda source: {"body": sanitize_markdown(self._mask(resolve_fact_variables(state, project_id, source)))}) if formal else {}
+                            require_safe_artifact(chapter_body, workflow, materials, c.id, formal=formal, released_occurrences=proofs.get("body"))
                     doc_content += ("\n\n" if doc_content else "") + block
                     line_ends[c.id] = len(doc_content.splitlines()) - 1  # 本章最后一行，附件插在它后面
                 plan, skipped = ([], []) if payload.get("insert_attachments") is False else export_plan(

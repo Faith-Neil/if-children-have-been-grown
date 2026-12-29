@@ -644,40 +644,20 @@ def test_project_model_config_response_declares_bound_and_source():
 
 # ---------------------------------------------------------------- 普通生成接口透传 retry_failed（终审复核）
 def test_draft_technical_volume_passes_retry_failed():
-    """非流式生成入口与流式入口一致消费 retry_failed：无失败章节时返回 NO_FAILED_SECTIONS 而不是全量重跑。"""
+    """非流式真实入口：先确认当前目录，且没有失败章节时返回 NO_FAILED_SECTIONS。"""
+    from uuid import uuid4
+    from test_technical_sources import _parse_clause, _confirm_plan
     with TestClient(create_app()) as client:
-        service = client.app.state.service
-        repository = service.repository
-        state = repository.read()
-        account = state.accounts["alpha-manager"]
-        token = login(client, "alpha-manager")["Authorization"].removeprefix("Bearer ")
-        from icg.domain.domain import Principal
-        principal = Principal(account, token)
-        workflow_service = client.app.state.volume_sessions.workflow
-
-        def seed(s):
-            chapter = next(iter(s.chapters.values()))
-            workflow = s.workflows.setdefault(chapter.project_id, {})
-            workflow.update({"parse_confirmed": True, "plan_confirmed": True})
-            workflow["technical_outline"] = {
-                "chapter_id": chapter.id,
-                "headings": [{"number": "1.1", "title": "巡检方案", "task_id": "t-rf",
-                              "requirement_id": "r1", "requirement_ids": ["r1"]}],
-            }
-            workflow.setdefault("response_tasks", {})["t-rf"] = {
-                "task_id": "t-rf", "generation_status": "generated", "requirement_ids": ["r1"]}
-            s.requirements if hasattr(s, "requirements") else None
-            workflow["requirements"] = {"r1": {"id": "r1", "text": "每月巡检", "technical_clause": True}}
-            chapter.content = "1.1 巡检方案\n已有正文。\n"
-            return chapter.project_id
-        project_id = repository.transaction(seed)
-
-        snapshot = repository.read()
-        workflow = workflow_service._workflow(snapshot, project_id)
-        from icg.domain.domain import DomainError
-        try:
-            workflow_service._draft_technical_volume(snapshot, workflow, principal, {"retry_failed": True})
-            raised = None
-        except DomainError as error:
-            raised = error.code
-        assert raised == "NO_FAILED_SECTIONS"
+        headers = login(client, "alpha-manager")
+        project_id, _ = _parse_clause(client, headers, "服务方案应包含巡检。")
+        ws = _confirm_plan(client, headers, project_id)
+        def seed(state):
+            workflow = state.workflows[project_id]
+            for task in workflow.get("response_tasks", {}).values():
+                task["generation_status"] = "generated"
+        client.app.state.service.repository.transaction(seed)
+        response = client.post(f"/api/v1/projects/{project_id}/generate", headers={
+            **headers, "If-Match": str(ws["revision"]), "Idempotency-Key": str(uuid4())},
+            json={"retry_failed": True})
+        assert response.status_code == 409, response.text
+        assert response.json()["code"] == "NO_FAILED_SECTIONS"

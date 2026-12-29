@@ -22,3 +22,7 @@
 ## 文档同步
 
 PRD 产品范围不扩大，防误操作及递交门禁见 rc4 补充；ROADMAP 依赖与退出验收；ARCHITECTURE 状态、来源、资格、渲染契约见已登记设计。Issue/任务卡/看板/索引/项目进度同步；不改受保护文件及原始参考文档，不写真实数据。最高 in-review，不建议标 done。
+
+## 二轮评审与 CI 修复
+
+对应任务的修复、实际回归与未验证限制见 [二轮验证](../testing/iss084-rc4-review-repair-verification.md)。保留 in-review，不建议标 done。

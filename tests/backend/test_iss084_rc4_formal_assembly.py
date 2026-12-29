@@ -109,3 +109,103 @@ def test_formal_submission_standalone_deviation_is_downloadable_same_batch(clien
     assert "投标响应详述" in xml and "巡检" in xml
     stored = client.app.state.service.repository.read().workflows[flow.id]["exports"][receipt["id"]]
     assert stored["documents"]["deviation"]["blob"]
+
+
+def test_formal_released_warning_survives_assembly_offset_but_no_new_copy_can_borrow(client, monkeypatch):
+    from icg.domain import export_service as module
+    from test_reference_flow import COMMITTED
+    flow = TechFlow(client).ready()
+    chapter_id = flow.state()["technical_outline"]["chapter_id"]
+    # Identical committed occurrences require distinct decisions, even after the
+    # assembler adds a cover-heading prefix and thus shifts every source offset.
+    warning = "我公司持有ISO9001认证。"
+    content = COMMITTED["technical"] + "\n\n" + warning + "\n" + warning
+    flow.commit(chapter_id, content)
+    check = flow.write("/checks", {"volume": "all"})["check"]
+    certs = [issue for issue in check["issues"] if (issue.get("details") or {}).get("gate_category") == "certification"]
+    assert len(certs) == 2 and len({issue["id"] for issue in certs}) == 2
+    assert len({issue["release_key"] for issue in certs}) == 2
+    # Explicitly release only the first identical occurrence. The other remains
+    # pending; no aggregate decision or approximate text identity is accepted.
+    release = _write(client, flow.headers, flow.id, f'checks/{check["id"]}/issues/{certs[0]["id"]}/release',
+                     {"reason": "合成负责人核对第一处独立声明"})
+    assert release.status_code == 200, release.text
+    check = release.json()["check"]
+    assert not next(i for i in check["issues"] if i["id"] == certs[1]["id"]).get("released")
+    from conftest import release_releasable_check_issues
+    check = release_releasable_check_issues(client, flow.id, check, flow.headers)
+    assert check["passed"], check["issues"]
+    flow.cross_reviewed("technical")
+    finalized = _write(client, flow.headers, flow.id, "volumes/technical/finalize", {"check_id": check["id"]})
+    assert finalized.status_code == 200, finalized.text
+    payload = {"check_id": check["id"], "kind": "submission", "volume": "all"}
+    real_assemble = module.technical_export_parts
+    receipt = _write(client, flow.headers, flow.id, "exports", payload)
+    assert receipt.status_code == 200, receipt.text
+    record = receipt.json()["export"]
+    downloaded = client.get(record["volumes"][0]["download_url"], headers=flow.headers)
+    assert downloaded.status_code == 200
+    from io import BytesIO
+    from zipfile import ZipFile
+    with ZipFile(BytesIO(downloaded.content)) as document:
+        xml = document.read("word/document.xml").decode()
+        assert xml.count("ISO9001") == 2
+        assert "\ue000" not in xml and "\ue001" not in xml
+
+    # Inject an identical but *uncommitted* occurrence via deterministic form
+    # assembly. Marker replay follows the same assembly transform, but must not
+    # infer authorization for the new copy by quote or old artifact offset.
+    def with_added_copy(*args, **kwargs):
+        parts = real_assemble(*args, **kwargs)
+        for key in ("raw_markdown", "markdown"):
+            parts[key] += "\n" + warning
+        return parts
+    monkeypatch.setattr(module, "technical_export_parts", with_added_copy)
+    blocked = _write(client, flow.headers, flow.id, "exports", payload)
+    assert blocked.status_code == 409 and blocked.json()["code"] == "EVIDENCE_GATE_BLOCKED", blocked.text
+    assert blocked.json()["details"]["total"] == 1
+    assert blocked.json()["details"]["items"][0]["category"] == "certification"
+
+    # A second artifact is a different occurrence, not a relocation. Include
+    # the source line itself (rather than a constant) so the replay sees a
+    # duplicated provenance marker as well as duplicated content.
+    def with_attachment_copy(workflow, title, source, **kwargs):
+        parts = real_assemble(workflow, title, source, **kwargs)
+        copied = next(line for line in source.splitlines() if "ISO9001" in line)
+        parts["raw_attachment"] += "\n" + copied
+        parts["attachment"] += "\n" + copied
+        return parts
+    monkeypatch.setattr(module, "technical_export_parts", with_attachment_copy)
+    copied = _write(client, flow.headers, flow.id, "exports", payload)
+    assert copied.status_code == 409 and copied.json()["code"] == "EVIDENCE_GATE_BLOCKED", copied.text
+    assert any(item["category"] == "certification" for item in copied.json()["details"]["items"])
+
+    # Never carry a release onto a new hard T3 claim.
+    def with_added_hard_claim(*args, **kwargs):
+        parts = real_assemble(*args, **kwargs)
+        for key in ("raw_markdown", "markdown"):
+            parts[key] += "\n本承诺不可撤销。"
+        return parts
+    monkeypatch.setattr(module, "technical_export_parts", with_added_hard_claim)
+    hard = _write(client, flow.headers, flow.id, "exports", payload)
+    assert hard.status_code == 409 and hard.json()["code"] == "EVIDENCE_GATE_BLOCKED", hard.text
+    assert any(item["category"] == "legal_t3" for item in hard.json()["details"]["items"])
+
+
+def test_formal_committed_person_and_stack_warnings_can_be_independently_released(client):
+    from test_reference_flow import COMMITTED
+    flow = TechFlow(client).ready()
+    chapter_id = flow.state()["technical_outline"]["chapter_id"]
+    flow.commit(chapter_id, COMMITTED["technical"] + "\n项目经理：合成甲。\n采用Oracle 19c。")
+    check = flow.write("/checks", {"volume": "all"})["check"]
+    categories = {(i.get("details") or {}).get("gate_category") for i in check["issues"]}
+    assert {"person_name", "foreign_stack"} <= categories
+    assert all(i["details"]["span"] for i in check["issues"] if (i.get("details") or {}).get("gate_category") in {"person_name", "foreign_stack"})
+    from conftest import release_releasable_check_issues
+    check = release_releasable_check_issues(client, flow.id, check, flow.headers)
+    assert check["passed"], check["issues"]
+    flow.cross_reviewed("technical")
+    finalized = _write(client, flow.headers, flow.id, "volumes/technical/finalize", {"check_id": check["id"]})
+    assert finalized.status_code == 200, finalized.text
+    receipt = _write(client, flow.headers, flow.id, "exports", {"check_id": check["id"], "kind": "submission", "volume": "all"})
+    assert receipt.status_code == 200, receipt.text

@@ -93,6 +93,21 @@ export function paragraphMarkers(items: ChapterIssue[]): Map<string, ParagraphMa
   return map;
 }
 
+/** Only call for a revision-validated issue response. Its relocated ranges, not the
+ * chapter's previously fetched paragraph metadata, define current anchor positions. */
+export function currentIssueAnchors(items: ChapterIssue[], markers = paragraphMarkers(items)) {
+  const anchors = new Map<string, ParagraphMarker & { key: string; line_start: number; line_end: number }>();
+  for (const item of items) {
+    const key = item.paragraph_key;
+    const start = item.line_start;
+    const end = item.line_end;
+    if (item.stale || !key || start === null || end === null || !Number.isInteger(start)
+      || !Number.isInteger(end) || start < 0 || end < start || anchors.has(key)) continue;
+    anchors.set(key, { ...(markers.get(key) ?? { count: 0, severity: 'info' }), key, line_start: start, line_end: end });
+  }
+  return [...anchors.values()];
+}
+
 /** 行号区间 → 字符区间（含末行，不含末尾换行），用于在编辑框中选中整段。 */
 export function lineRangeOffsets(content: string, lineStart: number, lineEnd: number): { start: number; end: number } | null {
   const lines = content.split('\n');

@@ -133,3 +133,56 @@ def test_all_volume_fallback_reaches_late_signal_pages():
     assert result["windows_attempted"] > 1
     assert any(item["item"] == "末页评分项" and item["page"] == 4 for item in result["items"])
     assert not result["truncated"]
+
+
+def test_unresolved_same_name_score_row_is_not_hidden_by_first_scored_row():
+    from icg.domain.technical_clause_extract import apply_technical_extract
+
+    page = """评标办法
+| 评分因素 | 分值 | 评分标准 |
+| 安全方案 | 4 | 访问控制措施 |
+| 安全方案 | | 现场消防措施 |"""
+    audit = preflight_scoring_coverage([page])
+    assert audit["declared_totals"] == []
+    assert audit["observed_totals"]["technical"] == 4
+    assert audit["incomplete"]
+    missing, = audit["unresolved_rows"]
+    assert missing["line"] == 4 and missing["cell"] == 0
+    workflow = {"files": {"f": {"file_role": "tender", "pages": [page]}}, "requirements": {}}
+    apply_technical_extract(workflow, "f", [page], set())
+    assert workflow["scoring_extract_missing"] is True
+    assert workflow["scoring_catalog_audit"]["files"]["f"]["unresolved_rows"][0]["line"] == 4
+    assert len(workflow["scoring_catalog"]) == 1
+
+
+def test_adjacent_score_continuation_resolves_exact_same_name_physical_row_once():
+    from icg.domain.technical_clause_extract import apply_technical_extract
+
+    page = """评标办法
+| 评分因素 | 分值 | 评分标准 |
+| 安全方案 | 4 | 访问控制措施 |
+| 安全方案 | | 现场消防措施 |
+分值：5分"""
+    workflow = {"files": {"f": {"file_role": "tender", "pages": [page]}}, "requirements": {}}
+    apply_technical_extract(workflow, "f", [page], set(), scoring_fallback={"items": [{
+        "item": "安全方案", "score": 5, "criteria": "现场消防措施",
+        "quote": "安全方案 | | 现场消防措施", "page": 1,
+    }]})
+    audit = workflow["scoring_catalog_audit"]["files"]["f"]
+    assert not audit["incomplete"] and audit["observed_totals"]["technical"] == 9
+    catalog = workflow["scoring_catalog"]
+    assert [(row["item"], row["score"]) for row in catalog] == [("安全方案", 4), ("安全方案", 5)]
+    assert {row["source"]["scoring_physical_row"]["line"] for row in catalog} == {3, 4}
+
+
+def test_headerless_scoring_recovery_requires_explicit_scoring_context_and_score_columns():
+    from icg.domain.scoring_table import parse_scoring_tables
+
+    row = "1 | 运维措施，合计8分 内容完整得8分。 | 8分 | 100分"
+    rows, _ = parse_scoring_tables(["评标办法\n" + row], include_non_mountable=True)
+    assert [(score.item, score.score) for score in rows] == [("运维措施", 8)]
+    assert rows[0].physical_row["line"] == 2
+    rows, _ = parse_scoring_tables(["技术要求\n" + row], include_non_mountable=True)
+    assert not rows
+    rows, _ = parse_scoring_tables(["评标办法\n" + row.replace("8分 | 100分", "8 | 100")], include_non_mountable=True)
+    assert not rows

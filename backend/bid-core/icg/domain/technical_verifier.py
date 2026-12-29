@@ -499,8 +499,9 @@ def _fabrication_warnings(body: str, workflow: dict | None) -> list[str]:
     假人名与无佐证过往战绩的判定源是 `evidence_gate.scan_body`，本函数只做映射。"""
     from icg.domain.evidence_gate import achievement_hits, person_name_hits
     warnings: list[str] = []
-    for hit in person_name_hits(body, workflow=workflow)[:1]:
-        warnings.append(str(hit.get("message") or ""))
+    names = list(dict.fromkeys(str(hit.get("excerpt") or "") for hit in person_name_hits(body, workflow=workflow)))
+    if names:
+        warnings.append("疑似 AI 占位假人名/未登记人员姓名：{}出现在人员配置/岗位语境，请人工复核真实人员材料".format("、".join(names[:4])))
     for hit in achievement_hits(body, workflow=workflow)[:1]:
         clip = str(hit.get("excerpt") or "")[:36]
         warnings.append(f"疑似虚构过往战绩：{clip}未在项目材料中找到佐证，请人工复核")
@@ -588,17 +589,10 @@ def _registered_stack_corpus(workflow: dict) -> str:
 
 
 def _stack_warnings(body: str, workflow: dict, section: dict | None = None) -> list[str]:
-    from icg.domain.technical_fact_prefill import find_stack_terms, registered_stack, split_stack_token, stack_entailed, unregistered_version
-    registered = registered_stack(workflow)
-    unknown: list[str] = []
-    bad_versions: list[str] = []
-    for token in find_stack_terms(body):
-        if not stack_entailed(token, registered):
-            unknown.append(token)
-        elif unregistered_version(token, registered):
-            canonical, version = split_stack_token(token)
-            known = "、".join(sorted(registered.get(canonical) or []))
-            bad_versions.append(f"{canonical}{version}（已登记{known}）")
+    from icg.domain.technical_fact_prefill import stack_warning_occurrences
+    occurrences = stack_warning_occurrences(body, workflow)
+    unknown = list(dict.fromkeys(display for kind, display, _, _, _ in occurrences if kind == "unknown"))
+    bad_versions = list(dict.fromkeys(display for kind, display, _, _, _ in occurrences if kind == "version"))
     warnings: list[str] = []
     if unknown:
         warnings.append("出现本标未登记技术栈：" + "、".join(unknown[:6]))

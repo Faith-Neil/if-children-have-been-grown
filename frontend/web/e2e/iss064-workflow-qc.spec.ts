@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
-import { paper } from './paper.ts';
+import { paper, replacePaper } from './paper.ts';
 
 test.describe.configure({ mode: 'serial' });
 test.setTimeout(300_000);
@@ -412,12 +412,32 @@ test('写作助手光标跟随当前节，生成候选后展示替换当前节�
 // 写入预览闭环：节键/标题不匹配缺陷已在本分支修复——rewrite 候选回传 section_key
 // （backend/bid-core/icg/domain/technical_assistant.py），前端 openApplyPreview 优先按节键定位
 // （frontend/web/src/editor/EditorPage.tsx），契约断言见 tests/backend/test_technical_assistant.py。
-test('写作助手候选替换当前节正文经预览写入，撤销后正文恢复', async ({ page }) => {
+test('写作助手候选替换当前节正文经预览写入，撤销后正文恢复', async ({ page, request }) => {
   await page.goto(`/projects/${sharedProjectId}/editor`);
   await uiLogin(page);
   await expect(page.getByTestId('paper-editor-held')).toBeVisible({ timeout: 30_000 });
   const box = paper(page);
   await expect(box).toContainText('完全满足招标全部要求', { timeout: 30_000 });
+  const auth = await apiAuth(request, 'alpha-manager');
+  const workspace = await (await request.get(`/api/v1/projects/${sharedProjectId}/workspace`, { headers: auth })).json();
+  const chapterId = workspace.technical_outline.chapter_id;
+  const issueUrl = `/api/v1/projects/${sharedProjectId}/chapters/${chapterId}/issues`;
+  const oldChapter = await (await request.get(`/api/chapters/${chapterId}`, { headers: auth })).json();
+  // Seed a unique actual loop finding in a later paragraph via the normal edit/recheck path.
+  const laterText = '后续独立核查项：项目资料见【待补：合成证据编号】。';
+  await replacePaper(page, oldChapter.content.trimEnd() + '\n\n' + laterText);
+  await page.getByRole('button', { name: '提交本节' }).click();
+  await expect(page.getByText(/已提交正文 v\d+/)).toBeVisible();
+  const release = page.waitForResponse(response => response.url().endsWith(`/api/chapters/${chapterId}/lock/release`) && response.ok());
+  await page.getByTestId('project-header-tabs').getByText('概览', { exact: true }).click();
+  await release;
+  const freshWorkspace = await (await request.get(`/api/v1/projects/${sharedProjectId}/workspace`, { headers: auth })).json();
+  const recheck = await request.post(`/api/v1/projects/${sharedProjectId}/chapters/${chapterId}/loop/recheck`, { headers: {
+    ...auth, 'If-Match': String(freshWorkspace.revision), 'Idempotency-Key': crypto.randomUUID(),
+  }, data: {} });
+  expect(recheck.ok(), await recheck.text()).toBeTruthy();
+  await page.getByTestId('project-header-tabs').getByText('编辑台', { exact: true }).click();
+  await expect(page.getByTestId('paper-editor-held')).toBeVisible();
   await box.getByText('完全满足招标全部要求').first().click();
   await expect(page.getByTestId('assistant-section').locator('.ant-select-selection-item')).toBeVisible({ timeout: 15_000 });
   await page.getByTestId('assistant-modes').getByRole('button', { name: '标书修改' }).click();
@@ -432,8 +452,24 @@ test('写作助手候选替换当前节正文经预览写入，撤销后正文�
   await expect(page.getByTestId('apply-before-body')).toBeVisible();
   await expect(page.getByTestId('apply-before-body')).toContainText('完全满足招标全部要求');
   await expect(page.getByTestId('apply-after-body')).toContainText(REWRITE_MARKER);
+  const before = await (await request.get(issueUrl, { headers: auth })).json();
   await page.getByTestId('confirm-section-apply').click();
   await expect(box).toContainText(REWRITE_MARKER, { timeout: 30_000 });
+  const after = await (await request.get(issueUrl, { headers: auth })).json();
+  const relocated = after.items.find((item: any) => item.open && !item.stale && item.paragraph_key && before.items.some(
+    (old: any) => old.paragraph_key === item.paragraph_key && old.line_start !== item.line_start
+  ));
+  expect(relocated, 'the real assistant write must shift a later preserved issue').toBeTruthy();
+  const current = await (await request.get(`/api/chapters/${chapterId}`, { headers: auth })).json();
+  const relocatedText = current.content.split('\n').slice(relocated.line_start, relocated.line_end + 1).join('\n');
+  await page.getByRole('tab', { name: /问题/ }).click();
+  // The anchor uses the current issue range rather than the stale pre-write paragraph snapshot.
+  const anchor = box.locator(`[data-paragraph-key="${relocated.paragraph_key}"]`).first();
+  await expect(anchor).toContainText(relocatedText.trim());
+  await page.getByTestId('editor-issue-panel').locator(`[data-paragraph-key="${relocated.paragraph_key}"]`).first().getByTestId('issue-locate').click();
+  await expect(anchor).toHaveClass(/paragraph-focused/);
+
+  await page.getByRole('tab', { name: /写作助手/ }).click();
   await expect(page.getByTestId('undo-section-apply')).toBeVisible({ timeout: 15_000 });
   await page.getByTestId('undo-section-apply').click();
   await expect(box).not.toContainText(REWRITE_MARKER, { timeout: 30_000 });

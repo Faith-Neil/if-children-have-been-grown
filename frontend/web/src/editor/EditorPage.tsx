@@ -54,7 +54,7 @@ import { paragraphAtOffset, paragraphsMatch } from './paragraph-keys.ts';
 import { EditorIssuePanel } from './EditorIssuePanel.tsx';
 import { useChapterIssues } from './useChapterIssues.ts';
 import { generationConfirmation, hasFormalGenerationContent, pendingEmptySectionKeys } from './generation-guard.ts';
-import { canSelectInEditor, issueSummaryState, type ChapterIssue } from './chapter-issues-core.ts';
+import { canSelectInEditor, currentIssueAnchors, issueSummaryState, type ChapterIssue } from './chapter-issues-core.ts';
 import { ParagraphLocksBar } from './ParagraphLocksBar.tsx';
 import { VARIABLE_ERROR_CODES, mayHaveVariables, nodesMatch, resolveVariables, sourceLabel, type VariableNode } from './variable-nodes.ts';
 import { VariableChip } from './VariableChip.tsx';
@@ -155,6 +155,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
   const paperRef = useRef<PaperEditorHandle>(null);
   const autosaving = useRef(false);
   const actionRunning = useRef(false);
+  const autoAcquireAttempted = useRef(false);
   const generationConfirming = useRef(false);
   const latestGenerationState = useRef({ projectId: workspace.project.id, revision: workspace.revision, chapterId, modified: false });
   const directorySaving = useRef(false);
@@ -340,6 +341,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
 
   useEffect(() => {
     const start = ++epoch.current;
+    autoAcquireAttempted.current = false;
     const keepLive = streamLive.current;
     if (!keepLive) {
       setChapter(null); setContent(''); setEditFingerprint(null); selection.current = null; setRewriteSelection(null);
@@ -366,23 +368,22 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
   }, [chapterId, token]);
   useEffect(() => {
     // 失锁冻结（lock.lockLost）期间严禁静默抢锁：只保留显式恢复入口，防止旧窗口回抢并覆盖新窗口草稿。
-    if (!chapter || !shouldAutoAcquireLock({ canEdit, held, loading, lockLost: lock.lockLost })) return;
+    if (held || !canEdit) autoAcquireAttempted.current = false;
+    if (!chapter || chapter.id !== chapterId || combinedBusy || autoAcquireAttempted.current
+      || !shouldAutoAcquireLock({ canEdit, held, loading, lockLost: lock.lockLost })) return;
+    // A busy generation defers the initial attempt; a refused lease does not start a retry loop.
+    autoAcquireAttempted.current = true;
     void acquire(null, true);
-  }, [chapter?.id, canEdit, held, loading, lock.lockLost]);
+  }, [chapter?.id, chapterId, canEdit, held, loading, lock.lockLost, combinedBusy]);
 
   // 问题标注与侧栏联动（APP-M2-T166）：问题按段落键定位；正文段落标问题数，点标记只看这一段的问题
   const issues = useChapterIssues({ projectId: workspace.project.id, chapterId, token, revision: chapter?.id === chapterId ? chapter.revision : undefined, projectRevision: workspace.revision });
   const issueLocationsCurrent = Boolean(chapter) && !streaming && !issues.loading && !issues.error && chapter?.id === chapterId
     && chapter?.content === content && issues.data?.chapter_id === chapterId && issues.data?.revision === chapter?.revision;
   const issueAnchors = useMemo(() => {
-    if (!issueLocationsCurrent || !chapter?.paragraphs) return [];
-    const locateKeys = new Set((issues.data?.items ?? []).filter(item => !item.stale && item.paragraph_key).map(item => item.paragraph_key));
-    return chapter.paragraphs.flatMap(paragraph => {
-      if (!locateKeys.has(paragraph.key)) return [];
-      const marker = issues.markers.get(paragraph.key) ?? { count: 0, severity: 'info' as const };
-      return [{ ...marker, key: paragraph.key, line_start: paragraph.line_start, line_end: paragraph.line_end }];
-    });
-  }, [issueLocationsCurrent, chapter?.paragraphs, issues.markers, issues.data]);
+    if (!issueLocationsCurrent) return [];
+    return currentIssueAnchors(issues.data?.items ?? [], issues.markers);
+  }, [issueLocationsCurrent, issues.markers, issues.data]);
   function locateIssue(item: ChapterIssue) {
     issues.setActiveId(item.id);
     if (!item.paragraph_key || !chapter || !issueLocationsCurrent || !canSelectInEditor(item, content, chapter.content)) {

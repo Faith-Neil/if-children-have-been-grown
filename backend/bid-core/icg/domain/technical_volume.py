@@ -1700,6 +1700,28 @@ def replace_section_body(content: str, number: str, title: str, body: str, marke
     return "\n".join(merged)
 
 
+
+def replace_section_body_preserving_source(content: str, number: str, title: str, body: str, markers: frozenset) -> str:
+    """Generation splice: preserve heading decoration and every byte outside the selected body."""
+    lines = (content or "").splitlines(keepends=True)
+    marker = normalize_heading_line(f"{number} {title}")
+    start = next((i for i, line in enumerate(lines) if normalize_heading_line(line) == marker), None)
+    if start is None:
+        return content or ""
+    end = next((i for i in range(start + 1, len(lines)) if _boundary(lines[i], markers)), len(lines))
+    heading = lines[start]
+    eol = "\r\n" if heading.endswith("\r\n") else "\n"
+    prefix = "".join(lines[:start + 1])
+    if not prefix.endswith(("\n", "\r")):
+        prefix += eol
+    suffix = "".join(lines[end:])
+    replacement = eol.join(str(body or "").splitlines())
+    if suffix:
+        replacement += eol * 2
+    elif content.endswith(("\n", "\r")):
+        replacement += eol
+    return prefix + replacement + suffix
+
 def inconsistent(body: str, row: dict) -> bool:
     if not body.strip() or body.strip() == "待补":
         return False
@@ -1921,7 +1943,7 @@ def _deviation_template_for_heading(workflow: dict, heading: dict) -> Any:
     return None
 
 
-def render_deferred_deviation_sections(workflow: dict, content: str, outline: dict, *, model: Any = None) -> tuple[dict[str, str], list[dict]]:
+def render_deferred_deviation_sections(workflow: dict, content: str, outline: dict, *, model: Any = None, target_keys: set[str] | None = None) -> tuple[dict[str, str], list[dict]]:
     """偏离表节绕过自由写作；deviation_renderer 未合入时自动回退既有 markdown_table。"""
     try:
         from icg.domain.deviation_renderer import render_deviation_section_markdown, template_from_legacy_sample
@@ -1935,6 +1957,8 @@ def render_deferred_deviation_sections(workflow: dict, content: str, outline: di
         if str(heading.get("rendering_genre") or "narrative") != "deviation_table":
             continue
         key = _leaf_key(heading)
+        if target_keys is not None and key not in target_keys:
+            continue
         template = _deviation_template_for_heading(workflow, heading)
         if template is None and samples:
             template = template_from_legacy_sample(samples[0]) if template_from_legacy_sample is not None else samples[0]
@@ -2494,6 +2518,11 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
         ]
         if not headings:
             raise DomainError(409, "NO_FAILED_SECTIONS", "没有失败章节需要重试。")
+    if (section or sections or retry_failed) and (chapter.content or "").strip():
+        present = {normalize_heading_line(line) for line in chapter.content.splitlines()}
+        missing = [item for item in headings if normalize_heading_line(f"{item.get('number')} {item.get('title')}") not in present]
+        if missing:
+            raise DomainError(409, "REQUIREMENT_NOT_READY", "所选小节标题已不在当前正文，请先核对目录与正文后再生成。")
     # 写前自动冻结承诺账本；人工事实表修改由账本构建逻辑优先采用。
     from icg.domain.commitment_ledger import freeze_commitment_ledger, ledger_entries
     # 终修 #4：企业资料视图（矩阵已绑定证据 + 拟派人员 + 适用公司证书/产品材料），
@@ -2524,6 +2553,7 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
         _leaf_key(item): section_body(current, item.get("number") or "", item.get("title") or "", markers)
         for item in _leaves(outline)
     }
+    original_bodies = dict(bodies)
     failed: list[str] = []
     audits: list[dict] = []
     emit_lock = threading.Lock()
@@ -2736,12 +2766,14 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
         _apply_one(patch, bodies, failed, audits)
     # 偏离表必须在叙述节与承诺函正文完成后确定性装配：它单向提炼本标正文 SSOT，
     # 不参与自由写作模型调用。模块未合入时 ImportError 软解耦，目录与生成主流程不受阻。
-    deviation_headings = [item for item in _leaves(outline) if str(item.get("rendering_genre") or "narrative") == "deviation_table"]
+    # Scope is already resolved for single-section, explicit section list and failed-only requests.
+    deviation_headings = [item for item in headings if str(item.get("rendering_genre") or "narrative") == "deviation_table"]
     if deviation_headings:
         intro_for_deviation = preamble(current, outline)
         pre_deviation_content = (f"{intro_for_deviation}\n\n" if intro_for_deviation else "") + _assemble(outline, bodies, set())
         rendered_deviations, deviation_audits = render_deferred_deviation_sections(
             workflow, pre_deviation_content, outline, model=model,
+            target_keys={_leaf_key(item) for item in deviation_headings},
         )
         for item in deviation_headings:
             key = _leaf_key(item)
@@ -2781,7 +2813,22 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
         if row and inconsistent(bodies.get(_leaf_key(item)) or "", row):
             reviews.add(_leaf_key(item))
     intro = preamble(current, outline)
-    chapter.content = (f"{intro}\n\n" if intro else "") + _assemble(outline, bodies, reviews)
+    if (section or sections or retry_failed) and any(normalize_heading_line(line) in markers for line in current.splitlines()):
+        # A partial run must not rebuild other headings/bodies, normalize their layout,
+        # or insert whole-volume review markers into an author's unselected text.
+        chapter.content = current
+        for item in headings:
+            key = _leaf_key(item)
+            body = bodies.get(key) or ""
+            if body == (original_bodies.get(key) or ""):
+                continue
+            if key in reviews and "需要核对" not in body.splitlines():
+                body += "\n需要核对"
+            chapter.content = replace_section_body_preserving_source(
+                chapter.content, item.get("number") or "", item.get("title") or "", body, markers,
+            )
+    else:
+        chapter.content = (f"{intro}\n\n" if intro else "") + _assemble(outline, bodies, reviews)
     # ISSUE-083 PR-2 §5.4：跨节 SimHash 去重（≥0.78 且 ≥120 字；表格/独立产品名/
     # 专属评分点段不替换；替换写审计日志；数值冲突段交 metric_slots.compare）。
     try:

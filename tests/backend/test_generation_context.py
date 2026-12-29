@@ -233,7 +233,7 @@ def test_preview_and_generation_reject_foreign_project_chapter(context_client):
     assert result["code"] == "NOT_FOUND" and provider.calls == []
 
 
-@pytest.mark.parametrize("change", ["response", "mapping", "evidence"])
+@pytest.mark.parametrize("change", ["response", "response_type", "deviation_reason", "mapping", "evidence"])
 def test_matrix_plan_changes_require_reconfirmation_and_preserve_body(context_client, change):
     client, provider, repository = context_client
     setup = prepare_context(client, repository)
@@ -242,7 +242,13 @@ def test_matrix_plan_changes_require_reconfirmation_and_preserve_body(context_cl
     generate(setup)
     row = next(item for item in flow.state()["requirements"] if item["chapter_id"] == setup["chapter"]["id"])
     payload = {"response": "新核对后的响应内容。"}
-    if change == "mapping":
+    if change == "response_type":
+        payload = {"response_type": "exceed", "deviation_reason": "增加人工核对流程。"}
+    elif change == "deviation_reason":
+        # A real PATCH changing matrix intent/reason must invalidate writing
+        # basis even when a separately sourced response string stays unchanged.
+        payload = {"deviation_reason": "增加人工复核记录。"}
+    elif change == "mapping":
         payload = {"chapter_id": None}
     elif change == "evidence":
         payload = {"evidence_ids": []}
@@ -297,6 +303,11 @@ def test_candidate_retains_historic_input_snapshot_after_source_change(context_c
     flow = setup["flow"]
     candidate = generate(setup)["chapters"][0]["candidate"]
     historic = deepcopy(candidate["input_snapshot"])
+    stored_before = repository.read().workflows[flow.id]["candidates"][setup["chapter"]["id"]]
+    assert stored_before["input_snapshot"] == historic
+    # The optional physical source locator is explicit in the canonical new
+    # snapshot even for ordinary facts; no value is invented.
+    assert all(f["source"].get("source_span_id") is None for f in historic["facts"] if f.get("source"))
     row = next(item for item in flow.state()["requirements"] if item["chapter_id"] == setup["chapter"]["id"])
     flow.write("/requirements/" + row["id"], {"response": "合成来源变化后才写的新响应。"}, "PATCH")
     stored = repository.read().workflows[flow.id]["candidates"][setup["chapter"]["id"]]

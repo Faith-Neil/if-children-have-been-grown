@@ -63,6 +63,17 @@ def migrate_outline_content(
     from icg.domain.technical_volume import normalize_heading_line, outline_heading_markers, section_body_for
 
     previous_headings = list((previous_outline or {}).get("headings") or [])
+    # Reparse with an unchanged visible directory must not reserialize a
+    # user's written body (blank lines/formatting are data too). Only skip
+    # migration if the real body still contains these headings in order.
+    previous_keys = [normalize_heading_line(f"{item.get('number')} {item.get('title')}") for item in previous_headings]
+    next_keys = [normalize_heading_line(f"{item.get('number')} {item.get('title')}") for item in cleaned]
+    if previous_keys and previous_keys == next_keys:
+        markers = set(previous_keys)
+        present = [key for line in str(old_content or "").splitlines()
+                   if (key := normalize_heading_line(line)) in markers]
+        if present == previous_keys:
+            return {"text": old_content or "", "orphaned_content": list(carried_orphans or [])}
     old_by_task = {
         str(item.get("task_id") or ""): item
         for item in previous_headings
@@ -395,18 +406,70 @@ def _chapter(state: Any, project_id: str, title: str) -> Chapter:
     return chapter
 
 
-def apply_technical_outline(state: Any, project_id: str, workflow: dict, model=None) -> None:
+def write_outline_body(state: Any, chapter: Chapter, content: str, *,
+                       actor_id: str = "system", now: float | None = None) -> bool:
+    """Commit structure-induced body edits using the same chapter revision/history contract.
+
+    The enclosing project transaction owns project revision and workflow writes.
+    Preserve all private drafts so base-revision mismatch leads to the existing
+    old-draft recovery UI and optimistic-lock rejection, never auto-overwrite.
+    Legacy chapter bodies written without history are snapshotted before migration.
+    """
+    if (chapter.content or "") == content:
+        return False
+    from time import time
+    from icg.domain.paragraph_keys import ensure as ensure_paragraphs
+
+    stamp = iso_time(time() if now is None else now)
+    previous_revision = int(getattr(chapter, "revision", 1) or 1)
+    if not hasattr(chapter, "versions"):
+        chapter.versions = []
+    versions = chapter.versions
+    latest = versions[-1] if versions else None
+    latest_revision = int((latest or {}).get("revision") or 0)
+    revision = max(previous_revision, latest_revision)
+    if latest is None or latest_revision != previous_revision or (latest.get("content") or "") != (chapter.content or ""):
+        # Never overwrite an older history record sharing the same revision
+        # (pre-rc4 unversioned writes). Give the actual live body a distinct,
+        # monotonic snapshot, then commit the new structure as the next version.
+        revision = max(revision, latest_revision + 1)
+        versions.append({"revision": revision, "content": chapter.content or "",
+                         "actor_id": "system", "created_at": stamp,
+                         "note": "目录更新前正式正文快照"})
+    chapter.content = content
+    chapter.revision = revision + 1
+    versions.append({"revision": chapter.revision, "content": content, "actor_id": actor_id,
+                     "created_at": stamp, "source": "system_generated", "note": "目录更新迁移正式正文"})
+    ensure_paragraphs(chapter)
+    stale = [uid for uid, draft in (getattr(chapter, "drafts", {}) or {}).items()
+             if draft.base_revision == previous_revision]
+    if stale:
+        from icg.domain.notifications import notify
+        notify(state, stale, "draft_expired", f"「{chapter.title}」的目录和正文已更新",
+               f"当前正式正文为 v{chapter.revision}；你的旧草稿已保留，请核对合并后再改。",
+               now=stamp, project_id=chapter.project_id, target_id=chapter.id)
+    if hasattr(state, "audit"):
+        state.audit.append({"id": new_id("event"), "action": "version.outline_migrate",
+                            "actor_id": actor_id, "project_id": chapter.project_id,
+                            "chapter_id": chapter.id, "revision": chapter.revision, "at": stamp,
+                            "details": {"from_revision": previous_revision}})
+    return True
+
+
+def apply_technical_outline(state: Any, project_id: str, workflow: dict, model=None, *,
+                            actor_id: str = "system", now: float | None = None) -> None:
     """抽出条款后建 ResponseTask + 主题目录草稿。已写的正文不覆盖。"""
     if model is not None:
         workflow["tree_model"] = model
     try:
-        _fill_technical_outline(state, project_id, workflow)
+        _fill_technical_outline(state, project_id, workflow, actor_id=actor_id, now=now)
     finally:
         # 工作流整份进 JSON。模型对象留下去时，MySQL 编码会抛 TypeError。
         workflow.pop("tree_model", None)
 
 
-def _fill_technical_outline(state: Any, project_id: str, workflow: dict) -> None:
+def _fill_technical_outline(state: Any, project_id: str, workflow: dict, *,
+                            actor_id: str = "system", now: float | None = None) -> None:
     rows = _clauses(workflow)
     if not rows:
         workflow.pop("technical_outline", None)
@@ -434,14 +497,15 @@ def _fill_technical_outline(state: Any, project_id: str, workflow: dict) -> None
         # The same migration path is used by the asynchronous orchestrator.
         # Without it the direct planner could publish new headings over old text.
         migration = migrate_outline_content(current, old_outline, headings, text, carried_orphans=orphans)
-        chapter.content = migration["text"]
+        next_content = migration["text"]
         orphans = migration["orphaned_content"]
         pending = list(workflow.get("needs_regeneration") or [])
         if chapter.id not in pending:
             pending.append(chapter.id)
         workflow["needs_regeneration"] = pending
     else:
-        chapter.content = text
+        next_content = text
+    write_outline_body(state, chapter, next_content, actor_id=actor_id, now=now)
     chapter.title = title
     for row in rows:
         row["chapter_id"] = chapter.id
@@ -620,7 +684,8 @@ def _obsolete_narrative_leaf(heading: dict, next_heading: dict | None, active_id
     )
 
 
-def replace_outline(state: Any, project_id: str, workflow: dict, headings: list[dict], title: str | None = None) -> Chapter:
+def replace_outline(state: Any, project_id: str, workflow: dict, headings: list[dict], title: str | None = None, *,
+                    actor_id: str = "system", now: float | None = None) -> Chapter:
     """按页面上的顺序和级别重排目录（1～4 级），同步更新 response_tasks 与未挂载池。已确认的目录改过之后要重新确认。"""
     outline = workflow.get("technical_outline") or {}
     chapter = state.chapters.get(outline.get("chapter_id") or "")
@@ -714,7 +779,7 @@ def replace_outline(state: Any, project_id: str, workflow: dict, headings: list[
         carried_orphans=list(previous_outline.get("orphaned_content") or []),
     )
     orphaned_content = migration["orphaned_content"]
-    chapter.content = migration["text"]
+    write_outline_body(state, chapter, migration["text"], actor_id=actor_id, now=now)
     workflow["plan_confirmed"] = False
     previous = workflow.get("technical_outline") or {}
     # plan_validation 必须对最终合并树重算（ISSUE-061）：人工重排/重挂后旧校验快照
@@ -810,7 +875,7 @@ def confirm_directory(
         )
     ]
     if len(retained) < len(headings):
-        chapter = replace_outline(state, project_id, workflow, retained, outline.get("title"))
+        chapter = replace_outline(state, project_id, workflow, retained, outline.get("title"), actor_id=principal.user.id, now=now)
         outline = workflow.get("technical_outline") or {}
     if any(issue.startswith("空任务 ") for issue in (outline.get("plan_validation") or workflow.get("plan_validation") or {}).get("issues", [])):
         raise DomainError(409, "MATRIX_MAPPING_MISSING", "目录仍包含空挂载技术任务，请重新生成目录或修正挂载。")
@@ -830,7 +895,7 @@ def confirm_directory(
             current_headings = [dict(h) for h in (outline.get("headings") or [])]
             tasks = list((workflow.get("response_tasks") or {}).values())
             auto_mount_remaining(workflow, current_headings, tasks)
-            chapter = replace_outline(state, project_id, workflow, current_headings, outline.get("title"))
+            chapter = replace_outline(state, project_id, workflow, current_headings, outline.get("title"), actor_id=principal.user.id, now=now)
             outline = workflow.get("technical_outline") or {}
             pool = unassigned_pool(workflow, outline.get("headings") or [])
         if pool and not allow_unassigned:

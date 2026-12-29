@@ -179,3 +179,39 @@ def test_scoring_index_uses_catalog_all_volumes_and_retains_technical_digest_anc
     assert {row["volume"] for row in plan} == {"technical", "business", "price"}
     assert next(row for row in plan if row["volume"] == "technical")["number"] == "1.1"
     assert scoring_items({**wf, "scoring_catalog": []}) == []
+
+
+def test_legacy_chapter_mapping_is_not_permission_to_bypass_rc4_mounts():
+    wf = workflow()
+    wf["requirements"] = {"r1": wf["requirements"]["r1"]}
+    chapter = Obj(id="c", project_id="p", volume="technical", title="检测服务",
+                  content="我司每月提交检测报告。", assignee_id=None)
+    state = Obj(project_teams={}, accounts={}, library={}, chapters={"c": chapter})
+    project = Obj(id="p", company_id="ten")
+    wf.pop("technical_outline")
+    row = build_trace_rows(state, project, wf, {"technical"})[0]
+    assert row[5] == chapter.content and row[8] == 1
+    for missing_plan in ({"technical_outline": {"headings": []}},
+                         {"technical_outline": {"headings": [{"task_id": "elsewhere", "requirement_ids": ["other"]}]}},
+                         {"plan_validation": {"passed": False}}):
+        row = build_trace_rows(state, project, {**wf, **missing_plan}, {"technical"})[0]
+        assert "尚未分配响应章节" in row[5] and not row[8]
+    chapter.volume = "business"
+    row = build_trace_rows(state, project, wf, {"technical"})[0]
+    assert "尚未分配响应章节" in row[5] and not row[8]
+
+
+def test_linked_business_material_is_disposition_not_citation():
+    wf = workflow()
+    base = {"company_id": "ten", "type": "qualification", "status": "confirmed",
+            "source_tier": "own", "valid_to": "2036-01-01", "name": "核查资质", "revision": 1}
+    state = Obj(project_teams={}, accounts={}, library={}, chapters={})
+    project = Obj(id="p", company_id="ten", deadline="2035-01-01")
+    for change, expected in [({}, True), ({"company_id": "other"}, False),
+                             ({"valid_to": "2034-01-01"}, False), ({"status": "pending"}, False),
+                             ({"source_tier": "reference"}, False)]:
+        state.library = {"unvalidated": {**base, **change}}
+        row = build_trace_rows(state, project, wf, {"business"})[0]
+        assert ("核查资质" in row[9]) == expected
+        assert ("非正文引用" in row[9]) == expected
+        assert "待人工核验" in row[5] and not row[8] and not row[10]

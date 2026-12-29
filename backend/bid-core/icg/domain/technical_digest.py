@@ -344,9 +344,29 @@ def scoring_coverage_audit(pages: list[str], entries: list[dict]) -> dict:
     for candidate in parsed_audit.get("unresolved_rows") or []:
         if quote_in_format_zone(pages, candidate.get("page"), candidate.get("quote") or "", zone):
             continue
-        matches = [row for row in entries if row.get("page") == candidate.get("page")
-                   and scoring_item_key(str(row.get("item") or "")) == scoring_item_key(str(candidate.get("item") or ""))]
-        if not matches:
+        def compact_quote(value: Any) -> str:
+            return re.sub(r"\s+", "", str(value or "")).strip("|")
+
+        def resolves(row: dict) -> bool:
+            if row.get("page") != candidate.get("page") or scoring_item_key(str(row.get("item") or "")) != scoring_item_key(str(candidate.get("item") or "")):
+                return False
+            physical = (row.get("source") or {}).get("scoring_physical_row") or {}
+            if physical.get("line") is not None:
+                return physical.get("line") == candidate.get("line") and physical.get("cell", 0) == candidate.get("cell", 0)
+            # A verified model row may not carry column coordinates. Its
+            # excerpt must uniquely identify THIS unresolved source span,
+            # not merely another occurrence of the same display name.
+            quote = compact_quote(row.get("quote"))
+            pending_quote = compact_quote(candidate.get("quote"))
+            page = candidate.get("page")
+            if not quote or not pending_quote or not isinstance(page, int) or not 1 <= page <= len(pages):
+                return False
+            if quote != pending_quote and quote not in pending_quote:
+                return False
+            return compact_quote(pages[page - 1]).count(quote) == 1
+
+        matches = [row for row in entries if resolves(row)]
+        if len(matches) != 1:
             unresolved.append(candidate)
     for duplicate in parsed_audit.get("ambiguous_duplicates") or []:
         volume = duplicate["volume"]
@@ -412,7 +432,8 @@ def build_scoring_catalog(workflow: dict) -> list[dict]:
     if not files:
         for bucket in buckets.values():
             catalog.extend(deepcopy(bucket.get("rows") or []))
-    for row in (workflow.get("requirements") or {}).values():
+    requirements = list((workflow.get("requirements") or {}).values())
+    for row in sorted(requirements, key=lambda row: row.get("score_point") is True):
         if row.get("merged_into") or row.get("effective_status") == "superseded" or not row.get("score_item"):
             continue
         source = row.get("source") or {}

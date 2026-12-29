@@ -213,3 +213,7 @@ PR #90 第二轮 Devin Review：T01 评分缺格与期限折行、T02 数值及�
 | 输入/依赖 | T01～T06 变更集成 |
 | 目标与验收 | 全量 CI、OpenAPI、治理；QA/PD 独立记录；真实环境须 PM 单独授权 |
 | 验收限制 | 合成与离线证据独立记录，真实四样本与 QA/PD/PM 验收未通过前最高 in-review |
+
+### rc4 二轮审查（对应已有 T01～T07）
+
+按原任务卡修复 PR #91/#92 审查及 CI 失败，验收和限制见 [二轮验证](../testing/iss084-rc4-review-repair-verification.md)。各任务保持 in-review，待新远端 CI 及真实环境验收。

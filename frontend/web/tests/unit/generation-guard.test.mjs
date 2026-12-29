@@ -28,3 +28,12 @@ test('continue only truly pending empty current sections, never generated/failed
   ];
   assert.deepEqual(pendingEmptySectionKeys(formal, headings, tasks), ['b']);
 });
+
+test('formatted headings preserve pending boundaries, offsets and initial skeleton semantics', () => {
+  const tasks = headings.filter(h => h.task_id).map(h => ({ task_id: h.task_id, generation_status: 'pending' }));
+  const content = '## **服务方案**\n# 1 总体\n## **1.1 甲节**\n\n### <u>1.2   乙节</u>\n已有正文。\n## 1.3 丙节';
+  assert.deepEqual(pendingEmptySectionKeys(content, headings, tasks), ['a', 'c']);
+  assert.equal(hasFormalGenerationContent(content.replace('已有正文。\n', ''), '服务方案', headings), false);
+  assert.equal(generationConfirmation(content, '服务方案', headings, 'a'), null);
+  assert.equal(generationConfirmation(content, '服务方案', headings, 'b').okText, '重新生成本节');
+});

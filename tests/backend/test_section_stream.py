@@ -86,7 +86,7 @@ def test_produce_section_relays_deltas_and_still_suggests_when_not_streaming():
     from icg.domain.technical_volume import produce_section
 
     assert len(BODY) >= 40
-    row = {"text": "每月巡检", "response": "按招标执行", "response_type": "comply"}
+    row = {"text": "每月开展一次例行巡检", "response": "按招标执行", "response_type": "comply"}
     streamed = _local()
     seen = []
 
@@ -124,7 +124,7 @@ def test_on_delta_uses_stream_suggest_even_when_stream_disabled():
     from icg.domain.technical_volume import produce_section
     from icg.infra.model_fallback import call_model
 
-    row = {"text": "每月巡检", "response": "按招标执行", "response_type": "comply"}
+    row = {"text": "每月开展一次例行巡检", "response": "按招标执行", "response_type": "comply"}
     model = _local(stream_enabled=False)
     seen = []
 
@@ -335,6 +335,8 @@ def test_thinking_process_is_cut_before_the_section_is_stored():
     service = "服务内容\n每月开展数据库巡检，按招标要求留下运行记录供验收核对，过程可追溯。本节完成。"
     frequency = "服务频率\n每月一次巡检，按招标要求留下运行记录供验收核对，过程可追溯。本节完成。"
     state, workflow, chapter = _volume(["巡检方案", "服务频次"])
+    # 本测试关注思考段截断；让输出的实际频次具备招标来源。
+    workflow["requirements"]["r2"]["text"] = "每月一次巡检"
     events = []
     model = _local()
 
@@ -417,3 +419,27 @@ def test_technical_volume_stream_persists_the_same_text_as_the_deltas(client):
     replayed = _frames(replay.text)
     assert replayed[-1]["event"] == "volume.done" and replayed[-1]["replay"] is True
     assert not any(item["event"] == "section.delta" for item in replayed)
+
+
+def test_stream_completion_preserves_admitted_frequency_and_does_not_commit_unapproved_quantity():
+    """The delta is only a draft; the persisted completion must use admitted facts."""
+    from icg.domain.technical_volume import write_volume
+
+    state, workflow, chapter = _volume(["例行巡检"])
+    workflow["requirements"]["r1"]["text"] = "每月开展一次例行巡检"
+    events = []
+    model = _local()
+    unapproved = BODY.replace("一次", "三次")
+
+    def stream_suggest(instruction, content, *, on_delta, cancel=None):
+        on_delta(unapproved)
+        return unapproved
+
+    model.stream_suggest = stream_suggest
+    result = write_volume(state, "p", workflow, None, model, on_event=events.append)
+    assert result["failed"] == []
+    completed = next(e["text"] for e in events if e["event"] == "section.done")
+    assert "每月开展三次" not in completed
+    assert "[待商务确认：服务频次]" in completed
+    assert completed in chapter.content
+    assert "每月开展三次" not in chapter.content

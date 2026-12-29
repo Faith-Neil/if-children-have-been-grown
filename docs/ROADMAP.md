@@ -487,3 +487,5 @@ ISSUE-008 / T16已本地验收现有资料及公司模板旧表单保护，再�
 ## rc4 下一轮迭代（2026-12-29）
 
 [ISSUE-084 rc4 收敛设计](superpowers/specs/2026-12-29-iss084-rc4-convergence.md)：先前端止血与状态安全，评分来源/容量、RAG 事实与输出按依赖收敛，最后独立离线 QA/PD 和 PM 授权真机。任务进度以活看板为准。
+
+二轮审查收口先通过合成端到端回归及两个 PR 新 head 全量 CI，再进入人工批准的四样本真机终验；不得以开发期定向通过代替验收。详见 [二轮验证](testing/iss084-rc4-review-repair-verification.md)。

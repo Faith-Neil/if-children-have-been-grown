@@ -10,3 +10,7 @@
 <!-- task-delivery:end -->
 
 关联 [ISSUE-084](../../issues/ISSUE-084.md)；不部署，不访问真实生产环境。MySQL 由 CI 独立验证；真实 Qwen/RAGFlow 与原始样本的生成、实际 Word 重分页、真实环境性能需 PM 授权后执行。治理状态不超过 in-review。
+
+## 二轮评审与 CI 修复
+
+对应任务的修复、实际回归与未验证限制见 [二轮验证](../testing/iss084-rc4-review-repair-verification.md)。保留 in-review，不建议标 done。

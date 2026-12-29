@@ -170,7 +170,20 @@ def build_trace_rows(state: Any, project: Any, workflow: dict, volumes: set[str]
         elif document_volume(req) == "business":
             response_text, response_source = "待人工核验（商务分册及相应证明材料）", "unavailable"
         elif not heading:
-            response_text, response_source = "待人工核验（条款尚未分配响应章节）", "unavailable"
+            # Pre-outline workflows can explicitly attach a row to its committed
+            # chapter. This is still the current body SSOT, not historical or
+            # cross-section fallback. Never do this for an existing RC4 outline
+            # (including a failed/empty plan) whose explicit mount is missing.
+            legacy_chapter = (
+                workflow.get("technical_outline") is None
+                and not workflow.get("plan_validation")
+                and chapter is not None
+                and getattr(chapter, "volume", None) == "technical"
+            )
+            if legacy_chapter:
+                response_text, response_source = _content_response_detail(chapter_content, {}, req)
+            else:
+                response_text, response_source = "待人工核验（条款尚未分配响应章节）", "unavailable"
         else:
             response_text, response_source = _content_response_detail(scoped_content, {}, req)
         if qualification_evidence_pending(workflow, req):
@@ -202,6 +215,15 @@ def build_trace_rows(state: Any, project: Any, workflow: dict, volumes: set[str]
                 if item and valid_material(item):
                     evidence.append(f"{item.get('name', ref)}（v{item.get('revision', '?')}）")
                     cited.append(ref)
+        # The internal trace also records linked material metadata for manual
+        # review. An eligible attachment is not a verified response/citation;
+        # keep the two dispositions explicit in the same evidence column.
+        linked = []
+        if document_volume(req) == "business" and str(req.get("scoring_volume") or req.get("volume") or "") != "price":
+            for ref in dict.fromkeys(req.get("evidence_ids") or []):
+                item = state.library.get(ref) or {}
+                if item and valid_material(item):
+                    linked.append(f"{item.get('name', ref)}（v{item.get('revision', '?')}）")
         owner_id = (chapter.assignee_id if chapter and chapter.assignee_id else owners.get(document_volume(req)))
         owner_name = names.get(owner_id, owner_id or "")
         if "合成" in owner_name:
@@ -230,7 +252,11 @@ def build_trace_rows(state: Any, project: Any, workflow: dict, volumes: set[str]
             VOLUME_NAMES.get(document_volume(req), document_volume(req)),
             (f"{heading.get('number', '')} {heading.get('title', '')}".strip() if heading and document_volume(req) == "technical" else (f"{order.get(chapter.id, '')} {chapter.title}".strip() if chapter else "未对应章节")),
             paragraph or "",
-            "；".join(evidence) + (f"；正文引用 [证] {', '.join(cited)}" if cited else ""),
+            "；".join([
+                *evidence,
+                *([f"正文引用 [证] {', '.join(cited)}"] if cited else []),
+                *(["已挂接资料（非正文引用，待核验对应关系）：" + "、".join(linked)] if linked else []),
+            ]),
             knowledge,
             owner_name,
             req.get("confirmed_by_name") or "",

@@ -239,6 +239,20 @@ def unregistered_version(token: str, registered: dict[str, set[str]]) -> bool:
     return bool(versions) and version.lower() not in versions
 
 
+def stack_warning_occurrences(body: str, workflow: dict | None) -> list[tuple[str, str, str, int, int]]:
+    """同一判定源返回 (类别, 展示名, 原文, start, end)，供位置级门禁与聚合核验共享。"""
+    registered = registered_stack(workflow)
+    occurrences = []
+    for token, raw, start, end in find_stack_term_matches(body):
+        if not stack_entailed(token, registered):
+            occurrences.append(("unknown", token, raw, start, end))
+        elif unregistered_version(token, registered):
+            canonical, version = split_stack_token(token)
+            known = "、".join(sorted(registered.get(canonical) or []))
+            occurrences.append(("version", f"{canonical}{version}（已登记{known}）", raw, start, end))
+    return occurrences
+
+
 def extract_tech_stack(workflow: dict | None) -> list[str]:
     tokens: list[str] = []
     for page in _pages(workflow):

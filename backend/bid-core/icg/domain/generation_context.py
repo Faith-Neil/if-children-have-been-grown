@@ -76,8 +76,9 @@ def writing_source_fingerprint(state, project_id, chapter_id=None):
                     "deadline": project.deadline, "sensitive": project.sensitive},
         "files": [{k: v for k, v in item.items() if k not in ("content", "pages")}
                   for identity, item in workflow.get("files", {}).items() if identity in file_ids],
-        # Only source/mount/evidence semantics belong to a confirmed writing plan.
-        # Derived/generated response projections may change with chapter body.
+        # Source/mount/evidence and the explicitly selected matrix response
+        # belong to the confirmed writing basis. A generated chapter's
+        # read-only response projection is not itself a new writing source.
         "requirements": [{k: r.get(k) for k in (
             "id", "text", "source", "volume", "status", "reason", "category",
             "importance", "is_disqualification", "reference_status", "chapter_id",
@@ -85,7 +86,11 @@ def writing_source_fingerprint(state, project_id, chapter_id=None):
             "clause_role", "section_kind", "score", "score_item", "need_evidence",
             "criteria", "scoring_volume", "response_mode", "sub_items", "required_phrases",
             "remarks_constraints", "evidence_format", "source_span_id",
-        )} | {"evidence_ids": sorted(r.get("evidence_ids") or [])} for r in requirements],
+            "response_type", "deviation_type", "deviation_reason",
+        )} | {"evidence_ids": sorted(r.get("evidence_ids") or []),
+              "response_basis": {"text": str(r.get("response") or ""), "origin": str(r.get("response_origin") or "")}
+                if r.get("response") and r.get("response_origin") not in ("awaiting_generation", "generation_distilled", "generated") else None}
+           for r in requirements],
         "facts": sorted(facts, key=lambda f: str(f.get("id") or "")),
         "technical_forms": (workflow.get("form_requirements") or [])
             if (workflow.get("technical_outline") or {}).get("chapter_id") == chapter_id else [],
@@ -344,6 +349,13 @@ def build_generation_context(state, project_id, chapter, now, evidence_service=N
         snapshot["history_commitment_notice_dismissed_snapshot_id"] = dismissed
     else:
         snapshot.pop("history_commitment_notice_dismissed_snapshot_id", None)
+    # The preview, candidate store and older suggestion route use different
+    # response serializers. Canonicalize once at the source so nested optional
+    # source fields (including scoring locators) cannot make the saved input
+    # snapshot differ from what an authorized reader received. Extra provenance
+    # fields remain intact under ResponseBody's allow-extra contract.
+    from .workflow_schemas import WritingInputSnapshot
+    snapshot = WritingInputSnapshot.model_validate(snapshot).model_dump(mode="python")
     return {"source_scope": "whole_chapter", "input_snapshot": snapshot, "ready": not issues, "issues": issues}
 
 

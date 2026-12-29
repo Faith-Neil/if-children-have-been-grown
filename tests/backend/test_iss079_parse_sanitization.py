@@ -221,8 +221,15 @@ def test_normalize_scoring_rows_drops_objective():
     out = normalize_scoring_rows(rows)
     items = [row.item for row in out]
     assert "服务方案" in items
-    assert "企业业绩" not in items
+    # Business evidence is preserved in the all-volume catalog and the
+    # legacy business projection, but cannot become technical writing input.
+    performance = next(row for row in out if row.item == "企业业绩")
+    assert (performance.volume, performance.response_mode) == ("business", "evidentiary")
     assert "项目团队" not in items
+    complete = normalize_scoring_rows(rows, include_non_mountable=True)
+    assert {row.item for row in complete} == {"企业业绩", "服务方案", "项目团队"}
+    team = next(row for row in complete if row.item == "项目团队")
+    assert team.response_mode == "evidentiary"
 
 
 # ---------------------------------------------------------------- 外单位/历史日期防穿透

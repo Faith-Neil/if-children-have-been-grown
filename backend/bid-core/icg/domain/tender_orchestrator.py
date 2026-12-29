@@ -538,7 +538,8 @@ class TenderOrchestratorMixin:
                                 actual["technical_outline"] = outline
                             outline["outline_reason"] = TREE_PENDING
                         else:
-                            apply_technical_outline(state, project_id, actual, model=None)
+                            apply_technical_outline(state, project_id, actual, model=None,
+                                                    actor_id=principal.user.id, now=self.demo._now())
                         # 最短路径：抽取确认不再作为用户闸门；解析成功即视为可进目录确认。
                         # 但低覆盖率/截断/评分缺失等降质信号必须保留人工复核闸门，绝不伪装成已确认。
                         degraded = bool(
@@ -748,7 +749,7 @@ class TenderOrchestratorMixin:
             actual["response_tasks"] = {task["task_id"]: task for task in tasks}
             actual["plan_validation"] = plan.get("validation")
             chapter = _chapter(state, project_id, title)
-            from icg.domain.technical_outline import migrate_outline_content
+            from icg.domain.technical_outline import migrate_outline_content, write_outline_body
             previous_outline = actual.get("technical_outline") or {}
             migration = migrate_outline_content(
                 chapter.content or "",
@@ -757,7 +758,7 @@ class TenderOrchestratorMixin:
                 text,
                 carried_orphans=list(previous_outline.get("orphaned_content") or []),
             )
-            chapter.content = migration["text"]
+            write_outline_body(state, chapter, migration["text"], actor_id=principal.user.id, now=self.demo._now())
             orphaned_content = migration["orphaned_content"]
             chapter.title = title
             for row in (actual.get("requirements") or {}).values():

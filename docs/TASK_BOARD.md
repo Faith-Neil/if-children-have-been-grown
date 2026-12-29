@@ -803,7 +803,7 @@
 | [BE-ISS084-RC4-T04](tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-rc4-t04) | 可行容量规划及模式状态 | in-review | rc3 main / BE-ISS084-T02 | [ISSUE-084](../issues/ISSUE-084.md) | [交付](delivery/BE-ISS084-RC4-T04.md)；[验证](testing/iss084-rc4-t04-verification.md) |
 | [AI-ISS084-RC4-T05](tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#ai-iss084-rc4-t05) | 产品适用性、生成事实授权与 R30 | in-review | rc3 main / BE-ISS084-T02 | [ISSUE-084](../issues/ISSUE-084.md) | [交付](delivery/AI-ISS084-RC4-T05.md)；[验证](testing/iss084-rc4-t05-verification.md) |
 | [BE-ISS084-RC4-T06](tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-rc4-t06) | 偏离追溯、目视信函与 Word 保真 | in-review | rc3 main / BE-ISS084-T03 | [ISSUE-084](../issues/ISSUE-084.md) | [交付](delivery/BE-ISS084-RC4-T06.md)；[验证](testing/iss084-rc4-t06-verification.md) |
-| [QA-ISS084-RC4-T07](tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#qa-iss084-rc4-t07) | 离线集成独立验证与产品验收 | in-review | T01～T06 变更集成 | [ISSUE-084](../issues/ISSUE-084.md) | [阶段交付](delivery/QA-ISS084-RC4-T07.md)；[QA](testing/iss084-rc4-qa-verification.md)；[PD](testing/iss084-rc4-pd-review.md) |
+| [QA-ISS084-RC4-T07](tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#qa-iss084-rc4-t07) | 离线集成独立验证与产品验收 | in-review | T01～T06 变更集成 | [ISSUE-084](../issues/ISSUE-084.md) | [阶段交付](delivery/QA-ISS084-RC4-T07.md)；[QA](testing/iss084-rc4-qa-verification.md)；[PD](testing/iss084-rc4-pd-review.md) ；[二轮修复](testing/iss084-rc4-review-repair-verification.md) |
 <!-- task-board:end -->
 
 ## 每次推进的同步顺序

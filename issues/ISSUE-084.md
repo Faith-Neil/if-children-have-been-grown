@@ -123,3 +123,7 @@ PRD 业务范围不扩张；正式提交门禁和权限保持；ROADMAP 与 ARCH
 设计补充：[rc4 收敛设计](../docs/superpowers/specs/2026-12-29-iss084-rc4-convergence.md)。
 
 本地六个开发任务主要收敛已为 in-review。QA 受影响复跑 791/791，PD 阶段性部分通过（均 in-review）：[阶段 QA](../docs/testing/iss084-rc4-qa-verification.md)；[PD](../docs/testing/iss084-rc4-pd-review.md)。尚不可放行真实递交。
+
+## rc4 PR #91 / #92 二轮评审修复（2026-12-29）
+
+原 #91 CI 5/5 后收到四项审查；原 #92 后端 15 项、MySQL 1 项失败并收到三项审查。按对应 T01～T07 原任务完成离线修复和回归，重点保护续写范围、当前租约/定位、物理评分行、正文版本及逐位置放行；不扩张业务范围、不降低正式门禁。详见[二轮验证](../docs/testing/iss084-rc4-review-repair-verification.md)。新 CI 未验证、真机未复验，保持 in-review。

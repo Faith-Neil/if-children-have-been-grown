@@ -233,3 +233,25 @@ def test_http_release_binds_current_check_and_cannot_replay_on_changed_input(cli
     flow.commit(chapter["id"], "技术正文已改，须重新核对全部合规输入。")
     stale = _write(client, flow.headers, flow.id, path, {"reason": "试图重用上一轮放行"})
     assert stale.status_code == 409 and stale.json()["code"] == "CHECK_STALE"
+
+
+def test_scoped_business_finalize_requires_current_released_check_while_technical_pending(client):
+    from conftest import release_releasable_check_issues
+    flow = ProjectFlow(client).ready()
+    technical = next(c for c in flow.state()["chapters"] if c["volume"] == "technical")
+    flow.commit(technical["id"], "技术正文：每月巡检。业绩见【待补：同类业绩】。")
+    flow.write(f"/chapters/{technical['id']}/loop/recheck", {})
+    flow.cross_reviewed("business")
+    check = flow.write("/checks", {"volume": "business"})["check"]
+    assert any(issue["severity"] == "warning" and not issue.get("released") for issue in check["issues"])
+    before = _write(client, flow.headers, flow.id, "volumes/business/finalize", {"check_id": check["id"]})
+    assert before.status_code == 409 and before.json()["code"] == "CHECK_FAILED"
+    check = release_releasable_check_issues(client, flow.id, check, flow.headers)
+    assert check["passed"], check["issues"]
+    done = _write(client, flow.headers, flow.id, "volumes/business/finalize", {"check_id": check["id"]})
+    assert done.status_code == 200, done.text
+    workspace = flow.state()
+    assert workspace["human_queue_pending"] == 1
+    volumes = {v["volume_id"]: v for v in client.get(flow.path + "/volumes", headers=flow.headers).json()["volumes"]}
+    assert volumes["business"]["is_finalized"] and volumes["business"]["cross_review"]["status"] == "approved"
+    assert not volumes["technical"]["is_finalized"]

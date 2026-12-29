@@ -482,3 +482,29 @@ def test_cert_scan_does_not_swallow_parallel_certificates():
     from icg.domain.evidence_gate import _CERT_STRONG
     matches = [m.group(0) for m in _CERT_STRONG.finditer("我公司持有ISO27001和ISO9001认证。")]
     assert matches == ["持有ISO27001", "ISO9001认证"]
+
+
+def test_repeated_identical_achievement_gate_hits_own_occurrences():
+    from icg.domain.evidence_gate import gate_issues_for_body
+    statement = "我公司2023年为某市医院提供运维服务并通过验收。"
+    body = statement + "\n" + statement
+    hits = [issue for issue in gate_issues_for_body(body, chapter_id="tech")
+            if issue["details"]["gate_category"] == "achievement"]
+    assert len(hits) == 2
+    assert [i["details"]["span"][0] for i in hits] == [0, len(statement) + 1]
+    assert len({i["details"]["hit_key"] for i in hits}) == 2
+
+
+def test_person_and_stack_gate_occurrences_preserve_exact_repeated_spans():
+    from icg.domain.evidence_gate import gate_issues_for_body
+    text = "项目经理：合成甲。\n项目经理：合成甲。\n| 姓名 | 岗位 |\n| --- | --- |\n| 合成甲 | 负责人 |\n采用Oracle 19c。\n采用Oracle 19c。"
+    issues = gate_issues_for_body(text, chapter_id="tech")
+    names = [i for i in issues if i["details"]["gate_category"] == "person_name"]
+    stack = [i for i in issues if i["details"]["gate_category"] == "foreign_stack"]
+    assert len(names) == 3 and len(stack) == 2
+    for group, expected in ((names, "合成甲"), (stack, "Oracle 19c")):
+        assert len({i["details"]["hit_key"] for i in group}) == len(group)
+        for issue in group:
+            start, end = issue["details"]["span"]
+            assert text[start:end].strip() == expected
+            assert expected in issue["details"]["sentence"]

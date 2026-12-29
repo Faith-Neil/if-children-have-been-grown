@@ -1233,6 +1233,7 @@ def parse_scoring_tables(pages: list[str], *, include_non_mountable: bool = Fals
     table_width = 0
     table_sequence = 0
     pending_candidates: list[dict] = []
+    headerless_scoring = False
 
     def end_table(clear_pending: bool = False) -> None:
         nonlocal active_map, active_weight_only, prev_values, prose_run, part_context, pending_part, table_width
@@ -1273,6 +1274,7 @@ def parse_scoring_tables(pages: list[str], *, include_non_mountable: bool = Fals
                     # 进入新的结构标题即离开上一独立分区标签；标题自身声明的分区随后重新生效。
                     # 评分表标题行（3.商务资质评分表）同样是分表边界：上一表不得吞并下一表行。
                     pending_part = title_part(line)
+                    headerless_scoring = bool(SCORING_SECTION_HINT.search(line))
                     continue
                 label_part = standalone_part(line)
                 if label_part:
@@ -1313,6 +1315,29 @@ def parse_scoring_tables(pages: list[str], *, include_non_mountable: bool = Fals
                 audit["tables"] += 1
                 continue
             if active_map is None:
+                # Some OCR sources retain the scored rows but lose the table
+                # header. Accept only source-declared scoring context and
+                # exact numbered factor | score | total geometry. Both score
+                # cells must carry explicit point units, never ordinary
+                # quantities from a requirements or quotation table.
+                if headerless_scoring and len(cells) == 4 and re.fullmatch(r"\d+", cells[0].strip()):
+                    body, score_cell, total_cell = (str(value).strip() for value in cells[1:])
+                    score_match = re.fullmatch(r"(\d+(?:\.\d+)?)\s*分", score_cell)
+                    total_match = re.fullmatch(r"(\d+(?:\.\d+)?)\s*分", total_cell)
+                    if score_match and total_match and 0 < float(score_match.group(1)) <= float(total_match.group(1)):
+                        name, criteria = split_scoring_item_text(body)
+                        score = float(score_match.group(1))
+                        boundary = title_boundary_score(body)
+                        if name and len(name) >= 2 and (boundary is None or boundary == score):
+                            row = annotate_scoring_row(ScoringRow(
+                                item=name[:60], score=score, criteria=criteria[:400], category=pending_part,
+                                page=page_no, quote=line[:400], source="table", part_name=pending_part,
+                                physical_row={"page": page_no, "line": line_no, "cell": 1, "layout": "headerless",
+                                              "part": pending_part, "item": scoring_item_key(name), "score": score},
+                            ))
+                            rows.append(row)
+                            if row.volume in {"business", "price"}:
+                                audit["non_technical_rows"] += 1
                 continue
             if active_weight_only:
                 prose_run = 0
@@ -1366,8 +1391,11 @@ def parse_scoring_tables(pages: list[str], *, include_non_mountable: bool = Fals
                             and factor_idx < len(group_cells)
                             and re.search(r"[一-鿿A-Za-z]", group_cells[factor_idx])
                             and not _PART_TOTAL.match(re.sub(r"[\s|]+", "", group_cells[factor_idx]))):
-                        pending_candidates.append({"page": page_no, "line": line_no, "cell": cell_offset + factor_idx,
-                                                   "item": group_cells[factor_idx][:80], "quote": group_quote[:400]})
+                        criteria_idx = active_map.get("criteria")
+                        pending_candidates.append({"page": page_no, "table": table_sequence, "line": line_no,
+                                                   "cell": cell_offset + factor_idx, "part": part_context,
+                                                   "item": group_cells[factor_idx][:80], "quote": group_quote[:400],
+                                                   "criteria": group_cells[criteria_idx][:400] if criteria_idx is not None and criteria_idx < len(group_cells) else ""})
                     continue
                 row.physical_row = {"page": page_no, "table": table_sequence, "line": line_no,
                                     "cell": cell_offset + active_map.get("factor", 0),

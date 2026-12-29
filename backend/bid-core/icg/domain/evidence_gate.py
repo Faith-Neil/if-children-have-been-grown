@@ -942,10 +942,17 @@ def achievement_hits(body: str, *, workflow: dict | None = None, materials: str 
     corpus = evidence_corpus(workflow, materials)
     spans = _protected_spans(text)
     hits: list[dict] = []
-    for sentence in _year_achievement_sentences(text):
+    # Bind each qualifying sentence to its own physical occurrence instead
+    # of text.find(sentence), which aliases repeated identical claims.
+    for match in re.finditer(r"[^。；;\n]+[。；;]?", text):
+        raw = match.group()
+        sentences = _year_achievement_sentences(raw)
+        if not sentences:
+            continue
+        sentence = sentences[0]
+        pos = match.start() + len(raw) - len(raw.lstrip())
         if _achievement_supported(sentence, corpus):
             continue
-        pos = text.find(sentence)
         if pos >= 0 and _in_protected(spans, pos, pos + len(sentence)):
             continue
         hits.append({"category": "achievement", "excerpt": sentence[:80],
@@ -956,27 +963,30 @@ def achievement_hits(body: str, *, workflow: dict | None = None, materials: str 
 
 
 def person_name_hits(body: str, *, workflow: dict | None = None, materials: str = "") -> list[dict]:
-    """未登记人员姓名（复用单一形态检测源 personnel_name_guard）。
-    合并为一条命中，消息口径与 personnel_name_warning 一致（疑似 AI 占位假人名）。"""
-    from icg.domain.personnel_name_guard import unregistered_person_names
+    """未登记人员姓名：一处原文、一条可独立复核的命中，不跨位置放行。"""
+    from icg.domain.personnel_name_guard import unregistered_person_name_occurrences
+    text = str(body or "")
     corpus = evidence_corpus(workflow, materials)
-    names = [name for name in unregistered_person_names(str(body or ""), corpus)
-             if name and name not in corpus]
-    if not names:
-        return []
-    return [{"category": "person_name", "excerpt": "、".join(names[:4]), "span": None,
-             "missing_evidence": "enterprise_registry",
-             "message": "疑似 AI 占位假人名/未登记人员姓名：{}出现在人员配置/岗位语境，请人工复核真实人员材料".format("、".join(names[:4]))}]
+    return [{
+        "category": "person_name", "excerpt": name,
+        "missing_evidence": "enterprise_registry",
+        "sentence": _statement_span(text, start, end).strip(),
+        **_hit_location(text, start, end),
+        "message": f"疑似 AI 占位假人名/未登记人员姓名：{name}出现在人员配置/岗位语境，请人工复核真实人员材料",
+    } for name, start, end in unregistered_person_name_occurrences(text, corpus)]
 
 
 def foreign_stack_hits(body: str, *, workflow: dict | None = None) -> list[dict]:
-    """本标技术栈外的产品/工具名（复用 verifier 栈检测，结果在此层判定）。"""
-    from icg.domain.technical_verifier import _stack_warnings
-    hits: list[dict] = []
-    for warning in _stack_warnings(str(body or ""), workflow or {}):
-        hits.append({"category": "foreign_stack", "excerpt": warning[:60], "span": None,
-                     "missing_evidence": "enterprise_registry", "message": warning})
-    return hits
+    """未登记产品/版本由同一技术栈判定源定位到原文出现位置。"""
+    from icg.domain.technical_fact_prefill import stack_warning_occurrences
+    text = str(body or "")
+    return [{
+        "category": "foreign_stack", "excerpt": raw[:60],
+        "missing_evidence": "enterprise_registry",
+        "sentence": _statement_span(text, start, end).strip(),
+        **_hit_location(text, start, end),
+        "message": ("出现本标未登记技术栈：" if kind == "unknown" else "出现未登记软件版本号：") + display,
+    } for kind, display, raw, start, end in stack_warning_occurrences(text, workflow)]
 
 
 def placeholder_hits(body: str) -> list[dict]:

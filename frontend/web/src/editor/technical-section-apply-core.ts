@@ -20,6 +20,25 @@ function marker(heading: Pick<TechnicalHeading, 'number' | 'title'>): string {
   return `${heading.number ?? ''} ${heading.title ?? ''}`.trim();
 }
 
+/** Mirror the server's normalize_heading_line: strip only paired inline formatting,
+ * then collapse whitespace. This comparison key never changes the source offsets. */
+export function normalizeHeadingLine(value: string): string {
+  let text = value.trim().replace(/^#+\s*/, '');
+  const pairs = [
+    ...['u', 'strong', 'b', 'em', 'i'].map(tag => new RegExp(`<${tag}\\s*>(.*?)</${tag}\\s*>`, 'gis')),
+    /\*\*([^*]+)\*\*/g, /__([^_]+)__/g, /~~([^~]+)~~/g, /`([^`]+)`/g,
+    /(?<!\*)\*([^*\n]+)\*(?!\*)/g,
+  ];
+  for (const pair of pairs) {
+    let previous: string;
+    do {
+      previous = text;
+      text = text.replace(pair, '$1');
+    } while (text !== previous);
+  }
+  return text.trim().replace(/\s+/g, ' ');
+}
+
 function isLeafHeading(heading: TechnicalHeading): boolean {
   return Boolean(heading.task_id || heading.requirement_id);
 }
@@ -39,14 +58,15 @@ function lineStarts(content: string): Array<{ line: string; start: number; end: 
 export function sectionRanges(content: string, headings: TechnicalHeading[]): SectionRange[] {
   const normalized = content.replace(/\r\n/g, '\n');
   const rows = lineStarts(normalized);
-  const allMarkers = headings.map(heading => ({ heading, marker: marker(heading) })).filter(item => item.marker);
-  const boundaryRows = rows.filter(row => allMarkers.some(item => item.marker === row.line.trim()));
+  const allMarkers = new Set(headings.map(heading => normalizeHeadingLine(marker(heading))).filter(Boolean));
+  const boundaryRows = rows.map(row => ({ ...row, marker: normalizeHeadingLine(row.line) })).filter(row => allMarkers.has(row.marker));
   const result: SectionRange[] = [];
   let searchBoundary = 0;
   for (const heading of headings) {
     const wanted = marker(heading);
     if (!wanted) continue;
-    const rowIndex = boundaryRows.findIndex((row, index) => index >= searchBoundary && row.line.trim() === wanted);
+    const wantedKey = normalizeHeadingLine(wanted);
+    const rowIndex = boundaryRows.findIndex((row, index) => index >= searchBoundary && row.marker === wantedKey);
     if (rowIndex < 0) continue;
     searchBoundary = rowIndex + 1;
     if (!isLeafHeading(heading)) continue;

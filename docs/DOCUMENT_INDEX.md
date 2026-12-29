@@ -1695,3 +1695,5 @@
 | D-1339 | 2026-12-29 | [rc4 独立 QA](testing/iss084-rc4-qa-verification.md) | 测试 | rc4-convergence | in-review | ISSUE-084 / QA-ISS084-RC4-T07 | 独立离线与浏览器复跑、失败及限制 |
 | D-1340 | 2026-12-29 | [rc4 独立 PD](testing/iss084-rc4-pd-review.md) | 产品验收 | rc4-convergence | in-review | ISSUE-084 / QA-ISS084-RC4-T07 | 按主路径与 PRD 产品验证，未放行 |
 | D-1341 | 2026-12-29 | [rc4 QA 阶段交付](delivery/QA-ISS084-RC4-T07.md) | 交付 | rc4-convergence | in-review | ISSUE-084 / QA-ISS084-RC4-T07 | 离线整合与产品验收记录 |
+
+| D-1342 | 2026-12-29 | [rc4 PR #91/#92 二轮验证](testing/iss084-rc4-review-repair-verification.md) | 测试 | rc4-review-repair | in-review | ISSUE-084 / rc4 T01～T07 | 七项评审、全量 CI 回归修复、实际定向证据及未验证范围 |

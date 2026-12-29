@@ -14,6 +14,7 @@ from sqlalchemy import text
 
 from icg_demo.domain import DomainError
 from icg_demo.main import create_app
+from conftest import release_releasable_check_issues
 from test_reference_flow import ProjectFlow, login
 
 pytestmark = pytest.mark.mysql
@@ -38,6 +39,8 @@ def test_project_workflow_and_main_path_survive_a_new_repository():
         flow.write(f"/chapters/{technical['id']}/loop/recheck", {})
         flow.cross_reviewed("business")
         check = flow.write("/checks", {"volume": "business"})["check"]
+        check = release_releasable_check_issues(first, flow.id, check, flow.headers)
+        assert check["passed"], check["issues"]
         flow.write("/volumes/business/finalize", {"check_id": check["id"]})
         before = flow.state()
         repository = first.app.state.service.repository

@@ -614,6 +614,32 @@ def extract_scoring_rows(pages: list[str], *, include_non_mountable: bool = Fals
         ))
     machine_rows = _extract_scoring_rows_state_machine(pages, include_non_mountable=include_non_mountable)
     for clause in machine_rows:
+        # OCR may split the score cell into the next physical line. The
+        # state machine can then name the whole previous pipe row, losing
+        # the actual factor. Bind it only when the unresolved column row
+        # and standalone adjacent score line match exactly.
+        if "|" in clause.text and re.fullmatch(r"(?:分值[：:]?\s*)?\d+(?:\.\d+)?\s*分", str(clause.quote or "").strip()):
+            candidates = []
+            page_lines = str(pages[clause.page - 1] or "").splitlines() if 1 <= clause.page <= len(pages) else []
+            for pending in _audit.get("unresolved_rows") or []:
+                line = pending.get("line")
+                if (pending.get("page") == clause.page and isinstance(line, int) and 0 < line < len(page_lines)
+                        and _quote_key(pending.get("quote") or "") == _quote_key(clause.text)
+                        and page_lines[line].strip() == str(clause.quote or "").strip()):
+                    candidates.append(pending)
+            if len(candidates) == 1:
+                pending = candidates[0]
+                old_quote = clause.quote
+                clause.text = pending["item"]
+                clause.quote = pending["quote"] + "\n" + old_quote
+                clause.extra["score_item"] = pending["item"]
+                clause.extra["criteria"] = pending.get("criteria") or ""
+                clause.extra["part_name"] = pending.get("part") or ""
+                clause.extra["scoring_group"] = False
+                clause.extra["scoring_physical_row"] = {key: pending[key] for key in ("page", "table", "line", "cell", "part")}
+                clause.sources = [{"page": clause.page, "quote": clause.quote, "kind": "scoring"}]
+            elif any(pending.get("page") == clause.page for pending in _audit.get("unresolved_rows") or []):
+                continue  # unbound score is not a source-proven factor
         # A standalone grand total cannot lend its score to a preceding row.
         if re.fullmatch(r"(?:总分|评分总分|合计分值|合计)[（(:：]?\s*\d+(?:\.\d+)?\s*分[）)]?", re.sub(r"\s+", "", clause.quote or "")):
             continue
