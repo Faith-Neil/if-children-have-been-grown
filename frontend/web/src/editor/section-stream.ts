@@ -366,12 +366,17 @@ function buildFromHeadings(headings: TechnicalHeading[], sections: Record<string
 }
 
 /** 只替换正在写、已完成或失败的节。其余行保持原文。 */
-export function assembleVolume(headings: TechnicalHeading[], baseContent: string, sections: Record<string, SectionSlot>): string {
+export function assembleVolume(
+  headings: TechnicalHeading[], baseContent: string, sections: Record<string, SectionSlot>,
+  allowFullRebuild = false,
+): string {
   const updating = headings.filter(heading => liveSlot(sections, heading));
   if (updating.length === 0) return baseContent;
   if (!baseContent.trim()) return buildFromHeadings(headings, sections);
   const boundaries = orderedOutlineBoundaries(baseContent, headings);
-  if (!boundaries) return baseContent; // Ambiguous source: server final state, not a guessed live preview.
+  // An explicitly requested whole-volume generation may rebuild an obsolete
+  // outline. Partial/retry/rejoined sessions must never guess source locations.
+  if (!boundaries) return allowFullRebuild ? buildFromHeadings(headings, sections) : baseContent;
   let next = baseContent;
   for (const { heading, headingStart, bodyStart, end } of boundaries.slice().reverse()) {
     const current = liveSlot(sections, heading);
@@ -431,10 +436,14 @@ export async function runSectionVolumeStream(input: {
   let queued = false;
   let closed = false;
   const schedule = input.schedule ?? defaultSchedule;
+  // Capture scope from the initiating request, never infer full authorization
+  // from fanout events (a resumed or partial job can also report all leaves).
+  const allowFullRebuild = input.jobId === undefined && input.section === undefined
+    && input.sections === undefined && !input.retryFailed;
 
   const publish = () => {
     if (closed || input.signal.aborted) return;
-    input.onText(assembleVolume(input.headings, input.baseContent, state.sections), state);
+    input.onText(assembleVolume(input.headings, input.baseContent, state.sections, allowFullRebuild), state);
   };
 
   const flush = () => {
