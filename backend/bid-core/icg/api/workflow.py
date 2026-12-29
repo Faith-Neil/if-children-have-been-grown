@@ -2,6 +2,7 @@
 # 它解决什么问题：统一版本和重复请求保护，提供可核对的 OpenAPI 与带登录授权的原件、两册下载。
 
 from typing import Any, Literal
+from time import perf_counter
 from urllib.parse import quote
 
 from fastapi import APIRouter, Body, Depends, Header, Query, Request, Response
@@ -66,8 +67,10 @@ def include_workflow_routes(application, service, current_user, parser):
 
     @router.get("/projects/{project_id}/workspace", response_model=Workspace, operation_id="getWorkspace")
     def workspace(project_id: str, response: Response, user: Principal = Depends(current_user)):
+        start = perf_counter()
         result = workflow.workspace(user, project_id)
         response.headers["ETag"] = f'"{result["revision"]}"'
+        response.headers["Server-Timing"] = f"workspace;dur={(perf_counter() - start) * 1000:.2f}"
         return result
 
     @router.get("/projects/{project_id}/team", response_model=TeamResult, operation_id="getTeam")

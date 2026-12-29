@@ -65039,6 +65039,32 @@
           "configured": {
             "type": "boolean",
             "title": "Configured"
+          },
+          "doc_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doc Count"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "default": ""
+          },
+          "observation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TechnicalKbLocalObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": true,
@@ -65048,6 +65074,86 @@
           "configured"
         ],
         "title": "TechnicalKbDataset"
+      },
+      "TechnicalKbLocalObservation": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "const": "local_registry",
+            "title": "Source",
+            "default": "local_registry"
+          },
+          "observed_at": {
+            "type": "string",
+            "title": "Observed At",
+            "default": ""
+          },
+          "local_state": {
+            "type": "string",
+            "title": "Local State",
+            "default": ""
+          },
+          "local_count": {
+            "type": "integer",
+            "title": "Local Count",
+            "default": 0
+          },
+          "local_synced_count": {
+            "type": "integer",
+            "title": "Local Synced Count",
+            "default": 0
+          },
+          "local_searchable_count": {
+            "type": "integer",
+            "title": "Local Searchable Count",
+            "default": 0
+          },
+          "local_failed_count": {
+            "type": "integer",
+            "title": "Local Failed Count",
+            "default": 0
+          },
+          "local_disabled_count": {
+            "type": "integer",
+            "title": "Local Disabled Count",
+            "default": 0
+          },
+          "local_pending_count": {
+            "type": "integer",
+            "title": "Local Pending Count",
+            "default": 0
+          },
+          "remote_status": {
+            "type": "string",
+            "title": "Remote Status",
+            "default": "unverified"
+          },
+          "remote_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remote Count"
+          },
+          "active_chunk_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Chunk Count"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "TechnicalKbLocalObservation"
       },
       "TechnicalKbStatus": {
         "properties": {
@@ -65066,6 +65172,32 @@
                 "type": "null"
               }
             ]
+          },
+          "subkinds": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/TechnicalKbDataset"
+            },
+            "type": "object",
+            "title": "Subkinds"
+          },
+          "datasets_status": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Datasets Status"
+          },
+          "dataset_observations": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/TechnicalKbLocalObservation"
+            },
+            "type": "object",
+            "title": "Dataset Observations"
+          },
+          "status_source": {
+            "type": "string",
+            "title": "Status Source",
+            "default": ""
           },
           "missing": {
             "items": {
@@ -65423,6 +65555,47 @@
             },
             "type": "object",
             "title": "Prompt Consumed Counts"
+          },
+          "candidate_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Candidate Counts",
+            "description": "入消费层前的实际候选数，不代表正文引用或已证实事实"
+          },
+          "routes": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Routes",
+            "description": "每路检索结果状态、已观测候选数及安全错误分类"
+          },
+          "dataset_observations": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/TechnicalKbLocalObservation"
+            },
+            "type": "object",
+            "title": "Dataset Observations"
+          },
+          "local_registry_error": {
+            "type": "string",
+            "title": "Local Registry Error",
+            "default": ""
+          },
+          "degraded_reason": {
+            "type": "string",
+            "title": "Degraded Reason",
+            "default": ""
+          },
+          "degraded_datasets": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Degraded Datasets"
           }
         },
         "additionalProperties": true,

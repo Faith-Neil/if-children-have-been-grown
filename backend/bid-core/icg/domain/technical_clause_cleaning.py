@@ -883,6 +883,18 @@ def clean_requirement_row(row: dict, page_text: str = "") -> dict[str, Any]:
     if text != str(row.get("text") or "").strip() and not locked:
         patch["text"] = text
     category = row_non_tech_category({**row, "text": text})
+    anchor = (row.get("source") or {}).get("requirement_anchor")
+    # A validated full source obligation should not be completed from the
+    # following independent PDF row just because the source omitted punctuation.
+    # Still apply business/eligibility routing, and never trust stale spans.
+    if isinstance(anchor, dict) and page_text and isinstance(anchor.get("start"), int) and isinstance(anchor.get("end"), int):
+        start, end = anchor["start"], anchor["end"]
+        if 0 <= start < end <= len(page_text) and page_text[start:end] == anchor.get("quote") and text == collapse_cjk_spaces(str(anchor.get("text") or "")):
+            if anchor.get("volume") == "business":
+                category = category or "business_or_packaging"
+            patch.update(requirement_scope=SCOPE_NON_TECHNICAL if category else SCOPE_TECHNICAL,
+                         non_tech_category=category, fragment_reason="", clause_fragment=False)
+            return patch
     signals = fragment_signals(text)
     source_signals = source_truncation_signals(text, page_text)
     for signal in source_signals:
@@ -985,6 +997,12 @@ def _merge_position_compatible(short_row: dict, long_row: dict) -> bool:
     """子串合并前核对原文位置：两条都来自带页码的原文且页码不同，
     说明它们出自招标文件不同位置，「文本相似」更可能是两条独立要求而非同句衍生，不得合并。
     任一方缺页码时不据此拦截（残句补全链路可能缺页），交由长度比与包含关系把关。"""
+    short_anchor = (short_row.get("source") or {}).get("requirement_anchor")
+    long_anchor = (long_row.get("source") or {}).get("requirement_anchor")
+    if short_anchor or long_anchor:
+        # Independent explicit source rows cannot be collapsed into nearby
+        # clauses by a semantic substring heuristic.
+        return bool(short_anchor and long_anchor and short_anchor.get("id") == long_anchor.get("id"))
     short_page = (short_row.get("source") or {}).get("page") or short_row.get("page")
     long_page = (long_row.get("source") or {}).get("page") or long_row.get("page")
     if short_page and long_page and short_page != long_page:

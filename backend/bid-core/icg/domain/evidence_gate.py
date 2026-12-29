@@ -15,7 +15,7 @@ GATE_ISSUE_CODE = "EVIDENCE_GATE"
 _TENDER_QUOTE = re.compile(r"\[标:[^\]\n]*\][^\n|]*")
 _QUOTED = re.compile(r"[「『\"“][^」』\"”\n]{0,400}[」』\"”]")
 _PERCENT = re.compile(r"\d+(?:\.\d+)?\s*[%％]")
-_PLACEHOLDER = re.compile(r"\[(?:资质占位符[^\]]*|待人工补充[^\]]*|待商务确认[^\]]*)\]")
+_PLACEHOLDER = re.compile(r"\[(?:表格占位符[^\]\n]*|资质占位符[^\]]*|待人工补充[^\]]*|待商务确认[^\]]*)\]")
 # 拍板封板（#8）：证书命中必须具备持证声称语境——声称动词与证书后缀不得同时缺省。
 # _CERT_STRONG：强证书名（ISO/CMMI/ITSS/等保/GB-IEC 标准号等）要求动词或后缀至少其一；
 # _CERT_GENERIC：「系统集成」等通用工程术语必须动词+后缀同时具备，避免误伤
@@ -992,7 +992,8 @@ def foreign_stack_hits(body: str, *, workflow: dict | None = None) -> list[dict]
 def placeholder_hits(body: str) -> list[dict]:
     """已自愈但未补齐的缺口占位（[资质占位符]/[待人工补充]/[待商务确认]）。"""
     hits = [{"category": "placeholder_gap", "excerpt": m.group(0)[:60],
-             "span": list(m.span()), "missing_evidence": "manual_completion",
+             "span": list(m.span()), "missing_evidence": "table_completion" if m.group(0).startswith("[表格占位符") else "manual_completion",
+             "sentence": _statement_span(str(body or ""), m.start(), m.end()).strip(),
              "message": f"正文遗留缺口占位符 {m.group(0)[:40]}，正式递交稿导出前须补齐"}
             for m in _PLACEHOLDER.finditer(str(body or ""))]
     return hits

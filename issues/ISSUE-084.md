@@ -131,3 +131,37 @@ PRD 业务范围不扩张；正式提交门禁和权限保持；ROADMAP 与 ARCH
 ### 第三轮审查
 
 #91 新审查为重复标题定位；#92 原修后后台完整 CI 20 项失败（19 项历史快照兼容、1 项目录确认空身份），另评分表上下文边界及重复报告已放行警告的复核。按原任务范围修复并跑完整离线回归，不降低授权、来源证明、写入版本或正式门禁。[三轮验证记录](../docs/testing/iss084-rc4-review-repair-verification.md)；维持 in-review。
+
+## RC5：现场质量收敛、双锚点与事实证据（2026-12-29）
+
+PM 批准实施。基线 main@88c0a08，PR #91/#92 已合入；RC4 单样本用户报告仍不放行；真实原始证据/部署 SHA 待核查。分阶段开发，正式门禁不降低，不访问或修改现场服务器。多租户合法独立隔离另立需求，不实施协同投标规避检查。
+
+| Task | 范围 | 状态 |
+|---|---|---|
+| [FE-ISS084-RC5-T01](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#fe-iss084-rc5-t01) | 编辑器加载与草稿状态隔离 | in-review |
+| [BE-ISS084-RC5-T02](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-rc5-t02) | 敏感日志与安全诊断 | in-review |
+| [BE-ISS084-RC5-T03](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-rc5-t03) | 来源义务清册与分流 | in-review |
+| [AI-ISS084-RC5-T04](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#ai-iss084-rc5-t04) | 结构化事实承诺判定与 R30 | in-review |
+| [BE-ISS084-RC5-T05](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-rc5-t05) | 全文件理解与双锚点目录 | in-review |
+| [AI-ISS084-RC5-T06](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#ai-iss084-rc5-t06) | RAG 数据完整性、状态与适用性 | in-review |
+| [BE-ISS084-RC5-T07](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-rc5-t07) | 同源偏离、追溯、目视及输出 | in-review |
+| [INT-ISS084-RC5-T08](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#int-iss084-rc5-t08) | 性能与请求投影 | in-review |
+| [QA-ISS084-RC5-T09](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#qa-iss084-rc5-t09) | 集成验收及四样本终验 | in-review |
+
+PRD/ROADMAP/ARCHITECTURE 影响：对既有生成、检验、编辑与输出主链路做质量与可靠性收敛，暂不扩大产品范围。
+
+设计依据：[RC5 现场质量与双锚点实施设计](../docs/superpowers/specs/2026-12-29-iss084-rc5-field-convergence.md)。
+
+阶段质量：八张开发卡 in-review。原 main 浏览器自动 dirty/草稿问题已有红绿对照，本章问题读取本地合成五次暖 GET 中位约 1189→91 ms；源、承诺、双锚点、检索、输出经过合成定向。独立 [QA](../docs/testing/iss084-rc5-qa-stage.md) 与 [PD](../docs/testing/iss084-rc5-pd-review.md) 不建议 PM done。完整 CI/MySQL、模型、四样本和 Word 真机尚不可放行。
+
+## RC5 PR #93 Devin Review 边界回归（2026-12-30）
+
+旧候选 `d46892e` 的远端 CI 5/5 完成（后端 2913 passed / 58 skipped、MySQL 47/47、前端 857/857、E2E 65 passed / 1 skipped）。同一候选随后收到三项审查：已按标段条件豁免的驻场义务因物理锚未同步豁免而阻断、无子项的短显性服务清单误认结构标题、合法二/三季度完整付款计划因固定四季度假设被正式门禁拒绝。登记在原 T03/T05 与 T04/T07；继续 in-review，修复后重新完整 CI。不得降低未豁免义务、来源歧义、付款一致性与正式导出门禁；没有现场部署授权。
+
+三项已在原任务内修复，来源独立组合 143/143、最终 Claim/正式门禁专项 50/50、完整 CI 待复跑；验收详见 [RC5 验证记录](../docs/testing/iss084-rc5-field-verification.md)。
+
+## RC5 PR #93 第二批 Devin Review 与 CI 路由回归（2026-12-30）
+
+基线 PR head `97361359`，用户提供六项新增审查并授权修复 CI。来源 T03/T05：驻场豁免不得跨越独立质保义务；具有“需”动作约束的父级不得因子项存在而消失。付款 T04/T07：同一表重复支付行须阻断，仅结构化边界才能重启计划；正文内付款引用不应拆分或冒充完整计划；空格隔开的列表短横线应与明确负号区分；结算准确率等质量指标不应进入付款向量。T01/T09：完整离线 CI run 52562428750 三项通过、E2E 路由失败、Backend 被取消；CI 错误快照显示浏览器 URL 已回到覆盖视图但页面仍是工作台。须定位历史导航路由状态不一致，保留选中标签与端到端断言。所有修复沿用原任务与权限、当前来源、正式门禁；不改业务范围、里程碑、持久化或接口契约，保持 in-review，不部署。
+
+Backend 取消的日志核验：本次 pytest 已到 95%，尚无失败断言，作业在 30 分钟硬上限处被取消；原首轮 pytest 21:38 完成。CI 保留全部测试、HTTP、T06 及 OpenAPI，不更改任何测试超时/断言；作业总预算适当提高并输出最慢用例，便于量化后续优化。

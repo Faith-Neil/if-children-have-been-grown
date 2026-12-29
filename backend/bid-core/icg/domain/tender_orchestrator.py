@@ -275,7 +275,11 @@ class TenderOrchestratorMixin:
                     # 配置类失败（如密钥解密失败 SECRET_KEY_UNAVAILABLE）不阻断解析，
                     # 但必须把原因显式落盘，杜绝“看似解析成功实则静默降级为规则抽取”。
                     provider = None
-                    model_resolution_error = f"{type(exc).__name__}: {str(exc).strip()[:200]}"
+                    from icg.infra.safe_diagnostics import safe_exception
+                    # Preserve the static configuration error classification
+                    # without echoing a reflected credential or provider text.
+                    diagnosis = "InvalidToken: 密钥解密失败；" if "InvalidToken" in str(exc) else ""
+                    model_resolution_error = (diagnosis + safe_exception(exc))[:200]
             from icg.domain.technical_model_extract import extract_with_model, usable_local_model
             if usable_local_model(provider):
                 saw_deepdoc = bool(recognized)
@@ -636,6 +640,9 @@ class TenderOrchestratorMixin:
         import copy
         draft = {
             "requirements": copy.deepcopy(workflow.get("requirements") or {}),
+            # 同一原文中的期限事实可能已经由确认事实而不是矩阵行承担，
+            # 锁外目录草稿必须能读取相同来源凭据以避免假缺失。
+            "facts": copy.deepcopy(workflow.get("facts") or {}),
             # 残句补全必须能看到招标原文页；否则重跑存量目录时只能凭碎片猜，甚至把可补全条款永久过滤。
             "files": dict(workflow.get("files") or {}),
             "technical_sidecars": dict(workflow.get("technical_sidecars") or {}),
@@ -663,7 +670,8 @@ class TenderOrchestratorMixin:
                 plan = plan_technical_outline(draft)
             except Exception as exc:  # 规划层未预料异常：绝不能吞掉失败事实（ISSUE-061）
                 plan_error = exc
-                plan = {"headings": [], "tasks": [], "validation": {"passed": False, "issues": [str(exc)[:120]]}}
+                from icg.infra.safe_diagnostics import safe_exception
+                plan = {"headings": [], "tasks": [], "validation": {"passed": False, "issues": [safe_exception(exc)[:120]]}}
         finally:
             draft.pop("tree_model", None)
         if plan_error is not None:
@@ -672,7 +680,8 @@ class TenderOrchestratorMixin:
                 f"模型两阶段目录规划异常（{type(plan_error).__name__}），已自动重试仍失败；"
                 "请点击「重新生成目录」重试。"
             )
-            draft["outline_model_error"] = {"type": type(plan_error).__name__, "message": str(plan_error)[:200]}
+            from icg.infra.safe_diagnostics import safe_exception
+            draft["outline_model_error"] = {"type": type(plan_error).__name__, "message": safe_exception(plan_error)[:200]}
         headings = plan.get("headings") or []
         tasks = plan.get("tasks") or []
         source = draft.get("outline_source") or ""

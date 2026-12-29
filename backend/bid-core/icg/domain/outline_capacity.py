@@ -145,14 +145,15 @@ def _topic_name(units: list[dict], original: str, ordinal: int, used: set[str]) 
     return candidate
 
 
-def _identity(heading: dict) -> tuple[str, str, str, str]:
+def _identity(heading: dict) -> tuple[str, str, str, str, str]:
     return (str(heading.get("title") or ""), str(heading.get("scoring_item_id") or ""),
-            str(heading.get("rendering_genre") or "narrative"), str(heading.get("form_template_id") or ""))
+            str(heading.get("rendering_genre") or "narrative"), str(heading.get("form_template_id") or ""),
+            str(heading.get("requirement_anchor_id") or ""))
 
 
 def _stable_task_ids(workflow: dict, headings: list[dict], tasks: list[dict]) -> None:
     previous = ((workflow.get("technical_outline") or {}).get("headings") or [])
-    by_identity: dict[tuple[str, str, str, str], list[dict]] = {}
+    by_identity: dict[tuple[str, str, str, str, str], list[dict]] = {}
     for heading in previous:
         if heading.get("task_id"):
             by_identity.setdefault(_identity(heading), []).append(heading)
@@ -225,7 +226,7 @@ def fit_capacity(workflow: dict, headings: list[dict], tasks: list[dict], digest
                           "cluster": _source_cluster(row, " ".join(point_texts) or _row_text(row))})
         units_by_id[heading["task_id"]] = units
 
-    def partition(units: list[dict], limit: int) -> list[list[dict]]:
+    def partition(units: list[dict], limit: int, *, preserve_order: bool = False) -> list[list[dict]]:
         if not units:
             return [[]]
         if len(units) <= limit and sum(unit["cost"] for unit in units) <= max_chars and sum(unit["output_cost"] for unit in units) + 80 <= 3200:
@@ -235,7 +236,7 @@ def fit_capacity(workflow: dict, headings: list[dict], tasks: list[dict], digest
         # movement into unrelated score chapters to meet a count quota.
         clusters: dict[tuple, list[dict]] = {}
         for unit in units:
-            clusters.setdefault(unit["cluster"], []).append(unit)
+            clusters.setdefault(("",) if preserve_order else unit["cluster"], []).append(unit)
         groups: list[list[dict]] = []
         for cluster_units in clusters.values():
             current: list[dict] = []
@@ -254,12 +255,13 @@ def fit_capacity(workflow: dict, headings: list[dict], tasks: list[dict], digest
 
     leaf_count = sum(1 for h in headings if _leaf(h))
     limit = count_limit(total, leaf_count)
-    chunks = {key: partition(units, limit) for key, units in units_by_id.items()}
+    anchored_task_ids = {h["task_id"] for h in headings if h.get("task_id") and h.get("requirement_anchor_id")}
+    chunks = {key: partition(units, limit, preserve_order=key in anchored_task_ids) for key, units in units_by_id.items()}
     final_count = sum(len(values) for values in chunks.values())
     strict_limit = count_limit(total, final_count)
     if strict_limit < limit:
         limit = strict_limit
-        chunks = {key: partition(units, limit) for key, units in units_by_id.items()}
+        chunks = {key: partition(units, limit, preserve_order=key in anchored_task_ids) for key, units in units_by_id.items()}
 
     result: list[dict] = []
     built_tasks: list[dict] = []
@@ -307,6 +309,9 @@ def fit_capacity(workflow: dict, headings: list[dict], tasks: list[dict], digest
         for ordinal, group in enumerate(groups, 1):
             h, t = revised(heading, task, group)
             h["title"] = heading["title"] if ordinal == 1 and level >= 3 else _topic_name(group, heading["title"], ordinal, used)
+            if level < 3 or ordinal > 1:
+                h.pop("requirement_anchor_root", None)
+                t.pop("requirement_anchor_root", None)
             h["level"] = min(3, level + 1)
             new_task_id = tid if ordinal == 1 else new_id("task")
             h["task_id"] = new_task_id

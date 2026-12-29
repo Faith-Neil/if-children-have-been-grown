@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 from typing import Any, Callable
 
 from .openai_model import ModelCallProfile, ModelCancelled, RetryableModelError, call_with_profile
@@ -40,22 +41,30 @@ def degradable(error: BaseException) -> bool:
 def _reason(error: BaseException) -> str:
     cause = error.__cause__ if isinstance(error.__cause__, RetryableModelError) else error
     text = str(cause) or type(cause).__name__
-    if text == "timeout":
+    if text == "timeout" or text.startswith("timeout:"):
         return "主模型超时"
-    if text == "transport":
+    if text == "transport" or text.startswith("transport:"):
         return "主模型连接失败"
     if text.startswith("HTTP 429"):
         return "主模型限流"
     if text == "empty stream":
         return "主模型没有返回内容（多为额度用完或限流）"
-    return f"主模型暂时不可用（{text}）"
+    status = re.fullmatch(r"HTTP (\d{3})", text)
+    return f"主模型暂时不可用（HTTP {status.group(1)}）" if status else "主模型暂时不可用"
 
 
 def failure_text(error: BaseException) -> str:
     """写法失败时给用户看的原因：健康类失败说明是超时、连接、限流还是没返回内容，其他写明上游返回。"""
     if degradable(error):
         return _reason(error).replace("主模型", "模型")
-    return str(error) or type(error).__name__
+    # Non-health errors are not supplied verbatim by third-party providers:
+    # arbitrary exception messages can contain headers or copied request data.
+    text = str(error)
+    if re.fullmatch(r"(?:HTTP \d{3}|upstream error(?: -?\d{1,6}| unknown)?(?:: configured model doesn't exist)?|malformed JSON|missing assistant content|"
+                    r"upstream response contains credential|openai-compatible stream broke after partial output|"
+                    r"本地部署已打开，公网地址不会接收正文。)", text):
+        return text
+    return f"模型调用失败（{type(error).__name__}）"
 
 
 def call_model(provider: Any, system: str, user: str, *, on_delta: Callable[[str], None] | None = None,

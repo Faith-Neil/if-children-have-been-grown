@@ -4,8 +4,9 @@
 # 变量节点：按当前数据源解析正文里的变量，返回显示值（或掩码）与失效原因；只读，不写正文。
 
 from typing import Literal
+from time import perf_counter
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 from pydantic import Field
 
 from icg.domain.domain import DemoService, Principal
@@ -129,8 +130,14 @@ def include_chapter_version_routes(application, service: DemoService, current_us
                 description="编辑台“问题”页签：合并本章所在分册最近一次检查（含已过期标记）、章节循环与人工处理队列、编辑后增量复查的问题；"
                             "每条折算到当前正文的段落键（先认记下的段落键，再按原句唯一匹配，正文未变时才认行号），对不上的标未能定位。"
                             "只读，有本章读取权限即可。")
-    def list_chapter_issues(project_id: str, chapter_id: str, user: Principal = Depends(current_user)):
+    def list_chapter_issues(project_id: str, chapter_id: str, response: Response, user: Principal = Depends(current_user)):
         from icg.domain.chapter_issues import chapter_issues
-        return chapter_issues(service, user, project_id, chapter_id)
+        start = perf_counter()
+        timings: dict[str, float] = {}
+        result = chapter_issues(service, user, project_id, chapter_id, timings=timings)
+        # Numeric durations only; no project identifiers, body, or query data.
+        timings["chapter-issues"] = (perf_counter() - start) * 1000
+        response.headers["Server-Timing"] = ", ".join(f"{name};dur={duration:.2f}" for name, duration in timings.items())
+        return result
 
     application.include_router(router)

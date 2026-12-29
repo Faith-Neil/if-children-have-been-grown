@@ -2,7 +2,7 @@
 // 它解决什么问题：深链接、前进后退和取消离开不能只靠页面内存，取消时地址必须留在原页。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { commitAddress, menuPathFor, parseAppPath, projectPath, routeAfterLogin } from '../src/app/app-route.ts';
+import { commitAddress, menuPathFor, parseAppPath, projectPath, routeAfterLogin, settledProjectWorkspace } from '../src/app/app-route.ts';
 import { applyBeforeUnload, decideNavigation, historyStep, leaveCopy, readHistoryIndex } from '../src/app/leave-guard.ts';
 
 test('global paths, project tabs and unknown addresses parse without reading business data', () => {
@@ -67,4 +67,26 @@ test('browser travel uses the stored index and does not invent a new history ent
   const stayed = decideNavigation({ dirty: true, currentPath: '/projects/alpha-project/editor', nextPath: '/projects/alpha-project/export', confirmed: false });
   assert.equal(stayed.proceed, false);
   assert.equal(stayed.path, '/projects/alpha-project/editor');
+});
+
+
+test('a matching cached project is reusable only on its fully arrived route', () => {
+  const settled = {
+    navigationPending: false,
+    addressedPath: '/projects/alpha-project/overview',
+    displayedPath: '/projects/alpha-project/overview',
+    targetProjectId: 'alpha-project',
+    activeProjectId: 'alpha-project',
+    workspaceProjectId: 'alpha-project',
+  };
+  assert.equal(settledProjectWorkspace(settled), true);
+  assert.equal(settledProjectWorkspace({ ...settled, navigationPending: true }), false);
+  // Browser has left but the asynchronous global read is still pending; old workspace remains.
+  assert.equal(settledProjectWorkspace({ ...settled, addressedPath: '/workbench' }), false);
+  assert.equal(settledProjectWorkspace({ ...settled, addressedPath: '/knowledge' }), false);
+  // Project re-entry is still loading a different route, even when project id matches.
+  assert.equal(settledProjectWorkspace({ ...settled, addressedPath: '/projects/alpha-project/analyze' }), false);
+  assert.equal(settledProjectWorkspace({ ...settled, displayedPath: '/workbench', addressedPath: '/workbench' }), false);
+  assert.equal(settledProjectWorkspace({ ...settled, workspaceProjectId: 'beta-project' }), false);
+  assert.equal(settledProjectWorkspace({ ...settled, activeProjectId: null }), false);
 });

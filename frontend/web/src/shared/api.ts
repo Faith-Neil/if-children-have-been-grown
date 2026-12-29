@@ -17,9 +17,35 @@ export function isRequestFailureCurrent(error: unknown, currentToken: string | n
     || failureSession.get(error) === currentToken;
 }
 
+const credentialKey = /^(?:authorization|proxy[_-]?authorization|access[_-]?token|refresh[_-]?token|session[_-]?token|lease[_-]?token|api[_-]?key|secret[_-]?key|password|cookie|set[_-]?cookie)$/i;
+export function redactFailureText(text: string, token: string | null = null): string {
+  if (token && token.length >= 8) text = text.split(token).join('[redacted]');
+  return text
+    .replace(/(\bbearer\s+)[A-Za-z0-9_.~+/=-]+/gi, '$1[redacted]')
+    .replace(/(\b(?:authorization|access[_-]?token|refresh[_-]?token|session[_-]?token|lease[_-]?token|api[_-]?key|secret[_-]?key|password)\b["']?\s*[:=]\s*["']?)([^\s,"';&}\[\]]+)/gi, '$1[redacted]');
+}
+export function redactFailureData(value: unknown, token: string | null = null): unknown {
+  if (typeof value === 'string') return redactFailureText(value, token);
+  if (Array.isArray(value)) return value.map(item => redactFailureData(item, token));
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [
+      redactFailureText(key, token), credentialKey.test(key) ? '[redacted]' : redactFailureData(item, token),
+    ]));
+  }
+  return value;
+}
 function rememberFailureSession(error: unknown, token: string | null): never {
-  if (error && typeof error === 'object') failureSession.set(error, token);
-  throw error;
+  // Copy known type and safe fields only. Some HTTP client errors attach
+  // request/config/cause objects containing the raw Authorization header.
+  const safe = error instanceof ApiError ? new ApiError(
+    error.status, redactFailureText(error.code, token), redactFailureText(error.message, token),
+    error.requestId && redactFailureText(error.requestId, token),
+    redactFailureData(error.details, token) as Record<string, unknown> | undefined,
+  ) : error instanceof TypeError ? new TypeError(redactFailureText(error.message, token))
+    : new Error(error instanceof Error ? redactFailureText(error.message, token) : '操作失败，请稍后重试。');
+  if (!(error instanceof ApiError) && error instanceof Error) safe.name = redactFailureText(error.name, token);
+  failureSession.set(safe, token);
+  throw safe;
 }
 
 export function canRetryStatus(status: number, code?: string) {
@@ -30,7 +56,7 @@ export function canRetryStatus(status: number, code?: string) {
 
 export function userFacingMessage(error: unknown) {
   if (error instanceof ApiError) return error.requestId ? `${error.message}（追踪号 ${error.requestId}）` : error.message;
-  return error instanceof Error && error.message ? error.message : '操作失败，请稍后重试。';
+  return error instanceof Error && error.message ? redactFailureText(error.message) : '操作失败，请稍后重试。';
 }
 
 function textField(source: Record<string, unknown> | null, key: string) {
@@ -48,7 +74,7 @@ export function apiFailure(status: number, data: unknown, headerId?: string) {
   const details = body.details && typeof body.details === 'object'
     ? body.details as Record<string, unknown>
     : nested?.details && typeof nested.details === 'object' ? nested.details as Record<string, unknown> : undefined;
-  return new ApiError(status, code, message, requestId, details);
+  return new ApiError(status, redactFailureText(code), redactFailureText(message), requestId && redactFailureText(requestId), redactFailureData(details) as Record<string, unknown> | undefined);
 }
 
 function defaultWait(ms: number) {
@@ -158,14 +184,23 @@ export async function streamEvents(path: string, token: string, body: unknown, o
   const decoder = new TextDecoder();
   let buffer = '';
   for (;;) {
-    const { value, done } = await reader.read();
+    const { value, done } = await reader.read().catch(error => rememberFailureSession(error, token));
     buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done });
     let cut = buffer.indexOf('\n\n');
     while (cut >= 0) {
       const block = buffer.slice(0, cut);
       buffer = buffer.slice(cut + 2);
       const data = block.split('\n').filter(line => line.startsWith('data: ')).map(line => line.slice(6)).join('\n');
-      if (data) onEvent(JSON.parse(data) as Record<string, unknown>);
+      if (data) {
+        let event: Record<string, unknown>;
+        try { event = JSON.parse(data) as Record<string, unknown>; }
+        catch { rememberFailureSession(new Error('服务端事件格式无效，请重新读取状态。'), token); }
+        // Error event payloads are diagnostics; successful generated text and
+        // committed business evidence must not be arbitrarily transformed.
+        const kind = String(event.event ?? event.type ?? '');
+        onEvent(/(?:^|[.])(?:error|failed|fallback|dropped)$/.test(kind)
+          ? redactFailureData(event, token) as Record<string, unknown> : event);
+      }
       cut = buffer.indexOf('\n\n');
     }
     if (done) break;
@@ -207,7 +242,7 @@ export async function uploadRaw<T>(path: string, token: string | null, file: Blo
   const headers: Record<string, string> = { 'Content-Type': 'application/octet-stream', 'Idempotency-Key': newIdempotencyKey() };
   if (token) headers.Authorization = `Bearer ${token}`;
   if (revision !== undefined) headers['If-Match'] = String(revision);
-  const response = await fetch(path, { method, headers, body: file, cache: 'no-store' });
+  const response = await fetch(path, { method, headers, body: file, cache: 'no-store' }).catch(error => rememberFailureSession(error, token));
   const data = await readJson(response);
   if (!response.ok) throw rememberFailureSession(apiFailure(response.status, data, response.headers.get('X-Request-ID') ?? undefined), token);
   return data as T;

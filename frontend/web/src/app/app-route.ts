@@ -113,6 +113,25 @@ export function commitAddress(history: { pathname: string; push(path: string): v
   return next;
 }
 
+// A cached workspace belongs to the last completed route, not merely a matching project id.
+// Returning through browser history while another route is still authorizing must load the
+// project again; otherwise that older route can clear or deauthorize the reused workspace.
+export function settledProjectWorkspace(input: {
+  navigationPending: boolean;
+  addressedPath: string;
+  displayedPath: string;
+  targetProjectId: string;
+  activeProjectId: string | null;
+  workspaceProjectId?: string;
+}): boolean {
+  if (input.navigationPending || normalizePath(input.addressedPath) !== normalizePath(input.displayedPath)) return false;
+  const displayed = parseAppPath(input.displayedPath);
+  return displayed.kind === 'project'
+    && displayed.projectId === input.targetProjectId
+    && input.activeProjectId === input.targetProjectId
+    && input.workspaceProjectId === input.targetProjectId;
+}
+
 // A stored session can already have user/token while global/project data are still loading.
 // Do not mount a workbench between restoration and a project deep link.
 export function projectBootPending(route: AppRoute, sessionBoot: boolean, loading: boolean, hasWorkspace: boolean): boolean {

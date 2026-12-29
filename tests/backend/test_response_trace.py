@@ -16,7 +16,8 @@ def test_trace_lists_every_requirement_with_full_columns(client):
     rows = read_xlsx_rows(resp.content)
     assert "内部用" in rows[0][0]
     assert rows[3] == ["序号", "招标条款", "所属文件", "页码", "条款类别", "响应方式与要点", "所在分册", "对应章节", "段落",
-                       "证据（版本）", "知识片段来源", "负责人", "确认人", "条款状态"]
+                       "证据（版本）", "知识片段来源", "负责人", "确认人", "条款状态",
+                       "偏离说明", "当前响应状态", "条款ID", "任务ID", "正文SHA256", "正文版本", "原文摘录", "实际消费且引用切片", "源义务标识", "偏离表条款原文", "输出范围"]
     body = rows[4:]
     assert len(body) == len(reqs)
     by_text = {r[1]: r for r in body}
@@ -24,6 +25,7 @@ def test_trace_lists_every_requirement_with_full_columns(client):
     # ISSUE-069 T04 契约演进：响应列单向提炼自本标已生成正文（SSOT），
     # 不再出现「无偏离。经核对满足要求」类历史比对编造填充。
     assert first[2] == "合成招标.txt" and first[3] and "巡检" in first[5] and "经核对满足要求" not in first[5]
+    assert first[16] == reqs[0]["id"]
     assert first[12] == "甲公司项目经理（合成）" and first[13] == "已确认"
     business = next(r for r in body if r[6] == "商务分册")
     assert "合成企业资质（v1）" in business[9]

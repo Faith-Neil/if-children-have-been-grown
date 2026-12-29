@@ -178,31 +178,50 @@ def rerank_chunks_by_query(chunks: list[dict], query: str) -> list[dict]:
     return [item for _, item in ranked]
 
 def dataset_presence(state: Any, company_id: str, workflow: dict | None = None) -> dict[str, Any]:
-    """编辑台提示用：公司历史库与资料库（含三子库任一）是否已配置，以及本标索引是否已建。
+    """Read only the tenant's local index. Local counts do not establish remote health.
 
-    ISSUE-083 §3.2/S11：除 configured 外显式输出 ok|empty|missing 与 doc_count，
-    空库不再静默降级（节级 degraded_reason 见 retrieve_for_section / rag_summary）。
+    status / doc_count remain legacy local-registration hints for old clients.
+    The observation makes the boundary explicit; never infer remote emptiness,
+    parse health, or accessible chunks from an unsynchronized local registry.
     """
+    from datetime import datetime, timezone
     index = read_index(state, company_id) if state is not None else {}
     datasets = index.get("datasets") or {}
     files = index.get("files") or {}
+    observed_at = datetime.now(timezone.utc).isoformat()
 
-    def doc_count(kind: str) -> int:
-        total = 0
-        for entry in files.values():
-            if not isinstance(entry, dict) or str(entry.get("dataset_kind") or "") != kind:
-                continue
-            if str(entry.get("status") or "") in ("failed",):
-                continue
-            total += 1
-        return total
+    def observation(kinds: set[str], configured: bool) -> dict[str, Any]:
+        # Evidence/snippet entries use separate search kinds, not company file routes.
+        rows = [entry for entry in files.values()
+                if isinstance(entry, dict) and str(entry.get("dataset_kind") or "") in kinds
+                and entry.get("company_id", company_id) == company_id]
+        synced = [row for row in rows if row.get("status") == "synced"]
+        searchable = [row for row in synced if row.get("document_id") and row.get("enabled", True)
+                      and (datasets.get(str(row.get("dataset_kind") or "")) or {}).get("dataset_id")]
+        local_state = (
+            "mapping_missing" if not configured else
+            "local_no_records" if not rows else
+            "local_no_searchable_documents" if not searchable else "local_searchable_records"
+        )
+        return {
+            "source": "local_registry", "observed_at": observed_at,
+            "local_state": local_state,
+            "local_count": len(rows), "local_synced_count": len(synced),
+            "local_searchable_count": len({str(row["document_id"]) for row in searchable}),
+            "local_failed_count": sum(row.get("status") == "failed" for row in rows),
+            "local_disabled_count": sum(not row.get("enabled", True) for row in rows),
+            "local_pending_count": sum(row.get("status") not in ("synced", "failed") for row in rows),
+            # No live probe was performed. Null is unknown, never a measured zero.
+            "remote_status": "unverified", "remote_count": None, "active_chunk_count": None,
+        }
 
     def dataset_state(kind: str) -> dict[str, Any]:
         configured = bool((datasets.get(kind) or {}).get("dataset_id"))
-        count = doc_count(kind)
+        obs = observation({kind}, configured)
+        count = obs["local_count"] - obs["local_failed_count"]
         status = "missing" if not configured else ("ok" if count > 0 else "empty")
         return {"name": dataset_full_name(company_id, kind), "configured": configured,
-                "doc_count": count, "status": status}
+                "doc_count": count, "status": status, "observation": obs}
 
     history_name = dataset_full_name(company_id, "history")
     material_name = dataset_full_name(company_id, "materials")
@@ -210,10 +229,11 @@ def dataset_presence(state: Any, company_id: str, workflow: dict | None = None) 
     history_ok = history_state["configured"]
     subkind_states = {k: dataset_state(k) for k in MATERIAL_SUBKINDS}
     subkinds_configured = [k for k in MATERIAL_SUBKINDS if subkind_states[k]["configured"]]
-    material_configured = bool((datasets.get("materials") or {}).get("dataset_id") or subkinds_configured)
-    material_count = doc_count("materials") + sum(subkind_states[k]["doc_count"] for k in subkinds_configured)
-    material_ok = material_configured
-    material_status = "missing" if not material_configured else ("ok" if material_count > 0 else "empty")
+    own_material = dataset_state("materials")
+    material_ok = bool(own_material["configured"] or subkinds_configured)
+    material_observation = observation({"materials", *subkinds_configured}, material_ok)
+    material_count = material_observation["local_count"] - material_observation["local_failed_count"]
+    material_status = "missing" if not material_ok else ("ok" if material_count > 0 else "empty")
     missing = []
     if not history_ok:
         missing.append(history_name)
@@ -230,13 +250,11 @@ def dataset_presence(state: Any, company_id: str, workflow: dict | None = None) 
     datasets_status.update({k: subkind_states[k]["status"] for k in MATERIAL_SUBKINDS})
     datasets_status["tender"] = "ok" if tender_ok else "missing"
     return {
-        "history": {**history_state, "configured": history_ok},
+        "history": history_state,
         "material": {"name": material_name, "configured": material_ok,
-                     "doc_count": material_count, "status": material_status},
-        "subkinds": {
-            k: {**subkind_states[k], "configured": k in subkinds_configured}
-            for k in MATERIAL_SUBKINDS
-        },
+                     "doc_count": material_count, "status": material_status,
+                     "observation": material_observation},
+        "subkinds": subkind_states,
         "tender": {
             "name": str(tender.get("dataset_name") or ""),
             "configured": tender_ok,
@@ -245,6 +263,10 @@ def dataset_presence(state: Any, company_id: str, workflow: dict | None = None) 
             "doc_count": count,
         },
         "datasets_status": datasets_status,
+        "dataset_observations": {"history": history_state["observation"],
+                                 "materials": own_material["observation"],
+                                 **{k: v["observation"] for k, v in subkind_states.items()}},
+        "status_source": "local_registry",
         "missing": missing,
         "ready": not missing,
     }
@@ -347,19 +369,71 @@ def _metadata_fallback_ladder(cond: dict[str, Any] | None, kind_key: str) -> lis
     return ladder
 
 
-def _configured_material_subkinds(kb: Any, company_id: str) -> list[str]:
+def _local_registry(kb: Any, company_id: str) -> dict | None:
     repo = getattr(kb, "repository", None)
     if repo is None or not hasattr(repo, "read"):
-        return []
-    try:
-        index = read_index(repo.read(), company_id)
-    except Exception:
-        return []
-    datasets = index.get("datasets") or {}
-    active = [k for k in MATERIAL_SUBKINDS if (datasets.get(k) or {}).get("dataset_id")]
-    if active and (datasets.get("materials") or {}).get("dataset_id"):
+        return None
+    return dataset_presence(repo.read(), company_id)
+
+
+def _configured_material_subkinds(registry: dict | None) -> list[str]:
+    subkinds = (registry or {}).get("subkinds") or {}
+    active = [k for k in MATERIAL_SUBKINDS if (subkinds.get(k) or {}).get("configured")]
+    material = ((registry or {}).get("dataset_observations") or {}).get("materials") or {}
+    if active and material.get("local_state") != "mapping_missing":
         active.append("materials")
     return active
+
+
+def _route_reason_state(reason: str, *, raw_hits: int = 0) -> tuple[str, str, str]:
+    """Map known search outcomes; do not persist arbitrary messages or claim remote counts."""
+    reason = str(reason or "").strip()
+    if reason == "knowledge base has no synced documents":
+        return "local_no_synced_documents", "empty", reason
+    if reason == "RAGFlow is not configured":
+        return "configuration_missing", "error", reason
+    if reason == "query is empty":
+        return "query_empty", "error", reason
+    if reason == "tenant mismatch":
+        return "access_denied", "error", reason
+    if reason == "stale document_id detected; knowledge base entries marked for resync":
+        return "stale_document_ids", "error", reason
+    if raw_hits or reason == "zero usable hits":
+        return "no_eligible_hits", "filtered_empty", "no eligible hits"
+    if reason == "zero hits":
+        return "no_retrieval_hits", "empty", reason
+    if reason in ("", "empty"):
+        return "unclassified_empty", "empty", "empty result without retrieval evidence"
+    return "unclassified_failure", "error", "unclassified search failure"
+
+
+def _route_exception_state(exc: Exception) -> tuple[str, str]:
+    # RAGFlow business messages can contain query/customer text or credentials; only
+    # the exception type and numeric protocol code are suitable for this audit.
+    from icg.infra.ragflow_client import (
+        RagflowBusinessError, RagflowTimeoutError, RagflowConnectionError, RagflowResponseError,
+    )
+    name = type(exc).__name__
+    status_code = getattr(exc, "status_code", None)
+    if status_code is None:
+        status_code = getattr(getattr(exc, "response", None), "status_code", None)
+    if isinstance(exc, (RagflowTimeoutError, TimeoutError)) or "Timeout" in name:
+        return "retrieval_timeout", name
+    if isinstance(status_code, int) and not isinstance(status_code, bool):
+        code = f"{name}: HTTP {status_code}"
+        if status_code in (401, 403):
+            return "retrieval_access_denied", code
+        if status_code == 404:
+            # 404 alone cannot distinguish route mismatch, unknown ID, or hidden ACL.
+            return "retrieval_not_found", code
+        return "retrieval_http_error", code
+    if isinstance(exc, RagflowBusinessError):
+        return "retrieval_business_error", f"{name}: code {exc.code}"
+    if isinstance(exc, RagflowConnectionError):
+        return "retrieval_connection_error", name
+    if isinstance(exc, RagflowResponseError):
+        return "retrieval_response_error", name
+    return "retrieval_error", name
 
 
 def _call_kb_search(
@@ -394,7 +468,12 @@ def _call_kb_search(
         # 严禁看到过滤前原始结果非空就提前终止——例如前 3 条全是异族手册、
         # 第 4 条才是本标产品族时，必须继续放宽阶梯让合格手册浮现。
         kept = post_filter(hits) if post_filter and hits else hits
-        if kept or index == len(attempts) - 1:
+        state, _status, _safe_reason = _route_reason_state(reason)
+        # Widening metadata cannot fix local index/configuration/permission failures.
+        if kept or index == len(attempts) - 1 or state in {
+            "local_no_synced_documents", "configuration_missing", "query_empty",
+            "access_denied", "stale_document_ids", "unclassified_failure",
+        }:
             return kept, reason
     return hits, reason
 
@@ -607,7 +686,14 @@ def retrieve_dual(
         audit["skip_reason"] = "knowledge base unavailable"
         return [], audit
 
-    subkinds = _configured_material_subkinds(kb, company_id)
+    try:
+        registry = _local_registry(kb, company_id)
+    except Exception as exc:
+        registry = None
+        audit["local_registry_error"] = type(exc).__name__
+    if registry:
+        audit["dataset_observations"] = registry["dataset_observations"]
+    subkinds = _configured_material_subkinds(registry)
     routes: list[tuple[str, str, str, dict[str, Any] | None, int, int, float]] = []
     from icg.domain.taxonomy_data import route_for, route_settings
     route = route_for(section_type or "default")
@@ -664,9 +750,15 @@ def retrieve_dual(
 
     def run_route(spec: tuple[str, str, str, dict[str, Any] | None, int, int, float]):
         kind_key, label, q, cond, k_limit, chunk_cap, weight = spec
-        detail: dict[str, Any] = {"route": kind_key, "query": q, "status": "ok", "raw_hits": 0,
+        detail: dict[str, Any] = {"route": kind_key, "query": q, "status": "ok", "result_state": "hit",
+                                  "raw_hits": 0, "raw_hits_scope": "kb_search_returned_candidates",
                                   "post_filter_hits": 0, "dropped": 0, "top_score": 0.0, "error_detail": "",
                                   "route_weight": weight}
+        obs = ((registry or {}).get("dataset_observations") or {}).get(kind_key)
+        if obs:
+            detail["local_observation"] = obs
+        from time import monotonic
+        started = monotonic()
         try:
             # 应用侧产品族过滤前置到「回退判定」之前（ISSUE-083 封板 #2）：
             # 启用 _family_allowed 时把候选上限放大到 max(top_k*4, 12)（仍在 RAGFlow 页大小
@@ -675,13 +767,19 @@ def retrieve_dual(
             fam_filter = bid_families if kind_key in ("manuals", "fault_cases", "products") else None
             search_limit = min(32, max(k_limit * 4, 12)) if fam_filter or product_scope is not None else k_limit
             from icg.domain.technical_rag_consume import _product_rank
+            mismatch_ids = set()
             def applicability(hits):
                 detail["raw_hits"] = max(detail["raw_hits"], len(hits))
                 eligible = [h for h in hits if not fam_filter or _family_allowed(h, fam_filter)]
                 if product_scope is not None:
                     target, vocab = product_scope
                     ranked = [(h, _product_rank(_hit_to_chunk(h, kind_key), target, vocab, {})) for h in eligible]
-                    detail["product_mismatch_hits"] = detail.get("product_mismatch_hits", 0) + sum(rank[0] <= 1 for _, rank in ranked)
+                    mismatch_ids.update(
+                        (str(getattr(hit, "document_id", "") or ""), tuple(getattr(hit, "chunk_ids", None) or []),
+                         str(getattr(hit, "source_id", "") or ""))
+                        for hit, rank in ranked if rank[0] <= 1
+                    )
+                    detail["product_mismatch_hits"] = len(mismatch_ids)
                     eligible = [h for h, rank in sorted(ranked, key=lambda x: x[1], reverse=True) if rank[0] >= 2]
                 return eligible
             post_filter = applicability if fam_filter or product_scope is not None else None
@@ -692,6 +790,13 @@ def retrieve_dual(
                     metadata_condition=metadata_cond, max_chunks_per_doc=chunk_cap,
                     post_filter=post_filter,
                 )
+                if product_scope is not None and len(product_scope[0]) > 1 and kind_key != "history":
+                    from icg.domain.technical_rag_consume import _diverse_product_order
+                    # Use the same hard eligibility and actual text markers as consumption.
+                    paired = [(_hit_to_chunk(h, kind_key), h) for h in kept]
+                    by_identity = {id(chunk): h for chunk, h in paired}
+                    kept = [by_identity[id(chunk)] for chunk in _diverse_product_order(
+                        [chunk for chunk, _h in paired], *product_scope)]
                 if len(kept) > k_limit:
                     kept = kept[:k_limit]
                 return kept, why
@@ -699,7 +804,8 @@ def retrieve_dual(
             hits, reason = fetch(q, cond)
             detail["raw_hits"] = max(detail["raw_hits"], len(hits))
             # 意图拆解的子 Query 过窄零命中时，回落本节节标题基础 Query 再召回一次
-            if not hits and q != query:
+            state, _status, _safe_reason = _route_reason_state(reason, raw_hits=detail["raw_hits"])
+            if not hits and q != query and state in {"no_eligible_hits", "no_retrieval_hits", "unclassified_empty"}:
                 hits, reason = fetch(query, cond)
                 detail["fallback_query"] = True
                 detail["query"] = query
@@ -723,14 +829,17 @@ def retrieve_dual(
             detail["dropped"] = dropped
             detail["post_filter_hits"] = len(hits)
             if not hits:
-                detail["status"] = "filtered_empty" if detail["raw_hits"] else "empty"
-                detail["error_detail"] = str(reason or "")
-            return kind_key, label, hits, reason, "", dropped, detail
+                state, status, safe_reason = _route_reason_state(reason, raw_hits=detail["raw_hits"])
+                detail.update(result_state=state, status=status, error_detail=safe_reason)
+                err = f"{label}:{state}" if status == "error" else ""
+                return kind_key, label, hits, safe_reason, err, dropped, detail
+            return kind_key, label, hits, "", "", dropped, detail
         except Exception as exc:
-            # 并发检索异常必须显式进审计，杜绝静默吞错
-            detail["status"] = "error"
-            detail["error_detail"] = f"{type(exc).__name__}: {str(exc)[:160]}"
-            return kind_key, label, [], str(exc), f"{label}:{type(exc).__name__}", 0, detail
+            state, safe_reason = _route_exception_state(exc)
+            detail.update(status="error", result_state=state, error_detail=safe_reason)
+            return kind_key, label, [], safe_reason, f"{label}:{state}", 0, detail
+        finally:
+            detail["elapsed_ms"] = round((monotonic() - started) * 1000, 2)
 
     if len(routes) > 2:
         with ThreadPoolExecutor(max_workers=min(len(routes), 4)) as pool:
@@ -763,13 +872,11 @@ def retrieve_dual(
                 audit["fault_case_hits"] += len(hits)
         # 子库「尚未同步文档」只是该分路状态，already 记录在 routes[].error_detail；
         # 不得提升为顶层 skip_reason/rag.error 干扰 history 等其他分路的正常命中判断。
-        route_local_empty = str(reason or "") == "knowledge base has no synced documents"
         if err and not audit["skip_reason"]:
             audit["skip_reason"] = err
-        elif reason and not hits and not route_local_empty and not audit["skip_reason"]:
-            audit["skip_reason"] = reason
         for hit in hits:
             ch = _hit_to_chunk(hit, kind_key)
+            ch["retrieval_route"] = kind_key
             if kind_key == "history":
                 from icg.domain.kb_preprocess import desensitize_history_text
                 meta = dict(getattr(hit, "meta_fields", None) or {})
@@ -812,11 +919,17 @@ def retrieve_dual(
         grouped.setdefault(retrieved_chunk_dataset_kind(item), []).append(item)
     chunks = [item for group in grouped.values() for item in rerank_chunks_by_query(group, query)]
     if product_scope is not None:
-        from icg.domain.technical_rag_consume import _product_rank
+        from icg.domain.technical_rag_consume import _product_rank, _diverse_product_order
         chunks.sort(key=lambda item: (-_product_rank(item, *product_scope, {})[0], -float(item.get("score") or 0), item.get("name") or ""))
+        chunks = _diverse_product_order(chunks, *product_scope)
     else:
         chunks.sort(key=lambda item: (-float(item.get("score") or 0), item.get("name") or ""))
-    return chunks[: max(limit, 10)], audit
+    returned = chunks[: max(limit, 10)]
+    for detail in audit.get("routes") or []:
+        detail["returned_candidates"] = sum(
+            item.get("retrieval_route") == detail["route"] for item in returned
+        )
+    return returned, audit
 
 
 _TENDER_BUDGET_CHARS = 1200     # ~20% 参考上下文预算
@@ -1020,7 +1133,7 @@ def rag_summary(audit: dict | None, *, searched_at: str = "") -> dict[str, Any]:
     if history + material:
         status = "hit"
     elif searched:
-        status = "empty"
+        status = "failed" if error else "empty"
     else:
         status = "skipped" if not error else "failed"
     degraded = str(audit.get("degraded_reason") or "")
@@ -1032,13 +1145,20 @@ def rag_summary(audit: dict | None, *, searched_at: str = "") -> dict[str, Any]:
         if not kind:
             continue
         route_status = str(route_row.get("status") or "")
-        datasets_status.setdefault(kind, {"empty": "empty", "filtered_empty": "ok", "error": "missing"}.get(route_status, route_status or "missing"))
+        precise_state = route_row.get("result_state")
+        if precise_state:
+            datasets_status[kind] = str(precise_state)
+        else:
+            # Historic snapshots predate the precise observation contract.
+            datasets_status.setdefault(kind, {"empty": "empty", "filtered_empty": "ok", "error": "missing"}.get(route_status, route_status or "missing"))
     summary: dict[str, Any] = {
         "status": status, "query": str(audit.get("query") or ""), "history_hits": history,
         "material_hits": material, "tender_hits": int(audit.get("tender_hits") or 0), "error": error,
         "injected_counts": dict(audit.get("injected_counts") or {}),
         "datasets_status": datasets_status,
+        "dataset_observations": dict(audit.get("dataset_observations") or {}),
         "degraded_reason": degraded,
+        "degraded_datasets": list(audit.get("degraded_datasets") or []),
         "dropped_terms": list(audit.get("dropped_terms") or []),
         "top": [
             {"name": item.get("name"), "dataset_kind": item.get("dataset_kind"), "score": item.get("score")}
@@ -1148,13 +1268,15 @@ def retrieve_for_section(
         key=lambda item: (-_product_rank(item, *product_scope, {})[0], -float(item.get("score") or 0), str(item.get("name") or "")),
     )
 
-    # §3.2/S11：本节路由需要的库为空库时显式降级原因，禁止静默跳过
+    from icg.domain.technical_rag_consume import _diverse_product_order
+    ordered_company = _diverse_product_order(ordered_company, *product_scope)
+
+    # Do not conflate local absence, executed zero hits, and retrieval failure.
     degraded = [
-        f"dataset_empty:{(route_row or {}).get('route')}"
+        f"{route_row['result_state']}:{route_row['route']}"
         for route_row in (company_audit.get("routes") or [])
-        if str((route_row or {}).get("route") or "") not in ("", "history")
-        and float((route_row or {}).get("route_weight") or 0) > 0
-        and str((route_row or {}).get("status") or "") == "empty"
+        if route_row.get("route") and route_row.get("result_state") not in (None, "", "hit")
+        and float(route_row.get("route_weight") or 0) > 0
     ]
 
     if tender_hits and ordered_company:
@@ -1198,6 +1320,12 @@ def retrieve_for_section(
         "history_excluded": int(company_audit.get("history_excluded") or 0),
         "foreign_names": list(company_audit.get("foreign_names") or []),
         "routes": list(company_audit.get("routes") or []),
+        "dataset_observations": dict(company_audit.get("dataset_observations") or {}),
+        "local_registry_error": str(company_audit.get("local_registry_error") or ""),
+        "candidate_counts": {
+            kind: sum(retrieved_chunk_dataset_kind(item) == kind for item in merged[:limit])
+            for kind in ("tender", "materials", "history")
+        },
         "skip_reason": tender_audit.get("skip_reason") or company_audit.get("skip_reason") or "",
         # 先对完整合并结果按来源轮转、再截取展示条数：顺序截断会把排在后面的历史标书挤出浮层，
         # 即使它们真实入选生成配额（merged 顺序本标恒在前）。

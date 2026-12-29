@@ -1279,7 +1279,8 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
     }
     if (mode === 'insert_at_cursor') {
       const caret = paperRef.current?.caretOffset();
-      cursorOffset = bodyRelativeOffset(range, caret ?? range.end);
+      if (caret === null || caret === undefined) { setNotice('当前纸面光标无法可靠对应原文位置，请重新定位或改用追加到本节。'); return; }
+      cursorOffset = bodyRelativeOffset(range, caret);
     }
     const beforeBody = range.body;
     setApplyPreview({
@@ -1522,11 +1523,14 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
               disabled={!generatedDirectory.canPrepare || !!generatedDirectory.busy || loading || modified}
               options={[
                 { value: 'scoring_mirror', label: '评分镜像' },
-                { value: 'topic', label: '主题编排' },
+                (technicalOutline?.outline_source ?? workspace.outline_source) === 'requirement_mirror'
+                  ? { value: 'topic', label: '需求清单镜像' }
+                  : { value: 'topic', label: '主题编排' },
               ]}
               onChange={value => void run(() => changeOutlineMode(value))}
             />
-            {outlineModeNotice && <span className="muted" data-testid="outline-mode-reason">{outlineModeNotice}</span>}
+            {(outlineModeNotice || ((technicalOutline?.outline_source ?? workspace.outline_source) === 'requirement_mirror' && technicalOutline?.outline_mode_reason)) &&
+              <span className="muted" data-testid="outline-mode-reason">{outlineModeNotice || technicalOutline?.outline_mode_reason}</span>}
             <Button
               type={generatedDirectory.confirmed ? 'default' : 'primary'}
               disabled={generatedDirectory.confirmed || !generatedDirectory.canPrepare || !!generatedDirectory.busy || modified || loading}

@@ -267,3 +267,67 @@ test('<br> 后的 ProseMirror 位置映射到 <br> 后的 Markdown 偏移', () =
   assert.equal(pmPositionToMarkdownOffset(serial, 3), 5);
   assert.equal(serial.markdown.slice(pmPositionToMarkdownOffset(serial, 3)), 'b');
 });
+
+test('noncanonical raw source maps duplicate text, aligned tables, irregular lists and CRLF to their exact occurrences', async () => {
+  const { rawPaperSource } = await import('../../src/editor/paper-markdown.ts');
+  const raw = [
+    '#   1 总体方案   ',
+    '',
+    '',
+    '3、 每月巡检',
+    '9)  提交报告',
+    '| 项目|响应 |',
+    '| :--- | ---: |',
+    '| 巡检 | **满足** |',
+    '>  特殊引用',
+    '重复要求',
+    '重复要求',
+  ].join('\r\n');
+  const { document, serialization, blocks } = rawPaperSource(raw);
+  assert.notEqual(docToMarkdown(document), raw);
+  assert.equal(blocks.join('\r\n'), raw);
+  const pm = realTextPositions(document);
+  assert.equal(pm.length, serialization.segments.length);
+  pm.forEach(({ pos, text }, i) => {
+    const segment = serialization.segments[i];
+    assert.equal(segment.pmStart, pos);
+    assert.equal(raw.slice(segment.mdStart, segment.mdStart + segment.length), text);
+  });
+  const repeated = pm.filter(node => node.text === '重复要求');
+  assert.equal(pmPositionToMarkdownOffset(serialization, repeated[1].pos, 'start'), raw.lastIndexOf('重复要求'));
+  const table = pm.find(node => node.text === '满足');
+  assert.equal(raw.slice(pmPositionToMarkdownOffset(serialization, table.pos, 'start'),
+    pmPositionToMarkdownOffset(serialization, table.pos + table.text.length, 'end')), '满足');
+});
+
+test('a genuine edit preserves untouched noncanonical source blocks rather than serializing the entire chapter', async () => {
+  const { rawPaperSource, preservePaperBlocks } = await import('../../src/editor/paper-markdown.ts');
+  const raw = ['#  标题   ', '', '', '|事项|状态|', '|:---|---:|', '|巡检|正常|', '旧的说明。'].join('\r\n');
+  const source = rawPaperSource(raw);
+  const previous = schema.nodeFromJSON(source.document);
+  const state = EditorState.create({ schema, doc: previous });
+  const text = realTextPositions(source.document).at(-1);
+  const edited = state.apply(state.tr.insertText('修改', text.pos, text.pos + 1)).doc;
+  const identities = [], blocks = [];
+  previous.forEach(node => identities.push(node));
+  edited.forEach(node => blocks.push({ identity: node, json: node.toJSON() }));
+  const result = preservePaperBlocks({ markdown: raw, blocks: source.blocks }, identities, blocks);
+  assert.equal(result.markdown, raw.replace('旧的说明。', '修改的说明。'));
+});
+
+test('text inside an irregular numbered list or aligned table changes only the selected raw source, not other cells or item numbers', async () => {
+  const { rawPaperTextSplice } = await import('../../src/editor/paper-markdown.ts');
+  for (const raw of [
+    '3、  每月巡检\n8) 每月报告',
+    '|事项|结果 |\n|:---|---:|\n|每月巡检| 每月报告 |',
+  ]) {
+    const before = markdownToDoc(raw);
+    const pm = schema.nodeFromJSON(before);
+    const text = realTextPositions(before).find(node => node.text.includes('每月巡检'));
+    const doc = EditorState.create({ schema, doc: pm });
+    const transaction = doc.tr.insertText('季度', text.pos, text.pos + 2);
+    const after = transaction.doc;
+    assert.equal(rawPaperTextSplice(raw, before.content[0], after.child(0).toJSON(), text.pos, text.pos + 2, '季度'),
+      raw.replace('每月巡检', '季度巡检'));
+  }
+});

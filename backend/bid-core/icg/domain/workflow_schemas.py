@@ -1196,9 +1196,27 @@ class ResponseTask(ResponseBody):
     confirmed_at: str | None = None
 
 
+class TechnicalKbLocalObservation(ResponseBody):
+    source: Literal["local_registry"] = "local_registry"
+    observed_at: str = ""
+    local_state: str = ""
+    local_count: int = 0
+    local_synced_count: int = 0
+    local_searchable_count: int = 0
+    local_failed_count: int = 0
+    local_disabled_count: int = 0
+    local_pending_count: int = 0
+    remote_status: str = "unverified"
+    remote_count: int | None = None
+    active_chunk_count: int | None = None
+
+
 class TechnicalKbDataset(ResponseBody):
     name: str
     configured: bool
+    doc_count: int | None = None
+    status: str = ""
+    observation: TechnicalKbLocalObservation | None = None
 
 
 class TenderDatasetStatus(ResponseBody):
@@ -1211,6 +1229,10 @@ class TechnicalKbStatus(ResponseBody):
     history: TechnicalKbDataset
     material: TechnicalKbDataset
     tender: TenderDatasetStatus | None = None
+    subkinds: dict[str, TechnicalKbDataset] = Field(default_factory=dict)
+    datasets_status: dict[str, str] = Field(default_factory=dict)
+    dataset_observations: dict[str, TechnicalKbLocalObservation] = Field(default_factory=dict)
+    status_source: str = ""
     missing: list[str] = Field(default_factory=list)
     ready: bool = False
 
@@ -1245,6 +1267,12 @@ class TechnicalRagAuditRow(ResponseBody):
     product_scope_reason: str = ""
     consumed_handles: dict[str, dict[str, Any]] = Field(default_factory=dict, description="最终 Prompt 实际保留的来源句柄及字符数")
     prompt_consumed_counts: dict[str, int] = Field(default_factory=dict)
+    candidate_counts: dict[str, int] = Field(default_factory=dict, description="入消费层前的实际候选数，不代表正文引用或已证实事实")
+    routes: list[dict[str, Any]] = Field(default_factory=list, description="每路检索结果状态、已观测候选数及安全错误分类")
+    dataset_observations: dict[str, TechnicalKbLocalObservation] = Field(default_factory=dict)
+    local_registry_error: str = ""
+    degraded_reason: str = ""
+    degraded_datasets: list[str] = Field(default_factory=list)
 
 
 class TechnicalQualitySectionHit(ResponseBody):

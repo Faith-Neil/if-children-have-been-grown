@@ -309,9 +309,10 @@ class CheckOrchestratorMixin(ComplianceRulesMixin):
                         workflow, chapters=[c for c in chapters if c.volume == "technical"],
                         materials=enterprise_materials_view(state, project_id, workflow),
                     ))
-                except Exception:
+                except Exception as gate_error:
                     import logging
-                    logging.getLogger(__name__).exception("Evidence Gate evaluation failed")
+                    from icg.infra.safe_diagnostics import safe_exception
+                    logging.getLogger(__name__).error("Evidence Gate evaluation failed: %s", safe_exception(gate_error))
                     add("EVIDENCE_GATE_UNAVAILABLE", "证据门禁未完成，无法确认合规性，请重新检查。", severity="blocker")
             from icg.domain.system_chapters import stale_system_chapters
             for item in stale_system_chapters(state, project, workflow):

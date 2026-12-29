@@ -526,10 +526,26 @@ export type PlanValidation = {
   capacity?: { passed?: boolean; leaf_limit?: number; obligations?: number; narrative_leaves?: number; loads?: Array<Record<string, unknown>>; overloaded_leaves?: Array<Record<string, unknown>>; duplicate_requirement_ids?: string[]; explicit_output_budget_conflict?: boolean };
 };
 export type KbDatasetPresenceStatus = 'ok' | 'empty' | 'missing' | string;
+export type TechnicalKbLocalObservation = {
+  source: 'local_registry';
+  observed_at: string;
+  local_state: string;
+  local_count: number;
+  local_synced_count: number;
+  local_searchable_count: number;
+  local_failed_count: number;
+  local_disabled_count: number;
+  local_pending_count: number;
+  remote_status: string;
+  remote_count: number | null;
+  active_chunk_count: number | null;
+};
 export type TechnicalKbStatus = {
-  history: { name: string; configured: boolean; doc_count?: number; status?: KbDatasetPresenceStatus };
-  material: { name: string; configured: boolean; doc_count?: number; status?: KbDatasetPresenceStatus };
-  subkinds?: Record<string, { name: string; configured: boolean; doc_count?: number; status?: KbDatasetPresenceStatus }>;
+  history: { name: string; configured: boolean; doc_count?: number | null; status?: KbDatasetPresenceStatus; observation?: TechnicalKbLocalObservation | null };
+  material: { name: string; configured: boolean; doc_count?: number | null; status?: KbDatasetPresenceStatus; observation?: TechnicalKbLocalObservation | null };
+  subkinds?: Record<string, { name: string; configured: boolean; doc_count?: number | null; status?: KbDatasetPresenceStatus; observation?: TechnicalKbLocalObservation | null }>;
+  dataset_observations?: Record<string, TechnicalKbLocalObservation>;
+  status_source?: string;
   tender?: { name: string; configured: boolean; backend?: string; status?: KbDatasetPresenceStatus; doc_count?: number };
   datasets_status?: Record<string, KbDatasetPresenceStatus>;
   missing: string[];
@@ -557,6 +573,10 @@ export type TechnicalRagAuditRow = {
   product_scope_reason?: string;
   consumed_handles?: Record<string, Record<string, unknown>>;
   prompt_consumed_counts?: Record<string, number>;
+  candidate_counts?: Record<string, number>;
+  routes?: Array<Record<string, unknown>>;
+  dataset_observations?: Record<string, TechnicalKbLocalObservation>;
+  local_registry_error?: string;
 };
 export type TenderIndexStatus = {
   backend?: string;

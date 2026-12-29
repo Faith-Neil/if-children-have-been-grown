@@ -271,7 +271,7 @@ def assign_numbers(items: list[dict]) -> list[dict]:
             "mount_ids": list(item.get("mount_ids") or []),
             "constraint_ids": list(item.get("constraint_ids") or []),
         }
-        for key in ("rendering_genre", "form_template_id", "scoring_item_id", "score_weight", "word_budget", "required_phrases", "grading_rubric"):
+        for key in ("rendering_genre", "form_template_id", "scoring_item_id", "score_weight", "word_budget", "required_phrases", "grading_rubric", "requirement_anchor_id", "requirement_anchor_root", "requirement_anchor_binding_title", "secondary_scoring_item_ids"):
             if item.get(key) not in (None, "", [], {}):
                 node[key] = item.get(key)
         cleaned.append(node)
@@ -665,7 +665,7 @@ def _sync_response_tasks(workflow: dict, headings: list[dict], chapter_id: str) 
                 "outline_number": item["number"],
                 "chapter_id": chapter_id,
             }
-        metadata_keys = ("rendering_genre", "form_template_id", "scoring_item_id", "score_weight", "word_budget", "required_phrases", "grading_rubric")
+        metadata_keys = ("rendering_genre", "form_template_id", "scoring_item_id", "score_weight", "word_budget", "required_phrases", "grading_rubric", "requirement_anchor_id", "requirement_anchor_root", "requirement_anchor_binding_title", "secondary_scoring_item_ids")
         for key in metadata_keys:
             next_tasks[candidate_tid].pop(key, None)
         for key in metadata_keys:
@@ -704,14 +704,17 @@ def replace_outline(state: Any, project_id: str, workflow: dict, headings: list[
     previous_by_title = {
         str(old.get("title") or ""): old for old in previous_headings if old.get("title")
     }
-    metadata_keys = ("rendering_genre", "form_template_id", "scoring_item_id", "score_weight", "word_budget", "required_phrases", "grading_rubric")
+    metadata_keys = ("rendering_genre", "form_template_id", "scoring_item_id", "score_weight", "word_budget", "required_phrases", "grading_rubric", "requirement_anchor_id", "requirement_anchor_root", "requirement_anchor_binding_title", "secondary_scoring_item_ids")
     drafted: list[dict] = []
     for index, item in enumerate(headings):
         text = str(item.get("title") or "").strip()
         source = previous_by_task.get(str(item.get("task_id") or "")) or previous_by_title.get(text) or {}
         inherited: dict[str, Any] = {}
         for key in metadata_keys:
-            if key in item:
+            if key in ("requirement_anchor_id", "requirement_anchor_root", "requirement_anchor_binding_title", "secondary_scoring_item_ids"):
+                if source.get(key) not in (None, "", [], {}):
+                    inherited[key] = source[key]
+            elif key in item:
                 if item.get(key) not in (None, "", [], {}):
                     inherited[key] = item.get(key)
             elif source.get(key) not in (None, "", [], {}):
@@ -805,6 +808,18 @@ def replace_outline(state: Any, project_id: str, workflow: dict, headings: list[
     if not validation["capacity"]["passed"]:
         validation.setdefault("issues", []).append("目录挂载容量不足或存在重复主响应")
         validation["passed"] = False
+    from icg.domain.requirement_mirror_outline import attach_audit
+    from icg.domain.technical_digest_outline import narrative_digest
+    prior_anchor_plan = ((previous.get("plan_validation") or {}).get("anchor_audit") or
+                         previous.get("outline_source") == "requirement_mirror")
+    if prior_anchor_plan:
+        attach_audit(narrative_digest(workflow, workflow.get("tender_digest") or {}), {"headings": cleaned, "validation": validation},
+                     score_first=(previous.get("outline_mode") or workflow.get("outline_mode")) == "scoring_mirror")
+        if "anchor_audit" not in validation:
+            old_audit = (previous.get("plan_validation") or {}).get("anchor_audit") or {}
+            validation["anchor_audit"] = {**old_audit, "passed": False}
+            validation.setdefault("issues", []).append("原文需求清单版本已变化，需重新编排")
+            validation["passed"] = False
     workflow["plan_validation"] = validation
     workflow["technical_outline"] = {
         "title": chapter.title,
@@ -926,6 +941,40 @@ def confirm_directory(
             "目录挂载容量不足或存在重复主响应，请拆分超载章节或修正挂载后再确认。",
             {"capacity": capacity},
         )
+    # Origin-tagged source anchors must survive editing, even if rows still
+    # exist in other headings or the user tries to ignore unassigned items.
+    from icg.domain.requirement_mirror_outline import active_anchors, anchor_audit
+    from icg.domain.technical_digest_outline import narrative_digest
+    current_digest = narrative_digest(workflow, workflow.get("tender_digest") or {})
+    previous_audit = (outline.get("plan_validation") or workflow.get("plan_validation") or {}).get("anchor_audit") or {}
+    prior_anchor_plan = bool(previous_audit) or outline.get("outline_source") == "requirement_mirror"
+    planned_anchor_ids = ({str(entry.get("anchor_id") or "") for entry in previous_audit.get("anchors") or []}
+                          or {anchor["id"] for anchor in active_anchors(current_digest)})
+    audit = None
+    check_digest = current_digest
+    # A fact-backed independent source anchor has no narrative leaf. Still
+    # check that its confirmed source proof remains current at confirmation;
+    # a changed/revoked fact must not disappear simply because no mirror exists.
+    if prior_anchor_plan or current_digest.get("requirement_anchors"):
+        from icg.domain.technical_source_map import build_source_map
+        current_source = build_source_map(workflow, current_digest)
+        check_digest = {**current_digest, "requirement_anchors": current_source["requirement_anchors"]}
+        unresolved = [anchor["id"] for anchor in active_anchors(check_digest) if anchor.get("status") != "verified"]
+        if unresolved:
+            raise DomainError(409, "MATRIX_MAPPING_MISSING", "显性原文需求锚点尚未核验，请核对原文及事实。",
+                              {"unresolved_anchor_ids": unresolved})
+    if prior_anchor_plan or (planned_anchor_ids and any(h.get("requirement_anchor_id") for h in outline.get("headings") or [])):
+        # Refresh only the source projection, without rewriting persisted
+        # matrix or score facts during validation.
+        audit = anchor_audit(check_digest, outline.get("headings") or [],
+                             score_first=(outline.get("outline_mode") or workflow.get("outline_mode")) == "scoring_mirror")
+        live_anchor_ids = {anchor["id"] for anchor in active_anchors(check_digest)}
+        if live_anchor_ids != planned_anchor_ids:
+            audit["passed"] = False
+            audit["changed_source_anchor_ids"] = sorted(live_anchor_ids ^ planned_anchor_ids)
+        if not audit["passed"]:
+            raise DomainError(409, "MATRIX_MAPPING_MISSING", "显性原文需求锚点未完整保留，请核对目录或重新生成。",
+                              {"anchor_audit": audit})
     # Only a real caller may confirm/freeze a writing plan. The public route
     # already authenticates and authorizes the project mutation; this guard
     # keeps internal readiness checks from turning a system actor into a signer.
@@ -936,6 +985,8 @@ def confirm_directory(
     # guard; a manual re-confirm must not remove that safety check.
     validation = dict(outline.get("plan_validation") or workflow.get("plan_validation") or {})
     validation["capacity"] = capacity
+    if audit is not None:
+        validation["anchor_audit"] = audit
     outline["plan_validation"] = validation
     workflow["plan_validation"] = validation
 
@@ -1079,6 +1130,7 @@ def workspace_fields(state: Any, project_id: str, workflow: dict) -> dict[str, A
             "title": stored.get("title") or "",
             "chapter_id": stored.get("chapter_id") or "",
             "headings": list(stored.get("headings") or []),
+            "plan_validation": stored.get("plan_validation") or workflow.get("plan_validation"),
             "orphaned_content": list(stored.get("orphaned_content") or []),
             "missing": missing,
             "unassigned_requirements": pool,

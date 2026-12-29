@@ -156,7 +156,12 @@ async function seedTechnicalProject(request: APIRequestContext, name: string): P
   expect(config.ok(), await config.text()).toBeTruthy();
   const bound = await request.post(`/api/v1/projects/${projectId}/model-config`, { headers: auth, data: { model_config_id: (await config.json()).id } });
   expect(bound.ok(), await bound.text()).toBeTruthy();
-  const fixture = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'tender-text-layer.pdf'));
+  // RC5: this legacy topic smoke must use a truthful unnumbered source
+  // matching the fake extraction quotes. Explicit numbered service lists
+  // deliberately select the new source-anchored mirror instead of skeleton.
+  // The original locator PDF remains unchanged; source-mirror behavior has
+  // independent ISS084 RC5 backend/API coverage.
+  const fixture = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'iss064-topic-tender.pdf'));
   const workspace = await (await request.get(`/api/v1/projects/${projectId}/workspace`, { headers: auth })).json();
   const uploaded = await request.post(`/api/v1/projects/${projectId}/files/raw?filename=tender.pdf&file_role=tender`, {
     headers: { ...auth, 'If-Match': String(workspace.revision), 'Idempotency-Key': crypto.randomUUID(), 'Content-Type': 'application/octet-stream' },
@@ -178,9 +183,15 @@ async function confirmParseFormally(request: APIRequestContext, projectId: strin
   let workspace = await workspaceOf(request, projectId, auth);
   for (const row of workspace.requirements ?? []) {
     if (row.status !== 'pending') continue;
+    // As a real reviewer would, explicitly reject factual title/name labels
+    // if legacy extraction lists them as independent response obligations.
+    // They are retained as project facts; don't invent a compliant response.
+    const metadataOnly = /^(?:合成)?招标文件[：:]|^项目名称[：:]/.test(String(row.text || ''))
+      && !row.star && !row.is_rejection_criterion && !row.score_item;
     const confirmed = await request.patch(`/api/v1/projects/${projectId}/requirements/${row.id}`, {
       headers: { ...auth, 'If-Match': String(workspace.revision), 'Idempotency-Key': crypto.randomUUID() },
-      data: { status: 'confirmed' },
+      data: metadataOnly ? { status: 'rejected', reason: '合成项目名称/文件标题属于事实字段，并非独立履约响应义务。' }
+        : { status: 'confirmed' },
     });
     expect(confirmed.ok(), await confirmed.text()).toBeTruthy();
     workspace = await workspaceOf(request, projectId, auth);

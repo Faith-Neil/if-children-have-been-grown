@@ -23,7 +23,9 @@ jobs:
   backend:
     name: backend
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Keep the complete pytest + HTTP + OpenAPI gates under variable runner
+    # load. PR #93 reached 95% with no failed assertion at the 30m job cap.
+    timeout-minutes: 45
     permissions:
       contents: read
       actions: write
@@ -48,7 +50,7 @@ jobs:
           retention-days: 7
           path: ${{ runner.temp }}/demo-v1.json
       - name: Pytest
-        run: python -m pytest tests/backend -q
+        run: python -m pytest tests/backend -q --durations=20
       - name: Live session HTTP
         run: python tests/backend/session_live_http.py
       - name: Error and idempotency live HTTP

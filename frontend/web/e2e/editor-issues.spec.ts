@@ -7,7 +7,7 @@ import { paper, replacePaper } from './paper.ts';
 const TENDER = '合成招标文件：问题联动验收\n招标编号：E2E-ISSUE\n第三章 技术要求\n1. 提供7×24小时驻场服务。\n';
 const BODY = ['第一段：每月安排巡检并提交巡检报告。', '', '第二段：我司无法提供全天候驻场。', '第三段：项目业绩见【待补：同类业绩】。'].join('\n');
 
-async function seed(request: APIRequestContext) {
+async function seed(request: APIRequestContext, body = BODY) {
   const login = await request.post('/api/v1/auth/login', { data: { username: 'alpha-manager', password: 'X_2026' } });
   const auth = { Authorization: `Bearer ${(await login.json()).access_token}` };
   const projectId = (await (await request.post('/api/v1/projects', { headers: auth, data: { name: `问题联动-${Date.now()}` } })).json()).id as string;
@@ -22,7 +22,7 @@ async function seed(request: APIRequestContext) {
   const chapter = current.chapters.find((c: { volume: string }) => c.volume === 'technical');
   const lock = await (await request.post(`/api/chapters/${chapter.id}/lock`, { headers: auth, data: {} })).json();
   const committed = await request.post(`/api/chapters/${chapter.id}/versions`, { headers: auth, data: {
-    lease_token: lock.lease_token, base_revision: chapter.revision, content: BODY, idempotency_key: crypto.randomUUID(),
+    lease_token: lock.lease_token, base_revision: chapter.revision, content: body, idempotency_key: crypto.randomUUID(),
     input_fingerprint: current.input_fingerprint } });
   expect(committed.ok(), await committed.text()).toBeTruthy();
   await request.post(`/api/chapters/${chapter.id}/lock/release`, { headers: auth, data: { lease_token: lock.lease_token } });
@@ -333,4 +333,141 @@ test('initial lease refusal does not retry on its own busy-state cleanup', async
   // Allow time for the acquire's own busy -> idle transition and render.
   await page.waitForTimeout(500);
   expect(attempts).toBe(1);
+});
+
+
+test('noncanonical committed Markdown stays clean on load and lease acquisition, real edits preserve untouched source', async ({ page, request }) => {
+  const original = [
+    '##   服务方案   ',
+    '',
+    '',
+    '3、 每月巡检。',
+    '8)  提交巡检报告。',
+    '|巡检事项|结果|',
+    '|:---|---:|',
+    '|记录|**正常**|',
+    '',
+    '',
+    ...BODY.split('\n'),
+  ].join('\n');
+  const { projectId, chapterId } = await seed(request, original);
+  const draftWrites: string[] = [];
+  page.on('request', req => {
+    if (req.method() === 'PUT' && new URL(req.url()).pathname === `/api/chapters/${chapterId}/draft`) {
+      draftWrites.push(String(req.postDataJSON()?.content ?? ''));
+    }
+  });
+  await page.goto(`/projects/${projectId}/editor/${chapterId}`);
+  await page.getByTestId('login-username-input').fill('alpha-manager');
+  await page.getByTestId('login-password-input').fill('X_2026');
+  await page.getByTestId('login-submit-button').click();
+  const box = paper(page);
+  await expect(page.getByTestId('paper-editor-held')).toBeVisible();
+  await expect(box).toHaveAttribute('contenteditable', 'true');
+  await expect(box.getByTestId('paragraph-issue-marker')).toHaveCount(2);
+  await expect(page.getByTestId('dirty-status-tag')).toHaveCount(0);
+  await expect(page.getByTestId('toolbar-save-draft-btn')).toBeDisabled();
+  await expect(page.getByRole('button', { name: '提交本节' })).toBeEnabled();
+  await expect(page.getByTestId('assistant-quality-card')).not.toHaveAttribute('data-check-state', 'draft');
+  // Wait past the 2s idle autosave trigger: a lease transition or marker transaction must not create a draft.
+  await page.waitForTimeout(2300);
+  expect(draftWrites).toHaveLength(0);
+  await page.reload();
+  await expect(box).toHaveAttribute('contenteditable', 'true');
+  await expect(box.getByTestId('paragraph-issue-marker')).toHaveCount(2);
+  await expect(page.getByTestId('dirty-status-tag')).toHaveCount(0);
+  expect(draftWrites).toHaveLength(0);
+
+  await page.getByRole('tab', { name: /问题/ }).click();
+  const issue = page.getByTestId('editor-issue-panel').getByTestId('issue-item').filter({ hasText: '无法提供' });
+  await issue.getByTestId('issue-locate').click();
+  await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe('第二段：我司无法提供全天候驻场。');
+
+  // Actual user typing, not the test-only full-document setContent hook.
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.insertText('追加说明');
+  await expect(page.getByTestId('dirty-status-tag')).toBeVisible();
+  await expect(box.getByTestId('paragraph-issue-marker')).toHaveCount(0);
+  await expect(issue.getByTestId('issue-locate')).toBeDisabled();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(page.getByTestId('dirty-status-tag')).toHaveCount(0);
+  await expect(box.getByTestId('paragraph-issue-marker')).toHaveCount(2);
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await expect(page.getByTestId('dirty-status-tag')).toBeVisible();
+  // Saving really writes the user's edit, with original noncanonical table/list/blank-line bytes untouched.
+  await page.getByTestId('toolbar-save-draft-btn').click();
+  await expect.poll(() => draftWrites.length).toBeGreaterThan(0);
+  expect(draftWrites.at(-1)).toBe(original.replace('第二段：我司无法提供全天候驻场。', '第二段：我司无法提供全天候驻场。追加说明'));
+  await expect(page.getByTestId('dirty-status-tag')).toHaveCount(0);
+  await expect(page.getByTestId('word-count-text')).toContainText('与已提交正文不一致');
+  const savedWrites = draftWrites.length;
+  await page.reload();
+  await expect(box).toHaveAttribute('contenteditable', 'true');
+  await expect(box).toContainText('全天候驻场。追加说明');
+  await expect(page.getByTestId('dirty-status-tag')).toHaveCount(0);
+  await expect(page.getByTestId('assistant-quality-card')).toHaveAttribute('data-check-state', 'draft');
+  await expect(box.getByTestId('paragraph-issue-marker')).toHaveCount(0);
+  await page.waitForTimeout(2300);
+  expect(draftWrites).toHaveLength(savedWrites);
+
+  // Editing within the noncanonical rich blocks cannot rewrite another item's number or table syntax.
+  await box.getByText('每月巡检。', { exact: true }).click();
+  await page.keyboard.press('End');
+  await page.keyboard.insertText('更正');
+  await expect(page.getByTestId('dirty-status-tag')).toBeVisible();
+  await page.getByTestId('toolbar-save-draft-btn').click();
+  await expect.poll(() => draftWrites.length).toBeGreaterThan(savedWrites);
+  const amendedList = original.replace('3、 每月巡检。', '3、 每月巡检。更正')
+    .replace('第二段：我司无法提供全天候驻场。', '第二段：我司无法提供全天候驻场。追加说明');
+  expect(draftWrites.at(-1)).toBe(amendedList);
+  await expect(page.getByTestId('dirty-status-tag')).toHaveCount(0);
+  const beforeCell = draftWrites.length;
+  await box.getByText('记录', { exact: true }).click();
+  await page.keyboard.press('End');
+  await page.keyboard.insertText('核验');
+  await expect(page.getByTestId('dirty-status-tag')).toBeVisible();
+  await page.getByTestId('toolbar-save-draft-btn').click();
+  await expect.poll(() => draftWrites.length).toBeGreaterThan(beforeCell);
+  expect(draftWrites.at(-1)).toBe(amendedList.replace('|记录|**正常**|', '|记录核验|**正常**|'));
+});
+
+
+test('actual formatting, paste and table commands publish edits and remain undoable', async ({ page, request }) => {
+  const { projectId, chapterId } = await seed(request);
+  await page.goto(`/projects/${projectId}/editor/${chapterId}`);
+  await page.getByTestId('login-username-input').fill('alpha-manager');
+  await page.getByTestId('login-password-input').fill('X_2026');
+  await page.getByTestId('login-submit-button').click();
+  const box = paper(page);
+  const dirty = page.getByTestId('dirty-status-tag');
+  await expect(box).toHaveAttribute('contenteditable', 'true');
+  await box.getByText('第一段：每月安排巡检并提交巡检报告。').click();
+  await page.keyboard.press('Home');
+  for (let i = 0; i < '第一段'.length; i += 1) await page.keyboard.press('Shift+ArrowRight');
+  await page.getByTestId('toolbar-bold').click();
+  await expect(box.locator('strong')).toContainText('第一段');
+  await expect(dirty).toBeVisible();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(box.locator('strong')).toHaveCount(0);
+  await expect(dirty).toHaveCount(0);
+
+  await box.getByText('第三段：项目业绩见【待补：同类业绩】。').click();
+  await page.keyboard.press('End');
+  await box.evaluate(node => {
+    const clipboard = new DataTransfer();
+    clipboard.setData('text/plain', '粘贴的说明。');
+    node.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: clipboard }));
+  });
+  await expect(box).toContainText('粘贴的说明。');
+  await expect(dirty).toBeVisible();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(box).not.toContainText('粘贴的说明。');
+  await expect(dirty).toHaveCount(0);
+
+  await page.getByTestId('toolbar-table').click();
+  await expect(box.locator('table')).toHaveCount(1);
+  await expect(dirty).toBeVisible();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(box.locator('table')).toHaveCount(0);
+  await expect(dirty).toHaveCount(0);
 });
