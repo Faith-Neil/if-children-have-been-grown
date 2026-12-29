@@ -257,14 +257,15 @@ test('rejoining generation before chapter load defers initial lease until stream
   await expect(page.getByText(/已提交正文 v\d+/)).toBeVisible();
 });
 
-test('formatted heading boundaries leave the truly empty pending section in continuation scope', async ({ page, request }) => {
+test('ordered formatted heading boundaries ignore an earlier reference in continuation scope', async ({ page, request }) => {
+  test.setTimeout(120_000);
   const { projectId, chapterId } = await seed(request);
   const login = await request.post('/api/v1/auth/login', { data: { username: 'alpha-manager', password: 'X_2026' } });
   const auth = { Authorization: `Bearer ${(await login.json()).access_token}` };
   const current = await (await request.get(`/api/v1/projects/${projectId}/workspace`, { headers: auth })).json();
   const chapter = await (await request.get(`/api/chapters/${chapterId}`, { headers: auth })).json();
   const lock = await (await request.post(`/api/chapters/${chapterId}/lock`, { headers: auth, data: {} })).json();
-  const content = '1 总体\n## **1.1 未完成节**\n\n## 1.2 已完成节\n人工确认的既有正文。';
+  const content = '1 总体\n## **1.1 已完成节**\n**1.3 未完成节**\n人工确认的既有正文。\n## 1.2 保障节\n人工确认的后续正文。\n## **1.3 未完成节**\n';
   const committed = await request.post(`/api/chapters/${chapterId}/versions`, { headers: auth, data: {
     lease_token: lock.lease_token, base_revision: chapter.revision, content, idempotency_key: crypto.randomUUID(), input_fingerprint: current.input_fingerprint,
   } });
@@ -279,12 +280,14 @@ test('formatted heading boundaries leave the truly empty pending section in cont
     workspace.jobs = [];
     workspace.technical_outline = { chapter_id: chapterId, title: '技术方案', headings: [
       { level: 1, number: '1', title: '总体' },
-      { level: 2, number: '1.1', title: '未完成节', task_id: 'pending-task' },
-      { level: 2, number: '1.2', title: '已完成节', task_id: 'written-task' },
+      { level: 2, number: '1.1', title: '已完成节', task_id: 'written-task' },
+      { level: 2, number: '1.2', title: '保障节', task_id: 'written-task-2' },
+      { level: 2, number: '1.3', title: '未完成节', task_id: 'pending-task' },
     ], missing: [], unassigned_requirements: [] };
     workspace.response_tasks = {
       'pending-task': { task_id: 'pending-task', generation_status: 'pending' },
       'written-task': { task_id: 'written-task', generation_status: 'generated' },
+      'written-task-2': { task_id: 'written-task-2', generation_status: 'generated' },
     };
     return route.fulfill({ response, json: workspace });
   });
@@ -298,11 +301,18 @@ test('formatted heading boundaries leave the truly empty pending section in cont
   await page.getByTestId('login-username-input').fill('alpha-manager');
   await page.getByTestId('login-password-input').fill('X_2026');
   await page.getByTestId('login-submit-button').click();
-  await expect(page.getByTestId('paper-editor-held')).toBeVisible();
-  await expect(page.getByTestId('main-path-continue-pending')).toHaveText('继续未完成（1 节）');
+  await expect(page.getByTestId('paper-editor-held')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId('main-path-continue-pending')).toHaveText('继续未完成（1 节）', { timeout: 30_000 });
   await page.getByTestId('main-path-continue-pending').click();
   await expect.poll(() => selected).toEqual({ sections: ['pending-task'] });
   await expect(paper(page)).toContainText('人工确认的既有正文。');
+  await expect(paper(page)).toContainText('人工确认的后续正文。');
+  // A second candidate within the valid target window is ambiguous, not complete.
+  await expect(page.getByTestId('paper-editor-held')).toBeVisible({ timeout: 30_000 });
+  await replacePaper(page, content.replace('## **1.3 未完成节**', '**1.3 未完成节**\n## **1.3 未完成节**'));
+  await page.getByRole('button', { name: '提交本节' }).click();
+  await expect(page.getByTestId('outline-boundary-warning')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId('main-path-continue-pending')).toHaveCount(0);
 });
 
 test('initial lease refusal does not retry on its own busy-state cleanup', async ({ page, request }) => {

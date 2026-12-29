@@ -37,3 +37,10 @@ test('formatted headings preserve pending boundaries, offsets and initial skelet
   assert.equal(generationConfirmation(content, '服务方案', headings, 'a'), null);
   assert.equal(generationConfirmation(content, '服务方案', headings, 'b').okText, '重新生成本节');
 });
+
+test('ordered continuation ignores an out-of-order formatted reference and refuses a genuinely ambiguous heading', () => {
+  const tasks = headings.filter(h => h.task_id).map(h => ({ task_id: h.task_id, generation_status: 'pending' }));
+  const content = '1 总体\n## **1.1 甲节**\n**1.3 丙节**\n既有交叉引用正文\n## 1.2 乙节\n已有正文。\n## **1.3 丙节**\n';
+  assert.deepEqual(pendingEmptySectionKeys(content, headings, tasks), ['c']);
+  assert.deepEqual(pendingEmptySectionKeys(content.replace('## **1.3 丙节**', '**1.3 丙节**\n## **1.3 丙节**'), headings, tasks), []);
+});

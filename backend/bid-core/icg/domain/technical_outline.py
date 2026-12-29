@@ -60,9 +60,15 @@ def migrate_outline_content(
 
     返回文本永远以新骨架为主；能按 task_id/标题匹配的节体原位回迁。匹配不上的
     旧节不静默丢弃：先保留为结构化孤本；用户后续重建同名标题时，回迁并消耗该孤本。"""
-    from icg.domain.technical_volume import normalize_heading_line, outline_heading_markers, section_body_for
+    from icg.domain.technical_volume import normalize_heading_line, ordered_outline_spans, outline_heading_markers, section_body_for
 
     previous_headings = list((previous_outline or {}).get("headings") or [])
+    if previous_headings and (old_content or "").strip():
+        try:
+            ordered_outline_spans(old_content, previous_outline)
+        except DomainError as error:
+            if (error.details or {}).get("reason") == "outline_boundary_ambiguous":
+                raise  # Protect original text rather than migrating guessed/empty section bodies.
     old_by_task = {
         str(item.get("task_id") or ""): item
         for item in previous_headings
