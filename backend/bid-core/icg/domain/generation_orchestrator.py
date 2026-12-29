@@ -552,7 +552,7 @@ class GenerationOrchestratorMixin:
                                  expected: str | None, key: str | None) -> dict:
         """推送开始前的核对。失败按 HTTP 状态抛出，不进事件流。"""
         from icg.domain.technical_sources import technical_only
-        from icg.domain.technical_volume import _leaves, assert_ready, select_section
+        from icg.domain.technical_volume import _leaves, assert_ready, ordered_outline_spans, select_section
 
         snapshot, previous = self._preflight(principal, project_id, "chapter.generate", payload, expected, key)
         if previous:
@@ -572,6 +572,11 @@ class GenerationOrchestratorMixin:
             matched = [item for item in all_headings if any(select_section([item], wanted) for wanted in requested_sections)]
             if not matched:
                 raise DomainError(404, "NOT_FOUND", "没有找到指定的小节。")
+        if section or requested_sections or payload.get("retry_failed"):
+            outline = workflow["technical_outline"]
+            chapter = snapshot.chapters.get(outline.get("chapter_id") or "")
+            if chapter is not None and (chapter.content or "").strip():
+                ordered_outline_spans(chapter.content, outline)
         return {
             "snapshot": snapshot, "workflow": workflow, "payload": payload, "expected": expected,
             "key": key, "principal": principal, "project_id": project_id,

@@ -331,3 +331,53 @@ test('stream with circuit_open resolves failed and stops the loading state', asy
   assert.match(outcome.message, /模型服务中断或不可用/);
   assert.match(outcome.message, /重新生成失败章节/);
 });
+
+test('live preview uses the uniquely ordered formatted heading, never an earlier reference', () => {
+  const hs = [
+    { number: '1', title: '实施', task_id: 'a' },
+    { number: '2', title: '保障', task_id: 'b' },
+    { number: '3', title: '验收', task_id: 'c' },
+  ];
+  const original = '## 1 实施\n**3 验收**\n人工正文\n## 2 保障\n既有正文\n## **3 验收**\n';
+  const state = applySectionEvent(emptyVolumeStream(), { event: 'section.done', section_id: 'c', text: '真正的验收正文' });
+  assert.equal(assembleVolume(hs, original, state.sections), original + '真正的验收正文\n');
+  const ambiguous = original.replace('## **3 验收**', '**3 验收**\n## **3 验收**');
+  assert.equal(assembleVolume(hs, ambiguous, state.sections), ambiguous);
+});
+
+test('only explicit full generation rebuilds a mismatched nonempty preview; partial, retry and rejoin retain the source', async context => {
+  const mismatch = '旧目录\n原稿需保留。\n';
+  const events = [
+    frame({ event: 'session.started', job_id: 'job-preview-scope' }),
+    // Even a fanout of every leaf does not establish full regeneration authorization.
+    frame({ event: 'sections.fanout', concurrency: 2, section_ids: ['t-inspect', 't-host'] }),
+    frame({ event: 'session.live' }),
+    frame({ event: 'section.delta', section_id: 't-inspect', text: '新巡检正文' }),
+    frame({ event: 'section.done', section_id: 't-inspect', text: '新巡检正文' }),
+    frame({ event: 'volume.done', chapter_id: 'ch-1', revision: 8, failed: [], replay: false }),
+  ].join('');
+  context.mock.method(globalThis, 'fetch', async () => sseResponse(events));
+  for (const [scope, allow] of [
+    [{}, true],
+    [{ section: 't-inspect' }, false],
+    [{ sections: ['t-inspect', 't-host'] }, false],
+    [{ retryFailed: true }, false],
+    [{ jobId: 'job-preview-scope' }, false],
+  ]) {
+    const paints = [];
+    const result = await runSectionVolumeStream({
+      projectId: 'proj', token: 'synthetic-session', revision: 4, headings,
+      baseContent: mismatch, signal: new AbortController().signal,
+      schedule: run => { run(); }, onText: markdown => paints.push(markdown),
+      ...scope,
+    });
+    assert.equal(result.phase, 'done');
+    assert.ok(paints.length);
+    if (allow) {
+      assert.ok(paints.some(markdown => markdown.includes('1.1 巡检\n新巡检正文')));
+      assert.ok(!paints.at(-1).includes('原稿需保留'));
+    } else {
+      assert.ok(paints.every(markdown => markdown === mismatch));
+    }
+  }
+});

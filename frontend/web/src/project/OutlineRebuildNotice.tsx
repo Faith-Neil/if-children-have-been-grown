@@ -15,7 +15,7 @@ import {
   runOutlineRebuild,
 } from './outline-rebuild-core.ts';
 
-export function OutlineRebuildNotice({ onRebuilt, disabled }: { onRebuilt?: () => void; disabled?: boolean }) {
+export function OutlineRebuildNotice({ onRebuilt, disabled, onBusyChange }: { onRebuilt?: () => void; disabled?: boolean; onBusyChange?: (busy: boolean) => void }) {
   const { workspace, token, user, busy, reload, report } = useProject();
   const [running, setRunning] = useState(false);
   const [lastError, setLastError] = useState('');
@@ -29,8 +29,8 @@ export function OutlineRebuildNotice({ onRebuilt, disabled }: { onRebuilt?: () =
   const allowed = canRebuildOutlineModel(user, workspace.project.company_id, workspace.permissions);
 
   async function rebuild() {
-    if (running) return;
-    setRunning(true);
+    if (running || disabled || busy) return;
+    setRunning(true); onBusyChange?.(true);
     setLastError('');
     try {
       const outcome = await runOutlineRebuild(workspace.project.id, {
@@ -49,7 +49,7 @@ export function OutlineRebuildNotice({ onRebuilt, disabled }: { onRebuilt?: () =
         setLastError(outcome.message);
       }
     } finally {
-      setRunning(false);
+      setRunning(false); onBusyChange?.(false);
     }
   }
 

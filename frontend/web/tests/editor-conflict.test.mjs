@@ -28,7 +28,7 @@ test('EditorPage AST: 正文编辑区三态权限守卫（只读态、未持锁�
   assert.ok(!source.includes('data-testid="unheld-acquire-btn"'), '编辑台不再放置取得编辑权按钮');
   assert.ok(!source.includes('取得编辑权'), '编辑台不再提示取得编辑权');
   assert.ok(source.includes('paper-editor-held'), '可编辑纸面容器必须可识别');
-  assert.ok(source.includes('editable={canEdit && !combinedBusy}'), '有编辑权限且不忙时纸面可编辑');
+  assert.ok(source.includes('editable={held && !combinedBusy}'), '确实持有租约且不忙时纸面可编辑');
 });
 
 test('EditorPage AST: 实时字数统计与目标符合诊断指标', () => {

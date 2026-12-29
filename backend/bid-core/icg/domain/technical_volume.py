@@ -1554,12 +1554,18 @@ def section_body_for(content: str, outline: dict, heading: dict) -> str:
     `outline_heading_markers(outline)`，节正文以编号小标题（如 1.1.1）开头时
     不再被误作节边界截空。所有按大纲切节的调用方统一走此封装，
     禁止再直接调用不带 markers 的 `section_body`。"""
-    return section_body(
-        content,
-        str(heading.get("number") or ""),
-        str(heading.get("title") or ""),
-        outline_heading_markers(outline),
-    )
+    try:
+        spans = ordered_outline_spans(content, outline)
+    except DomainError as error:
+        if (error.details or {}).get("reason") == "outline_boundary_ambiguous":
+            return ""  # Never attribute an ambiguous complete heading to one arbitrary section.
+        # Existing callers may pass incomplete snippets (e.g. outline
+        # migration and internal previews). Preserve their compatibility; scoped
+        # mutations must instead call the strict ordered resolver directly.
+        return section_body(content, str(heading.get("number") or ""), str(heading.get("title") or ""),
+                            outline_heading_markers(outline))
+    key = normalize_heading_line(f"{heading.get('number')} {heading.get('title')}")
+    return _ordered_section_body(content, heading, spans) if key in spans else ""
 
 
 def replace_section_body(content: str, number: str, title: str, body: str, markers: frozenset | None = None) -> str:
@@ -1578,6 +1584,87 @@ def replace_section_body(content: str, number: str, title: str, body: str, marke
     replacement.append("")
     merged = lines[:start] + replacement + lines[end:]
     return "\n".join(merged)
+
+
+
+def ordered_outline_spans(content: str, outline: dict) -> dict[str, tuple[int, int, int]]:
+    """Resolve one unique embedding of the complete confirmed outline in the source.
+
+    A body line can look exactly like a heading. It is only a boundary when it
+    belongs to the ordered outline, not merely its unordered marker set.
+    Earliest and latest ordered embeddings coincide iff the embedding is unique.
+    """
+    from bisect import bisect_left, bisect_right
+
+    keys = [normalize_heading_line(f"{item.get('number')} {item.get('title')}")
+            for item in outline.get("headings") or [] if item.get("number") and item.get("title")]
+    failure = "当前正文目录标题缺失、顺序不一致或存在歧义，请核对目录与正文后再生成。"
+    if not keys:
+        raise DomainError(409, "REQUIREMENT_NOT_READY", failure, {"reason": "outline_boundary_missing"})
+    if len(set(keys)) != len(keys):
+        raise DomainError(409, "REQUIREMENT_NOT_READY", failure, {"reason": "outline_boundary_ambiguous"})
+    positions: dict[str, list[int]] = {key: [] for key in keys}
+    ends: dict[int, int] = {}
+    offset = 0
+    for line in content.splitlines(keepends=True):
+        key = normalize_heading_line(line)
+        if key in positions:
+            positions[key].append(offset)
+            ends[offset] = offset + len(line)
+        offset += len(line)
+
+    earliest: list[int] = []
+    previous = -1
+    for key in keys:
+        hits = positions[key]
+        index = bisect_right(hits, previous)
+        if index == len(hits):
+            raise DomainError(409, "REQUIREMENT_NOT_READY", failure, {"reason": "outline_boundary_missing"})
+        previous = hits[index]
+        earliest.append(previous)
+
+    following = len(content) + 1
+    for key, first in zip(reversed(keys), reversed(earliest)):
+        hits = positions[key]
+        index = bisect_left(hits, following) - 1
+        if index < 0 or hits[index] != first:
+            raise DomainError(409, "REQUIREMENT_NOT_READY", failure, {"reason": "outline_boundary_ambiguous"})
+        following = first
+    return {
+        key: (start, ends[start], earliest[index + 1] if index + 1 < len(earliest) else len(content))
+        for index, (key, start) in enumerate(zip(keys, earliest))
+    }
+
+
+def _ordered_section_body(content: str, item: dict, spans: dict[str, tuple[int, int, int]]) -> str:
+    key = normalize_heading_line(f"{item.get('number')} {item.get('title')}")
+    _, start, end = spans[key]
+    kept = [line for line in content[start:end].splitlines() if line.strip() != "需要核对"]
+    return "\n".join(kept).strip()
+
+
+def replace_section_body_preserving_source(content: str, number: str, title: str, body: str, outline: dict) -> str:
+    """Generation splice only into a unique ordered heading, preserving all other bytes."""
+    marker = normalize_heading_line(f"{number} {title}")
+    spans = ordered_outline_spans(content, outline)
+    if marker not in spans:
+        raise DomainError(409, "REQUIREMENT_NOT_READY", "所选小节标题已不在当前正文，请核对目录与正文后再生成。")
+    heading_start, body_start, end = spans[marker]
+    heading = content[heading_start:body_start]
+    eol = "\r\n" if heading.endswith("\r\n") else "\n"
+    prefix = content[:body_start]
+    if not prefix.endswith(("\n", "\r")):
+        prefix += eol
+    suffix = content[end:]
+    replacement = eol.join(str(body or "").splitlines())
+    if suffix:
+        replacement += eol * 2
+    elif content.endswith(("\n", "\r")):
+        replacement += eol
+    merged = prefix + replacement + suffix
+    # The generated body must not introduce a new ambiguous/out-of-order boundary.
+    ordered_outline_spans(merged, outline)
+    return merged
 
 
 def inconsistent(body: str, row: dict) -> bool:
@@ -1782,7 +1869,7 @@ def _deviation_template_for_heading(workflow: dict, heading: dict) -> Any:
     return None
 
 
-def render_deferred_deviation_sections(workflow: dict, content: str, outline: dict, *, model: Any = None) -> tuple[dict[str, str], list[dict]]:
+def render_deferred_deviation_sections(workflow: dict, content: str, outline: dict, *, model: Any = None, target_keys: set[str] | None = None) -> tuple[dict[str, str], list[dict]]:
     """偏离表节绕过自由写作；deviation_renderer 未合入时自动回退既有 markdown_table。"""
     try:
         from icg.domain.deviation_renderer import render_deviation_section_markdown, template_from_legacy_sample
@@ -1796,6 +1883,8 @@ def render_deferred_deviation_sections(workflow: dict, content: str, outline: di
         if str(heading.get("rendering_genre") or "narrative") != "deviation_table":
             continue
         key = _leaf_key(heading)
+        if target_keys is not None and key not in target_keys:
+            continue
         template = _deviation_template_for_heading(workflow, heading)
         if template is None and samples:
             template = template_from_legacy_sample(samples[0]) if template_from_legacy_sample is not None else samples[0]
@@ -2099,7 +2188,7 @@ def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dic
     return {"key": key, "title": title, "body": body, "audit": rag_audit, "task": task, "task_patch": task_patch}
 
 
-def rebuild_volume_writing_ledger(workflow: dict, content: str, outline: dict, *, before_index: int | None = None) -> dict:
+def rebuild_volume_writing_ledger(workflow: dict, content: str, outline: dict, *, before_index: int | None = None, ordered_spans: dict[str, tuple[int, int, int]] | None = None) -> dict:
     """按当前已提交章节正文实时重建写作账本，避免沿用已被人工删改的旧承诺/旧表记录。"""
     ledger = build_volume_writing_ledger(workflow)
     ledger["established"] = {}
@@ -2109,7 +2198,8 @@ def rebuild_volume_writing_ledger(workflow: dict, content: str, outline: dict, *
     for index, item in enumerate(_leaves(outline)):
         if before_index is not None and index >= before_index:
             break
-        body = section_body(content, item.get("number") or "", item.get("title") or "", markers)
+        body = (_ordered_section_body(content, item, ordered_spans) if ordered_spans is not None
+                else section_body(content, item.get("number") or "", item.get("title") or "", markers))
         if len(str(body or "").strip()) >= 20:
             update_volume_writing_ledger(ledger, item.get("title") or "", body)
     return ledger
@@ -2327,6 +2417,9 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
         ]
         if not headings:
             raise DomainError(409, "NO_FAILED_SECTIONS", "没有失败章节需要重试。")
+    current = chapter.content or ""
+    scoped = bool(section or sections or retry_failed)
+    ordered_spans = ordered_outline_spans(current, outline) if scoped and current.strip() else None
     # 写前自动冻结承诺账本；人工事实表修改由账本构建逻辑优先采用。
     from icg.domain.commitment_ledger import freeze_commitment_ledger, ledger_entries
     # 终修 #4：企业资料视图（矩阵已绑定证据 + 拟派人员 + 适用公司证书/产品材料），
@@ -2351,12 +2444,13 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
             target["referenced_commitments"] = list(card.get("referenced_commitments") or [])
     workflow["document_blueprint"] = document_blueprint
     workflow["writing_blueprints"] = blueprints
-    current = chapter.content or ""
     markers = outline_heading_markers(outline)
     bodies = {
-        _leaf_key(item): section_body(current, item.get("number") or "", item.get("title") or "", markers)
+        _leaf_key(item): (_ordered_section_body(current, item, ordered_spans) if ordered_spans is not None
+                          else section_body(current, item.get("number") or "", item.get("title") or "", markers))
         for item in _leaves(outline)
     }
+    original_bodies = dict(bodies)
     failed: list[str] = []
     audits: list[dict] = []
     emit_lock = threading.Lock()
@@ -2498,7 +2592,7 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
     position_by_key = {_leaf_key(item): pos for pos, item in enumerate(ordered_leaves)}
     target_positions = [position_by_key[_leaf_key(item)] for item in headings if _leaf_key(item) in position_by_key]
     first_target = min(target_positions) if target_positions else 0
-    ledger = rebuild_volume_writing_ledger(workflow, current, outline, before_index=first_target)
+    ledger = rebuild_volume_writing_ledger(workflow, current, outline, before_index=first_target, ordered_spans=ordered_spans)
     workflow["volume_writing_ledger"] = ledger
     summaries = dict(workflow.get("chapter_summaries") or {})
     top_order = [top for top, _ in groups]
@@ -2569,12 +2663,14 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
         _apply_one(patch, bodies, failed, audits)
     # 偏离表必须在叙述节与承诺函正文完成后确定性装配：它单向提炼本标正文 SSOT，
     # 不参与自由写作模型调用。模块未合入时 ImportError 软解耦，目录与生成主流程不受阻。
-    deviation_headings = [item for item in _leaves(outline) if str(item.get("rendering_genre") or "narrative") == "deviation_table"]
+    # Scope is already resolved for single-section, explicit section list and failed-only requests.
+    deviation_headings = [item for item in headings if str(item.get("rendering_genre") or "narrative") == "deviation_table"]
     if deviation_headings:
         intro_for_deviation = preamble(current, outline)
         pre_deviation_content = (f"{intro_for_deviation}\n\n" if intro_for_deviation else "") + _assemble(outline, bodies, set())
         rendered_deviations, deviation_audits = render_deferred_deviation_sections(
             workflow, pre_deviation_content, outline, model=model,
+            target_keys={_leaf_key(item) for item in deviation_headings},
         )
         for item in deviation_headings:
             key = _leaf_key(item)
@@ -2614,7 +2710,22 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
         if row and inconsistent(bodies.get(_leaf_key(item)) or "", row):
             reviews.add(_leaf_key(item))
     intro = preamble(current, outline)
-    chapter.content = (f"{intro}\n\n" if intro else "") + _assemble(outline, bodies, reviews)
+    if ordered_spans is not None:
+        # A partial run must not rebuild other headings/bodies, normalize their layout,
+        # or insert whole-volume review markers into an author's unselected text.
+        chapter.content = current
+        for item in headings:
+            key = _leaf_key(item)
+            body = bodies.get(key) or ""
+            if body == (original_bodies.get(key) or ""):
+                continue
+            if key in reviews and "需要核对" not in body.splitlines():
+                body += "\n需要核对"
+            chapter.content = replace_section_body_preserving_source(
+                chapter.content, item.get("number") or "", item.get("title") or "", body, outline,
+            )
+    else:
+        chapter.content = (f"{intro}\n\n" if intro else "") + _assemble(outline, bodies, reviews)
     # ISSUE-083 PR-2 §5.4：跨节 SimHash 去重（≥0.78 且 ≥120 字；表格/独立产品名/
     # 专属评分点段不替换；替换写审计日志；数值冲突段交 metric_slots.compare）。
     try:
@@ -2630,7 +2741,8 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
         }
         editable.discard("")
         chapter.content, dedupe_audit = dedupe_cross_sections(
-            chapter.content, outline, workflow=workflow, now_iso=_now_iso(), editable_sections=editable)
+            chapter.content, outline, workflow=workflow, now_iso=_now_iso(), editable_sections=editable,
+            ordered_spans=ordered_outline_spans(chapter.content, outline) if ordered_spans is not None else None)
         if dedupe_audit:
             workflow.setdefault("cross_dedupe_audit", []).extend(dedupe_audit)
     except Exception:

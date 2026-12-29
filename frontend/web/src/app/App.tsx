@@ -293,13 +293,22 @@ export default function App() {
       }
     } finally { if (start === epoch.current || !activeToken.current) setLoading(false); }
   }
-  async function reload() {
+  async function reload(options: { projectOnly?: boolean } = {}) {
     const id = projectId.current; const start = epoch.current; if (!id) return;
+    const previousAuthorization = currentAuthorization.current;
     try {
       const result = await readAuthorizedProject(id, tab, { session: s => loadSession(activeToken.current, s), workspace: s => { if (start !== epoch.current) throw new Error('读取期间页面已变化，旧项目未载入。'); return request<Workspace>(`/api/v1/projects/${encodeURIComponent(s)}/workspace`, activeToken.current); }, isCurrent: a => start === epoch.current && id === projectId.current && currentAuthorization.current === a });
       if (start !== epoch.current || id !== projectId.current) return;
       const next = workspaceWithSessionPermissions(result.workspace, result.session, true);
-      setWorkspace(next); setAccessLost(false); await refreshGlobal(activeToken.current, result.session); return next;
+      setWorkspace(next); setAccessLost(false);
+      // Editor-only writes cannot change the company collection themselves. Still refresh all data if authorization changed.
+      const sameCompanyAccess = previousAuthorization && previousAuthorization.user.id === result.session.user.id
+        && previousAuthorization.user.primary_role === result.session.user.primary_role
+        && previousAuthorization.user.role === result.session.user.role
+        && JSON.stringify([previousAuthorization.scope, previousAuthorization.user.roles, previousAuthorization.navigation, previousAuthorization.allowedActions])
+        === JSON.stringify([result.session.scope, result.session.user.roles, result.session.navigation, result.session.allowedActions]);
+      if (!options.projectOnly || !sameCompanyAccess) await refreshGlobal(activeToken.current, result.session);
+      return next;
     } catch (error) {
       if (start === epoch.current && id === projectId.current && isRequestFailureCurrent(error, activeToken.current) && projectAccessLost(error)) {
         setWorkspace(p => p ? freezeWorkspace(p) : p); setAccessLost(true); await refreshGlobal().catch(report);

@@ -41,6 +41,7 @@ test('2. 段落标记：只数待处理且已定位的问题，等级取最重',
     issue({ id: 'c', severity: 'warning', paragraph_key: 'pk-2' }),
     issue({ id: 'd', open: false, paragraph_key: 'pk-3' }),
     issue({ id: 'e', paragraph_key: null }),
+    issue({ id: 'f', stale: true, paragraph_key: 'pk-stale' }),
   ]);
   assert.deepEqual(Object.fromEntries(markers), { 'pk-1': { count: 2, severity: 'blocker' }, 'pk-2': { count: 1, severity: 'warning' } });
 });
@@ -54,6 +55,7 @@ test('3. 行号区间换成字符区间', () => {
   assert.equal(core.canSelectInEditor(issue({}), 'a', 'a'), true);
   assert.equal(core.canSelectInEditor(issue({}), 'a 改过', 'a'), false);
   assert.equal(core.canSelectInEditor(issue({ line_start: null }), 'a', 'a'), false);
+  assert.equal(core.canSelectInEditor(issue({ stale: true }), 'a', 'a'), false);
 });
 
 test('4. 检查页带来的定位只对目标章节生效一次', () => {
@@ -73,9 +75,35 @@ test('5. 页面接线：问题页签用新清单，正文用纸面，检查页�
   const page = read('../../src/editor/EditorPage.tsx');
   assert.ok(page.includes('<PaperEditor'));
   assert.ok(page.includes('lock.markActivity()'));
-  const renderer = read('../../src/editor/CiteCapsule.tsx');
-  assert.ok(renderer.includes('data-testid="paragraph-issue-marker"') && renderer.includes("'paragraph-focused'"));
+  const renderer = read('../../src/editor/paper-issue-markers.ts');
+  assert.ok(renderer.includes("button.dataset.testid = 'paragraph-issue-marker'") && renderer.includes('paragraph-focused'));
+  assert.ok(!page.includes("data-testid=\"paragraph-issue-marker\""), 'no separate placeholder rows in EditorPage');
   const checks = read('../../src/project/ProjectPages.tsx');
   assert.ok(checks.includes('requestIssueFocus(item.chapter_id, item.id)'));
   assert.ok(checks.includes('navigate(editorChapterPath(workspace.project.id, item.chapter_id))'));
+});
+
+test('quality status never treats loading, errors, absent checks or stale zero counts as clean', () => {
+  const data = { counts: { open: 0 }, check: { id: 'qc', stale: false, passed: true } };
+  const check = { id: 'qc', volume: 'technical', status: 'passed', passed: true, fingerprint: 'fp-current', coverage: { complete: true } };
+  const initial = { loading: false, modified: false, data, checks: [check], volume: 'technical', inputFingerprint: 'fp-current' };
+  assert.equal(core.issueSummaryState({ ...initial, loading: true }).state, 'loading');
+  assert.equal(core.issueSummaryState({ ...initial, error: '读取失败' }).state, 'error');
+  assert.equal(core.issueSummaryState({ ...initial, data: null }).state, 'unchecked');
+  assert.equal(core.issueSummaryState({ ...initial, data: { ...data, check: null } }).state, 'unchecked');
+  assert.equal(core.issueSummaryState({ ...initial, inputFingerprint: 'fp-new' }).state, 'stale');
+  assert.equal(core.issueSummaryState({ ...initial, data: { ...data, check: { ...data.check, stale: true } } }).state, 'stale');
+  assert.equal(core.issueSummaryState({ ...initial, modified: true }).state, 'draft');
+  assert.equal(core.issueSummaryState({ ...initial, checks: [{ ...check, status: 'failed', passed: false }] }).state, 'incomplete');
+  assert.equal(core.issueSummaryState({ ...initial, checks: [{ ...check, coverage: { complete: false } }] }).state, 'incomplete');
+  assert.equal(core.issueSummaryState(initial).state, 'clear');
+  assert.match(core.issueSummaryState(initial).label, /本章当前检查.*全卷核验/);
+  assert.equal(core.issueSummaryState({ ...initial, data: { ...data, counts: { open: 2 } } }).state, 'issues');
+});
+
+test('relocated current revision issue ranges are authoritative and deduplicated', () => {
+  const issue = { paragraph_key: 'later', open: true, stale: false, severity: 'warning', line_start: 7, line_end: 8 };
+  const anchors = core.currentIssueAnchors([issue, { ...issue, severity: 'blocker' },
+    { ...issue, paragraph_key: 'stale', stale: true }, { ...issue, paragraph_key: 'unlocated', line_start: null }]);
+  assert.deepEqual(anchors, [{ key: 'later', count: 2, severity: 'blocker', line_start: 7, line_end: 8 }]);
 });

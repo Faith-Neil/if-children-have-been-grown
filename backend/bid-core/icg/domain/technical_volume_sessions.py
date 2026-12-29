@@ -308,6 +308,8 @@ class TechnicalVolumeSessions:
                     # 不得泛化成“生成异常中断”掩盖安全语义。
                     message = self._kept_message(
                         job_id, "生成已中止：发起人账号已停用、被移出项目或所属公司已停用，后续章节不再写入。")
+                elif isinstance(failure, DomainError) and failure.code == "REQUIREMENT_NOT_READY":
+                    message = self._kept_message(job_id, failure.message)
                 else:
                     persistence = isinstance(failure, DomainError) and (failure.details or {}).get("reason") == "job_persistence"
                     message = str(failure) if persistence else self._kept_message(job_id, "生成异常中断。")
@@ -400,7 +402,7 @@ class TechnicalVolumeSessions:
         if not section_id or not text.strip():
             return
         project_id = prepared["project_id"]
-        from .technical_volume import replace_section_body
+        from .technical_volume import replace_section_body_preserving_source
 
         def operation(state):
             job = state.recoverable_jobs.get(job_id)
@@ -431,12 +433,25 @@ class TechnicalVolumeSessions:
             from .project_lifecycle import registered_status
             if registered_status(workflow) == "cancelled":
                 return False
-            from .technical_volume import outline_heading_markers
-            new_content = replace_section_body(
-                chapter.content or "",
-                str(heading.get("number") or ""), str(heading.get("title") or ""), text,
-                outline_heading_markers(outline),
-            )
+            content = chapter.content or ""
+            payload = prepared.get("payload") or {}
+            scoped = bool(payload.get("section") or payload.get("sections") or payload.get("retry_failed"))
+            if not content.strip():
+                initial = prepared.get("snapshot")
+                initial_chapter = initial.chapters.get(chapter.id) if initial is not None else None
+                if scoped and initial_chapter is not None and (initial_chapter.content or "").strip():
+                    raise DomainError(409, "REQUIREMENT_NOT_READY", "当前正文目录标题已缺失，请核对目录与正文后再生成。")
+                return False  # Initial empty chapter is assembled by final whole-volume commit.
+            try:
+                new_content = replace_section_body_preserving_source(
+                    content, str(heading.get("number") or ""), str(heading.get("title") or ""), text, outline,
+                )
+            except DomainError:
+                if scoped:
+                    raise  # Never emit this section.done after an ambiguous/missing scoped write.
+                # A confirmed explicit full regeneration may reconstruct the entire outline,
+                # but never splice into an ambiguous existing source.
+                return False
             if new_content == (chapter.content or ""):
                 return False
             chapter.content = new_content

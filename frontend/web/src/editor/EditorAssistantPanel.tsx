@@ -9,6 +9,7 @@ import { ArrowUpOutlined } from '@ant-design/icons';
 import { AiTag } from '../library/BusinessTags.tsx';
 import { WritingSources } from './WritingInputPreview.tsx';
 import type { Candidate, Chapter, SectionApplyMode, Workspace } from '../shared/types.ts';
+import type { IssueSummaryState } from './chapter-issues-core.ts';
 
 export interface EditorAssistantPanelProps {
   rightTab: string;
@@ -35,7 +36,7 @@ export interface EditorAssistantPanelProps {
   collapseControl?: React.ReactNode;
   /** “问题”页签内容（APP-M2-T166）与待处理问题数 */
   issuesPanel?: React.ReactNode;
-  openIssueCount?: number;
+  issueSummary: IssueSummaryState;
   /** 技术分册：初稿完成后才启用写作助手 */
   draftReady?: boolean;
   generating?: boolean;
@@ -86,7 +87,7 @@ export function EditorAssistantPanel({
   selectionTools,
   collapseControl,
   issuesPanel,
-  openIssueCount = 0,
+  issueSummary,
   draftReady = true,
   generating = false,
   technicalAssistant = false,
@@ -146,7 +147,7 @@ export function EditorAssistantPanel({
         onChange={setRightTab}
         items={[
           { key: 'assistant', label: technicalAssistant ? '写作助手' : '对话助手' },
-          { key: 'issues', label: openIssueCount ? `问题 ${openIssueCount}` : '问题' },
+          { key: 'issues', label: issueSummary.openCount ? `问题 ${issueSummary.openCount}` : '问题' },
           { key: 'sources', label: '写作来源' },
         ]}
       />
@@ -155,11 +156,11 @@ export function EditorAssistantPanel({
       <div className="assistant-scroll">
         {rightTab === 'assistant' && (
           <div className="chat-thread">
-            <button type="button" className={`rail-qc-card${openIssueCount ? ' has-issue' : ''}`} onClick={() => setRightTab('issues')} data-testid="assistant-quality-card">
+            <button type="button" className={`rail-qc-card qc-${issueSummary.state}${issueSummary.openCount ? ' has-issue' : ''}`} data-check-state={issueSummary.state} onClick={() => setRightTab('issues')} data-testid="assistant-quality-card">
               <span className="rail-qc-dot" aria-hidden="true" />
               <span className="rail-qc-body">
                 <b>{technicalAssistant ? '红线与质量核查' : '文档问题核查'}</b>
-                <small>{openIssueCount ? `${openIssueCount} 项未解决，可逐项定位修复` : '暂无未解决问题，提交前会自动复查'}</small>
+                <small>{issueSummary.label}</small>
               </span>
               <span className="rail-qc-action">查看 ›</span>
             </button>

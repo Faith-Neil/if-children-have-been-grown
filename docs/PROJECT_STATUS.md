@@ -8,6 +8,12 @@
 
 
 
+## ISSUE-084 rc4 根因收敛（2026-12-29，开发中）
+
+依据已批准的四样本深层诊断与前端补充方案推进，基线 main@76bb6fd；三份生成、一个内部稿导出、一个制造大纲未确认，均未放行正式稿。新增六个并行开发任务和独立 QA/PD 验收任务，详见 [ISSUE-084](../issues/ISSUE-084.md) 与 [任务卡](tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md)。仅进行离线合成验证，禁止内网访问与部署。
+
+第一阶段 FE T01 已本地 in-review：840 前端测试、lint、build、5 浏览器 E2E、独立 30,930 字长文真实标记和读请求验证通过（见 [验证记录](testing/iss084-rc4-t01-verification.md)）。真实环境性能与其余模块合龙仍待验证。
+
 ## ISSUE-084 评分镜像结构、评委纸质翻阅目视可达性与招标形式要求三段管线（2026-12-22，in-review）
 
 [ISSUE-084](../issues/ISSUE-084.md) 已登记，T00～T05 六张任务卡全部统一收口至 in-review。PR #81（T00）、PR #82（T04）、PR #83（T01）、PR #84（T02）、PR #85（T03）已合入 `main`；收官 PR-5 分支 `feat/iss-084-pr5-frontend-and-e2e-convergence` 基于 `origin/main @ de03f59` 完成三笔本地提交：第一笔清零 Wave 1 跨卡集成与 16 项后端边界尾项，第二笔完成 `paragraph_index` 可空契约、一级章引用、导语断链定位、OpenAPI/前端类型同步与编辑台/解析页/红线台前端集成，第三笔补齐跨行业端到端全链路测试并修复真实合龙缺口（导出锚点保护、信函/偏离表红线边界、镜像 validation 误报、商务/价格评标索引与评分事实保留）。本地实录：ISSUE-084 后端 209 passed / 0 failed，ISSUE-083/076/068/079 指定回归 248 passed / 0 failed，前端 827/827 与 lint、生产构建、核心 Playwright 7/7、`smoke_t06.py`、OpenAPI `--check` 全部通过；`workflow_orchestrator.py` 保持 349 行且未修改。最高保持 in-review，不建议 PM 标 done；PR CI、QA 签署、PD 产品验收与人类 PM 确认完成后，仍须按既定决策统一发版 `.17` 执行三行业真机终验。

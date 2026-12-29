@@ -3,6 +3,8 @@
 
 import type { SectionApplyMode, TechnicalHeading } from '../shared/types.ts';
 import { leafKey } from './section-stream.ts';
+import { orderedOutlineBoundaries } from './outline-boundaries.ts';
+export { normalizeHeadingLine } from './outline-boundaries.ts';
 
 export type SectionRange = {
   key: string;
@@ -24,51 +26,19 @@ function isLeafHeading(heading: TechnicalHeading): boolean {
   return Boolean(heading.task_id || heading.requirement_id);
 }
 
-function lineStarts(content: string): Array<{ line: string; start: number; end: number }> {
-  const normalized = content.replace(/\r\n/g, '\n');
-  const rows: Array<{ line: string; start: number; end: number }> = [];
-  let start = 0;
-  for (const line of normalized.split('\n')) {
-    rows.push({ line, start, end: start + line.length });
-    start += line.length + 1;
-  }
-  return rows;
-}
-
-/** 扫描确认目录标题行。标题必须整行精确匹配后端 outline_heading_markers 口径，不把正文里的编号句当边界。 */
+/** Match only a unique ordered outline; a missing/ambiguous range cannot be offered for writeback. */
 export function sectionRanges(content: string, headings: TechnicalHeading[]): SectionRange[] {
   const normalized = content.replace(/\r\n/g, '\n');
-  const rows = lineStarts(normalized);
-  const allMarkers = headings.map(heading => ({ heading, marker: marker(heading) })).filter(item => item.marker);
-  const boundaryRows = rows.filter(row => allMarkers.some(item => item.marker === row.line.trim()));
-  const result: SectionRange[] = [];
-  let searchBoundary = 0;
-  for (const heading of headings) {
-    const wanted = marker(heading);
-    if (!wanted) continue;
-    const rowIndex = boundaryRows.findIndex((row, index) => index >= searchBoundary && row.line.trim() === wanted);
-    if (rowIndex < 0) continue;
-    searchBoundary = rowIndex + 1;
-    if (!isLeafHeading(heading)) continue;
-    const row = boundaryRows[rowIndex];
-    const next = boundaryRows.slice(rowIndex + 1).find(item => item.start > row.start);
-    const end = next ? next.start : normalized.length;
-    const bodyStart = Math.min(row.end + 1, end);
+  const boundaries = orderedOutlineBoundaries(normalized, headings);
+  if (!boundaries) return [];
+  return boundaries.filter(({ heading }) => isLeafHeading(heading)).map(({ heading, headingStart, bodyStart, end }) => {
     const raw = normalized.slice(bodyStart, end);
-    const leadingTrim = raw.length - raw.trimStart().length;
-    result.push({
-      key: leafKey(heading),
-      number: heading.number,
-      title: heading.title,
-      label: wanted,
-      headingStart: row.start,
-      bodyStart,
-      end,
-      body: raw.trim(),
-      leadingTrim,
-    });
-  }
-  return result;
+    return {
+      key: leafKey(heading), number: heading.number, title: heading.title,
+      label: marker(heading), headingStart, bodyStart, end,
+      body: raw.trim(), leadingTrim: raw.length - raw.trimStart().length,
+    };
+  });
 }
 
 export function sectionRangeByKey(content: string, headings: TechnicalHeading[], key: string): SectionRange | null {

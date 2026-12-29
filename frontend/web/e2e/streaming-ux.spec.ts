@@ -29,6 +29,7 @@ function withStreamingOutline(workspace: any) {
   const chapter = workspace.chapters.find((item: { volume: string }) => item.volume === 'technical');
   chapter.permissions = { ...(chapter.permissions ?? {}), generate: true, edit: true };
   workspace.plan_confirmed = true;
+  workspace.plan_confirmed_effective = true;
   workspace.parse_confirmed = true;
   // 模拟流式用例必须与服务端真实遗留任务隔离；否则编辑台会按正确的
   // “恢复进行中会话”逻辑先订阅旧 job，点击生成被 streamLive 守卫正确拒绝，
@@ -93,7 +94,9 @@ test('simulated SSE renders stage capsule, safe markdown, smart scroll and final
 
   await login(page, 'alpha-manager', '/projects/alpha-project/editor');
   await expect(page.getByTestId('paper-editor')).toBeVisible();
+  const regenerate = (await page.getByTestId('main-path-generate').innerText()).includes('重新生成整卷');
   await page.getByTestId('main-path-generate').click();
+  if (regenerate) await page.getByRole('dialog').getByRole('button', { name: '重新生成整卷' }).click();
 
   await expect(page.getByTestId('streaming-paper-view')).toBeVisible();
   await expect(page.getByTestId('stream-stage-capsule')).toContainText(/正在准备|正在检索|正在核对|正在撰写/);
@@ -171,7 +174,9 @@ test('simulated SSE failure rolls back without a streaming canvas and explains t
   await login(page, 'alpha-manager', '/projects/alpha-project/editor');
   // 工作区尚未装载时生成按钮处于禁用态；必须先等编辑纸面就绪，否则慢速 CI 上这次点击会被真实禁用状态吞掉。
   await expect(page.getByTestId('paper-editor')).toBeVisible();
+  const regenerate = (await page.getByTestId('main-path-generate').innerText()).includes('重新生成整卷');
   await page.getByTestId('main-path-generate').click();
+  if (regenerate) await page.getByRole('dialog').getByRole('button', { name: '重新生成整卷' }).click();
   await expect(page.getByText(/生成失败：模拟生成中断|生成没有完成/)).toBeVisible({ timeout: 10_000 });
   await expect(page.getByTestId('streaming-paper-view')).toHaveCount(0);
 });
