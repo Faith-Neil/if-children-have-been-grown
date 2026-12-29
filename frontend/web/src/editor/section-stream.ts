@@ -4,6 +4,7 @@
 
 import { newIdempotencyKey, streamEvents } from '../shared/api.ts';
 import type { TechnicalHeading } from '../shared/types.ts';
+import { orderedOutlineBoundaries } from './outline-boundaries.ts';
 
 export type SectionPhase = 'queued' | 'writing' | 'done' | 'failed' | 'cancelled';
 
@@ -369,29 +370,21 @@ export function assembleVolume(headings: TechnicalHeading[], baseContent: string
   const updating = headings.filter(heading => liveSlot(sections, heading));
   if (updating.length === 0) return baseContent;
   if (!baseContent.trim()) return buildFromHeadings(headings, sections);
-  const lines = baseContent.replace(/\r\n/g, '\n').split('\n');
-  const markers = headings.map(heading => ({
-    heading,
-    index: lines.findIndex(line => line.trim() === `${heading.number} ${heading.title}`.trim()),
-  }));
-  const found = markers.filter(item => liveSlot(sections, item.heading));
-  if (found.some(item => item.index < 0)) return buildFromHeadings(headings, sections);
-  const next = lines.slice();
-  const ordered = found.slice().sort((left, right) => right.index - left.index);
-  for (const item of ordered) {
-    const current = liveSlot(sections, item.heading);
+  const boundaries = orderedOutlineBoundaries(baseContent, headings);
+  if (!boundaries) return baseContent; // Ambiguous source: server final state, not a guessed live preview.
+  let next = baseContent;
+  for (const { heading, headingStart, bodyStart, end } of boundaries.slice().reverse()) {
+    const current = liveSlot(sections, heading);
     if (!current) continue;
-    let end = next.length;
-    for (const other of markers) {
-      if (other.index > item.index) end = Math.min(end, other.index);
-    }
-    const body = sectionBody(current);
-    const bodyLines = body === '' ? [] : body.replace(/\r\n/g, '\n').split('\n');
-    if (end < next.length && bodyLines[bodyLines.length - 1] !== '') bodyLines.push('');
-    next.splice(item.index + 1, end - item.index - 1, ...bodyLines);
+    const headingText = baseContent.slice(headingStart, bodyStart);
+    const eol = headingText.endsWith('\r\n') ? '\r\n' : '\n';
+    const prefix = next.slice(0, bodyStart);
+    const suffix = next.slice(end);
+    const body = sectionBody(current).replace(/\r\n/g, '\n').replace(/\n/g, eol);
+    next = prefix + (prefix.endsWith('\n') || prefix.endsWith('\r') ? '' : eol)
+      + body + (suffix ? eol + eol : baseContent.endsWith('\n') ? eol : '') + suffix;
   }
-  const text = next.join('\n');
-  return text.endsWith('\n') ? text : `${text}\n`;
+  return next;
 }
 
 export function createDeltaCoalescer() {

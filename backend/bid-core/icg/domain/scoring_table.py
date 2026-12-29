@@ -34,6 +34,22 @@ _SCORING_TABLE_TITLE = re.compile(
     r"^(?:\d+(?:\.\d+)*[、.．\s]*|[（(]\d+[)）]\s*)?[^|。；;，,]{0,24}?"
     r"(?:评分表|评审表|评分细则|评审细则|评标办法|评分办法|评价办法|评分标准|评审标准)\s*$"
 )
+def is_scoring_block_heading(text: str) -> bool:
+    """Recognize an actual score-section title, not a prose reference or a scored item.
+
+    The same title predicate opens scope in the table parser, embedded score
+    state machine and signal detection (including Markdown heading prefixes).
+    """
+    line = re.sub(r"^#{1,6}\s+", "", str(text or "").strip()).rstrip("#").strip().rstrip("：:").strip()
+    if not line or len(line) > 40 or re.search(r"[|。；;，,]|\d+(?:\.\d+)?\s*分", line):
+        return False
+    body = re.sub(r"^(?:第[0-9一二三四五六七八九十百]+[章节篇]\s*|[一二三四五六七八九十]+、\s*|\d+(?:\.\d+)*[、.．\s]*)", "", line)
+    if re.match(r"^(?:请|须|应|可)?(?:参照|参见|详见|按照|依据|根据|见|执行|采用)", body):
+        return False
+    return bool(_SCORING_TABLE_TITLE.fullmatch(line) or SCORING_SECTION_HINT.fullmatch(body)
+                or (_STRUCTURAL_HEAD.match(line) and SCORING_SECTION_HINT.search(body)))
+
+
 _LLM_DOWNWARD_LINES = 3
 _PAGE_NOISE = re.compile(r"^第\s*\d+\s*页|^\d{1,3}\s*$|^-+\s*\d+\s*-+$")
 
@@ -1196,10 +1212,10 @@ def part_hint_from_heading(text: str) -> str:
     交由表内分区列或独立分区标签决定。非标题行（句读长文、普通正文）一律返回空串。
     状态机（technical_clause_extract）复用同一识别，保证跨解析器分区上下文一致。
     """
-    line = str(text or "").strip()
+    line = re.sub(r"^#{1,6}\s+", "", str(text or "").strip()).rstrip("#").strip()
     if not line:
         return ""
-    if not (_STRUCTURAL_HEAD.match(line) or _SCORING_TABLE_TITLE.match(line)):
+    if not (_STRUCTURAL_HEAD.match(line) or is_scoring_block_heading(line)):
         return ""
     value = re.sub(r"[\s|]+", "", line)
     # 括号内只是标题修饰语（如「技术人员配置」），不参与分区并列判断；
@@ -1222,6 +1238,8 @@ def part_hint_from_heading(text: str) -> str:
 def parse_scoring_tables(pages: list[str], *, include_non_mountable: bool = False) -> tuple[list[ScoringRow], dict]:
     """列感知评分表解析主入口。跨页续表：活动表头在换页后同列数时保持；
     遇连续 ≥2 行长度 >30 的非表格正文、新表头或结构标题结束。返回 (rows, audit)。"""
+    from icg.domain.technical_clause_extract import _non_scoring_area_heading
+
     rows: list[ScoringRow] = []
     audit: dict[str, Any] = {"non_technical_rows": 0, "skipped_objective": 0, "tables": 0}
     active_map: dict[str, int] | None = None
@@ -1236,7 +1254,7 @@ def parse_scoring_tables(pages: list[str], *, include_non_mountable: bool = Fals
     headerless_scoring = False
 
     def end_table(clear_pending: bool = False) -> None:
-        nonlocal active_map, active_weight_only, prev_values, prose_run, part_context, pending_part, table_width
+        nonlocal active_map, active_weight_only, prev_values, prose_run, part_context, pending_part, table_width, headerless_scoring
         active_map = None
         table_width = 0
         active_weight_only = False
@@ -1246,6 +1264,7 @@ def parse_scoring_tables(pages: list[str], *, include_non_mountable: bool = Fals
         part_context = ""
         if clear_pending:
             pending_part = ""
+            headerless_scoring = False
 
     def title_part(text: str) -> str:
         return part_hint_from_heading(text)
@@ -1269,14 +1288,24 @@ def parse_scoring_tables(pages: list[str], *, include_non_mountable: bool = Fals
                 continue  # 页眉页脚短行忽略不计，不中断续表
             cells = _cells(line)
             if cells is None:
-                if _STRUCTURAL_HEAD.match(line) or _SCORING_TABLE_TITLE.match(line):
+                # Share the semantic non-scoring boundary with the embedded
+                # score state machine. Plain OCR headings and Markdown
+                # headings are equally authoritative section boundaries.
+                if _non_scoring_area_heading(line):
                     end_table(clear_pending=True)
-                    # 进入新的结构标题即离开上一独立分区标签；标题自身声明的分区随后重新生效。
-                    # 评分表标题行（3.商务资质评分表）同样是分表边界：上一表不得吞并下一表行。
-                    pending_part = title_part(line)
-                    headerless_scoring = bool(SCORING_SECTION_HINT.search(line))
                     continue
-                label_part = standalone_part(line)
+                heading = re.sub(r"^#{1,6}\s+", "", line).rstrip("#").strip()
+                label_part = standalone_part(heading)
+                scoring_heading = is_scoring_block_heading(line)
+                structural_boundary = bool(_STRUCTURAL_HEAD.match(heading)
+                                           and not re.search(r"\d+(?:\.\d+)?\s*分(?!钟|贝|米)", heading))
+                if not label_part and (structural_boundary or scoring_heading):
+                    end_table(clear_pending=True)
+                    # A new scoring heading explicitly reopens scope; other
+                    # structural headings end it, including headerless mode.
+                    pending_part = title_part(heading)
+                    headerless_scoring = scoring_heading
+                    continue
                 if label_part:
                     if active_map is not None:
                         # 独立分区标签同时服务两类后续内容：同表头续行立即切换当前分区；
@@ -1288,7 +1317,7 @@ def parse_scoring_tables(pages: list[str], *, include_non_mountable: bool = Fals
                     else:
                         pending_part = label_part
                     continue
-                if active_map is not None:
+                if active_map is not None or headerless_scoring:
                     if len(line) > 30:
                         prose_run += 1
                         if prose_run >= 2:
@@ -1336,6 +1365,7 @@ def parse_scoring_tables(pages: list[str], *, include_non_mountable: bool = Fals
                                               "part": pending_part, "item": scoring_item_key(name), "score": score},
                             ))
                             rows.append(row)
+                            prose_run = 0
                             if row.volume in {"business", "price"}:
                                 audit["non_technical_rows"] += 1
                 continue
@@ -1500,7 +1530,7 @@ def non_detailed_scoring_method(pages: list[str]) -> bool:
 def scoring_signal(pages: list[str]) -> dict:
     """评分章节信号：页内命中评标/评分章节词，且（含分值形态或表头含分值列）。
     不再要求 SCORE_VALUE 字面形态——裸数字分值列的表同样算有信号。"""
-    from icg.domain.technical_clause_extract import SCORE_VALUE
+    from icg.domain.technical_clause_extract import SCORE_VALUE, _non_scoring_area_heading
 
     signal_pages: list[int] = []
     has_table_header = False
@@ -1508,9 +1538,28 @@ def scoring_signal(pages: list[str]) -> dict:
     non_detailed = non_detailed_scoring_method(pages)
     for page_no, raw_page in enumerate(pages, start=1):
         text = str(raw_page or "")
-        if not SCORING_SECTION_HINT.search(text):
+        heading_proved = any(is_scoring_block_heading(raw) for raw in text.splitlines())
+        if not SCORING_SECTION_HINT.search(text) and not heading_proved:
             continue
         score_form = bool(SCORE_VALUE.search(text))
+        if heading_proved and not score_form:
+            # Headerless explicit point cells are a signal only within
+            # the positively recognized scoring block, not a later checklist.
+            in_block = False
+            for raw in text.splitlines():
+                line = raw.strip()
+                if _non_scoring_area_heading(line):
+                    in_block = False
+                elif is_scoring_block_heading(line):
+                    in_block = True
+                elif _STRUCTURAL_HEAD.match(line) and not re.search(r"\d+(?:\.\d+)?\s*分(?!钟|贝|米)", line):
+                    in_block = False
+                elif in_block and (cells := _cells(line)) is not None and len(cells) == 4:
+                    if re.fullmatch(r"\d+", cells[0].strip()) and all(
+                        re.fullmatch(r"\d+(?:\.\d+)?\s*分", cell.strip()) for cell in cells[2:]
+                    ):
+                        score_form = True
+                        break
         header_form = False
         for raw in text.splitlines():
             cells = _cells(raw.strip())

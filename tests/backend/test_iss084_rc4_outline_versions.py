@@ -149,3 +149,15 @@ def test_legacy_unversioned_body_snapshotted_without_overwriting_existing_histor
     assert all(v.get("paragraphs") for v in chapter.versions)
     assert not write_outline_body(state, chapter, chapter.content, now=0)
     assert chapter.revision == 3
+
+
+def test_reparse_noop_preserves_format_and_out_of_order_heading_reference():
+    from icg.domain.technical_outline import migrate_outline_content
+
+    headings = [{"number": "1", "title": "实施", "level": 1, "task_id": "t1"},
+                {"number": "2", "title": "巡检", "level": 1, "task_id": "t2"},
+                {"number": "3", "title": "验收", "level": 1, "task_id": "t3"}]
+    original = "## 1 实施\n**3 验收**\n这里是人工引用说明。\n\n2 巡检\n原有正文。\n\n## **3 验收**\n"
+    result = migrate_outline_content(original, {"headings": headings}, headings, "1 实施\n2 巡检\n3 验收\n")
+    assert result["text"] == original
+    assert not result["orphaned_content"]

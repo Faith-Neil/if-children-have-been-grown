@@ -380,3 +380,5 @@ ISSUE-078 / BE-ISS078-T01 已推进至 in-review：覆盖目录残片、规则�
 ## rc4 审查二轮修复
 
 PR #91 / #92 新审查及全量 CI 失败已登记于 [ISSUE-084](../issues/ISSUE-084.md)。离线修复范围、失败原因、阶段回归及仍未验证真实环境的边界见 [二轮验证](testing/iss084-rc4-review-repair-verification.md)。禁止将待复跑 CI 当作正式放行。
+
+RC4 第三轮：原 #91 全绿，#92 MySQL/前端/E2E/治理全绿、后台 20 项失败。修复历史快照兼容、目录空身份、重复标题局部写回、非评分标题边界和警告格式映射复核。依据[三轮验证](testing/iss084-rc4-review-repair-verification.md)，新完整 CI 待复跑，不代表放行。

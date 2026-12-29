@@ -331,3 +331,16 @@ test('stream with circuit_open resolves failed and stops the loading state', asy
   assert.match(outcome.message, /模型服务中断或不可用/);
   assert.match(outcome.message, /重新生成失败章节/);
 });
+
+test('live preview uses the uniquely ordered formatted heading, never an earlier reference', () => {
+  const hs = [
+    { number: '1', title: '实施', task_id: 'a' },
+    { number: '2', title: '保障', task_id: 'b' },
+    { number: '3', title: '验收', task_id: 'c' },
+  ];
+  const original = '## 1 实施\n**3 验收**\n人工正文\n## 2 保障\n既有正文\n## **3 验收**\n';
+  const state = applySectionEvent(emptyVolumeStream(), { event: 'section.done', section_id: 'c', text: '真正的验收正文' });
+  assert.equal(assembleVolume(hs, original, state.sections), original + '真正的验收正文\n');
+  const ambiguous = original.replace('## **3 验收**', '**3 验收**\n## **3 验收**');
+  assert.equal(assembleVolume(hs, ambiguous, state.sections), ambiguous);
+});

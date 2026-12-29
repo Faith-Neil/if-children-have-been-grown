@@ -15,3 +15,5 @@
 ## 二轮审查补充
 
 目录内容变更经同事务版本化，历史正文与草稿保留；不变则不增版本。 见 [二轮验证](../testing/iss084-rc4-review-repair-verification.md)。
+
+第三轮评审：内部系统迁移归属和真实授权签名分离；同目录唯一有序证明成立时保留完整原文字节，歧义迁移拒绝。 [验证记录](../testing/iss084-rc4-review-repair-verification.md)。

@@ -54,6 +54,7 @@ import { paragraphAtOffset, paragraphsMatch } from './paragraph-keys.ts';
 import { EditorIssuePanel } from './EditorIssuePanel.tsx';
 import { useChapterIssues } from './useChapterIssues.ts';
 import { generationConfirmation, hasFormalGenerationContent, pendingEmptySectionKeys } from './generation-guard.ts';
+import { orderedOutlineBoundaries } from './outline-boundaries.ts';
 import { canSelectInEditor, currentIssueAnchors, issueSummaryState, type ChapterIssue } from './chapter-issues-core.ts';
 import { ParagraphLocksBar } from './ParagraphLocksBar.tsx';
 import { VARIABLE_ERROR_CODES, mayHaveVariables, nodesMatch, resolveVariables, sourceLabel, type VariableNode } from './variable-nodes.ts';
@@ -959,12 +960,17 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
 
   const formalOutlineContent = outlineChapter?.id === chapter?.id ? chapter?.content ?? '' : outlineChapter?.content ?? '';
   const existingFormalText = useMemo(() => !!technicalOutline && hasFormalGenerationContent(formalOutlineContent, technicalOutline.title, technicalOutline.headings), [formalOutlineContent, technicalOutline]);
+  const outlineBoundaryProblem = useMemo(() => Boolean(technicalOutline && formalOutlineContent.trim()
+    && !orderedOutlineBoundaries(formalOutlineContent, technicalOutline.headings)), [formalOutlineContent, technicalOutline]);
   const pendingSections = useMemo(() => technicalOutline && existingFormalText
     ? pendingEmptySectionKeys(formalOutlineContent, technicalOutline.headings, Object.values(workspace.response_tasks ?? {}))
     : [], [formalOutlineContent, technicalOutline, existingFormalText, workspace.response_tasks]);
 
   async function generateDirectory(section?: string) {
     if (generationConfirming.current || !technicalOutline || modified || combinedBusy || streamLive.current) return;
+    if (section && outlineBoundaryProblem) {
+      setNotice('当前正文与目录无法唯一对应，请先核对标题再生成本节。'); return;
+    }
     const decision = generationConfirmation(formalOutlineContent, technicalOutline.title, technicalOutline.headings, section);
     if (decision) {
       generationConfirming.current = true;
@@ -992,6 +998,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
   }
 
   function retryFailedSections() {
+    if (outlineBoundaryProblem) return;
     return runDirectoryStream({ retryFailed: true });
   }
 
@@ -1578,12 +1585,15 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
             {!streaming && failedSectionCount > 0 && generatedDirectory.confirmed && (
               <Button
                 data-testid="main-path-retry-failed"
-                disabled={!!generatedDirectory.busy || !generatedDirectory.canGenerate || modified || loading}
-                onClick={() => void retryFailedSections().catch(() => undefined)}
+                disabled={outlineBoundaryProblem || !!generatedDirectory.busy || !generatedDirectory.canGenerate || modified || loading}
+                onClick={() => void retryFailedSections()?.catch(() => undefined)}
               >重试失败章节（{failedSectionCount}）</Button>
             )}
             {generatedDirectory.confirmed && !streaming && (
               <Button type="primary" data-testid="editor-next-coverage" disabled={modified || loading || combinedBusy} title={modified ? '请先提交个人草稿' : undefined} onClick={() => navigate('analyze')}>下一步：进入覆盖视图质检</Button>
+            )}
+            {generatedDirectory.confirmed && outlineBoundaryProblem && !streaming && !loading && (
+              <span className="muted" role="status" data-testid="outline-boundary-warning">正文与目录标题无法唯一对应，请核对重复、缺失或顺序错误的标题后再续写。</span>
             )}
             {modified && !streaming && <span className="muted" role="status">请先提交个人草稿，再调整目录或开始生成。</span>}
             {!generatedDirectory.confirmed && !outlineFailure.failed && <span className="muted">请先核对并确认目录，再开始生成。</span>}

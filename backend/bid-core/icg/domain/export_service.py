@@ -37,9 +37,34 @@ def evidence_gate_error(items: list[dict]) -> DomainError:
     )
 
 
-def _artifact_issue_signature(issue: dict) -> tuple:
+def _presentation_statement(body: str, start: int, end: int, statement: str) -> str:
+    """Remove only proven, whole-line decorative emphasis, not quote/claim syntax.
+
+    Word sanitation strips paired single-star emphasis. Require the original
+    whole line to contain precisely a matched delimiter pair around the text;
+    do not normalize arbitrary stars, citations, negation, quote prefixes,
+    holder names, table roles, or technical wildcards.
+    """
+    line_start = body.rfind("\n", 0, start) + 1
+    line_end = body.find("\n", end)
+    line = body[line_start:line_end if line_end >= 0 else len(body)].strip()
+    value = statement.strip()
+    if re.fullmatch(r"\*[^*\s](?:[^*\r\n]*[^*\s])?\*", line):
+        from icg.domain.export_sanitizer import strip_literal_stars
+        if strip_literal_stars(line) == line[1:-1]:
+            if value.startswith("*") and line.startswith(value):
+                value = value[1:]
+            if value.endswith("*") and line.endswith(value):
+                value = value[:-1]
+    return value
+
+
+def _artifact_issue_signature(issue: dict, body: str) -> tuple:
     details = {key: value for key, value in (issue.get("details") or {}).items()
                if key not in ("span", "hit_key", "section_no")}
+    span = (issue.get("details") or {}).get("span") or []
+    if len(span) == 2 and isinstance(details.get("sentence"), str):
+        details["sentence"] = _presentation_statement(body, span[0], span[1], details["sentence"])
     return (issue.get("code"), issue.get("severity"), issue.get("message"),
             json.dumps(details, ensure_ascii=False, sort_keys=True))
 
@@ -131,9 +156,10 @@ def _released_artifact_occurrences(source: str, workflow: dict, materials, chapt
             if end <= start or actual[start:end] != source[source_start:source_end]:
                 continue
             # Do not carry approval into a changed statement/holder context.
-            if _statement_span(actual, start, end).strip() != _statement_span(source, source_start, source_end).strip():
+            if (_presentation_statement(actual, start, end, _statement_span(actual, start, end)) !=
+                    _presentation_statement(source, source_start, source_end, _statement_span(source, source_start, source_end))):
                 continue
-            proofs.setdefault(key, set()).add((start, end, _artifact_issue_signature(issue)))
+            proofs.setdefault(key, set()).add((start, end, _artifact_issue_signature(issue, source)))
     return proofs
 
 
@@ -152,7 +178,7 @@ def require_safe_artifact(body: str, workflow: dict, materials, chapter_id: str,
         unresolved = []
         for issue in issues:
             span = (issue.get("details") or {}).get("span") or []
-            if (len(span) != 2 or (span[0], span[1], _artifact_issue_signature(issue)) not in allowed):
+            if (len(span) != 2 or (span[0], span[1], _artifact_issue_signature(issue, body)) not in allowed):
                 unresolved.append(issue)
         if unresolved:
             raise evidence_gate_error(unresolved)

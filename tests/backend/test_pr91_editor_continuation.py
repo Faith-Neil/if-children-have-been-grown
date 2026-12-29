@@ -115,3 +115,89 @@ def test_partial_generation_missing_target_heading_fails_without_writes():
     assert error.value.code == "REQUIREMENT_NOT_READY"
     assert not events
     assert chapter.content == content
+
+
+@pytest.mark.parametrize("ambiguous", [False, True])
+def test_continue_stream_matches_ordered_heading_not_formatted_reference(client, ambiguous):
+    headers = login(client)
+    project_id, _ = _parse_clause(client, headers, "服务方案中应包含数据库的健康检查、故障处理、标准服务等。")
+    workspace = _confirm_plan(client, headers, project_id)
+    outline = workspace["technical_outline"]
+    leaves = [h for h in outline["headings"] if h.get("task_id")]
+    first, target = leaves[0], leaves[-1]
+    assert len(leaves) >= 3
+    cid = outline["chapter_id"]
+    target_marker = f'{target["number"]} {target["title"]}'
+    heading_line = f"## **{target_marker}**"
+    prefix = []
+    for h in outline["headings"]:
+        if h == target:
+            break
+        prefix.append(f'## **{h["number"]} {h["title"]}**')
+        if h.get("task_id"):
+            prefix.append("人工核对正文，不得改动。")
+        if h == first:
+            prefix.extend([f"**{target_marker}**", "前节正文中的交叉引用，不是目录。"])
+    if ambiguous:
+        # Both candidates after the preceding actual heading are possible boundaries.
+        prefix.extend([f"**{target_marker}**", "位置不确定的内容。"])
+    before = "\n\n".join(prefix) + "\n\n" + heading_line + "\n"
+    chapter = client.get(f"/api/chapters/{cid}", headers=headers).json()
+    lock = client.post(f"/api/chapters/{cid}/lock", headers=headers, json={}).json()
+    committed = client.post(f"/api/chapters/{cid}/versions", headers=headers, json={
+        "lease_token": lock["lease_token"], "base_revision": chapter["revision"], "content": before,
+        "input_fingerprint": workspace["input_fingerprint"], "idempotency_key": str(uuid4()),
+    })
+    assert committed.status_code == 200, committed.text
+    assert client.post(f"/api/chapters/{cid}/lock/release", headers=headers, json={"lease_token": lock["lease_token"]}).status_code == 200
+
+    body = "根据招标要求实施标准服务，按响应要点留下运行记录，记录供验收核对，过程可追溯。本节完成。"
+    model = _local()
+    calls = []
+    def stream_suggest(instruction, content, *, on_delta, cancel=None):
+        calls.append(content)
+        on_delta(body)
+        return body
+    model.stream_suggest = stream_suggest
+    model.suggest = lambda *_args: body
+    client.app.state.workflow.demo.resolve_model_provider = lambda *_args, **_kwargs: model
+    current = client.get(f"/api/v1/projects/{project_id}/workspace", headers=headers).json()
+    prior_task = next(t for t in current["response_tasks"] if t["task_id"] == target["task_id"])["generation_status"]
+    response = client.post(f"/api/v1/projects/{project_id}/technical-volume/stream", headers={
+        **headers, "If-Match": str(current["revision"]), "Idempotency-Key": str(uuid4()),
+    }, json={"sections": [target["task_id"]]})
+    saved = client.get(f"/api/chapters/{cid}", headers=headers).json()
+    after = client.get(f"/api/v1/projects/{project_id}/workspace", headers=headers).json()
+    if ambiguous:
+        assert response.status_code == 409, response.text
+        assert response.json()["code"] == "REQUIREMENT_NOT_READY"
+        assert saved["content"] == before
+        assert next(t for t in after["response_tasks"] if t["task_id"] == target["task_id"])["generation_status"] == prior_task
+        assert not calls
+    else:
+        assert response.status_code == 200, response.text
+        events = _frames(response.text)
+        assert [e["section_id"] for e in events if e["event"] == "section.done"] == [target["task_id"]]
+        assert any(e["event"] == "volume.done" for e in events), events[-4:]
+        assert saved["content"].startswith(before)
+        assert body in saved["content"][len(before):]
+        assert next(t for t in after["response_tasks"] if t["task_id"] == target["task_id"])["generation_status"] == "generated"
+        # A real intermediate section commit, not just the final volume snapshot.
+        audit = client.app.state.service.repository.read().audit
+        persisted = [entry for entry in audit if entry.get("action") == "technical_volume.section_persisted"
+                     and entry.get("project_id") == project_id]
+        assert [entry["details"]["section_id"] for entry in persisted] == [target["task_id"]]
+
+
+def test_ambiguous_complete_read_is_pending_and_migration_never_discards_source():
+    from icg.domain.domain import DomainError
+    from icg.domain.technical_outline import migrate_outline_content
+    from icg.domain.technical_volume import section_body_for
+
+    source = "1 实施方案\n人工内容。\n**2 验收**\n不确定归属。\n## **2 验收**\n"
+    _, workflow, _ = _volume(["实施方案", "验收"], content=source)
+    outline = workflow["technical_outline"]
+    assert section_body_for(source, outline, outline["headings"][1]) == ""
+    with pytest.raises(DomainError) as error:
+        migrate_outline_content(source, outline, outline["headings"], "1 实施方案\n2 验收\n")
+    assert error.value.details["reason"] == "outline_boundary_ambiguous"

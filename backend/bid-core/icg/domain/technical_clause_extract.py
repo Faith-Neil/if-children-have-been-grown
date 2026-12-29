@@ -485,7 +485,9 @@ def _objective_row(line: str) -> bool:
 _SCORING_AREA_HINT = re.compile(r"评标办法|评分标准|评审标准|综合评分|详细评审|评分细则|评审因素|评分因素|评分表|评审表")
 _NON_SCORING_AREA_HEAD = re.compile(
     r"^\s*(?:第[一二三四五六七八九十百千万0-9]+[章节篇部分]\s*)?"
-    r"(?:合同(?:条款|主要条款|格式|协议书)|技术(?:规格|需求|要求|标准和要求)|项目需求|采购需求|服务需求|投标文件格式|附件|附表|投标人须知|投标须知)"
+    r"(?:合同(?:条款|主要条款|格式|协议书)|技术(?:规格|规范|需求|要求|标准和要求)|(?:项目|采购|服务|商务)(?:需求|要求)|"
+    r"(?:服务|项目|质量|履约|交付)?验收(?:要求|标准|办法|流程|方案|方式|条件)?|服务考核(?:要求|标准|办法)?|"
+    r"投标文件格式|附件|附表|投标人须知|投标须知)"
     r"(?:(?:及|与)[一-鿿]{1,12})*"
     r"(?:\s*$|[：:（(]|\s)"
 )
@@ -493,12 +495,24 @@ _NON_SCORING_AREA_HEAD = re.compile(
 
 def _non_scoring_area_heading(line: str) -> bool:
     """明确的非评分章节结构标题；带分值的评分项绝不被当作章节边界。"""
+    from icg.domain.scoring_table import is_scoring_block_heading
+
     text = str(line or "").strip()
+    scoring_heading = is_scoring_block_heading(text)
+    markdown = bool(re.match(r"^#{1,6}\s+", text))
+    text = re.sub(r"^#{1,6}\s+", "", text).rstrip("#").strip()
     compact = re.sub(r"[\s|]+", "", text)
     matched = _NON_SCORING_AREA_HEAD.match(text)
-    if not matched:
-        return False
     score = SCORE_VALUE.search(text)
+    if not matched:
+        # An actual Markdown heading is a section boundary, except when
+        # explicitly naming scoring or its technical/business/price subpart,
+        # or itself bearing the score of a scoring item.
+        return bool(markdown and not score and not scoring_heading
+                    and compact not in {"技术部分", "商务部分", "价格部分"})
+    # A score table may be introduced as an appendix headed by scoring.
+    if re.match(r"^(?:附件|附表)", text) and (scoring_heading or _SCORING_AREA_HINT.search(text)):
+        return False
     chapter_prefixed = bool(re.match(r"^\s*第[一二三四五六七八九十百千万0-9]+[章节篇部分]\s*", text))
     if score and score.start() < matched.end():
         return False
@@ -515,9 +529,11 @@ def _part_total_context(line: str) -> str:
 
 def _scoring_area_start(line: str) -> bool:
     """混排抽取的评分区起点：评分章节词、评分表头或分区总分；分区总分形态与状态机一致。"""
+    from icg.domain.scoring_table import is_scoring_block_heading
+
     text = str(line or "").strip()
     compact = re.sub(r"[\s|]+", "", text)
-    if _SCORING_AREA_HINT.search(text):
+    if is_scoring_block_heading(text) or _SCORING_AREA_HINT.search(text):
         return True
     if _SCORING_TABLE_HEAD.search(text) and ("|" in text or len(compact) <= 30):
         return True

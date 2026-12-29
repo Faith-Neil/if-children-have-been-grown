@@ -105,7 +105,8 @@ def _section_spans(content: str, leaves: list[dict], markers: frozenset) -> dict
 
 
 def dedupe_cross_sections(content: str, outline: dict, *, workflow: dict | None = None,
-                          now_iso: str = "", editable_sections: set | None = None) -> tuple[str, list[dict[str, Any]]]:
+                          now_iso: str = "", editable_sections: set | None = None,
+                          ordered_spans: dict[str, tuple[int, int, int]] | None = None) -> tuple[str, list[dict[str, Any]]]:
     """跨节段落去重。返回 (新正文, 审计记录)。
 
     归属判定：蓝图 owned_themes 覆盖段内关键词的节为归属节；无归属信号时
@@ -113,7 +114,7 @@ def dedupe_cross_sections(content: str, outline: dict, *, workflow: dict | None 
     editable_sections 限定本轮允许改写正文的节编号集合；未列出的节仍作为
     只读参考参与归属与相似判定，但其正文绝不替换。None 表示全部可编辑。
     """
-    from icg.domain.technical_volume import _leaves, outline_heading_markers, section_body
+    from icg.domain.technical_volume import _leaves, normalize_heading_line, outline_heading_markers, section_body
 
     markers = outline_heading_markers(outline or {})
     leaves = _leaves(outline or {})
@@ -128,7 +129,14 @@ def dedupe_cross_sections(content: str, outline: dict, *, workflow: dict | None 
         product_terms = set()
 
     blueprint = ((workflow or {}).get("document_blueprint") or {}).get("sections") or {}
-    spans = _section_spans(str(content or ""), leaves, markers)
+    if ordered_spans is not None:
+        spans = {
+            str(leaf.get("number") or "").strip(): ordered_spans[normalize_heading_line(
+                f"{leaf.get('number')} {leaf.get('title')}")][1:]
+            for leaf in leaves
+        }
+    else:
+        spans = _section_spans(str(content or ""), leaves, markers)
     paragraphs: list[dict[str, Any]] = []
     for order, leaf in enumerate(leaves):
         number = str(leaf.get("number") or "")

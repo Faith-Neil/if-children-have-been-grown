@@ -60,20 +60,23 @@ def migrate_outline_content(
 
     返回文本永远以新骨架为主；能按 task_id/标题匹配的节体原位回迁。匹配不上的
     旧节不静默丢弃：先保留为结构化孤本；用户后续重建同名标题时，回迁并消耗该孤本。"""
-    from icg.domain.technical_volume import normalize_heading_line, outline_heading_markers, section_body_for
+    from icg.domain.technical_volume import normalize_heading_line, ordered_outline_spans, outline_heading_markers, section_body_for
 
     previous_headings = list((previous_outline or {}).get("headings") or [])
+    ordered = None
+    if previous_headings and (old_content or "").strip():
+        try:
+            ordered = ordered_outline_spans(old_content, previous_outline)
+        except DomainError as error:
+            if (error.details or {}).get("reason") == "outline_boundary_ambiguous":
+                raise  # Protect original text, never migrate guessed/empty section bodies.
     # Reparse with an unchanged visible directory must not reserialize a
     # user's written body (blank lines/formatting are data too). Only skip
     # migration if the real body still contains these headings in order.
     previous_keys = [normalize_heading_line(f"{item.get('number')} {item.get('title')}") for item in previous_headings]
     next_keys = [normalize_heading_line(f"{item.get('number')} {item.get('title')}") for item in cleaned]
-    if previous_keys and previous_keys == next_keys:
-        markers = set(previous_keys)
-        present = [key for line in str(old_content or "").splitlines()
-                   if (key := normalize_heading_line(line)) in markers]
-        if present == previous_keys:
-            return {"text": old_content or "", "orphaned_content": list(carried_orphans or [])}
+    if previous_keys and previous_keys == next_keys and ordered is not None:
+        return {"text": old_content or "", "orphaned_content": list(carried_orphans or [])}
     old_by_task = {
         str(item.get("task_id") or ""): item
         for item in previous_headings
@@ -866,6 +869,11 @@ def confirm_directory(
              "scoring_catalog_audit": catalog_audit},
         )
 
+    # Structural cleanup can also be reached by the internal readiness
+    # checks without a user. Attribute a system migration accurately instead
+    # of dereferencing a missing principal. This is *not* approval authority.
+    confirmer = getattr(principal, "user", None)
+    migration_actor = getattr(confirmer, "id", None) or "system"
     headings = list(outline.get("headings") or [])
     active_ids = {row["id"] for row in _clauses(workflow)}
     retained = [
@@ -875,7 +883,7 @@ def confirm_directory(
         )
     ]
     if len(retained) < len(headings):
-        chapter = replace_outline(state, project_id, workflow, retained, outline.get("title"), actor_id=principal.user.id, now=now)
+        chapter = replace_outline(state, project_id, workflow, retained, outline.get("title"), actor_id=migration_actor, now=now)
         outline = workflow.get("technical_outline") or {}
     if any(issue.startswith("空任务 ") for issue in (outline.get("plan_validation") or workflow.get("plan_validation") or {}).get("issues", [])):
         raise DomainError(409, "MATRIX_MAPPING_MISSING", "目录仍包含空挂载技术任务，请重新生成目录或修正挂载。")
@@ -895,7 +903,7 @@ def confirm_directory(
             current_headings = [dict(h) for h in (outline.get("headings") or [])]
             tasks = list((workflow.get("response_tasks") or {}).values())
             auto_mount_remaining(workflow, current_headings, tasks)
-            chapter = replace_outline(state, project_id, workflow, current_headings, outline.get("title"), actor_id=principal.user.id, now=now)
+            chapter = replace_outline(state, project_id, workflow, current_headings, outline.get("title"), actor_id=migration_actor, now=now)
             outline = workflow.get("technical_outline") or {}
             pool = unassigned_pool(workflow, outline.get("headings") or [])
         if pool and not allow_unassigned:
@@ -918,6 +926,12 @@ def confirm_directory(
             "目录挂载容量不足或存在重复主响应，请拆分超载章节或修正挂载后再确认。",
             {"capacity": capacity},
         )
+    # Only a real caller may confirm/freeze a writing plan. The public route
+    # already authenticates and authorizes the project mutation; this guard
+    # keeps internal readiness checks from turning a system actor into a signer.
+    if not getattr(confirmer, "id", None):
+        raise DomainError(403, "FORBIDDEN", "确认目录必须由具备权限的用户操作。")
+
     # Persist the capacity contract consumed by the actual generation prompt
     # guard; a manual re-confirm must not remove that safety check.
     validation = dict(outline.get("plan_validation") or workflow.get("plan_validation") or {})
@@ -934,15 +948,15 @@ def confirm_directory(
     stamped = iso_time(now)
     saved = {
         "id": chapter.id, "fact_ids": [], "writing_points": "", "target_length": None,
-        "confirmed_by": principal.user.id, "confirmed_by_name": principal.user.name,
+        "confirmed_by": confirmer.id, "confirmed_by_name": confirmer.name,
         "confirmed_at": stamped, "confirmed_input_fingerprint": None,
         "confirmation_pending": False,
     }
     workflow["plan_confirmed"] = True
     workflow["outline_revision"] = int(workflow.get("outline_revision") or 0) + 1
     workflow["writing_plan"] = {
-        "confirmed_by": principal.user.id,
-        "confirmed_by_name": principal.user.name,
+        "confirmed_by": confirmer.id,
+        "confirmed_by_name": confirmer.name,
         "confirmed_at": stamped,
         "chapters": {chapter.id: saved},
     }

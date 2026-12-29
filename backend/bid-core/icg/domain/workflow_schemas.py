@@ -3,7 +3,7 @@
 
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .schemas import ChapterSummaryResponse, DemoCompanyRole, RequestBody, ResponseBody, LockSummaryResponse, AccountResponse
 from .project_settings_schemas import ProjectBasicInfo, ProjectStatusInfo
@@ -480,6 +480,17 @@ class Fact(ResponseBody):
     label: str = ""
     variable_token: str | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_legacy_reason(cls, value: Any) -> Any:
+        # Historic parsed facts may predate the optional explanation. Empty
+        # means no recorded reason, not an invented confirmation rationale.
+        # Copy at the response/read boundary: never rewrite the source record
+        # or a previously stored historical candidate snapshot.
+        if isinstance(value, dict) and value.get("reason") is None:
+            return {**value, "reason": ""}
+        return value
+
 
 class ReviewedFact(Fact):
     """项目事实表与解析核对用：带解析置信度与补录标记（生成输入快照不含这些字段）。"""
@@ -499,6 +510,17 @@ class ChapterWritingInput(ResponseBody):
     confirmed_at: str | None = None
     confirmed_input_fingerprint: str | None = None
     is_current: bool = False
+
+    @field_validator("writing_points", mode="before")
+    @classmethod
+    def normalize_legacy_writing_points(cls, value: Any) -> Any:
+        # Old planning/storage stored ordered lists of strings. A newline is
+        # the established paragraph/point separator accepted by generation.
+        # Preserve the content and order verbatim. This read model does not
+        # change the writing-request contract or the confirmed source hash.
+        if isinstance(value, list) and all(isinstance(point, str) for point in value):
+            return "\n".join(value)
+        return value
 
 
 class WritingPlan(ResponseBody):

@@ -15,3 +15,5 @@
 ## 二轮审查补充
 
 当前 warning 逐位置授权与装配的严格源映射；写作快照统一、手工响应意图触发重确认。 见 [二轮验证](../testing/iss084-rc4-review-repair-verification.md)。
+
+第三轮评审：只读历史写作快照兼容，正式产物仅证明同一位置与原承诺语境的许可，配对单星装饰可规范化。 [验证记录](../testing/iss084-rc4-review-repair-verification.md)。

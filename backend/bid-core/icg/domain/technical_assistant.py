@@ -71,12 +71,13 @@ def splice_section(content: str, number: str, title: str, body: str, markers: fr
 def precheck(workflow: dict, context: dict, body: str, content: str = "") -> dict[str, Any]:
     """候选写入前跑废标约束检查：全部小节一起检查（本节换成候选），挂在别处的硬约束也算。"""
     from icg.domain.technical_constraint_check import evaluate_volume
-    from icg.domain.technical_volume import _clauses, _leaf_key, _leaves, outline_heading_markers, section_body
+    from icg.domain.technical_volume import _clauses, _leaf_key, _leaves, ordered_outline_spans, _ordered_section_body
 
     rows = {row.get("id"): row for row in _clauses(workflow)}
     tasks = workflow.get("response_tasks") or {}
     target = _leaf_key(context["heading"])
-    markers = outline_heading_markers(workflow.get("technical_outline") or {})
+    outline = workflow.get("technical_outline") or {}
+    spans = ordered_outline_spans(content, outline) if content.strip() else None
     sections = []
     for item in _leaves(workflow.get("technical_outline") or {}):
         key = _leaf_key(item)
@@ -84,7 +85,7 @@ def precheck(workflow: dict, context: dict, body: str, content: str = "") -> dic
         ids = list((task or {}).get("requirement_ids") or item.get("requirement_ids") or [])
         if not ids and item.get("requirement_id"):
             ids = [item["requirement_id"]]
-        text = body if key == target else section_body(content, item.get("number") or "", item.get("title") or "", markers)
+        text = body if key == target else (_ordered_section_body(content, item, spans) if spans is not None else "")
         sections.append({"key": key, "title": item.get("title") or "", "body": text,
                          "task": task if isinstance(task, dict) else None, "rows": [rows[i] for i in ids if i in rows]})
     result = evaluate_volume(workflow, sections)
@@ -151,7 +152,7 @@ class TechnicalSectionAssistant:
     def rewrite(self, principal: Any, project_id: str, payload: dict) -> dict:
         from icg.domain.input_snapshot import project_input_fingerprint
         from icg.domain.technical_rag import knowledge_prompt_block, rag_summary, retrieve_for_section, section_query
-        from icg.domain.technical_volume import SECTION_SYSTEM, _leaf_key, outline_heading_markers, section_body, strip_model_thinking
+        from icg.domain.technical_volume import SECTION_SYSTEM, _leaf_key, ordered_outline_spans, _ordered_section_body, replace_section_body_preserving_source, strip_model_thinking
         from icg.infra.openai_model import SECTION_CALL, AuditIoLabel, call_with_profile
 
         section = (payload.get("section") or "").strip()
@@ -180,8 +181,8 @@ class TechnicalSectionAssistant:
         if context is None:
             raise DomainError(404, "NOT_FOUND", "没有这一节。")
         title = context["heading"].get("title") or ""
-        markers = outline_heading_markers(outline)
-        full_original = section_body(chapter.content or "", context["heading"].get("number") or "", title, markers)
+        spans = ordered_outline_spans(chapter.content or "", outline)
+        full_original = _ordered_section_body(chapter.content or "", context["heading"], spans)
         original = selected_text if mode == "replace_selection" else ("" if mode == "insert_at_cursor" else full_original)
         if mode == "replace_selection" and selected_text not in full_original:
             raise DomainError(409, "REVISION_CONFLICT", "选中的文字已变化，请重新选择后再试。")
@@ -231,14 +232,14 @@ class TechnicalSectionAssistant:
             raise DomainError(409, "VERSION_CONFLICT", "正文或项目资料在修改期间更新，请重新请求。")
         number = context["heading"].get("number") or ""
         facts = self.selection._sources(current, project_id, chapter.id, workflow)[0] if self.selection is not None else []
-        others = splice_section(latest.content or "", number, title, "", markers)
+        others = replace_section_body_preserving_source(latest.content or "", number, title, "", outline)
         candidate_section_body = body.strip()
         if mode == "replace_selection":
             candidate_section_body = full_original.replace(selected_text, body.strip(), 1)
         elif mode == "insert_at_cursor":
             candidate_section_body = (full_original.rstrip() + "\n\n" + body.strip()).strip()
         return {
-            "content": splice_section(latest.content or "", number, title, candidate_section_body, markers),
+            "content": replace_section_body_preserving_source(latest.content or "", number, title, candidate_section_body, outline),
             "apply_mode": mode,
             "section": title,
             "section_key": _leaf_key(context["heading"]),
@@ -260,7 +261,7 @@ class TechnicalSectionAssistant:
         """把写作助手候选按目录边界写入一节；同一事务完成锁/版本校验、版本快照、质量刷新与审计。"""
         from icg.domain.input_snapshot import project_input_fingerprint
         from icg.domain.domain import iso_time, new_id
-        from icg.domain.technical_volume import _clauses, _leaf_key, outline_heading_markers, replace_section_body, section_body
+        from icg.domain.technical_volume import _clauses, _leaf_key, ordered_outline_spans, _ordered_section_body, replace_section_body_preserving_source
 
         section = str(payload.get("section") or "").strip()
         mode = str(payload.get("mode") or "replace_section").strip()
@@ -298,8 +299,8 @@ class TechnicalSectionAssistant:
             if heading is None:
                 raise DomainError(404, "NOT_FOUND", "没有这一节。")
             number, title = str(heading.get("number") or ""), str(heading.get("title") or "")
-            markers = outline_heading_markers(outline)
-            before_body = section_body(chapter.content or "", number, title, markers)
+            spans = ordered_outline_spans(chapter.content or "", outline)
+            before_body = _ordered_section_body(chapter.content or "", heading, spans)
             # 撤销防覆盖：调用方声明期望的当前节正文（通常为助手写入后的正文）。
             # 该节被继续修改并提交后正文不再一致，拒绝覆盖人工成果（A→助手B→人工C 时撤销不得抹掉 C）。
             expected_current = payload.get("expected_current_body")
@@ -334,12 +335,12 @@ class TechnicalSectionAssistant:
                 prefix = "" if not left or left.endswith(("\n", " ", "\t")) else "\n\n"
                 suffix = "" if not right or right.startswith(("\n", " ", "\t")) else "\n\n"
                 after_body = (left + prefix + text + suffix + right).strip()
-            new_content = replace_section_body(chapter.content or "", number, title, after_body, markers)
+            new_content = replace_section_body_preserving_source(chapter.content or "", number, title, after_body, outline)
             # 撤销防覆盖的契约基准：after_body 必须与落库正文逐字一致。
             # replace_section_body 组装时按行 split/join 会把候选文本里的 \r\n 规范成 LF，
             # 直接用规范前的 after_body 会让前端撤销时的 expected_current_body 永远对不上、
             # 包含 CRLF 的候选写入后无法撤销；这里从实际落库内容重新提取规范后的节正文。
-            after_body = section_body(new_content, number, title, markers)
+            after_body = _ordered_section_body(new_content, heading, ordered_outline_spans(new_content, outline))
             # 与普通编辑提交一致：锁定段落必须原样保留（可挪位置），否则拒绝写入（CWE-863）。
             from icg.domain.paragraph_locks import refuse_locked_change
             refuse_locked_change(state, chapter, new_content)

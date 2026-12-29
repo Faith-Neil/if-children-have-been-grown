@@ -15,3 +15,5 @@
 ## 二轮审查补充
 
 同名源评分行必须物理 row/cell 或唯一可核实源摘录匹配；不重复计分。 见 [二轮验证](../testing/iss084-rc4-review-repair-verification.md)。
+
+第三轮评审：评分 block 明确开启和结束词一致，技术/验收标题阻断恢复，跨页有效评分仍保留。 [验证记录](../testing/iss084-rc4-review-repair-verification.md)。

@@ -352,8 +352,10 @@ def build_generation_context(state, project_id, chapter, now, evidence_service=N
     # The preview, candidate store and older suggestion route use different
     # response serializers. Canonicalize once at the source so nested optional
     # source fields (including scoring locators) cannot make the saved input
-    # snapshot differ from what an authorized reader received. Extra provenance
-    # fields remain intact under ResponseBody's allow-extra contract.
+    # snapshot differ from what an authorized reader received. The read models
+    # also normalize legacy list writing points and absent fact reasons on
+    # copies, leaving stored plan confirmation fingerprints/history untouched.
+    # Extra provenance fields remain intact under ResponseBody's allow-extra contract.
     from .workflow_schemas import WritingInputSnapshot
     snapshot = WritingInputSnapshot.model_validate(snapshot).model_dump(mode="python")
     return {"source_scope": "whole_chapter", "input_snapshot": snapshot, "ready": not issues, "issues": issues}

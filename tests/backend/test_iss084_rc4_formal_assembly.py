@@ -1,4 +1,5 @@
 """Formal RC4 output must not omit an explicit form or unresolved score catalog."""
+import pytest
 from test_reference_flow import client, login  # noqa: F401
 from test_technical_only import TechFlow
 from test_iss084_rc4_compliance import _write
@@ -209,3 +210,47 @@ def test_formal_committed_person_and_stack_warnings_can_be_independently_release
     assert finalized.status_code == 200, finalized.text
     receipt = _write(client, flow.headers, flow.id, "exports", {"check_id": check["id"], "kind": "submission", "volume": "all"})
     assert receipt.status_code == 200, receipt.text
+
+
+@pytest.mark.parametrize("wrapper,expected", [("*{}*", 200), ("> {}", 409)])
+def test_formal_released_warning_presentation_cleanup_does_not_erase_attribution(client, monkeypatch, wrapper, expected):
+    from test_reference_flow import COMMITTED
+    flow = TechFlow(client).ready()
+    chapter_id = flow.state()["technical_outline"]["chapter_id"]
+    warning = "我公司持有ISO9001认证。"
+    flow.commit(chapter_id, COMMITTED["technical"] + "\n\n" + wrapper.format(warning))
+    check = flow.write("/checks", {"volume": "all"})["check"]
+    assert any((issue.get("details") or {}).get("gate_category") == "certification" for issue in check["issues"])
+    from conftest import release_releasable_check_issues
+    check = release_releasable_check_issues(client, flow.id, check, flow.headers)
+    assert check["passed"], check["issues"]
+    flow.cross_reviewed("technical")
+    finalized = _write(client, flow.headers, flow.id, "volumes/technical/finalize", {"check_id": check["id"]})
+    assert finalized.status_code == 200, finalized.text
+    payload = {"check_id": check["id"], "kind": "submission", "volume": "all"}
+    response = _write(client, flow.headers, flow.id, "exports", payload)
+    assert response.status_code == expected, response.text
+    if expected == 409:
+        assert response.json()["code"] == "EVIDENCE_GATE_BLOCKED"
+        return
+    from icg.domain import export_service as module
+    assemble = module.technical_export_parts
+
+    def duplicate(*args, **kwargs):
+        parts = assemble(*args, **kwargs)
+        for key in ("raw_markdown", "markdown"):
+            parts[key] += "\n" + warning
+        return parts
+    monkeypatch.setattr(module, "technical_export_parts", duplicate)
+    blocked = _write(client, flow.headers, flow.id, "exports", payload)
+    assert blocked.status_code == 409 and blocked.json()["code"] == "EVIDENCE_GATE_BLOCKED", blocked.text
+    assert blocked.json()["details"]["total"] == 1
+
+    def changed_holder(*args, **kwargs):
+        parts = assemble(*args, **kwargs)
+        for key in ("raw_markdown", "markdown"):
+            parts[key] = parts[key].replace("我公司", "其他公司")
+        return parts
+    monkeypatch.setattr(module, "technical_export_parts", changed_holder)
+    changed = _write(client, flow.headers, flow.id, "exports", payload)
+    assert changed.status_code == 409 and changed.json()["code"] == "EVIDENCE_GATE_BLOCKED", changed.text

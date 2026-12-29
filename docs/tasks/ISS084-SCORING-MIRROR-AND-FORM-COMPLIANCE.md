@@ -217,3 +217,7 @@ PR #90 第二轮 Devin Review：T01 评分缺格与期限折行、T02 数值及�
 ### rc4 二轮审查（对应已有 T01～T07）
 
 按原任务卡修复 PR #91/#92 审查及 CI 失败，验收和限制见 [二轮验证](../testing/iss084-rc4-review-repair-verification.md)。各任务保持 in-review，待新远端 CI 及真实环境验收。
+
+### 第三轮审查与 CI 复跑
+
+沿用原 T01～T07 任务，履行重复标题写入边界、历史输入兼容与真实评分来源的修复，保留警告精确放行和版本保护。[三轮验证](../testing/iss084-rc4-review-repair-verification.md)，状态 in-review。

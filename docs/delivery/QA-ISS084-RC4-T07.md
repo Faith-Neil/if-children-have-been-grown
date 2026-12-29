@@ -14,3 +14,5 @@
 ## 二轮评审与 CI 修复
 
 对应任务的修复、实际回归与未验证限制见 [二轮验证](../testing/iss084-rc4-review-repair-verification.md)。保留 in-review，不建议标 done。
+
+第三轮 CI 与评审：完整后端回归与审查复核。实际结果及局限见 [三轮验证](../testing/iss084-rc4-review-repair-verification.md)；保持 in-review。
