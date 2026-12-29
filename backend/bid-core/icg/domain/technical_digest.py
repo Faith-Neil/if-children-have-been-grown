@@ -737,6 +737,10 @@ def build_digest(workflow: dict) -> dict[str, Any]:
         "scoring": list(groups.values()),
         "rejection": rejection,
     }
+    from icg.domain.technical_source_map import build_source_map
+    source_map = build_source_map(workflow, digest)
+    digest["source_map"] = source_map
+    digest["requirement_anchors"] = source_map["requirement_anchors"]
     workflow["tender_digest"] = digest
     # ISSUE-084 §3.1：评分备注形式约束闭环——S 编号建成后回填 form_requirements.linked_scoring_ids。
     try:

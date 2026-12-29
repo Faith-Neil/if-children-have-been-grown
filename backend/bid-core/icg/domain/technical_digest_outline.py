@@ -16,6 +16,7 @@ from typing import Any
 from icg.domain.domain import new_id
 from icg.domain.technical_digest import build_digest, digest_index
 from icg.infra.openai_model import SKELETON_CALL
+from icg.infra.safe_diagnostics import safe_exception
 
 # 阶段一：只规划章节骨架。高分评分项须独立成章/节；禁用兜底章名。
 SKELETON_SYSTEM = (
@@ -81,24 +82,38 @@ def _error_detail(exc: BaseException) -> dict[str, Any]:
     current: BaseException | None = exc
     while current is not None and id(current) not in seen and len(chain) < 4:
         seen.add(id(current))
-        chain.append(f"{type(current).__name__}: {str(current).strip()[:120]}")
+        chain.append(type(current).__name__)
         current = current.__cause__ or (None if current.__suppress_context__ else current.__context__)
     return {
         "type": type(exc).__name__,
-        "message": str(exc).strip()[:200] or type(exc).__name__,
+        "message": safe_exception(exc)[:200],
         "timeout": error_is_timeout(exc),
         "chain": chain,
     }
 
 
 def _raw_output_excerpt(raw: str, limit: int = 500) -> str:
-    """失败排障用的脱敏模型输出摘要：保留 JSON 轮廓与长度，掩掉连续业务词/令牌。"""
-    blob = re.sub(r"\s+", " ", str(raw or "")).strip()
+    """Fixed schema-key counts only; never persist model values or arbitrary keys.
+
+    Malformed JSON can still expose recognized keys and parsing position, which
+    is enough to distinguish malformed skeleton/mounts from a missing field.
+    """
+    blob = str(raw or "").strip()
     if not blob:
         return ""
-    blob = re.sub(r"[A-Za-z0-9_\-]{3,}", "<token>", blob)
-    blob = re.sub(r"[一-鿿]{3,}", lambda m: m.group(0)[0] + "…" + m.group(0)[-1], blob)
-    return blob[:limit]
+    keys = ("nodes", "outline", "mounts", "level", "title", "node", "refs", "number")
+    counts = {key: len(re.findall(r'"' + key + r'"\s*:', blob)) for key in keys}
+    known = ", ".join(f"{key}={count}" for key, count in counts.items() if count)
+    if known or blob.startswith(("{", "[", "```")):
+        try:
+            json.loads(blob)
+            parse = "valid_json"
+        except (ValueError, RecursionError) as exc:
+            parse = f"json_error_pos={getattr(exc, 'pos', 0)}"
+        return f"{parse}; chars={len(blob)}; schema_keys: {known or '(none)'}"[:limit]
+    # Legacy opaque free-text diagnostic shape without leaking even short
+    # words, punctuation, Chinese fragments, or numeric values.
+    return " ".join("<token>" for _ in blob.split()[:limit // 8 + 1])[:limit]
 
 
 # ---------------------------------------------------------------- 输入组装
@@ -689,7 +704,8 @@ def build_from_mounts(workflow: dict, digest: dict, skeleton: list[dict], mounts
     tasks: list[dict] = []
     metadata_keys = (
         "rendering_genre", "form_template_id", "scoring_item_id", "score_weight", "word_budget",
-        "required_phrases", "grading_rubric",
+        "required_phrases", "grading_rubric", "requirement_anchor_id", "requirement_anchor_root", "requirement_anchor_binding_title",
+        "secondary_scoring_item_ids",
     )
     for node in skeleton:
         heading = {"level": node["level"], "number": node["number"], "title": node["title"]}
@@ -762,6 +778,7 @@ def build_from_mounts(workflow: dict, digest: dict, skeleton: list[dict], mounts
     check["unmounted_digest_refs"] = missing_refs
     check["patched_requirement_ids"] = []
     if missing_refs:
+        check["passed"] = False
         check["issues"] = list(check.get("issues") or []) + [
             f"{len(missing_refs)} 条清单编号未挂载，保留在未挂载池"
         ]
@@ -900,9 +917,18 @@ def _stage_mount(
         return mounts, missing, problems
 
     feedback = ""
+    checkpoint: dict[str, list[str]] = {}
     for round_no in range(1, MAX_ATTEMPTS + 1):
-        combined: dict[str, list[str]] = {}
-        for batch_index, batch in enumerate(batches, start=1):
+        # A valid assignment belongs to its source batch, not a random rerun.
+        # Retain successful semantic work across attempts and only request
+        # still unresolved refs. Capacity reflow happens deterministically on
+        # the complete set afterwards.
+        combined: dict[str, list[str]] = {node: refs[:] for node, refs in checkpoint.items()} if fit_capacity else {}
+        done = {ref for refs in combined.values() for ref in refs}
+        pending_batches = [[ref for ref in batch if ref not in done] for batch in batches]
+        for batch_index, batch in enumerate(pending_batches, start=1):
+            if not batch:
+                continue
             mounts, missing, problems = request(batch, round_no, batch_index, "batch", feedback)
             if len(batches) > 1 and (missing or problems):
                 # Keep valid assignments. Invalid entries can only displace refs from this batch.
@@ -942,7 +968,9 @@ def _stage_mount(
                                 "batch_index": None, "missing_refs": [], "duplicate_refs": [],
                                 "overloaded_leaves": excess, "coverage_ratio": 1.0, "raw_output_excerpt": ""})
             return combined, None
-        if excess:
+        if fit_capacity:
+            checkpoint = {node: refs[:] for node, refs in combined.items()}
+        if excess and not fit_capacity:
             moving = [ref for node in excess for ref in combined[node]]
             retained = {node: refs[:] for node, refs in combined.items() if node not in excess}
             redistribution = (
@@ -1011,6 +1039,8 @@ def outline_two_stage(workflow: dict, digest: dict, model: Any) -> dict[str, Any
 def _failure_reason(record: dict[str, Any] | None) -> str:
     if not record:
         return f"{MODEL_FAILED}。"
+    if record.get("stage") == "anchors":
+        return "显性原文需求清单尚未完整核验或挂载，请核对清单、来源和目录。旧稿仅供参考。"
     if record.get("stage") == "capacity":
         return "目录容量校验失败：挂载数或必答输入超出单节可行预算。请核对原始条款和目录，旧稿仅供参考。"
     stage = "章节骨架" if record.get("stage") == "skeleton" else "要点挂载"
@@ -1061,20 +1091,31 @@ def plan_technical_outline(workflow: dict, model: Any = None) -> dict[str, Any]:
         model = workflow.get("tree_model")
     from icg.domain.scoring_mirror_outline import build_scoring_mirror_tree, select_outline_mode
     requested_mode = workflow.get("outline_mode_preference") or workflow.get("requested_outline_mode")
-    selection = select_outline_mode(workflow, requested_mode)
+    selection = select_outline_mode(workflow, requested_mode, digest=digest)
     def failed(failure: dict | None) -> dict:
         return _failed_plan(workflow, failure, selection, requested_mode)
 
     def finish(plan: dict) -> dict:
         validation = plan.get("validation") or {}
+        audit = validation.get("anchor_audit") or {}
+        if audit and not audit.get("passed"):
+            return failed({"stage": "anchors", "anchor_audit": audit})
         capacity = validation.get("capacity")
         if isinstance(capacity, dict) and not capacity.get("passed"):
             return failed({"stage": "capacity", "capacity": capacity, "message": "挂载/必答预算不可行"})
+        if selection.get("requirement_mirror") and not validation.get("passed"):
+            return failed({"stage": "anchors", "anchor_audit": audit,
+                           "unmounted_digest_refs": validation.get("unmounted_digest_refs") or [],
+                           "unmapped_requirement_ids": validation.get("unmapped_requirement_ids") or []})
         workflow["outline_mode"] = selection["outline_mode"]
         workflow["outline_mode_reason"] = selection["outline_mode_reason"]
         return plan
 
-    if model is not None and not usable_local_model(model):
+    if selection.get("unresolved_anchor_ids"):
+        return failed({"stage": "anchors", "unresolved_anchor_ids": selection["unresolved_anchor_ids"]})
+    if model is not None and not usable_local_model(model) and not (
+        selection.get("requirement_mirror") and selection["outline_mode"] == "topic"
+    ):
         failure = _failure_record("skeleton", 0, {"type": "ModelUnavailable", "message": "本地目录模型不可用"}, False)
         failure["diagnostics"] = []
         return failed(failure)
@@ -1098,6 +1139,25 @@ def plan_technical_outline(workflow: dict, model: Any = None) -> dict[str, Any]:
             workflow["outline_reason"] = ""
             return plan
         return failed({"stage": "mount", "type": "NoScoringMirrorPlan", "message": "评分镜像未形成可用目录"})
+    if selection.get("requirement_mirror"):
+        # Explicit service/function list is a locked source-backed skeleton,
+        # even when the old client labels this branch "topic".
+        from icg.domain.requirement_mirror_outline import build_requirement_mirror
+        plan, failure = build_requirement_mirror(workflow, digest,
+                                                  model if model is not None and usable_local_model(model) else None)
+        if failure or not plan or not plan.get("headings"):
+            return failed(failure or {"stage": "anchors"})
+        plan = finish(plan)
+        if not plan.get("headings"):
+            return plan
+        workflow.pop("_outline_model_error", None)
+        workflow.pop("outline_model_error", None)
+        workflow["response_tasks"] = {task["task_id"]: task for task in plan["tasks"]}
+        workflow["plan_validation"] = plan["validation"]
+        workflow["outline_source"] = "requirement_mirror"
+        workflow["tree_model_failed"] = False
+        workflow["outline_reason"] = ""
+        return plan
     if model is None:
         return finish(apply_response_plan(workflow, model=None))
     plan = outline_two_stage(workflow, digest, model)

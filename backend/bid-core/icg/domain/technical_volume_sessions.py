@@ -14,6 +14,7 @@ from typing import Any, Iterator
 
 from .domain import DomainError, iso_time, new_id
 from .parse_jobs import _mirror
+from icg.infra.safe_diagnostics import safe_exception
 
 KIND = "technical_volume"
 TERMINAL = {"completed", "failed", "cancelled"}
@@ -92,7 +93,7 @@ class ProgressBarrier:
                 self._cond.wait(timeout=0.5)
             if self._failure is not None:
                 raise DomainError(500, "INTERNAL_ERROR", "生成进度未能写入任务存储，正文不予提交。",
-                                  {"reason": "job_persistence", "cause": str(self._failure)[:200]}) from self._failure
+                                  {"reason": "job_persistence", "cause": type(self._failure).__name__}) from self._failure
             if self._consumed < target:
                 raise DomainError(500, "INTERNAL_ERROR", "生成进度确认通道已中断，正文不予提交。",
                                   {"reason": "job_persistence", "cause": "consumer_released"})
@@ -160,8 +161,9 @@ class TechnicalVolumeSessions:
                     try:
                         self._finish(job_id, "failed", "生成任务行写入失败，未开始生成。", {"done": 0, "total": 0, "failed": 0},
                                      error="INTERNAL_ERROR")
-                    except Exception:
-                        log.exception("failed to mark technical volume job %s failed after initial save failure", job_id)
+                    except Exception as finish_error:
+                        log.error("failed to mark technical volume job %s failed after initial save failure: %s",
+                                  job_id, safe_exception(finish_error))
                     raise self._job_persistence_error(type(exc).__name__) from exc
             backlog = _Backlog(job_id)
             superseded = self._latest.get(project_id)
@@ -321,8 +323,9 @@ class TechnicalVolumeSessions:
                     self._finish(job_id, "failed", message, tally,
                                  error="INPUT_FINGERPRINT_STALE" if isinstance(failure, DomainError) and failure.code == "INPUT_FINGERPRINT_STALE" else "INTERNAL_ERROR",
                                  force=True)
-                except Exception:
-                    log.exception("failed to persist final failure state for technical volume job %s", job_id)
+                except Exception as finish_error:
+                    log.error("failed to persist final failure state for technical volume job %s: %s",
+                              job_id, safe_exception(finish_error))
                 backlog.push({"event": "volume.failed", "message": message})
             backlog.close()
 

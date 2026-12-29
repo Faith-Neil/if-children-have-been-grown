@@ -212,7 +212,7 @@ def extract_formal_deliverables(text: str) -> list[dict]:
     found: list[dict] = []
     for sentence in re.split(r"(?<=[。；;])|\n", str(text or "")):
         piece = sentence.strip()
-        if len(piece) < 6 or not _FORMAL_INSTRUCTION.search(piece) or re.search(r"无需|无须|不必|不要求|可自行|可选择|可以提供|可提供|如适用|如有需要", piece):
+        if len(piece) < 6 or not _FORMAL_INSTRUCTION.search(piece) or re.search(r"无需|无须|不必|不要求|可自行|可选择|可以提供|可提供|可能(?:需要|需|会|要)?\s*(?:提供|提交|出具|附)|如适用|如有需要", piece):
             continue
         doc = _FORMAL_DOC.search(piece)
         if doc is not None:
@@ -260,8 +260,8 @@ def _credential_heading(line: str) -> bool:
 def _invalid_form_title(text: str) -> bool:
     compact = re.sub(r"\s+", "", text).strip("《》：:")
     return bool(
-        not compact or _FILLER_TOKEN.fullmatch(compact)
-        or re.fullmatch(r"[第章节一二三四五六七八九十0-9０-９.．、—_/（）()年月日-]+", compact)
+        not compact or "|" in compact or _FILLER_TOKEN.fullmatch(compact)
+        or re.fullmatch(r"[第章节一二三四五六七八九十0-9０-９.．、…⋯·—_/（）()年月日-]+", compact)
         or re.fullmatch(r"序号|名称|单位|日期|签字|盖章|签章|备注|项目名称|项目编号|联系人|联系电话", compact)
     )
 
@@ -475,7 +475,12 @@ def _form_item(genre: str, title: str, origin: str, file_id: str, page: int, quo
             item[key] = value
     extra = item.get("salutation") or json.dumps(item.get("seal_rule") or {}, ensure_ascii=False)[:60] \
         or json.dumps(item.get("electronic_spec") or {}, ensure_ascii=False)[:60] or ""
+    # Stable identity remains derived from the original source title, including
+    # legacy unnamed packaging requirements. The nonempty display label is a
+    # genre name, not a fabricated form title from the document.
     item["template_id"] = _stable_template_id(genre, item["title"], item["columns"], extra)
+    if not item["title"]:
+        item["title"] = {"signature_seal": "签署盖章要求", "electronic_file": "电子文件要求"}.get(genre, "")
     return item
 
 
@@ -742,7 +747,8 @@ def refine_forms_with_model(items: list[dict], model: Any, audit: dict) -> list[
         raw = call_with_profile(model.suggest, FORM_REFINE_SYSTEM, _compact_for_model(items), profile=EXTRACT_CALL)
     except Exception as exc:
         audit["model"] = "error"
-        audit["model_error"] = f"{type(exc).__name__}: {str(exc).strip()[:160]}"
+        from icg.infra.safe_diagnostics import safe_exception
+        audit["model_error"] = safe_exception(exc)[:160]
         return items
     payload, parse_meta = _parse_payload_with_meta(str(raw or ""))
     forms = payload.get("forms") if isinstance(payload, dict) else None

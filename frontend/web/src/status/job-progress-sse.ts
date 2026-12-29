@@ -9,6 +9,7 @@
 // 本文件不依赖 React，订阅钩子在 useJobProgressSse.ts。
 
 import type { JobProgressData, JobStatus } from './job-progress.ts';
+import { redactFailureData } from '../shared/api.ts';
 
 export type StreamConnectionStatus =
   | 'idle'
@@ -289,7 +290,7 @@ export class JobStreamSubscriptionManager {
       if (frame.id) this.lastEventId = frame.id;
       const data = frame.data && typeof frame.data === 'object' ? frame.data as BackendJobEvent : null;
       if (!data) continue;
-      const event: BackendJobEvent = { ...data, type: data.type || frame.event };
+      const event: BackendJobEvent = redactFailureData({ ...data, type: data.type || frame.event }, this.options.token ?? null) as BackendJobEvent;
       this.update(applyJobEvent(this.seed(), event));
       if (this.stopped) return true;
     }
@@ -361,7 +362,7 @@ export class JobStreamSubscriptionManager {
         return;
       }
       if (response.ok) {
-        const raw = await response.json() as BackendJobStatus;
+        const raw = redactFailureData(await response.json(), this.options.token ?? null) as BackendJobStatus;
         const events = raw.events ?? [];
         if (events.length) this.lastEventId = events[events.length - 1].id;
         this.update(jobFromStatus(raw));

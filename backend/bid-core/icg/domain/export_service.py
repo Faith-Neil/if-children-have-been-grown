@@ -174,11 +174,28 @@ def require_safe_artifact(body: str, workflow: dict, materials, chapter_id: str,
     if hard:
         raise evidence_gate_error(hard)
     if formal:
+        # The R30 claim evaluator is also used on the assembled artifact for
+        # explicit payment plans. It is read-only; no formatting or warning
+        # release may authorize a changed/missing payment event.
+        from icg.domain.claim_contracts import payment_events
+        if payment_events(body):
+            from icg.domain.technical_volume import evaluate_generated_claims
+            try:
+                conflicts = [finding for finding in evaluate_generated_claims(body, [], workflow, materials)
+                             if finding.get("semantic") == "payment_schedule"]
+            except Exception as exc:
+                raise DomainError(409, "EVIDENCE_GATE_BLOCKED", "付款承诺核验未完成，不能导出。",
+                                  {"reason": "CLAIM_CHECK_INCOMPLETE"}) from exc
+            if conflicts:
+                raise DomainError(409, "EVIDENCE_GATE_BLOCKED", "付款计划与已确认招标依据不一致，不能导出。",
+                                  {"reason": "PAYMENT_SCHEDULE_CONFLICT", "items": conflicts})
         allowed = released_occurrences or set()
         unresolved = []
         for issue in issues:
-            span = (issue.get("details") or {}).get("span") or []
-            if (len(span) != 2 or (span[0], span[1], _artifact_issue_signature(issue, body)) not in allowed):
+            details = issue.get("details") or {}
+            span = details.get("span") or []
+            # A released warning cannot manufacture a required missing table.
+            if (details.get("missing_evidence") == "table_completion" or len(span) != 2 or (span[0], span[1], _artifact_issue_signature(issue, body)) not in allowed):
                 unresolved.append(issue)
         if unresolved:
             raise evidence_gate_error(unresolved)

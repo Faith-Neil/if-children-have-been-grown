@@ -22,6 +22,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from .safe_diagnostics import redact_error
+
 _audit_io_label: contextvars.ContextVar[str | None] = contextvars.ContextVar("audit_io_label", default=None)
 
 
@@ -41,7 +43,7 @@ class AuditIoLabel:
             _audit_io_label.reset(self._token)
 
 
-def _audit_model_io(kind: str, record: dict[str, Any]) -> None:
+def _audit_model_io(kind: str, record: dict[str, Any], *, secrets: tuple[str, ...] = ()) -> None:
     """临时落盘模型请求/响应（ICG_AUDIT_IO_DIR）。未设置则无操作。勿把密钥写入仓库。"""
     root = (os.environ.get("ICG_AUDIT_IO_DIR") or "").strip()
     if not root:
@@ -52,7 +54,12 @@ def _audit_model_io(kind: str, record: dict[str, Any]) -> None:
         label = _audit_io_label.get()
         if label and "label" not in record:
             record = {**record, "label": label}
-        line = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "kind": kind, **record}
+        # An explicitly enabled forensic audit may retain successful model
+        # material locally. Never keep the upstream failure payload, which
+        # can echo authentication headers, configuration or arbitrary data.
+        if kind == "response" and record.get("status") != 200:
+            record = {key: val for key, val in record.items() if key not in ("body", "assistant")}
+        line = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "kind": kind, **redact_error(record, secrets)}
         with (path / "model-io.jsonl").open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(line, ensure_ascii=False) + "\n")
     except OSError:
@@ -269,10 +276,10 @@ def call_with_profile(fn: Callable[..., Any], /, *args: Any, profile: ModelCallP
     return fn(*args, **kwargs)
 
 
-def _audit_profiled(profile: ModelCallProfile | None, kind: str, record: dict[str, Any]) -> None:
+def _audit_profiled(profile: ModelCallProfile | None, kind: str, record: dict[str, Any], *, secrets: tuple[str, ...] = ()) -> None:
     if profile is SECTION_CALL and "label" not in record:
         record = {**record, "label": "SECTION"}
-    _audit_model_io(kind, record)
+    _audit_model_io(kind, record, secrets=secrets)
 
 
 class OpenAICompatibleModelProvider:
@@ -339,7 +346,7 @@ class OpenAICompatibleModelProvider:
             "user_chars": len(content or ""),
             "system": instruction,
             "user": content,
-        })
+        }, secrets=(api_key,))
         try:
             with httpx.Client(transport=self._transport, timeout=timeout,
                               follow_redirects=False, trust_env=False) as client:
@@ -374,7 +381,13 @@ class OpenAICompatibleModelProvider:
                 assistant = _assistant_text(response)
             except ModelCallError as exc:
                 parse_error = exc
-        if assistant is not None:
+        if parse_error is not None:
+            record.pop("body", None)
+            record["error"] = type(parse_error).__name__
+        if assistant is not None and _UPSTREAM_ERROR.match(assistant):
+            record.pop("body", None)
+            record["error"] = "upstream_error"
+        if assistant is not None and not _UPSTREAM_ERROR.match(assistant):
             record["assistant"] = assistant
             record["assistant_chars"] = len(assistant)
             self.last_output_chars = len(assistant)
@@ -384,7 +397,7 @@ class OpenAICompatibleModelProvider:
             record["finish_reason"] = self.last_finish_reason
         if self.last_completion_tokens is not None:
             record["completion_tokens"] = self.last_completion_tokens
-        _audit_profiled(profile, "response", record)
+        _audit_profiled(profile, "response", record, secrets=(api_key,))
         if response.status_code in _RETRYABLE_STATUS:
             raise RetryableModelError(f"HTTP {response.status_code}")
         if response.status_code != 200:
@@ -393,6 +406,7 @@ class OpenAICompatibleModelProvider:
             raise parse_error
         text = assistant or ""
         raise_upstream_error(text)
+        _refuse_reflected_credential(text, api_key)
         return text
 
     def stream_suggest(self, instruction: str, content: str, *, on_delta: Callable[[str], None],
@@ -437,7 +451,11 @@ class OpenAICompatibleModelProvider:
             "user_chars": len(content or ""),
             "system": instruction,
             "user": content,
-        })
+        }, secrets=(api_key,))
+        # Hold only a possible credential prefix across SSE chunks; no
+        # prefix of the configured API key can escape before a full match
+        # has been excluded. Other text remains streaming.
+        guarded_delta, flush_delta = _credential_guard(on_delta, api_key)
         collected: list[str] = []
         reasoning_collected: list[str] = []
         pending_error: list[str] = []
@@ -446,11 +464,14 @@ class OpenAICompatibleModelProvider:
         def record_response(status: int, assistant: str | None = None) -> None:
             record: dict[str, Any] = {"url": url, "status": status}
             if assistant is not None:
-                record["assistant"] = assistant
-                record["assistant_chars"] = len(assistant)
+                if _UPSTREAM_ERROR.match(assistant):
+                    record["error"] = "upstream_error"
+                else:
+                    record["assistant"] = assistant
+                    record["assistant_chars"] = len(assistant)
             if self.last_finish_reason:
                 record["finish_reason"] = self.last_finish_reason
-            _audit_profiled(profile, "response", record)
+            _audit_profiled(profile, "response", record, secrets=(api_key,))
 
         try:
             with httpx.Client(transport=self._transport, timeout=timeout,
@@ -468,10 +489,17 @@ class OpenAICompatibleModelProvider:
                             self.last_finish_reason = _finish_reason_from_body(response.json())
                         except ValueError:
                             self.last_finish_reason = ""
-                        text = _assistant_text(response)
+                        try:
+                            text = _assistant_text(response)
+                        except ModelCallError as exc:
+                            _audit_profiled(profile, "response", {"url": url, "status": response.status_code,
+                                                                  "error": type(exc).__name__}, secrets=(api_key,))
+                            raise
                         record_response(response.status_code, text)
                         raise_upstream_error(text)
-                        on_delta(text)
+                        _refuse_reflected_credential(text, api_key)
+                        guarded_delta(text)
+                        flush_delta()
                         return text
                     for line in response.iter_lines():
                         if cancel is not None and cancel.is_set():
@@ -521,7 +549,7 @@ class OpenAICompatibleModelProvider:
                             pending_error.clear()
                             piece = candidate
                         collected.append(piece)
-                        on_delta(piece)
+                        guarded_delta(piece)
         except httpx.TimeoutException as exc:
             _audit_profiled(profile, "error", {"url": url, "error": "timeout"})
             raise RetryableModelError(f"timeout: {type(exc).__name__}") from None
@@ -532,21 +560,55 @@ class OpenAICompatibleModelProvider:
             text = "".join(pending_error)
             record_response(200, text)
             raise_upstream_error(text)  # 以“**ERROR**”开头必然抛出；只差前缀的短文本（如“**”）当正文
-            on_delta(text)
+            _refuse_reflected_credential(text, api_key)
+            guarded_delta(text)
+            flush_delta()
             return text
         text = _prefer_assistant_body("".join(collected), "".join(reasoning_collected))
         if not text.strip():
             # 实测：上游限流时 RAGFlow 流式只回一个空的结束块；按上游暂时不可用处理，可改用备用模型
             record_response(200, text)
             raise RetryableModelError("empty stream")
+        _refuse_reflected_credential(text, api_key)
         if not collected and text:
-            on_delta(text)
+            guarded_delta(text)
+        flush_delta()
         record_response(200, text)
         return text
 
 
 _ERROR_MARK = "**ERROR**"
 _UPSTREAM_ERROR = re.compile(r"^\s*\*\*ERROR\*\*\s*:?(.*)", re.S)
+
+
+def _refuse_reflected_credential(text: str, secret: str) -> None:
+    if len(secret) >= 8 and secret in text:
+        raise ModelCallError("upstream response contains credential")
+
+
+def _credential_guard(on_delta: Callable[[str], None], secret: str) -> tuple[Callable[[str], None], Callable[[], None]]:
+    if len(secret) < 8:
+        return on_delta, lambda: None
+    pending = ""
+
+    def guarded(piece: str) -> None:
+        nonlocal pending
+        pending += piece
+        _refuse_reflected_credential(pending, secret)
+        hold = next((n for n in range(min(len(pending), len(secret) - 1), 0, -1)
+                     if pending.endswith(secret[:n])), 0)
+        ready = pending[:-hold] if hold else pending
+        pending = pending[-hold:] if hold else ""
+        if ready:
+            on_delta(ready)
+
+    def flush() -> None:
+        nonlocal pending
+        if pending:
+            on_delta(pending)
+            pending = ""
+
+    return guarded, flush
 
 
 def raise_upstream_error(text: str) -> None:
@@ -694,7 +756,17 @@ def _assistant_text(response: httpx.Response) -> str:
         raise ModelCallError("malformed JSON")
     if "choices" not in body and body.get("code") not in (None, 0) and isinstance(body.get("message"), str):
         # RAGFlow 的错误包（HTTP 200 + {"code":…, "message":…}），如模型名不存在：属配置错误，不降级
-        raise ModelCallError(f"upstream error {body['code']}: {body['message'][:200]}")
+        # Do not expose the provider's arbitrary text (or a string error code)
+        # in a user-facing failure / SSE / audit entry.  Preserve numeric
+        # business code to distinguish configuration from transport failure.
+        code = body.get("code")
+        safe_code = str(code) if type(code) is int and -999999 <= code <= 999999 else "unknown"
+        # RAGFlow code 101 with an absent llm_id is an established operator
+        # configuration diagnostic. Emit a fixed reason without the id or
+        # any other text present in the envelope.
+        message = body["message"].lower()
+        suffix = ": configured model doesn't exist" if code == 101 and "llm_id" in message and "doesn't exist" in message else ""
+        raise ModelCallError(f"upstream error {safe_code}{suffix}")
     choices = body.get("choices")
     if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
         raise ModelCallError("missing assistant content")

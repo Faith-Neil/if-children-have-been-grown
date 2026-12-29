@@ -10,6 +10,8 @@
 from __future__ import annotations
 
 from typing import Any
+from bisect import bisect_right
+from time import perf_counter
 
 from . import paragraph_keys
 from .domain import DemoState, DomainError, Principal
@@ -137,6 +139,71 @@ def locate(blocks: list[dict], *, key: str | None, quote: str | None, line: int 
     return None, "chapter"
 
 
+class _BlockLocator:
+    """One request's current paragraph index and quote-uniqueness cache.
+
+    No data survives a request. Exact key, uniquely matching quote, and trusted
+    line remain the same ordered predicates as locate(); unordered legacy
+    ranges fall back to its original linear lookup.
+    """
+
+    def __init__(self, blocks: list[dict]):
+        self.blocks = blocks
+        self.by_key: dict[str, dict] = {}
+        self.starts = []
+        self.ordered = True
+        previous_end = -1
+        for block in blocks:
+            self.by_key.setdefault(block["key"], block)
+            self.starts.append(block["line_start"])
+            if block["line_start"] <= previous_end:
+                self.ordered = False
+            previous_end = block["line_end"]
+        self.quotes: dict[str, dict | None] = {}
+
+    def _quote(self, core: str) -> dict | None:
+        if core not in self.quotes:
+            result = None
+            for block in self.blocks:
+                if core in block["text"]:
+                    if result is not None:
+                        # Ambiguous quotes must not become a guessed location.
+                        result = None
+                        break
+                    result = block
+            self.quotes[core] = result
+        return self.quotes[core]
+
+    def _line(self, line: int | None) -> dict | None:
+        if not isinstance(line, int):
+            return None
+        if not self.ordered:
+            return _block_for_line(self.blocks, line)
+        index = bisect_right(self.starts, line) - 1
+        if index >= 0 and line <= self.blocks[index]["line_end"]:
+            return self.blocks[index]
+        return None
+
+    def locate(self, *, key: str | None, quote: str | None, line: int | None,
+               line_trusted: bool) -> tuple[dict | None, str]:
+        if key:
+            block = self.by_key.get(key)
+            if block is not None:
+                return block, "key"
+        core = _quote_core(quote)
+        if len(core) >= 4:
+            block = self._quote(core)
+            if block is not None:
+                return block, "quote"
+        if line_trusted:
+            block = self._line(line)
+            if block is not None:
+                return block, "line"
+        if key or core or isinstance(line, int):
+            return None, "none"
+        return None, "chapter"
+
+
 LOCATE_NOTES = {
     "none": "原段落已改动或删除，未能定位",
     "chapter": "整章问题",
@@ -149,7 +216,7 @@ def _latest_check(workflow: dict, volume: str) -> dict | None:
     return max(candidates, key=lambda c: c.get("created_at") or "", default=None)
 
 
-def _check_items(state: DemoState, project_id: str, chapter: Any, workflow: dict, blocks: list[dict],
+def _check_items(state: DemoState, project_id: str, chapter: Any, workflow: dict, locator: _BlockLocator,
                  fingerprint: str | None) -> tuple[list[dict], dict | None]:
     check = _latest_check(workflow, chapter.volume)
     if check is None:
@@ -164,7 +231,7 @@ def _check_items(state: DemoState, project_id: str, chapter: Any, workflow: dict
         details = issue.get("details") or {}
         severity = _severity(issue.get("severity"))
         quote = details.get("quote") or ""
-        block, how = locate(blocks, key=issue.get("paragraph_key"), quote=quote,
+        block, how = locator.locate(key=issue.get("paragraph_key"), quote=quote,
                             line=details.get("paragraph_index"), line_trusted=line_trusted)
         status = "released" if issue.get("released") else "open"
         items.append({
@@ -182,7 +249,7 @@ def _check_items(state: DemoState, project_id: str, chapter: Any, workflow: dict
                    "stale": stale, "passed": bool(check.get("passed"))}
 
 
-def _loop_items(chapter: Any, workflow: dict, blocks: list[dict]) -> tuple[list[dict], dict | None]:
+def _loop_items(chapter: Any, workflow: dict, locator: _BlockLocator) -> tuple[list[dict], dict | None]:
     store = workflow.get("human_queue") or {}
     loop = (store.get("loops") or {}).get(chapter.id)
     line_trusted = bool(loop) and loop.get("result_revision") == chapter.revision
@@ -190,7 +257,7 @@ def _loop_items(chapter: Any, workflow: dict, blocks: list[dict]) -> tuple[list[
     for issue in (store.get("issues") or {}).values():
         if issue.get("chapter_id") != chapter.id or issue.get("status") == "void":
             continue
-        block, how = locate(blocks, key=issue.get("paragraph_key"), quote=issue.get("quote"),
+        block, how = locator.locate(key=issue.get("paragraph_key"), quote=issue.get("quote"),
                             line=issue.get("paragraph_index"), line_trusted=line_trusted and issue.get("status") in OPEN_STATES)
         items.append({
             "id": f"loop:{issue['id']}", "origin": "loop", "origin_label": ORIGIN_LABELS["loop"],
@@ -241,20 +308,35 @@ def _edit_records(workflow: dict, chapter_id: str) -> list[dict]:
     return out
 
 
-def _edit_items(state: DemoState, project_id: str, chapter: Any, workflow: dict, blocks: list[dict],
+def _edit_items(state: DemoState, project_id: str, chapter: Any, workflow: dict, locator: _BlockLocator,
                 after_revision: int) -> list[dict]:
-    from .selection_rewrite import text_issues
+    from .selection_rewrite import _known_numbers, text_issues
     items = []
+    # Each edit may contain several issue rows and multiple edits may reference
+    # the same current paragraph. Known project numbers are identical for this
+    # request, but original selection text remains independently binding.
+    base_known: set[str] | None = None
+    known_by_extra: dict[str, set[str]] = {}
+    active_rules: dict[tuple[str, str], set[str]] = {}
     for record in _edit_records(workflow, chapter.id):
         if record["revision"] <= after_revision:
             continue  # 之后跑过的章节循环或重新检查已覆盖这些段落
         issue = record["issue"]
-        block, how = locate(blocks, key=None, quote=record["text"], line=None, line_trusted=False)
+        block, how = locator.locate(key=None, quote=record["text"], line=None, line_trusted=False)
         if block is None:
             status = "resolved"   # 写入的段落已改掉或删除
         else:
-            again = text_issues(block["text"], _known(state, project_id, chapter.id, workflow, record["known_extra"]))
-            status = "open" if any(i.get("rule_id") == issue.get("rule_id") for i in again) else "resolved"
+            extra = record["known_extra"]
+            if base_known is None:
+                base_known = _known(state, project_id, chapter.id, workflow)
+            if extra not in known_by_extra:
+                known_by_extra[extra] = base_known | _known_numbers(extra)
+            # Use actual current block text rather than paragraph-key alone;
+            # a historic malformed duplicate key must not share rule results.
+            cache_key = (block["text"], extra)
+            if cache_key not in active_rules:
+                active_rules[cache_key] = {i.get("rule_id") for i in text_issues(block["text"], known_by_extra[extra])}
+            status = "open" if issue.get("rule_id") in active_rules[cache_key] else "resolved"
         severity = _severity(issue.get("severity"))
         items.append({
             "id": f"edit:{record['id']}", "origin": "edit_recheck", "origin_label": ORIGIN_LABELS["edit_recheck"],
@@ -273,20 +355,34 @@ def _edit_items(state: DemoState, project_id: str, chapter: Any, workflow: dict,
 _ORDER = {"blocker": 0, "warning": 1, "info": 2}
 
 
-def chapter_issues(service: Any, principal: Principal, project_id: str, chapter_id: str) -> dict:
+def chapter_issues(service: Any, principal: Principal, project_id: str, chapter_id: str,
+                   *, timings: dict[str, float] | None = None) -> dict:
     """本章问题清单（只读）：权限同读取章节；不写任何数据。"""
+    start = perf_counter()
     state = service.repository.read()
+    if timings is not None:
+        timings["repository"] = (perf_counter() - start) * 1000
+    start = perf_counter()
     chapter = service._chapter(state, principal, chapter_id)
     if chapter.project_id != project_id:
         raise DomainError(404, "NOT_FOUND", "未找到有权访问的章节。")
+    if timings is not None:
+        timings["authorization"] = (perf_counter() - start) * 1000
     workflow = state.workflows.get(project_id) or {}
-    blocks = _blocks(chapter)
+    start = perf_counter()
+    locator = _BlockLocator(_blocks(chapter))
+    if timings is not None:
+        timings["paragraphs"] = (perf_counter() - start) * 1000
     from .input_snapshot import project_input_fingerprint
-    # 与检查页“结果已过期”同一口径（WorkflowService._public_check）
-    fingerprint = project_input_fingerprint(state, project_id)
-    check_items, check = _check_items(state, project_id, chapter, workflow, blocks, fingerprint)
-    loop_items, loop = _loop_items(chapter, workflow, blocks)
-    edit_items = _edit_items(state, project_id, chapter, workflow, blocks,
+    # Only a present check needs its current fingerprint; no check means no stale state.
+    start = perf_counter()
+    fingerprint = project_input_fingerprint(state, project_id) if _latest_check(workflow, chapter.volume) is not None else None
+    if timings is not None:
+        timings["fingerprint"] = (perf_counter() - start) * 1000
+    start = perf_counter()
+    check_items, check = _check_items(state, project_id, chapter, workflow, locator, fingerprint)
+    loop_items, loop = _loop_items(chapter, workflow, locator)
+    edit_items = _edit_items(state, project_id, chapter, workflow, locator,
                              after_revision=int((loop or {}).get("result_revision") or 0))
     items = check_items + loop_items + edit_items
     for item in items:
@@ -296,6 +392,8 @@ def chapter_issues(service: Any, principal: Principal, project_id: str, chapter_
         item["locate_note"] = LOCATE_NOTES.get(item["located_by"], "")
     items.sort(key=lambda i: (not i["open"], _ORDER.get(i["severity"], 3),
                               i["line_start"] if i["line_start"] is not None else 10 ** 6))
+    if timings is not None:
+        timings["issues"] = (perf_counter() - start) * 1000
     return {
         "project_id": project_id, "chapter_id": chapter.id, "revision": chapter.revision,
         "check": check, "loop": loop, "items": items,

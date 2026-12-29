@@ -1697,3 +1697,29 @@
 | D-1341 | 2026-12-29 | [rc4 QA 阶段交付](delivery/QA-ISS084-RC4-T07.md) | 交付 | rc4-convergence | in-review | ISSUE-084 / QA-ISS084-RC4-T07 | 离线整合与产品验收记录 |
 
 | D-1342 | 2026-12-29 | [rc4 PR #91/#92 二轮验证](testing/iss084-rc4-review-repair-verification.md) | 测试 | rc4-review-repair | in-review | ISSUE-084 / rc4 T01～T07 | 二/三轮 review 与 CI 修复、Python 3.13.5 完整集合和串行复核、真实验证边界 |
+
+
+RC5 2026-12-29：沿用 ISSUE-084、任务卡、看板、PRD/ROADMAP/ARCHITECTURE 与 PROJECT_STATUS 登记，同步分阶段验证和交付。
+
+| D-1343 | 2026-12-29 | [RC5 现场质量与双锚点实施设计](superpowers/specs/2026-12-29-iss084-rc5-field-convergence.md) | 设计 | rc5-field | in-review | ISSUE-084 / RC5 | 原设计延续与跨行业合成开发、现场复验边界 |
+| D-1344 | 2026-12-29 | [FE-ISS084-RC5-T01 交付](delivery/FE-ISS084-RC5-T01.md) | 交付 | rc5-field | in-review | ISSUE-084 / FE-ISS084-RC5-T01 | 编辑器原文投影与草稿保护阶段交付与限制 |
+| D-1345 | 2026-12-29 | [FE-ISS084-RC5-T01 代码](code/FE-ISS084-RC5-T01.md) | 代码 | rc5-field | in-review | ISSUE-084 / FE-ISS084-RC5-T01 | 实际入口和职责 |
+| D-1346 | 2026-12-29 | [BE-ISS084-RC5-T02 交付](delivery/BE-ISS084-RC5-T02.md) | 交付 | rc5-field | in-review | ISSUE-084 / BE-ISS084-RC5-T02 | 安全诊断与日志阶段交付与限制 |
+| D-1347 | 2026-12-29 | [BE-ISS084-RC5-T02 代码](code/BE-ISS084-RC5-T02.md) | 代码 | rc5-field | in-review | ISSUE-084 / BE-ISS084-RC5-T02 | 实际入口和职责 |
+| D-1348 | 2026-12-29 | [BE-ISS084-RC5-T03 交付](delivery/BE-ISS084-RC5-T03.md) | 交付 | rc5-field | in-review | ISSUE-084 / BE-ISS084-RC5-T03 | 来源清册与显性需求锚点阶段交付与限制 |
+| D-1349 | 2026-12-29 | [BE-ISS084-RC5-T03 代码](code/BE-ISS084-RC5-T03.md) | 代码 | rc5-field | in-review | ISSUE-084 / BE-ISS084-RC5-T03 | 实际入口和职责 |
+| D-1350 | 2026-12-29 | [AI-ISS084-RC5-T04 交付](delivery/AI-ISS084-RC5-T04.md) | 交付 | rc5-field | in-review | ISSUE-084 / AI-ISS084-RC5-T04 | 统一事实判定与 R30阶段交付与限制 |
+| D-1351 | 2026-12-29 | [AI-ISS084-RC5-T04 代码](code/AI-ISS084-RC5-T04.md) | 代码 | rc5-field | in-review | ISSUE-084 / AI-ISS084-RC5-T04 | 实际入口和职责 |
+| D-1352 | 2026-12-29 | [BE-ISS084-RC5-T05 交付](delivery/BE-ISS084-RC5-T05.md) | 交付 | rc5-field | in-review | ISSUE-084 / BE-ISS084-RC5-T05 | 双锚点目录和确认阶段交付与限制 |
+| D-1353 | 2026-12-29 | [BE-ISS084-RC5-T05 代码](code/BE-ISS084-RC5-T05.md) | 代码 | rc5-field | in-review | ISSUE-084 / BE-ISS084-RC5-T05 | 实际入口和职责 |
+| D-1354 | 2026-12-29 | [AI-ISS084-RC5-T06 交付](delivery/AI-ISS084-RC5-T06.md) | 交付 | rc5-field | in-review | ISSUE-084 / AI-ISS084-RC5-T06 | RAG 数据状态与消费审计阶段交付与限制 |
+| D-1355 | 2026-12-29 | [AI-ISS084-RC5-T06 代码](code/AI-ISS084-RC5-T06.md) | 代码 | rc5-field | in-review | ISSUE-084 / AI-ISS084-RC5-T06 | 实际入口和职责 |
+| D-1356 | 2026-12-29 | [BE-ISS084-RC5-T07 交付](delivery/BE-ISS084-RC5-T07.md) | 交付 | rc5-field | in-review | ISSUE-084 / BE-ISS084-RC5-T07 | 偏离、追溯与正式产物阶段交付与限制 |
+| D-1357 | 2026-12-29 | [BE-ISS084-RC5-T07 代码](code/BE-ISS084-RC5-T07.md) | 代码 | rc5-field | in-review | ISSUE-084 / BE-ISS084-RC5-T07 | 实际入口和职责 |
+| D-1358 | 2026-12-29 | [INT-ISS084-RC5-T08 交付](delivery/INT-ISS084-RC5-T08.md) | 交付 | rc5-field | in-review | ISSUE-084 / INT-ISS084-RC5-T08 | 问题读取热点及分阶段性能度量阶段交付与限制 |
+| D-1359 | 2026-12-29 | [INT-ISS084-RC5-T08 代码](code/INT-ISS084-RC5-T08.md) | 代码 | rc5-field | in-review | ISSUE-084 / INT-ISS084-RC5-T08 | 实际入口和职责 |
+| D-1360 | 2026-12-29 | [RC5 离线验证](testing/iss084-rc5-field-verification.md) | 测试 | rc5-field | in-review | ISSUE-084 / RC5 | 阶段定向测试和真实环境边界 |
+
+| D-1361 | 2026-12-29 | [RC5 QA 阶段](testing/iss084-rc5-qa-stage.md) | 测试 | rc5-field | in-review | ISSUE-084 / QA-ISS084-RC5-T09 | 离线签署边界和兼容性复跑 |
+| D-1362 | 2026-12-29 | [RC5 PD 阶段](testing/iss084-rc5-pd-review.md) | 产品验收 | rc5-field | in-review | ISSUE-084 / QA-ISS084-RC5-T09 | 独立产品部分通过、不放行 |
+| D-1363 | 2026-12-29 | [RC5 QA 阶段交付](delivery/QA-ISS084-RC5-T09.md) | 交付 | rc5-field | in-review | ISSUE-084 / QA-ISS084-RC5-T09 | 全量 CI/真机及人工验收待完成 |

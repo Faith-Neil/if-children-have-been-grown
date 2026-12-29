@@ -1,0 +1,19 @@
+# BE-ISS084-RC5-T05 代码说明：双锚点目录和确认
+
+- Issue：[ISSUE-084](../../issues/ISSUE-084.md)
+- 交付：[交付记录](../delivery/BE-ISS084-RC5-T05.md)
+- 验证：[离线记录](../testing/iss084-rc5-field-verification.md)
+
+## 调用顺序及职责
+原评分镜像主干保留，已证显性服务锚点按原件顺序镜像并保留物理 ID；混合模式唯一主挂载及独立章，已有 score subitem 与原文匹配时明确绑定；现有 public mode 兼容，源模式单独显示。容量保留同一来源、成功批次映射，局部失败重试；确认前核对锚点覆盖和源版本、人工改目录不能吞原必须项。
+
+## 实际变更入口
+- `backend/bid-core/icg/domain/requirement_mirror_outline.py`
+- `backend/bid-core/icg/domain/technical_digest_outline.py`
+- `backend/bid-core/icg/domain/scoring_mirror_outline.py`
+- `backend/bid-core/icg/domain/technical_outline.py`
+- `backend/bid-core/icg/domain/outline_capacity.py`
+
+## 验证与限制
+原评分模式、容量、版本回归和新双锚点测试通过阶段定向；实际 DOCX 端到端合成测试及最新汇合待 QA 确认。
+未执行真实模型大纲、制造高密度负载、实际源 8 项；未证语义或真正歧义仍阻断。

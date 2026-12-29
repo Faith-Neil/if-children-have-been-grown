@@ -146,56 +146,43 @@ def build_trace_rows(state: Any, project: Any, workflow: dict, volumes: set[str]
 
     # 追溯表节正文定位同样以目录真实标题行作边界（Devin Review 终板修复2），
     # 内嵌编号小标题（如 1.1.1 巡检步骤）不再把本节误切为空节。
-    from icg.domain.technical_volume import outline_heading_markers as _ohm
-    trace_markers = _ohm(workflow.get("technical_outline") or {})
+    from icg.domain.response_finding import response_finding, obligation_identity
+    from icg.domain.deviation_renderer import _ledger_commitments, _merge_commitments
+    # Internal trace covers all eligible rows (including non-deviation
+    # obligations). Explicitly identify which rows appear in the Word table.
+    from icg.domain.technical_volume import _deviation_entries, complete_clause_text
+    deviation_ids = {str(row.get("id") or "") for _, row, _ in
+                     _deviation_entries({"scope": "technical", "mode": "all"}, workflow)}
     for number, req in enumerate(eligible, start=1):
         source = req.get("source") or {}
         file = files.get(source.get("file_id")) or {}
         chapter = chapters.get(req.get("chapter_id"))
         heading = heading_by_requirement.get(str(req.get("id") or "")) or {}
         chapter_content = chapter.content if chapter else ""
-        scoped_content = chapter_content
-        if heading and chapter_content:
-            from icg.domain.technical_volume import section_body
-            scoped_content = section_body(
-                chapter_content,
-                str(heading.get("number") or ""),
-                str(heading.get("title") or ""),
-                trace_markers,
-            )
-        from icg.domain.technical_response_distill import qualification_evidence_pending
-        from icg.domain.technical_volume import _content_response_detail
+        response_status, response_reason = "", ""
+        paragraph, text = None, ""
+        content_sha = ""
+        task_id = str(heading.get("task_id") or "")
         if str(req.get("scoring_volume") or req.get("volume") or "") == "price":
-            response_text, response_source = "价格项（商务报价表核验，不参与技术正文提炼）", "unavailable"
+            response_text = "价格项（商务报价表核验，不参与技术正文提炼）"
+            response_reason = "价格项，不适用技术正文核验"
         elif document_volume(req) == "business":
-            response_text, response_source = "待人工核验（商务分册及相应证明材料）", "unavailable"
-        elif not heading:
-            # Pre-outline workflows can explicitly attach a row to its committed
-            # chapter. This is still the current body SSOT, not historical or
-            # cross-section fallback. Never do this for an existing RC4 outline
-            # (including a failed/empty plan) whose explicit mount is missing.
+            response_text = "待人工核验（商务分册及相应证明材料）"
+            response_status, response_reason = "pending_review", "商务证据需核验"
+        else:
             legacy_chapter = (
                 workflow.get("technical_outline") is None
                 and not workflow.get("plan_validation")
                 and chapter is not None
                 and getattr(chapter, "volume", None) == "technical"
             )
-            if legacy_chapter:
-                response_text, response_source = _content_response_detail(chapter_content, {}, req)
-            else:
-                response_text, response_source = "待人工核验（条款尚未分配响应章节）", "unavailable"
-        else:
-            response_text, response_source = _content_response_detail(scoped_content, {}, req)
-        if qualification_evidence_pending(workflow, req):
-            response_text, response_source = "待人工核验（资质或业绩依据待补）", "unavailable"
-        paragraph, text = None, ""
-        if response_source == "matched":
-            from icg.domain.technical_volume import _response_units, _shape_response_sentence
-            paragraph, text = next(((index, line) for index, line in enumerate(scoped_content.splitlines(), 1)
-                if any(_shape_response_sentence(unit["response"], str(req.get("text") or "")) == response_text
-                       for unit in _response_units(line))), (None, ""))
-        else:
-            paragraph, text = None, ""
+            finding = response_finding(workflow, chapter_content, heading, req, legacy=legacy_chapter)
+            response_text = finding.response
+            if finding.source == "matched":
+                response_text = _merge_commitments(response_text, _ledger_commitments(workflow, req, finding.body))
+            response_status, response_reason = finding.status or "", finding.reason
+            paragraph, text = finding.paragraph, finding.excerpt
+            content_sha = finding.content_sha
         evidence = []
         # Linked materials are metadata, not verified claims. Display only actual
         # current-response citations backed by a same-company library record.
@@ -261,6 +248,18 @@ def build_trace_rows(state: Any, project: Any, workflow: dict, volumes: set[str]
             owner_name,
             req.get("confirmed_by_name") or "",
             STATUS_NAMES.get(req.get("status"), req.get("status") or ""),
+            response_reason,
+            {"comply": "无偏离", "exceed": "正偏离", "deviate": "负偏离",
+             "not_applicable": "不适用", "pending_review": "待人工核验"}.get(response_status, ""),
+            str(req.get("id") or ""),
+            task_id,
+            content_sha,
+            getattr(chapter, "revision", "") if chapter else "",
+            str(source.get("quote") or ""),
+            "、".join(dict.fromkeys(snippets)),
+            obligation_identity(workflow, req),
+            complete_clause_text(req) if str(req.get("id") or "") in deviation_ids else "",
+            "技术偏离表及内部追溯" if str(req.get("id") or "") in deviation_ids else "内部追溯",
         ]
         foreign = list(workflow.get("foreign_entity_names") or [])
         if foreign:
@@ -271,7 +270,8 @@ def build_trace_rows(state: Any, project: Any, workflow: dict, volumes: set[str]
 
 
 HEADER = ["序号", "招标条款", "所属文件", "页码", "条款类别", "响应方式与要点", "所在分册", "对应章节", "段落",
-          "证据（版本）", "知识片段来源", "负责人", "确认人", "条款状态"]
+          "证据（版本）", "知识片段来源", "负责人", "确认人", "条款状态",
+          "偏离说明", "当前响应状态", "条款ID", "任务ID", "正文SHA256", "正文版本", "原文摘录", "实际消费且引用切片", "源义务标识", "偏离表条款原文", "输出范围"]
 
 
 def trace_sheets(project: Any, rows: list[list[object]], *, scope: str, generated_at: str) -> list[dict]:
@@ -282,4 +282,4 @@ def trace_sheets(project: Any, rows: list[list[object]], *, scope: str, generate
         HEADER,
     ]
     return [{"name": "响应追溯表", "rows": head + rows, "header_rows": 4,
-             "widths": [6, 48, 18, 6, 12, 40, 10, 22, 6, 28, 18, 12, 12, 10]}]
+             "widths": [6, 48, 18, 6, 12, 40, 10, 22, 6, 28, 18, 12, 12, 10, 30, 14, 22, 22, 32, 10, 44, 30, 26, 44, 18]}]

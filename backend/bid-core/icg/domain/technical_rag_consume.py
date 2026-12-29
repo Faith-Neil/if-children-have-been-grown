@@ -308,7 +308,7 @@ def _product_scope(entry: dict, workflow: dict | None) -> tuple[set[str], set[st
     if points:
         return points, vocabulary, "section_points"
     neutral = re.search(r"沟通|汇报|会议|人员|团队|岗位|组织|保密|知识产权|制度|商务|承诺函|质量管理|服务管理", title)
-    technical = re.search(r"技术|架构|总体|巡检|运维|监控|故障|应急|抢修|备份|恢复|迁移|实施|部署|培训|验收|交付|维护", title)
+    technical = re.search(r"技术|架构|总体|巡检|运维|监控|故障|应急|抢修|备份|恢复|迁移|实施|部署|培训|验收|交付|维护|日志|健康检查|性能|调优|维保|维修|原厂支持|补丁", title)
     if (technical and not neutral) or (len(project) == 1 and not neutral):
         return project, vocabulary, "trusted_project_scope" if project else "no_trusted_product"
     return set(), vocabulary, "generic_only_neutral_or_unbound"
@@ -346,6 +346,36 @@ def _product_rank(chunk: dict, target: set[str], vocabulary: set[str], entry: di
     return rank, int(_theme_match(blob, entry))
 
 
+def _diverse_product_order(chunks: list[dict], target: set[str], vocabulary: set[str]) -> list[dict]:
+    """Prefer distinct, actually named products before same-product repeats.
+
+    Only already-eligible candidates are ranked; never create coverage or authorize a
+    product based on a generic method. Stable tie-breaking preserves the caller's
+    relevance ranking. Missing products stay missing.
+    """
+    if len(target) < 2:
+        return list(chunks)
+    pending = list(chunks)
+    first: list[dict] = []
+    covered: set[str] = set()
+    while pending and covered != target:
+        best_index = -1
+        best_gain = 0
+        for i, chunk in enumerate(pending):
+            if _product_rank(chunk, target, vocabulary, {})[0] != 3:
+                continue
+            markers = _product_markers(str(chunk.get("content") or chunk.get("text") or ""), vocabulary)
+            gain = len((markers & target) - covered)
+            if gain > best_gain:
+                best_index, best_gain = i, gain
+        if best_index < 0:
+            break
+        chunk = pending.pop(best_index)
+        covered |= _product_markers(str(chunk.get("content") or chunk.get("text") or ""), vocabulary) & target
+        first.append(chunk)
+    return [*first, *pending]
+
+
 def _as_chunk(original: Any) -> dict:
     if isinstance(original, dict):
         return original
@@ -380,6 +410,20 @@ def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | Non
     # Product-specific material competes before the budget is consumed; tender is never filtered.
     candidates.sort(key=lambda c: _product_rank(c, target, vocabulary, section_entry)
                     if retrieved_chunk_dataset_kind(c) in ("materials", "history") else (0, 0), reverse=True)
+    # The material budget is shared by all eligible products, not monopolized
+    # by a single high-ranked product's longest slice.
+    material_pool = [c for c in candidates if retrieved_chunk_dataset_kind(c) == "materials"
+                     and str(c.get("dataset_kind") or "") != "fault_cases"]
+    material_order = _diverse_product_order(material_pool, target, vocabulary)
+    iterator = iter(material_order)
+    candidates = [next(iterator) if retrieved_chunk_dataset_kind(c) == "materials"
+                  and str(c.get("dataset_kind") or "") != "fault_cases" else c for c in candidates]
+    selected_product_content: set[str] = set()
+    available_products = set().union(*(
+        _product_markers(str(c.get("content") or c.get("text") or ""), vocabulary) & target
+        for c in material_pool if _product_rank(c, target, vocabulary, section_entry)[0] == 3
+        and not is_low_information_fragment(str(c.get("content") or c.get("text") or ""))
+    ))
     for original in candidates:
         chunk = copy.deepcopy(original)
         product_rank = _product_rank(chunk, target, vocabulary, section_entry)
@@ -466,6 +510,17 @@ def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | Non
             continue
         if decision == "used":
             count_cap, block_cap, group_cap = GROUP_CAPS[kind]
+            if kind == "materials" and len(available_products) > 1:
+                own_products = _product_markers(content, vocabulary) & target
+                additional_products = available_products - selected_product_content - own_products
+                remaining_slots = count_cap - len(selected[kind])
+                remaining_chars = group_cap - group_chars[kind]
+                if own_products - selected_product_content and remaining_chars > 0:
+                    block_cap = min(block_cap, remaining_chars)
+                if additional_products and remaining_slots > 1 and remaining_chars > 1:
+                    # Reserve a proportional share for another named product, without
+                    # increasing the existing token budget or weakening the hard gate.
+                    block_cap = min(block_cap, remaining_chars // 2)
             content = _trim(content, block_cap)
             chunk["content"] = content
             if len(selected[kind]) >= count_cap or group_chars[kind] + len(content) > group_cap:
@@ -473,7 +528,13 @@ def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | Non
         if decision == "used":
             selected[kind].append(chunk)
             group_chars[kind] += len(str(chunk.get("content") or ""))
-        audit_row = {"kind": kind, "name": name, "chunk_id": cid[:8], "source_chunk_id": cid, "chars": len(content), "decision": decision, "product_scope_reason": scope_reason}
+            if kind == "materials":
+                selected_product_content |= _product_markers(content, vocabulary) & target
+        audit_row = {"kind": kind, "dataset_kind": raw_kind, "name": name,
+                     "document_id": str(chunk.get("document_id") or ""),
+                     "chunk_id": cid[:8], "source_chunk_id": cid, "chars": len(content), "decision": decision,
+                     "product_scope_reason": scope_reason,
+                     "content_products": sorted(_product_markers(content, vocabulary) & target)}
         if cross_domain and cross_domain.get("stripped"):
             audit_row["cross_domain_stripped"] = len(cross_domain.get("stripped") or [])
             audit_row["foreign_terms"] = list(cross_domain.get("removed_terms") or [])[:8]
@@ -532,7 +593,11 @@ def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | Non
             chunk["content"] = content
             selected["history"].append(chunk)
             group_chars["history"] += len(content)
-        audit_row = {"kind": "history", "name": name, "chunk_id": cid[:8], "source_chunk_id": cid, "chars": len(content), "decision": decision, "product_scope_reason": scope_reason}
+        audit_row = {"kind": "history", "dataset_kind": str(chunk.get("dataset_kind") or "history"), "name": name,
+                     "document_id": str(chunk.get("document_id") or ""),
+                     "chunk_id": cid[:8], "source_chunk_id": cid, "chars": len(content), "decision": decision,
+                     "product_scope_reason": scope_reason,
+                     "content_products": sorted(_product_markers(content, vocabulary) & target)}
         if chunk.get("_cross_domain_stripped"):
             audit_row["cross_domain_stripped"] = chunk.get("_cross_domain_stripped")
             audit_row["foreign_terms"] = list(chunk.get("_foreign_terms") or [])
@@ -554,16 +619,20 @@ def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | Non
     for chunk, name, cid, content in sorted(fault_pending, key=lambda item: (item[0].get("_product_match_rank", (0, 0)), float(item[0].get("score") or 0)), reverse=True):
         content = _trim(content, GROUP_CAPS["materials"][1])
         if fault_count >= GROUP_CAPS["materials"][0] or fault_used + len(content) > fault_cap:
-            injected.append({"kind": "materials", "name": name, "chunk_id": cid[:8], "source_chunk_id": cid,
-                             "chars": len(content), "decision": "budget_fault_cap"})
+            injected.append({"kind": "materials", "dataset_kind": "fault_cases", "name": name,
+                             "document_id": str(chunk.get("document_id") or ""), "chunk_id": cid[:8], "source_chunk_id": cid,
+                             "chars": len(content), "decision": "budget_fault_cap", "product_scope_reason": scope_reason,
+                             "content_products": sorted(_product_markers(content, vocabulary) & target)})
             continue
         chunk["content"] = content
         selected["materials"].append(chunk)
         group_chars["materials"] += len(content)
         fault_used += len(content)
         fault_count += 1
-        injected.append({"kind": "materials", "name": name, "chunk_id": cid[:8], "source_chunk_id": cid,
-                         "chars": len(content), "decision": "used"})
+        injected.append({"kind": "materials", "dataset_kind": "fault_cases", "name": name,
+                         "document_id": str(chunk.get("document_id") or ""), "chunk_id": cid[:8], "source_chunk_id": cid,
+                         "chars": len(content), "decision": "used", "product_scope_reason": scope_reason,
+                         "content_products": sorted(_product_markers(content, vocabulary) & target)})
     return selected, injected
 
 

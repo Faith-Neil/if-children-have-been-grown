@@ -370,7 +370,7 @@ def normalize_rejection_pair(text: str, quote: str) -> tuple[str, str]:
 # ---- ISSUE-069 T01：确定性评分表抽取（表头状态机） ----
 # 抽取器版本：解析逻辑升级时递增，随 workflow 落盘供 parse_review 提示重解析。
 # tech-extract-3：列感知评分表解析（裸数字分值列/跨页续表/一格一行）+ 角色锚定身份抽取（ISSUE-076）。
-EXTRACTOR_VERSION = "tech-extract-3"
+EXTRACTOR_VERSION = "tech-extract-4"
 
 _SCORE_PAREN = re.compile(r"[（(]\s*(\d+(?:\.\d+)?)\s*分(?!贝)\s*[）)]")
 _SCORE_RANGE = re.compile(r"(\d+(?:\.\d+)?)\s*[-~～—]\s*(\d+(?:\.\d+)?)\s*分(?!贝)")
@@ -1722,6 +1722,38 @@ def apply_technical_extract(
         clauses = mounts + miss_patch(regex_clauses, model_clauses)
     else:
         clauses = regex_clauses
+    # Explicit service requirements and independent hard obligations are
+    # source-backed first-class rows, not model summaries or score placeholders.
+    # The extraction map is checked against the full pages before any scoring
+    # deduplication, so a same-named score row cannot consume the service row.
+    from icg.domain.technical_source_map import anchor_matches_source, scan_requirement_anchors, is_structural_requirement_heading
+    source_anchors = scan_requirement_anchors(pages, file_id)
+    retained = []
+    for candidate in clauses:
+        if (candidate.kind != "scoring" and is_structural_requirement_heading(candidate.quote)
+                and 1 <= candidate.page <= len(pages)
+                and str(candidate.quote).strip() in (line.strip() for line in pages[candidate.page - 1].splitlines())):
+            continue
+        source_probe = {"file_id": file_id, "page": candidate.page, "quote": candidate.quote}
+        matches = [anchor for anchor in source_anchors if anchor_matches_source(anchor, source_probe, pages)]
+        # Repeated exact source quotes are still fully replaced by the distinct
+        # physical anchor rows. A model quote with no unique source is not
+        # assigned arbitrarily to either occurrence.
+        identical = [anchor for anchor in source_anchors if anchor["page"] == candidate.page
+                     and anchor["quote"] == str(candidate.quote).strip()]
+        if len(matches) != 1 and not identical:
+            retained.append(candidate)
+    for anchor in source_anchors:
+        if anchor.get("heading_only"):
+            # This title is a structural source anchor, not a second obligation.
+            # Its real child prose provides the requirement IDs in the map.
+            continue
+        retained.append(TechnicalClause(
+            text=anchor["text"], page=anchor["page"], quote=anchor["quote"], kind="spec",
+            number=anchor["number"], extract_source="source_requirement_anchor",
+            extra={"requirement_anchor": anchor},
+        ))
+    clauses = retained
     scoring_clauses = _filter_model_rejected_objective(scoring_clauses, payload)
     # ISSUE-069：确定性评分表抽取与模型/正则结果按事项去重合并（已有优先，确定性补漏），
     # 模型超时或正则误杀时评分项仍进入矩阵。
@@ -1752,6 +1784,8 @@ def apply_technical_extract(
         text_key = _matter_key(clause.text)
 
         def _exact_hit(candidate) -> bool:
+            if candidate.extra.get("requirement_anchor"):
+                return False
             ekey = _matter_key(candidate.extra.get("score_item") or candidate.text)
             etext = _matter_key(candidate.text)
             return bool((key and key in (ekey, etext)) or (text_key and text_key in (ekey, etext)))
@@ -1807,7 +1841,7 @@ def apply_technical_extract(
             # 禁止跨页劫持普通技术条款；每行至多补全一个评分项，独立子项不折叠。
             for existing in clauses:
                 etext = _matter_key(existing.text)
-                placeholder = not existing.extra.get("score_item") and existing.extra.get("score") is None
+                placeholder = not existing.extra.get("requirement_anchor") and not existing.extra.get("score_item") and existing.extra.get("score") is None
                 same_table = existing.page is not None and clause.page is not None and existing.page == clause.page
                 if placeholder and same_table and key and len(key) >= 4 and key in etext:
                     target = existing
@@ -1954,6 +1988,8 @@ def apply_technical_extract(
             "file_id": file_id, "page": clause.page, "quote": clause.quote,
             "kind": clause.kind, "chunk_id": chunk_id,
         }
+        if clause.extra.get("requirement_anchor"):
+            source["requirement_anchor"] = clause.extra["requirement_anchor"]
         if clause.extra.get("scoring_physical_row"):
             source["scoring_physical_row"] = {"file_id": file_id, **clause.extra["scoring_physical_row"]}
         if clause.kind == "scoring" and _valid_score_value(clause.extra.get("score")):
@@ -1982,6 +2018,26 @@ def apply_technical_extract(
                 if not matter or not key:
                     continue
                 for row in rows:
+                    row_source = row.get("source") or {}
+                    candidate_anchor = source.get("requirement_anchor")
+                    row_anchor = row_source.get("requirement_anchor")
+                    if candidate_anchor or row_anchor:
+                        # Actual score rows and source-anchored service requirements
+                        # are separate entities even where their titles coincide.
+                        if clause.kind == "scoring" or row.get("section_kind") == "scoring":
+                            continue
+                        if candidate_anchor and row_anchor:
+                            if candidate_anchor["id"] == row_anchor["id"]:
+                                return row
+                            continue
+                        if candidate_anchor:
+                            if anchor_matches_source(candidate_anchor, row_source, pages):
+                                return row
+                            continue
+                        if row_anchor:
+                            if anchor_matches_source(row_anchor, source, pages):
+                                return row
+                            continue
                     if str(matter) == key:
                         row_identity = (row.get("source") or {}).get("scoring_physical_row")
                         identity = source.get("scoring_physical_row")
@@ -2008,6 +2064,18 @@ def apply_technical_extract(
                 sources.append(source)
             if source.get("scoring_physical_row") and not (hit.get("source") or {}).get("scoring_physical_row"):
                 hit["source"] = dict(source)
+            if source.get("requirement_anchor") and not (hit.get("source") or {}).get("requirement_anchor"):
+                hit["source"] = dict(source)
+                if not hit.get("manually_edited") and hit.get("status") != "confirmed":
+                    hit["text"] = clause.text
+                    hit["matter_key"] = key
+                    hit["section_path"] = [clause.number] if clause.number else []
+                    route = source["requirement_anchor"]["volume"]
+                    hit["volume"] = route
+                    hit["category"] = route
+                    # This exact full source displaces the old fragment.
+                    for stale_key in ("clause_cleaned", "clause_fragment", "fragment_reason", "source_fragment", "extracted_summary"):
+                        hit.pop(stale_key, None)
             if clause.kind == "scoring" and hit.get("section_kind") != "scoring":
                 hit["text"] = clause.text
                 hit["section_kind"] = "scoring"
@@ -2037,11 +2105,12 @@ def apply_technical_extract(
             sources.append(source_entry)
         if (source.get("page"), source.get("quote")) not in seen_source_keys:
             sources.insert(0, source)
+        source_volume = (source.get("requirement_anchor") or {}).get("volume") or "technical"
         row = {
             "id": new_id("req"),
             "text": clause.text,
-            "category": "technical",
-            "volume": "technical",
+            "category": source_volume,
+            "volume": source_volume,
             "chapter_id": None,
             "status": "pending",
             "response": "",

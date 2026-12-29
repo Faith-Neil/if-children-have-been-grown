@@ -189,6 +189,15 @@ def plan_merges(rows: list[dict], category_of: Callable[[dict], str]) -> dict:
     suggestions: list[tuple[str, str, float]] = []
     for bucket in buckets.values():
         for a, b in _candidate_pairs(bucket, norms):
+            # RC5 explicit source anchors are physically distinct obligations,
+            # even if text is repeated or resembles a scoring representative.
+            # This also protects them after technical extraction, in the common
+            # parse post-processing path used by the actual HTTP endpoint.
+            anchor_a = (a.get("source") or {}).get("requirement_anchor")
+            anchor_b = (b.get("source") or {}).get("requirement_anchor")
+            if anchor_a or anchor_b:
+                if not (anchor_a and anchor_b and anchor_a.get("id") == anchor_b.get("id")):
+                    continue
             # ISSUE-084 §3.2：评分行分组必须纳入 scoring_volume——技术部分与商务/价格部分
             # 同名同分的评分行（如两侧各一条 4 分团队配置）是独立评标对象，
             # 绝不合并拒收、也不互给合并建议；任一方缺省（非评分行）不拦截。

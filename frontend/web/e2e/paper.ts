@@ -7,6 +7,9 @@ export function paper(page: Page): Locator {
 }
 
 export async function replacePaper(page: Page, text: string) {
+  // A visible held wrapper can precede the actual permission/busy transition. Wait for the
+  // same editable state actual typing requires; the replacement event must not bypass it.
+  await expect(paper(page)).toHaveAttribute('contenteditable', 'true');
   const sheet = page.locator('[data-testid="paper-editor"]');
   await sheet.evaluate((node, value) => {
     node.dispatchEvent(new CustomEvent('icg-set-markdown', { detail: value }));

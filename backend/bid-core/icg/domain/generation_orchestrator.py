@@ -754,7 +754,13 @@ class GenerationOrchestratorMixin:
                     "revision": saved.get("revision"), "failed": list(result.get("failed") or []),
                 })
             except Exception as exc:
-                message = getattr(exc, "message", None) or str(exc) or "本节生成失败"
+                from icg.infra.safe_diagnostics import redact_text, safe_exception
+                if isinstance(exc, DomainError):
+                    message = redact_text(exc.message, (principal.session_token,))
+                else:
+                    import logging
+                    logging.getLogger(__name__).error("generation failed: %s", safe_exception(exc))
+                    message = f"本节生成失败（{type(exc).__name__}）"
                 if isinstance(exc, DomainError) and exc.code == "NOT_FOUND":
                     # 任务执行身份下会话过期不再阻断写回；NOT_FOUND 只可能是项目被删、
                     # 跨公司/被移出成员或发起人账号被停用锁定——如实区分权限事实，不混为会话问题。

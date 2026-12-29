@@ -1220,52 +1220,90 @@ def _collect_commitments(workflow: dict, sections: list[dict], groups: dict, *, 
         )
 
 
-def _empty_datasets_from_rag(rag: dict | None) -> set[str]:
+# Old persisted "dataset_empty" means only that the old retrieval path yielded no
+# result. No remote document/chunk count was observed, even in those snapshots.
+_RAG_GAP_STATES = {
+    "empty": ("dataset_empty", "旧记录未返回可用依据，未证实远端库为空"),
+    "dataset_empty": ("dataset_empty", "旧记录未返回可用依据，未证实远端库为空"),
+    "local_no_synced_documents": ("rag_local_registry", "本地没有可检索的已同步文档，远端库状态尚未核实"),
+    "configuration_missing": ("rag_retrieval_failed", "知识库连接配置缺失"),
+    "query_empty": ("rag_retrieval_failed", "本节检索词缺失"),
+    "access_denied": ("rag_retrieval_failed", "检索访问受限"),
+    "stale_document_ids": ("rag_local_registry", "本地文档标识与远端不一致，需核对同步状态"),
+    "no_eligible_hits": ("rag_no_eligible", "检索结果没有通过适用性或证据资格过滤的资料"),
+    "no_retrieval_hits": ("rag_no_hits", "本次检索未召回结果，不能据此判定知识库为空"),
+    "unclassified_empty": ("rag_no_hits", "本次未返回资料，检索是否执行尚不可确认"),
+    "unclassified_failure": ("rag_retrieval_failed", "检索返回未分类失败"),
+    "retrieval_timeout": ("rag_retrieval_failed", "知识库检索超时"),
+    "retrieval_not_found": ("rag_retrieval_failed", "知识库检索返回404，需核对接口、数据集标识及访问权限"),
+    "retrieval_access_denied": ("rag_retrieval_failed", "知识库检索访问受限"),
+    "retrieval_http_error": ("rag_retrieval_failed", "知识库检索接口异常"),
+    "retrieval_business_error": ("rag_retrieval_failed", "知识库检索服务返回业务错误"),
+    "retrieval_connection_error": ("rag_retrieval_failed", "知识库连接失败"),
+    "retrieval_response_error": ("rag_retrieval_failed", "知识库响应格式异常"),
+    "retrieval_error": ("rag_retrieval_failed", "知识库检索异常"),
+}
+
+
+def _library_states_from_rag(rag: dict | None) -> dict[str, str]:
     rag = rag or {}
-    found: set[str] = set()
+    found: dict[str, str] = {}
     statuses = rag.get("datasets_status") or {}
     if isinstance(statuses, dict):
         for kind, status in statuses.items():
-            value = status
-            if isinstance(status, dict):
-                value = status.get("status") or status.get("state")
-            if str(value or "") == "empty" and str(kind or ""):
-                found.add(str(kind))
-    degraded = str(rag.get("degraded_reason") or "")
-    if degraded.startswith("dataset_empty:"):
-        found.add(degraded.split(":", 1)[1])
-    for item in rag.get("degraded_datasets") or []:
-        text = str(item or "")
-        if text.startswith("dataset_empty:"):
-            found.add(text.split(":", 1)[1])
-    return {item for item in found if item}
+            value = (status.get("status") or status.get("state")) if isinstance(status, dict) else status
+            if kind and value:
+                found[str(kind)] = str(value)
+    degraded = [rag.get("degraded_reason"), *(rag.get("degraded_datasets") or [])]
+    for item in degraded:
+        state, sep, kind = str(item or "").partition(":")
+        if sep and kind and state in _RAG_GAP_STATES:
+            # Stronger later precise states replace historical ambiguous ones.
+            if kind not in found or found[kind] in ("empty", "ok", "missing"):
+                found[kind] = state
+    # Authoritative fresh route outcomes override inherited summaries.
+    for route in rag.get("routes") or []:
+        if isinstance(route, dict) and route.get("route") and route.get("result_state"):
+            found[str(route["route"])] = str(route["result_state"])
+    return found
 
 
 def _collect_empty_libraries(workflow: dict, sections: list[dict], groups: dict) -> None:
     tasks = workflow.get("response_tasks") or {}
     audits = list(workflow.get("technical_rag_audit") or [])
-    empty: dict[str, list[dict]] = {}
+    gaps: dict[tuple[str, str], list[dict]] = {}
     for section in sections:
         heading = section.get("heading") or {}
         task = tasks.get(heading.get("task_id")) or {}
-        kinds = _empty_datasets_from_rag(task.get("rag") or {})
+        kinds = _library_states_from_rag(task.get("rag") or {})
         section_key = str(section.get("key") or "")
+        matching_ids = {str(heading.get("task_id") or ""), section_key} - {""}
         for audit in audits:
-            if str(audit.get("task_id") or "") not in {str(heading.get("task_id") or ""), section_key}:
+            if str(audit.get("task_id") or "") in matching_ids:
+                kinds.update(_library_states_from_rag(audit))
+        for kind, state in kinds.items():
+            if state not in _RAG_GAP_STATES:
                 continue
-            kinds.update(_empty_datasets_from_rag(audit))
-        for kind in sorted(kinds):
-            empty.setdefault(kind, [])
-            if section not in empty[kind]:
-                empty[kind].append(section)
-    for kind, refs in sorted(empty.items()):
-        detail = f"{kind} 库本次检索为空；涉及 {len(refs)} 个章节，需补充企业资料或确认可写口径"
+            # Historical material is optional reference, not evidence of capability.
+            # Normal absence need not become a mandatory supplement warning; errors remain visible.
+            if kind == "history" and state in {"no_eligible_hits", "no_retrieval_hits", "unclassified_empty", "local_no_synced_documents"}:
+                continue
+            refs = gaps.setdefault((kind, state), [])
+            if section not in refs:
+                refs.append(section)
+    labels = {"products": "产品资料", "manuals": "技术手册", "fault_cases": "故障案例",
+              "history": "历史标书", "materials": "企业资料", "tender": "本标资料"}
+    for (kind, state), refs in sorted(gaps.items()):
+        root, explanation = _RAG_GAP_STATES[state]
+        label = labels.get(kind, "知识资料")
+        action_label = "打开知识库核对配置或同步" if root in {"rag_retrieval_failed", "rag_local_registry"} else "打开企业资料库核对依据"
         _add_group_item(
             groups,
-            category="manual_completion", root_cause="dataset_empty", fact_key=f"library.{kind}",
-            section=_VOLUME_SECTION, quote=f"{kind} 库为空", detail=detail,
-            action=_action("open_library", "打开企业资料库补充材料", kind),
-            identity=f"empty-library|{kind}",
+            category="manual_completion", root_cause=root, fact_key=f"library.{kind}",
+            section=_VOLUME_SECTION, quote=f"{label}：{explanation}",
+            detail=f"{explanation}；涉及 {len(refs)} 个章节，需核对依据后确认可写口径",
+            action=_action("open_library", action_label, kind),
+            identity=f"library-gap|{kind}|{state}",
             section_refs=refs,
         )
 

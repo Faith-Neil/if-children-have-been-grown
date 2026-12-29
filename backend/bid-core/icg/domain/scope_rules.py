@@ -234,20 +234,38 @@ class NumericCommitment(NamedTuple):
     end: int
 
 
-_HARD_PROMISE = re.compile(r"承诺|保证|保障.*达到|确保.*达到|赔偿|不少于|不低于|不超过|最长|最短|须在|必须在|免费")
+_HARD_PROMISE = re.compile(r"承诺|保证|保障.*达到|确保.*达到|赔偿|不少于|不低于|不超过|最长|最短|须在|必须在|免费|对外(?:承诺|保证)")
 _ENGINEERING = re.compile(r"阈值|告警|水位|CPU|内存|磁盘|存储空间|使用率|利用率|缓存|队列|连接池|采样|重试|轮询|超时参数|慢查询|锁等待|日志保留|监控指标|负载|压测|配置项|可配置|参考值|示例", re.I)
 _EXAMPLE = re.compile(r"示例|例如|举例|假设|模拟|样例|仅供参考|参考值")
 _BACKGROUND = re.compile(r"历史平均|过往记录|背景数据|现状|既有|招标原文|采购要求|上年度")
-_SLA = re.compile(r"SLA|响应|受理|应答|到场|抵达|恢复(?:服务|业务|系统|运行)?|排除故障|故障修复", re.I)
+_SLA = re.compile(r"SLA|RTO|响应|受理|应答|到场|抵达|恢复(?:服务|业务|系统|运行)?|排除故障|故障修复", re.I)
 _STAFF = re.compile(r"驻场|驻点|人员|人数|团队|工程师|项目经理|项目负责人|技术负责人|技术主管|技术员|人力|派遣|工作人员")
 _WARRANTY = re.compile(r"质保|保修|维保期|保固")
 _DURATION = re.compile(r"服务期|服务期限|工期|履约期|服务周期|交付|交货|完工|上线|验收|驻场|驻点")
-_FREQUENCY = re.compile(r"巡检|巡查|培训|演练|备份|会议|回访|报告|检查|服务|考核")
+_FREQUENCY = re.compile(r"巡检|巡查|培训|演练|备份|会议|回访|报告|检查|服务|考核|驻场|驻点|每(?:日|天|周|月|季(?:度)?|半年|年)|次\s*/(?:日|天|周|月|季(?:度)?|半年|年)")
 _PERCENT_COMMITMENT = re.compile(r"可用率|可用性|满意度|成功率|通过率|达成率|合格率|修复率|履约率|完成率|赔偿|违约")
 
 
 def _number_semantic(context: str, unit: str) -> str:
     hard = bool(_HARD_PROMISE.search(context))
+    # Comparators are commitments only in a delivery/metric context, not simply
+    # when attached to any engineering parameter. Explicit conditional examples
+    # remain references unless the same sentence promises an external result.
+    explicit_reference = bool(_EXAMPLE.search(context) or re.search(r"建议|可配置|(?:配置|参数|技术|工程)参考|供参考|按实际(?:情况|配置)|内部(?:目标|参考)", context))
+    if explicit_reference and not re.search(r"承诺|保证|赔偿|须在|必须|免费|对外|履约", context):
+        hard = False
+    bounded = bool(re.search(r"≤|≥|[<>]=?|以内|内(?:响应|恢复|闭环|完成)|不超过|不少于|不低于", context))
+    if unit in ("毫秒", "秒", "分钟", "小时", "工作日", "日", "周", "月", "年"):
+        if re.search(r"日志(?:存储|留存|保留|归档)|(?:保留|留存|存储)日志", context) and (hard or (bounded and not explicit_reference)):
+            return "retention"
+        if re.search(r"闭环|结案", context) and (hard or (bounded and not explicit_reference)):
+            return "closure"
+        if re.search(r"RTO", context, re.I) and (hard or not explicit_reference):
+            return "rto"
+        if re.search(r"响应(?:时间|时延)|查询(?:时间|时延)|系统(?:时延|延迟)|延迟|时延", context) and (hard or (bounded and not explicit_reference)):
+            # Performance latency is not a fault-response SLA.
+            if not re.search(r"故障|报修|服务请求|到场|恢复", context):
+                return "latency"
     if unit == "人" and _STAFF.search(context):
         return "staff"
     if unit in ("台", "套") and re.search(r"资产|设备|主机|服务器|存储|交换机|路由器|数据库|系统", context):
@@ -260,6 +278,8 @@ def _number_semantic(context: str, unit: str) -> str:
         if _DURATION.search(context) and not _SLA.search(context):
             return "duration"
         if _SLA.search(context):
+            if explicit_reference and not hard and not re.search(r"履约|服务承诺|必须|须在", context):
+                return "engineering_reference"
             if _ENGINEERING.search(context) and not hard and not re.search(r"SLA|服务响应|故障响应|到场|抵达|故障恢复|业务恢复", context, re.I):
                 return "engineering_reference"
             if _EXAMPLE.search(context) and not hard and not re.search(r"履约|服务承诺|必须|须在", context):
@@ -338,7 +358,7 @@ def numeric_commitments(text: str, *, admission_sla: bool = False) -> list[Numer
         cn = re.escape("".join(_CN_NUM))
         boundary = r"(?:(?<![0-9.])(?=\d)|(?<![0-9." + cn + r"])(?=[" + cn + r"]))"
         pattern = re.compile(boundary + r"(" + _NUM + r")\s*"
-                             r"(毫秒|秒|分钟|小时|钟头|个工作日|工作日|自然日|天|日|周|个月|月|年|次|人|名|台|套|%|％|课时)")
+                             r"(毫秒|秒|ms(?![A-Za-z])|s(?![A-Za-z])|分钟|小时|钟头|个工作日|工作日|自然日|天|日|周|个月|月|年|次|人|名|台|套|%|％|课时)")
     for match in pattern.finditer(clean):
         value, unit = match.group(1), match.group(2)
         if unit == "年" and _YEAR.match(value):
@@ -349,13 +369,13 @@ def numeric_commitments(text: str, *, admission_sla: bool = False) -> list[Numer
         left = re.split(r"[。；;，,！？!?\n|]", prefix)[-1]
         right = re.split(r"[。；;，,！？!?\n|]", suffix, maxsplit=1)[0]
         context = left[-36:] + match.group(0) + right[:36]
-        if not (left + right).strip():
+        if not (left + right).strip() or re.fullmatch(r"\s*(?:≤|≥|[<>]=?|不超过|不少于|不低于|最多|至少)?\s*(?:以内|以上|以下)?\s*", left + right):
             cells = prefix.rsplit("\n", 1)[-1].split("|")
             if len(cells) >= 2 and not _NUMBER_UNIT.search(cells[-2]):
                 context = cells[-2].strip() + " " + context
         normalized_unit = _UNIT_NORMAL.get(unit, unit)
-        if unit == "钟头":
-            normalized_unit = "小时"
+        if unit in ("钟头", "ms", "s"):
+            normalized_unit = {"钟头": "小时", "ms": "毫秒", "s": "秒"}[unit]
         semantic = _number_semantic(context, normalized_unit)
         if admission_sla:
             # Admission only: do not change R30's public classification semantics.
@@ -412,9 +432,13 @@ def _value_added(workflow: dict, chapter_id: str) -> bool:
 
 
 def _system_chapter(workflow: dict, chapter: Any) -> bool:
-    from .outline_plan import infer_chapter_type
-    meta = (workflow.get("outline_plans") or {}).get(chapter.id) or {}
-    return infer_chapter_type(chapter.title, meta.get("chapter_type")) == "system"
+    # Only a recorded, deterministic, unchanged system-generated result is
+    # exempt. Titles such as “系统架构” and inferred/explicit type labels are
+    # not proof of exemption. Changed or unrecorded text is always inspected.
+    record = (workflow.get("system_chapters") or {}).get(chapter.id)
+    return bool(isinstance(record, dict) and record.get("fingerprint")
+                and record.get("kind") in ("review_index", "proof_list")
+                and record.get("content") == (chapter.content or ""))
 
 
 def _bigrams(text: str) -> set[str]:
@@ -427,26 +451,46 @@ def check_r30(state: Any, project: Any, workflow: dict, volume: str = "all"):
     from .domain import new_id
 
     basis = tender_number_basis(state, project, workflow)
-    from .technical_volume import _admit_generated_facts
+    from .technical_volume import evaluate_generated_claims
+    from .evidence_gate import enterprise_materials_view
+    from hashlib import sha256
     requirements = list((workflow.get("requirements") or {}).values())
     issues = []
     checked = 0
+    checked_chars = 0
+    candidates = 0
+    claim_findings = 0
+    scans = []
+    materials = None
     for chapter in state.chapters.values():
         if chapter.project_id != project.id or (volume != "all" and chapter.volume != volume):
             continue
         content = chapter.content or ""
-        if not content.strip() or _system_chapter(workflow, chapter):
+        if not content.strip():
+            scans.append({"chapter_id": chapter.id, "status": "skipped", "reason": "empty_body"})
+            continue
+        if all(not line.strip() or re.match(r"^\s*#{1,6}\s+[^\n]+$", line) for line in content.splitlines()):
+            scans.append({"chapter_id": chapter.id, "status": "skipped", "reason": "heading_only"})
+            continue
+        if _system_chapter(workflow, chapter):
+            scans.append({"chapter_id": chapter.id, "status": "skipped", "reason": "verified_system_generated"})
             continue
         checked += 1
+        scan = {"chapter_id": chapter.id, "status": "scanned", "chars": len(content),
+                "body_hash": sha256(content.encode("utf-8")).hexdigest()}
+        scans.append(scan)
+        checked_chars += len(content)
         paragraphs = paragraphs_of(content)
         value_added = _value_added(workflow, chapter.id)
+        recorded = (workflow.get("system_chapters") or {}).get(chapter.id) or {}
+        deterministic_response = bool(recorded.get("fingerprint") and recorded.get("content") == content)
         rows = [r for r in requirements if r.get("chapter_id") == chapter.id and r.get("status") != "rejected"]
         row_grams: set[str] = set()
         for row in rows:
             row_grams |= _bigrams(f"{row.get('text', '')}{row.get('response', '')}{row.get('confirmed_response', '')}")
         body = [i for i, p in enumerate(paragraphs) if p.strip() and not p.strip().startswith(("#", "|"))]
         # ① 无对应条款的段落（增值章节豁免）。章节开头概述、结尾总结、过渡短句对应本节整体。
-        if not value_added:
+        if not value_added and not deterministic_response:
             if not rows and body:
                 issues.append(ComplianceRuleIssue(
                     id=new_id("issue"), rule_id="R30", code="SCOPE_CHAPTER_WITHOUT_CLAUSE", severity="warning",
@@ -471,20 +515,77 @@ def check_r30(state: Any, project: Any, workflow: dict, volume: str = "all"):
                             details={"paragraph_index": i, "quote": text[:120], "overlap": round(overlap, 3)}).to_dict())
         # ② 额外数值承诺（增值章节同样检查）
         # Scan the complete body once, preserving verified tender-table column context.
-        _, findings = _admit_generated_facts(content, rows, workflow, "")
+        try:
+            if materials is None:
+                materials = enterprise_materials_view(state, project.id, workflow)
+            findings = evaluate_generated_claims(content, rows, workflow, materials, diagnostics=scan)
+        except Exception as exc:
+            # No raw exception/log/secret and no false green.
+            scan.update(status="error", reason=type(exc).__name__)
+            issues.append(ComplianceRuleIssue(
+                id=new_id("issue"), rule_id="R30", code="CLAIM_CHECK_INCOMPLETE", severity="blocker",
+                message=f"《{chapter.title}》事实承诺核验未完成，请重新检查。",
+                chapter_id=chapter.id, details={"error_type": type(exc).__name__}).to_dict())
+            continue
+        pending_pattern = re.compile(r"\[待商务确认[^\]\n]*\]")
+        pending = list(pending_pattern.finditer(content))
+        scan["pending_claims"] = len(pending)
+        scan["findings"] = len(findings) + len(pending)
+        candidates += scan["numeric_candidates"]
+        claim_findings += scan["findings"]
         offset = 0
         for i, paragraph in enumerate(paragraphs):
             end = offset + len(paragraph)
-            extra = [("", "", f["excerpt"]) for f in findings
-                     if f.get("semantic") not in ("private_capability", "commercial_claim") and offset <= f["span"][0] < end]
-            commercial = [f["excerpt"] for f in findings if f.get("semantic") == "commercial_claim" and offset <= f["span"][0] < end]
+            local = [f for f in findings if offset <= f["span"][0] < end]
+            extra = [("", "", f["excerpt"]) for f in local
+                     if f.get("semantic") not in ("private_capability", "private_contact", "commercial_claim", "payment_schedule", "warranty_minimum_gap")]
+            commercial = [f["excerpt"] for f in local if f.get("semantic") == "commercial_claim"]
+            schedules = [f for f in local if f.get("semantic") == "payment_schedule"]
+            warranty_gaps = [f for f in local if f.get("semantic") == "warranty_minimum_gap"]
+            contacts = [f for f in local if f.get("semantic") == "private_contact"]
+            capabilities = [f for f in local if f.get("semantic") == "private_capability"]
+            pending_local = [m for m in pending if offset <= m.start() < end]
             offset = end + 1
+            if pending_local:
+                issues.append(ComplianceRuleIssue(
+                    id=new_id("issue"), rule_id="R30", code="CLAIM_CONFIRMATION_PENDING", severity="blocker",
+                    message=f"《{chapter.title}》仍有待确认的履约承诺，不能视为核验通过。",
+                    chapter_id=chapter.id, details={"paragraph_index": i, "quote": paragraph.strip(),
+                        "spans": [list(m.span()) for m in pending_local]}).to_dict())
+            for capability in capabilities:
+                issues.append(ComplianceRuleIssue(
+                    id=new_id("issue"), rule_id="R30", code="PRIVATE_CAPABILITY_UNVERIFIED", severity="warning",
+                    message=f"《{chapter.title}》存在缺少有效本公司材料支持的企业能力断言。",
+                    chapter_id=chapter.id, details={"paragraph_index": i, "quote": capability["sentence"],
+                        "span": capability["span"]}).to_dict())
+            for contact in contacts:
+                issues.append(ComplianceRuleIssue(
+                    id=new_id("issue"), rule_id="R30", code="PRIVATE_CONTACT_UNVERIFIED", severity="warning",
+                    message=f"《{chapter.title}》存在没有企业材料支持的服务联系方式。",
+                    chapter_id=chapter.id, details={"paragraph_index": i, "quote": contact["sentence"],
+                        "span": contact["span"]}).to_dict())
+            for gap in warranty_gaps:
+                issues.append(ComplianceRuleIssue(
+                    id=new_id("issue"), rule_id="R30", code="WARRANTY_MINIMUM_UNANSWERED", severity="warning",
+                    message=f"《{chapter.title}》尚未明确响应招标最低质保期限。",
+                    chapter_id=chapter.id, requirement_id=gap.get("requirement_id"),
+                    details={"paragraph_index": i, "quote": gap["sentence"],
+                             "source_quote": gap["excerpt"], "expected": gap["expected"]}).to_dict())
+            for schedule in schedules:
+                issues.append(ComplianceRuleIssue(
+                    id=new_id("issue"), rule_id="R30", code="PAYMENT_SCHEDULE_CONFLICT", severity="blocker",
+                    message=f"《{chapter.title}》{schedule['message']}",
+                    chapter_id=chapter.id, details={"paragraph_index": i, "quote": schedule["sentence"],
+                        "span": schedule["span"], "status": schedule["status"], "expected_events": schedule["expected_events"],
+                        "observed_events": schedule["observed_events"]}).to_dict())
             if commercial:
                 issues.append(ComplianceRuleIssue(
                     id=new_id("issue"), rule_id="R30", code="EXTRA_COMMERCIAL_COMMITMENT", severity="warning",
                     message=f"《{chapter.title}》第 {i + 1} 段增加了未获依据的商务责任：{'、'.join(dict.fromkeys(commercial))}。",
-                    chapter_id=chapter.id, details={"paragraph_index": i, "quote": paragraph.strip()[:120],
-                                                    "values": list(dict.fromkeys(commercial)), "value_added_chapter": value_added}).to_dict())
+                    chapter_id=chapter.id, details={"paragraph_index": i, "quote": paragraph.strip(),
+                                                    "values": list(dict.fromkeys(commercial)), "value_added_chapter": value_added,
+                                                    "claims": [{"span": f["span"], "sentence": f["sentence"], "semantic": f["semantic"]}
+                                                               for f in local if f.get("semantic") == "commercial_claim"]}).to_dict())
             if not extra:
                 continue
             seen = []
@@ -495,12 +596,23 @@ def check_r30(state: Any, project: Any, workflow: dict, volume: str = "all"):
                 id=new_id("issue"), rule_id="R30", code="EXTRA_NUMERIC_COMMITMENT", severity="warning",
                 message=f"《{chapter.title}》第 {i + 1} 段承诺了招标未要求的数值：{'、'.join(seen[:5])}；须项目负责人逐条确认保留或删除。",
                 chapter_id=chapter.id,
-                details={"paragraph_index": i, "quote": paragraph.strip()[:120], "values": seen,
+                details={"paragraph_index": i, "quote": paragraph.strip(), "values": seen,
+                         "claims": [{"span": f["span"], "sentence": f["sentence"], "semantic": f["semantic"]}
+                                    for f in local if f.get("semantic") not in ("private_capability", "private_contact", "commercial_claim", "payment_schedule", "warranty_minimum_gap")],
                          "value_added_chapter": value_added}).to_dict())
-    passed = not issues
+    status = "incomplete" if any(s["status"] == "error" for s in scans) else ("complete" if checked else "not_applicable")
+    passed = status == "complete" and not issues
+    worst = "blocker" if any(i["severity"] == "blocker" for i in issues) else "warning" if issues else "info"
     return ComplianceRuleResult(
-        rule_id="R30", title="超范围响应", severity="info" if passed else "warning", passed=passed,
-        finding_summary=("未发现无条款段落或招标未要求的数值承诺。" if passed else f"发现 {len(issues)} 处超范围响应。"),
-        suggestion=("" if passed else "删除与招标无关的内容；额外数值承诺由项目负责人逐条确认保留（填写理由）或删除。"),
-        issues=issues, details={"checked_chapters": checked, "tender_number_basis": len(basis)},
+        rule_id="R30", title="超范围响应", severity=worst, passed=passed,
+        finding_summary=("未发现无条款段落或招标未要求的数值承诺。" if passed else
+                         ("没有可核验的正文，不适用本次承诺核验。" if status == "not_applicable" else
+                          "事实承诺核验未完整执行。" if status == "incomplete" else f"发现 {len(issues)} 处超范围响应。")),
+        suggestion=("" if passed or status == "not_applicable" else "删除与招标无关的内容；额外数值承诺由项目负责人逐条确认保留（填写理由）或删除。"),
+        issues=issues, details={"checked_chapters": sum(s["status"] == "scanned" for s in scans),
+            "attempted_chapters": checked, "tender_number_basis": len(basis),
+            "scan_status": status, "rules_version": "claim-v1",
+            "analyzed_chars": sum(s.get("chars", 0) for s in scans if s["status"] == "scanned"),
+            "attempted_chars": checked_chars,
+            "numeric_candidates": candidates, "claim_findings": claim_findings, "chapter_scans": scans},
     )

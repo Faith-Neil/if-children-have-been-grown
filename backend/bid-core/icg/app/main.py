@@ -23,6 +23,7 @@ from icg.domain.domain import DemoService, DomainError, Principal
 from icg.domain.errors import RETRY_GUIDANCE, enrich_openapi
 from icg.domain.idempotency import IDEMPOTENCY_HEADER_DESCRIPTION, bind_request, replayed_for, reset_request
 from icg.infra.openai_model import openai_provider_from_environment
+from icg.infra.safe_diagnostics import install_safe_server_logging, redact_error, safe_exception
 from icg.domain.ports import ModelProvider, Repository, ParserProvider
 from icg.domain.parsing import LocalTextParser
 from icg.domain.workflow_schemas import V1Error, v1_error_responses
@@ -80,6 +81,7 @@ def create_app(repository: Repository | None = None, model_provider: ModelProvid
                use_configured_model: bool = False,
                model_transport: Any | None = None,
                evidence_service: Any | None = None) -> FastAPI:
+    install_safe_server_logging()
     if model_provider is None and use_configured_model:
         model_provider = openai_provider_from_environment()
     # evidence_service 未注入时，DemoService 自带公司知识库检索（icg.domain.knowledge_base）：
@@ -111,14 +113,26 @@ def create_app(repository: Repository | None = None, model_provider: ModelProvid
         response.headers["Cache-Control"] = "no-store"
         if replayed_for(request):
             response.headers["Idempotent-Replayed"] = "true"
+        # The ASGI access record cannot identify the resolved route without
+        # exposing its raw query/path. Correlate by trace and the trusted
+        # route template here instead, never by client-supplied URL.
+        route = request.scope.get("route")
+        logging.getLogger("uvicorn.error").info(
+            "request %s: %s %s -> %s", request.state.request_id, request.method,
+            getattr(route, "path", "<unmatched-route>"), response.status_code,
+        )
         return response
 
     def error_response(request: Request, status: int, code: str, message: str,
                        headers: dict | None = None, details: dict | None = None):
         request_id = getattr(request.state, "request_id", uuid4().hex)
-        content = {"code": code, "message": message, "details": details or {}, "traceId": request_id}
+        # Echo only application errors, never the login secret if an upstream
+        # client reflected its Authorization header in the failure detail.
+        scheme, _, bearer = request.headers.get("Authorization", "").partition(" ")
+        secrets = (bearer.strip(),) if scheme.lower() == "bearer" else ()
+        content = redact_error({"code": code, "message": message, "details": details or {}, "traceId": request_id}, secrets)
         if request.url.path.startswith("/api/chapters/") and "/suggestions" in request.url.path:
-            content["error"] = {"code": code, "message": message}
+            content["error"] = {"code": content["code"], "message": content["message"]}
             content["request_id"] = request_id
         resp_headers = {"X-Request-ID": request_id, "Cache-Control": "no-store", **(headers or {})}
         return JSONResponse(status_code=status,
@@ -144,11 +158,15 @@ def create_app(repository: Repository | None = None, model_provider: ModelProvid
 
     @application.exception_handler(Exception)
     async def unexpected_error(request: Request, error: Exception):
-        logging.getLogger("icg").exception(
-            "request %s failed: %s %s",
+        # Starlette's outer server middleware may re-raise a handled
+        # exception. Uvicorn's filter covers that second logging boundary.
+        route = request.scope.get("route")
+        logging.getLogger("icg").error(
+            "request %s failed: %s %s: %s",
             getattr(request.state, "request_id", ""),
             request.method,
-            request.url.path,
+            getattr(route, "path", "<unmatched-route>"),
+            safe_exception(error),
         )
         return error_response(request, 500, "INTERNAL_ERROR", "服务暂时失败，请凭请求编号核对日志。")
 

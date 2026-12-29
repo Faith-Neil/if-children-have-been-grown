@@ -10,13 +10,15 @@ import TableRow from '@tiptap/extension-table-row';
 import TableHeader from '@tiptap/extension-table-header';
 import TableCell from '@tiptap/extension-table-cell';
 import Placeholder from '@tiptap/extension-placeholder';
-import { docToMarkdown, markdownToDoc, pmPositionToMarkdownOffset, sameMarkdown, serializeDocWithMapping, type DocSerialization, type PaperNode } from './paper-markdown';
+import { docToMarkdown, markdownToDoc, pmPositionToMarkdownOffset, rawPaperSource, rawPaperTextSplice, joinPaperBlocks, preservePaperBlocks, serializeDocWithMapping, type DocSerialization, type PaperNode } from './paper-markdown';
 import { estimatePaperPageCount, paperStackMinHeight } from './paper-pagination';
 import { StreamingPaperView, type StreamingStage } from './StreamingPaperView';
 import type { TechnicalHeading } from '../shared/types.ts';
 import { sectionAtOffset } from './technical-section-apply-core.ts';
 import { issueDecorationKey, PaperIssueMarkers, paperIssueDecorations, paperIssueRanges, paperHeadingPosition, type PaperIssueAnchor, type PaperIssueRange } from './paper-issue-markers';
-import { TextSelection } from '@tiptap/pm/state';
+import { TextSelection, type Transaction } from '@tiptap/pm/state';
+import { ReplaceStep } from '@tiptap/pm/transform';
+import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 
 export interface PaperEditorHandle {
   undo: () => void;
@@ -38,6 +40,47 @@ export interface PaperEditorHandle {
   locateIssueAnchor: (key: string, select: boolean) => boolean;
 }
 
+interface SourceProjection {
+  editor: object;
+  raw: string;
+  canonical: string;
+  blocks: string[];
+  baseline: { raw: string; canonical: string; blocks: string[] };
+}
+
+function paperBlocks(doc: ProseMirrorNode) {
+  const blocks: Array<{ identity: ProseMirrorNode; json: PaperNode }> = [];
+  doc.forEach(node => blocks.push({ identity: node, json: node.toJSON() as PaperNode }));
+  return blocks;
+}
+
+/** Fast path for editing one text run in a loaded list/table without rewriting neighboring raw cells. */
+function preserveInlineEdit(loaded: SourceProjection, transaction: Transaction, document: ProseMirrorNode) {
+  const step = transaction.steps[0];
+  const before = transaction.before;
+  if (transaction.steps.length !== 1 || !(step instanceof ReplaceStep)
+    || step.slice.openStart || step.slice.openEnd || document.childCount !== before.childCount
+    || loaded.blocks.length !== before.childCount) return null;
+  const from = before.resolve(step.from), to = before.resolve(step.to);
+  if (!from.depth || !from.parent.isTextblock || !from.sameParent(to)) return null;
+  const insertedNode = step.slice.content.firstChild;
+  if (step.slice.content.childCount > 1 || (insertedNode && !insertedNode.isText)) return null;
+  const index = from.index(0);
+  // A plugin-appended change elsewhere must be serialized too, not hidden by the inline shortcut.
+  for (let i = 0; i < before.childCount; i += 1) {
+    if (i !== index && !before.child(i).eq(document.child(i))) return null;
+  }
+  const start = from.before(1);
+  const block = rawPaperTextSplice(
+    loaded.blocks[index], before.child(index).toJSON() as PaperNode, document.child(index).toJSON() as PaperNode,
+    step.from - start, step.to - start, insertedNode?.text ?? '',
+  );
+  if (block === null) return null;
+  const blocks = loaded.blocks.slice();
+  blocks[index] = block;
+  return { markdown: joinPaperBlocks(loaded.raw, blocks), blocks };
+}
+
 interface Props {
   markdown: string;
   title?: string;
@@ -57,8 +100,13 @@ interface Props {
 }
 
 export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEditor({ markdown, title, editable, generating, streamStage = '', streamFinishing = false, waitingForFirstText = false, onChange, onActivity, onSelection, sectionHeadings = [], onSectionChange, issueAnchors, focusedIssueKey, onIssueAnchor }, ref) {
-  const incoming = useRef(markdown);
-  incoming.current = markdown;
+  // The source is authoritative; the editor is a lossy projection (blank lines, list punctuation, table syntax).
+  // Track the raw bytes independently of the display and never emit hydration/lease/decoration changes.
+  const projection = useRef<SourceProjection | null>(null);
+  const generatingRef = useRef(generating);
+  const editableRef = useRef(editable);
+  generatingRef.current = generating;
+  editableRef.current = editable;
   const changeRef = useRef(onChange);
   const activityRef = useRef(onActivity);
   const selectionRef = useRef(onSelection);
@@ -108,49 +156,94 @@ export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEd
     editorProps: {
       attributes: { class: 'paper-surface', 'aria-label': '章节正文' },
     },
-    onUpdate: ({ editor: current }) => {
-      const next = docToMarkdown(current.getJSON() as PaperNode);
-      if (sameMarkdown(next, incoming.current)) return;
+    onUpdate: ({ editor: current, transaction }) => {
+      // Tiptap setEditable emits an update event by default even when the transaction has no steps.
+      // Only an actual edit to the document in an authorized, non-streaming editor may publish a draft.
+      const loaded = projection.current;
+      if (!transaction.docChanged || !current.isEditable || !editableRef.current || generatingRef.current || loaded?.editor !== current) return;
+      const canonical = docToMarkdown(current.getJSON() as PaperNode);
+      if (canonical === loaded.canonical) return;
+      const next = canonical === loaded.baseline.canonical
+        ? { markdown: loaded.baseline.raw, blocks: loaded.baseline.blocks }
+        : (loaded.raw !== loaded.canonical ? preserveInlineEdit(loaded, transaction, current.state.doc) : null)
+          ?? preservePaperBlocks({ markdown: loaded.raw, blocks: loaded.blocks }, paperBlocks(transaction.before).map(block => block.identity), paperBlocks(current.state.doc));
+      projection.current = { ...loaded, raw: next.markdown, canonical, blocks: next.blocks };
+      if (next.markdown === loaded.raw) return;
       activityRef.current?.();
-      changeRef.current(next);
+      changeRef.current(next.markdown);
     },
   });
 
   // 完整序列化一次文档即得到 ProseMirror 位置 → Markdown 偏移映射表；
   // 文档对象不可变，选区/光标事件在同一版本内复用缓存，编辑后自动失效重建。
-  const serializationCache = useRef<{ doc: unknown; serial: DocSerialization } | null>(null);
-  const serializationOf = (editorInstance: NonNullable<typeof editor>) => {
+  const serializationCache = useRef<{ doc: unknown; source: string; serial: DocSerialization | null } | null>(null);
+  const serializationOf = (editorInstance: NonNullable<typeof editor>): DocSerialization | null => {
     const doc = editorInstance.state.doc;
-    if (serializationCache.current?.doc !== doc) {
-      serializationCache.current = { doc, serial: serializeDocWithMapping(doc.toJSON() as PaperNode) };
+    const source = projection.current?.raw;
+    if (source === undefined || projection.current?.editor !== editorInstance) return null;
+    if (serializationCache.current?.doc !== doc || serializationCache.current.source !== source) {
+      const raw = source === projection.current?.canonical
+        ? serializeDocWithMapping(doc.toJSON() as PaperNode)
+        : rawPaperSource(source).serialization;
+      // Verify the mapped text against the *actual* ProseMirror positions. Unsupported projections
+      // must not guess a write/lock offset; a normal source token maps exactly, even after normalization.
+      let exact = raw.markdown === source;
+      let segmentIndex = 0;
+      let segmentOffset = 0;
+      doc.descendants((node, pos) => {
+        if (!exact || !node.isText || !node.text) return;
+        let offset = 0;
+        // The schema may merge neighboring text nodes; compare both streams in one linear pass.
+        while (offset < node.text.length) {
+          const segment = raw.segments[segmentIndex];
+          if (!segment || segment.pmStart + segmentOffset !== pos + offset) { exact = false; break; }
+          const length = Math.min(node.text.length - offset, segment.length - segmentOffset);
+          const start = segment.mdStart + segmentOffset;
+          if (length <= 0 || source.slice(start, start + length) !== node.text.slice(offset, offset + length)) {
+            exact = false; break;
+          }
+          offset += length;
+          segmentOffset += length;
+          if (segmentOffset === segment.length) { segmentIndex += 1; segmentOffset = 0; }
+        }
+      });
+      exact = exact && segmentIndex === raw.segments.length && segmentOffset === 0;
+      serializationCache.current = { doc, source, serial: exact ? raw : null };
     }
-    return serializationCache.current!.serial;
+    return serializationCache.current.serial;
   };
-  // 边界三分：选区起点/终点/插入光标在格式切换边界取不同侧（防吞闭合标记），详见 paper-markdown。
-  const markdownOffsetAt = (editorInstance: NonNullable<typeof editor>, pos: number, side: 'start' | 'end' | 'caret' = 'caret') =>
-    pmPositionToMarkdownOffset(serializationOf(editorInstance), pos, side);
+  const markdownOffsetAt = (editorInstance: NonNullable<typeof editor>, pos: number, side: 'start' | 'end' | 'caret' = 'caret') => {
+    const serial = serializationOf(editorInstance);
+    return serial ? pmPositionToMarkdownOffset(serial, pos, side) : null;
+  };
 
   useEffect(() => {
-    editor?.setEditable(editable && !generating);
+    // Permission transitions do not publish a document update.
+    editor?.setEditable(editable && !generating, false);
   }, [editor, editable, generating]);
 
   // 流式期间不重建 ProseMirror；完成交接时在绘制前一次性写入正式正文并恢复滚动位置。
   useLayoutEffect(() => {
     if (!editor || generating) return;
+    if (projection.current?.editor === editor && projection.current.raw === markdown) return;
     const handoffScrollTop = lastStreamingScrollTop.current;
     lastStreamingScrollTop.current = null;
+    const source = rawPaperSource(markdown);
     const current = docToMarkdown(editor.getJSON() as PaperNode);
-    if (sameMarkdown(current, markdown)) return;
+    const target = docToMarkdown(source.document);
     const scroller = sheetRef.current?.closest('.editor-scroll');
-    // React 先把流式纸面卸载、再把正式编辑器挂回；卸载瞬间 scrollHeight 变化可能已经
-    // 让浏览器钳制/移动 scrollTop。这里不能使用布局副作用里读到的“事后位置”，
-    // 必须使用流式期间最后一次真实滚动位置作为交接锚点。
+    // React first unmounts the streaming paper, so use the last real streamed scroll position.
     const top = handoffScrollTop ?? (scroller instanceof HTMLElement ? scroller.scrollTop : 0);
-    editor.commands.setContent(markdownToDoc(markdown), false);
+    if (current !== target) {
+      // Server reload, recovery, AI apply and stream handoff are not user transactions or history entries.
+      editor.chain().command(({ tr }) => { tr.setMeta('addToHistory', false); return true; })
+        .setContent(source.document, false).run();
+    }
+    const canonical = docToMarkdown(editor.getJSON() as PaperNode);
+    projection.current = { editor, raw: markdown, canonical, blocks: source.blocks, baseline: { raw: markdown, canonical, blocks: source.blocks } };
+    selectionRef.current?.(null);
     if (!(scroller instanceof HTMLElement)) return;
-    const restore = () => {
-      scroller.scrollTop = top;
-    };
+    const restore = () => { scroller.scrollTop = top; };
     restore();
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(restore);
   }, [editor, markdown, generating]);
@@ -281,7 +374,7 @@ export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEd
     if (!node || !editor) return;
     const apply = (event: Event) => {
       const text = (event as CustomEvent<string>).detail;
-      if (typeof text !== 'string') return;
+      if (typeof text !== 'string' || !editor.isEditable || !editableRef.current || generatingRef.current) return;
       editor.commands.setContent(markdownToDoc(text), true);
     };
     node.addEventListener('icg-set-markdown', apply);
@@ -298,8 +391,14 @@ export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEd
     run();
     const reportSelection = () => {
       const { from, to } = editor.state.selection;
-      const markdown = serializationOf(editor).markdown;
+      const serial = serializationOf(editor);
       const caret = markdownOffsetAt(editor, from);
+      if (!serial || caret === null) {
+        selectionRef.current?.(null);
+        sectionChangeRef.current?.(null);
+        return;
+      }
+      const markdown = serial.markdown;
       const currentSection = sectionAtOffset(markdown, headingsRef.current, caret);
       sectionChangeRef.current?.(currentSection ? { key: currentSection.key, number: currentSection.number, title: currentSection.title } : null);
       if (from === to) {
@@ -308,7 +407,8 @@ export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEd
       }
       const start = markdownOffsetAt(editor, from, 'start');
       const end = markdownOffsetAt(editor, to, 'end');
-      const text = markdown.slice(start, end) || editor.state.doc.textBetween(from, to, '\n');
+      if (start === null || end === null) { selectionRef.current?.(null); return; }
+      const text = markdown.slice(start, end);
       selectionRef.current?.(text
         ? { start, end, text }
         : null);
@@ -350,7 +450,9 @@ export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEd
       if (from === to) return null;
       const start = markdownOffsetAt(editor, from, 'start');
       const end = markdownOffsetAt(editor, to, 'end');
-      const text = serializationOf(editor).markdown.slice(start, end) || editor.state.doc.textBetween(from, to, '\n');
+      const serial = serializationOf(editor);
+      if (start === null || end === null || !serial) return null;
+      const text = serial.markdown.slice(start, end);
       return text ? { start, end, text } : null;
     },
     scrollToHeading: (number, title) => {

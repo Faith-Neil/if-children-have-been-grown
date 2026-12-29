@@ -13,63 +13,84 @@ export interface PaperNode {
   marks?: PaperMark[];
 }
 
-const HEADING = /^(#{1,6})\s+(.+?)\s*#*\s*$/;
+const HEADING = /^(#{1,6})\s+(.+?)\s*#*\s*$/d;
 const TABLE_ROW = /^\s*\|.*\|\s*$/;
 const TABLE_RULE = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/;
-const BULLET = /^\s*[-*+]\s+(.+)$/;
-const ORDERED = /^\s*(\d{1,3})[.)、]\s+(.+)$/;
+const BULLET = /^\s*[-*+]\s+(.+)$/d;
+const ORDERED = /^\s*(\d{1,3})[.)、]\s+(.+)$/d;
 const HORIZONTAL_RULE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
-const QUOTE = /^\s*>\s?(.*)$/;
-const INLINE = /<u>([\s\S]*?)<\/u>|\*\*([\s\S]*?)\*\*/g;
+const QUOTE = /^\s*>\s?(.*)$/d;
+const INLINE = /<u>([\s\S]*?)<\/u>|\*\*([\s\S]*?)\*\*/gd;
 
-function cells(line: string) {
-  let inner = line.trim();
-  if (inner.startsWith('|')) inner = inner.slice(1);
-  if (inner.endsWith('|')) inner = inner.slice(0, -1);
-  return inner.split('|').map(cell => cell.trim());
+interface SourceText { text: string; offset: number }
+type TextOffsets = WeakMap<PaperNode, number>;
+interface ParsedSource { textOffsets: TextOffsets; blockStarts: number[] }
+
+/** All offsets are physical UTF-16 positions in the original Markdown, not in its normalized projection. */
+function sourceGroup(match: RegExpMatchArray | null, group: number, offset: number): SourceText {
+  return { text: match?.[group] ?? '', offset: offset + (match?.indices?.[group]?.[0] ?? 0) };
 }
 
-function pushTextWithBreaks(nodes: PaperNode[], text: string, marks: PaperMark[] = []) {
-  // 只识别字面量 <br>；<br/>、<BR> 等变体保持文本原样，确保保存后往返一致。
-  const parts = text.split('<br>');
-  parts.forEach((part, index) => {
-    if (part) nodes.push({ type: 'text', text: part, ...(marks.length ? { marks } : {}) });
-    if (index < parts.length - 1) nodes.push({ type: 'hardBreak' });
+function cells(line: SourceText): SourceText[] {
+  let inner = line.text.trim();
+  let offset = line.offset + line.text.length - line.text.trimStart().length;
+  if (inner.startsWith('|')) { inner = inner.slice(1); offset += 1; }
+  if (inner.endsWith('|')) inner = inner.slice(0, -1);
+  return inner.split('|').map(cell => {
+    const result = { text: cell.trim(), offset: offset + cell.length - cell.trimStart().length };
+    offset += cell.length + 1;
+    return result;
   });
 }
 
-function inlines(source: string): PaperNode[] {
+function pushTextWithBreaks(nodes: PaperNode[], text: string, marks: PaperMark[] = [], offsets?: TextOffsets, offset = 0) {
+  // 只识别字面量 <br>；<br/>、<BR> 等变体保持文本原样，确保保存后往返一致。
+  const parts = text.split('<br>');
+  parts.forEach((part, index) => {
+    if (part) {
+      const node: PaperNode = { type: 'text', text: part, ...(marks.length ? { marks } : {}) };
+      nodes.push(node);
+      offsets?.set(node, offset);
+    }
+    if (index < parts.length - 1) nodes.push({ type: 'hardBreak' });
+    offset += part.length + 4;
+  });
+}
+
+function inlines(source: string, offsets?: TextOffsets, offset = 0): PaperNode[] {
   const nodes: PaperNode[] = [];
   let last = 0;
   for (const match of source.matchAll(INLINE)) {
     const index = match.index ?? 0;
-    if (index > last) pushTextWithBreaks(nodes, source.slice(last, index));
+    if (index > last) pushTextWithBreaks(nodes, source.slice(last, index), [], offsets, offset + last);
     if (match[1] !== undefined) {
-      const inner = inlines(match[1]);
-      const underlined = (inner.length ? inner : [{ type: 'text', text: match[1] }]).map(node => ({
-        ...node,
-        marks: [...(node.marks ?? []), { type: 'underline' as const }],
-      }));
+      const inner = inlines(match[1], offsets, offset + (match.indices?.[1]?.[0] ?? index + 3));
+      const underlined = inner.map(node => {
+        const marked = { ...node, marks: [...(node.marks ?? []), { type: 'underline' as const }] };
+        const start = offsets?.get(node);
+        if (start !== undefined) offsets?.set(marked, start);
+        return marked;
+      });
       nodes.push(...underlined);
     } else if (match[2]) {
-      pushTextWithBreaks(nodes, match[2], [{ type: 'bold' }]);
+      pushTextWithBreaks(nodes, match[2], [{ type: 'bold' }], offsets, offset + (match.indices?.[2]?.[0] ?? index + 2));
     }
     last = index + match[0].length;
   }
-  if (last < source.length) pushTextWithBreaks(nodes, source.slice(last));
+  if (last < source.length) pushTextWithBreaks(nodes, source.slice(last), [], offsets, offset + last);
   return nodes.filter(node => node.type !== 'text' || Boolean(node.text));
 }
 
-function paragraph(text: string): PaperNode {
-  const content = inlines(text);
+function paragraph(line: SourceText, offsets?: TextOffsets): PaperNode {
+  const content = inlines(line.text, offsets, line.offset);
   return content.length ? { type: 'paragraph', content } : { type: 'paragraph' };
 }
 
-function listItem(text: string): PaperNode {
-  return { type: 'listItem', content: [paragraph(text)] };
+function listItem(line: SourceText, offsets?: TextOffsets): PaperNode {
+  return { type: 'listItem', content: [paragraph(line, offsets)] };
 }
 
-function tableNode(rows: string[][]): PaperNode {
+function tableNode(rows: SourceText[][], offsets?: TextOffsets): PaperNode {
   const width = Math.max(...rows.map(row => row.length), 1);
   return {
     type: 'table',
@@ -77,21 +98,21 @@ function tableNode(rows: string[][]): PaperNode {
       type: 'tableRow',
       content: Array.from({ length: width }, (_, column) => ({
         type: index === 0 ? 'tableHeader' : 'tableCell',
-        content: [paragraph(row[column] ?? '')],
+        content: [paragraph(row[column] ?? { text: '', offset: 0 }, offsets)],
       })),
     })),
   };
 }
 
-function quotedBlocks(lines: string[]): PaperNode[] {
+function quotedBlocks(lines: SourceText[], offsets?: TextOffsets): PaperNode[] {
   const nodes: PaperNode[] = [];
   let index = 0;
   while (index < lines.length) {
-    const line = lines[index];
+    const line = lines[index].text;
     if (BULLET.test(line)) {
       const items: PaperNode[] = [];
-      while (index < lines.length && BULLET.test(lines[index])) {
-        items.push(listItem(lines[index].match(BULLET)?.[1] ?? ''));
+      while (index < lines.length && BULLET.test(lines[index].text)) {
+        items.push(listItem(sourceGroup(lines[index].text.match(BULLET), 1, lines[index].offset), offsets));
         index += 1;
       }
       nodes.push({ type: 'bulletList', content: items });
@@ -100,16 +121,16 @@ function quotedBlocks(lines: string[]): PaperNode[] {
     if (ORDERED.test(line)) {
       const items: PaperNode[] = [];
       let start = 1;
-      while (index < lines.length && ORDERED.test(lines[index])) {
-        const match = lines[index].match(ORDERED);
+      while (index < lines.length && ORDERED.test(lines[index].text)) {
+        const match = lines[index].text.match(ORDERED);
         if (!items.length) start = Number(match?.[1] || 1);
-        items.push(listItem(match?.[2] ?? ''));
+        items.push(listItem(sourceGroup(match, 2, lines[index].offset), offsets));
         index += 1;
       }
       nodes.push({ type: 'orderedList', attrs: { start }, content: items });
       continue;
     }
-    nodes.push(paragraph(line));
+    nodes.push(paragraph(lines[index], offsets));
     index += 1;
   }
   return nodes.length ? nodes : [{ type: 'paragraph' }];
@@ -138,14 +159,26 @@ function trackSourceBlock(spans: PaperSourceSpan[] | undefined, node: PaperNode,
   }
 }
 
-export function markdownToDoc(markdown: string, sourceSpans?: PaperSourceSpan[]): PaperNode {
+export function markdownToDoc(markdown: string, sourceSpans?: PaperSourceSpan[], parsed?: ParsedSource): PaperNode {
   const lines = markdown ? markdown.split(/\r?\n/) : [];
+  const offsets: number[] = [];
+  let offset = 0;
+  for (const line of lines) {
+    offsets.push(offset);
+    offset += line.length;
+    offset += markdown.slice(offset, offset + 2) === '\r\n' ? 2 : 1;
+  }
+  const sourceLine = (index: number): SourceText => ({ text: lines[index], offset: offsets[index] });
+  const textOffsets = parsed?.textOffsets;
   const content: PaperNode[] = [];
   let index = 0;
   let sourceStart = 0;
   let previousLength = 0;
   const trackPrevious = () => {
-    if (content.length > previousLength) trackSourceBlock(sourceSpans, content[content.length - 1], content.length - 1, sourceStart, index - 1);
+    if (content.length > previousLength) {
+      trackSourceBlock(sourceSpans, content[content.length - 1], content.length - 1, sourceStart, index - 1);
+      parsed?.blockStarts.push(offsets[sourceStart]);
+    }
     previousLength = content.length;
     sourceStart = index;
   };
@@ -154,7 +187,7 @@ export function markdownToDoc(markdown: string, sourceSpans?: PaperSourceSpan[])
     const line = lines[index];
     const heading = line.match(HEADING);
     if (heading) {
-      const body = inlines(heading[2]);
+      const body = inlines(heading[2], textOffsets, offsets[index] + (heading.indices?.[2]?.[0] ?? 0));
       content.push({
         type: 'heading',
         attrs: { level: heading[1].length },
@@ -169,28 +202,28 @@ export function markdownToDoc(markdown: string, sourceSpans?: PaperSourceSpan[])
       continue;
     }
     if (QUOTE.test(line)) {
-      const quotedLines: string[] = [];
+      const quotedLines: SourceText[] = [];
       while (index < lines.length && QUOTE.test(lines[index])) {
-        quotedLines.push(lines[index].match(QUOTE)?.[1] ?? '');
+        quotedLines.push(sourceGroup(lines[index].match(QUOTE), 1, offsets[index]));
         index += 1;
       }
-      content.push({ type: 'blockquote', content: quotedBlocks(quotedLines) });
+      content.push({ type: 'blockquote', content: quotedBlocks(quotedLines, textOffsets) });
       continue;
     }
     if (TABLE_ROW.test(line) && index + 1 < lines.length && TABLE_RULE.test(lines[index + 1])) {
-      const rows = [cells(line)];
+      const rows = [cells(sourceLine(index))];
       index += 2;
       while (index < lines.length && TABLE_ROW.test(lines[index])) {
-        rows.push(cells(lines[index]));
+        rows.push(cells(sourceLine(index)));
         index += 1;
       }
-      content.push(tableNode(rows));
+      content.push(tableNode(rows, textOffsets));
       continue;
     }
     if (BULLET.test(line)) {
       const items: PaperNode[] = [];
       while (index < lines.length && BULLET.test(lines[index])) {
-        items.push(listItem(lines[index].match(BULLET)?.[1] ?? ''));
+        items.push(listItem(sourceGroup(lines[index].match(BULLET), 1, offsets[index]), textOffsets));
         index += 1;
       }
       content.push({ type: 'bulletList', content: items });
@@ -202,7 +235,7 @@ export function markdownToDoc(markdown: string, sourceSpans?: PaperSourceSpan[])
       while (index < lines.length && ORDERED.test(lines[index])) {
         const match = lines[index].match(ORDERED);
         if (!items.length) start = Number(match?.[1] || 1);
-        items.push(listItem(match?.[2] ?? ''));
+        items.push(listItem(sourceGroup(match, 2, offsets[index]), textOffsets));
         index += 1;
       }
       content.push({ type: 'orderedList', attrs: { start }, content: items });
@@ -215,10 +248,11 @@ export function markdownToDoc(markdown: string, sourceSpans?: PaperSourceSpan[])
       index += 1;
       continue;
     }
-    content.push(paragraph(line));
+    content.push(paragraph(sourceLine(index), textOffsets));
     index += 1;
   }
   trackPrevious();
+  if (!content.length) parsed?.blockStarts.push(0);
   return { type: 'doc', content: content.length ? content : [{ type: 'paragraph' }] };
 }
 
@@ -275,6 +309,84 @@ function blockText(node: PaperNode) {
 
 export function docToMarkdown(doc: PaperNode) {
   return (doc.content ?? []).map(blockText).join('\n');
+}
+
+/**
+ * Preserve the originally loaded bytes while the paper view displays a normalized representation.
+ * The parser provides offsets for actual text tokens (including repeated labels and table cells);
+ * no substring search or arithmetic on the canonical Markdown is used to locate raw source text.
+ */
+export function rawPaperSource(markdown: string): { document: PaperNode; serialization: DocSerialization; blocks: string[] } {
+  const parsed: ParsedSource = { textOffsets: new WeakMap(), blockStarts: [] };
+  const document = markdownToDoc(markdown, undefined, parsed);
+  const segments: OffsetSegment[] = [];
+  const visit = (node: PaperNode, pos: number) => {
+    if (node.type === 'text') {
+      const mdStart = parsed.textOffsets.get(node);
+      if (mdStart !== undefined && node.text?.length) segments.push({ pmStart: pos, mdStart, length: node.text.length });
+      return;
+    }
+    let childPos = node.type === 'doc' ? pos : pos + 1;
+    for (const child of node.content ?? []) {
+      visit(child, childPos);
+      childPos += nodeSize(child);
+    }
+  };
+  visit(document, 0);
+  const blocks = parsed.blockStarts.map((start, i) => {
+    const next = parsed.blockStarts[i + 1];
+    let end = next ?? markdown.length;
+    // The separator between top-level blocks is reinserted on assembly; internal line endings are retained.
+    if (next !== undefined && markdown[end - 1] === '\n') {
+      end -= 1;
+      if (markdown[end - 1] === '\r') end -= 1;
+    }
+    return markdown.slice(start, Math.max(start, end));
+  });
+  return { document, serialization: { markdown, segments }, blocks };
+}
+
+/**
+ * A text-only edit inside one source block can preserve even noncanonical list numbers and table
+ * spacing in that same block. Try exact raw token offsets; accept only a splice that round-trips to
+ * the actual new paper projection. Structural or ambiguous changes use the normal block serializer.
+ */
+export function rawPaperTextSplice(rawBlock: string, before: PaperNode, after: PaperNode, from: number, to: number, inserted: string): string | null {
+  const source = rawPaperSource(rawBlock);
+  if (source.document.content?.length !== 1 || docToMarkdown(source.document) !== blockText(before)) return null;
+  const offsetsAt = (position: number) => source.serialization.segments
+    .filter(segment => position >= segment.pmStart && position <= segment.pmStart + segment.length)
+    .map(segment => segment.mdStart + position - segment.pmStart);
+  const expected = blockText(after);
+  const verified = new Set<string>();
+  for (const start of offsetsAt(from)) for (const end of offsetsAt(to)) {
+    if (end < start || (from === to && start !== end)) continue;
+    const candidate = rawBlock.slice(0, start) + inserted + rawBlock.slice(end);
+    const projected = markdownToDoc(candidate);
+    if (projected.content?.length === 1 && docToMarkdown(projected) === expected) verified.add(candidate);
+  }
+  return verified.size === 1 ? [...verified][0] : null;
+}
+
+export function joinPaperBlocks(source: string, blocks: readonly string[]): string {
+  const newline = source.includes('\r\n') && !/(?<!\r)\n/.test(source) ? '\r\n' : '\n';
+  return blocks.join(newline);
+}
+
+/** Unchanged document blocks retain their original Markdown, even when another block is edited. */
+export function preservePaperBlocks(
+  source: { markdown: string; blocks: readonly string[] },
+  previous: readonly object[],
+  current: readonly { identity: object; json: PaperNode }[],
+): { markdown: string; blocks: string[] } {
+  const originals = new Map<object, string[]>();
+  if (previous.length === source.blocks.length) previous.forEach((node, i) => {
+    const values = originals.get(node) ?? [];
+    values.push(source.blocks[i]);
+    originals.set(node, values);
+  });
+  const blocks = current.map(({ identity, json }) => originals.get(identity)?.shift() ?? blockText(json));
+  return { markdown: joinPaperBlocks(source.markdown, blocks), blocks };
 }
 
 export function sameMarkdown(left: string, right: string) {

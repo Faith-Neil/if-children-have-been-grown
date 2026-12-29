@@ -158,11 +158,11 @@ def _body_for(content: str, outline: dict, heading: dict) -> str:
     return section_body_for(content or "", outline or {}, heading or {})
 
 
-def _effective_status(row: dict, task: dict, body: str, workflow: dict, labels: dict[str, str]) -> tuple[str, list[str]]:
+def _effective_status(row: dict, task: dict, body: str, workflow: dict, labels: dict[str, str], finding_status: str | None = None) -> tuple[str, list[str]]:
     """取 effective_response_type 并映射招标模板枚举；核心条款资料缺口绝不自动负偏离。"""
     from icg.domain.technical_response_distill import PENDING, effective_response_type
     from icg.domain.technical_volume import critical
-    value = effective_response_type(row, task, body, workflow)
+    value = finding_status if finding_status is not None else effective_response_type(row, task, body, workflow)
     notes: list[str] = []
     if critical(row) and value in {"deviate", None, "", PENDING, "pending_review"}:
         notes.append("核心实质性条款资料缺口，按无偏离填报，须人工确认")
@@ -259,7 +259,8 @@ def deviation_table_rows(workflow: dict, content: str, form_template: Any, *, mo
     """按列语义角色输出数据行（不含表头）。只有未命中正文的兜底子集调用既有 LLM 缓存保护链。"""
     from icg.domain.knowledge_anonymize import scrub_names
     from icg.domain.technical_response_distill import effective_response_type, qualification_evidence_pending
-    from icg.domain.technical_volume import _content_response_detail, _core_response_match, critical, outline_heading_markers
+    from icg.domain.technical_volume import _core_response_match, critical
+    from icg.domain.response_finding import response_finding
 
     form_template = _effective_template(form_template)
     columns = template_columns(form_template)
@@ -271,27 +272,20 @@ def deviation_table_rows(workflow: dict, content: str, form_template: Any, *, mo
         and any(column["semantic_role"] == "deviation_status" and "偏离说明" in column["raw_header"] for column in columns)
     )
     outline = workflow.get("technical_outline") or {}
-    markers = outline_heading_markers(outline)
     entries = _entries(form_template, workflow)
     deviations_only = _scope_mode(form_template) == "deviations_only"
     prepared: list[dict[str, Any]] = []
     fallback_pool: list[dict[str, Any]] = []
     for ordinal, (heading, row, clause_text) in enumerate(entries, start=1):
         task = _task_for_heading(workflow, heading)
-        body = _body_for(content or "", outline, heading)
-        effective_type = effective_response_type(row, task, body, workflow)
+        finding = response_finding(workflow, content or "", heading, row, task)
+        body, effective_type = finding.body, finding.status
         if deviations_only and not critical(row) and effective_type == "comply":
             continue
-        if effective_type == "not_applicable":
-            response = str(row.get("deviation_reason") or "").strip() or "不适用（待人工确认说明）"
-            source = "manual"
-        elif qualification_evidence_pending(workflow, row):
-            response, source = "待人工核验（资质或业绩依据待补）", "unavailable"
-        else:
-            response, source = _content_response_detail(content or "", heading, row, markers)
+        response, source = finding.response, finding.source
         commitments = _ledger_commitments(workflow, row, body) if source == "matched" else []
         response = _merge_commitments(response, commitments)
-        status, notes = _effective_status(row, task, body, workflow, labels)
+        status, notes = _effective_status(row, task, body, workflow, labels, finding.status)
         if source in {"fallback", "unavailable"} and status in {labels["comply"], labels["exceed"]}:
             status = (f"{labels['comply']}（资料缺口，须人工确认）" if critical(row) else "待人工核验")
         if row.get("response_type"):
@@ -327,13 +321,18 @@ def deviation_table_rows(workflow: dict, content: str, form_template: Any, *, mo
         except Exception:
             workers = 2
         llm_responses, audit = refine_deviation_fallbacks(model, workflow, content or "", fallback_pool, max_workers=workers)
-        workflow["technical_deviation_llm_audit"] = audit
+        workflow["technical_deviation_llm_audit"] = {
+            **audit, "advisory_only": True, "unresolved_authoritative": len(llm_responses),
+        }
 
     foreign = list(workflow.get("foreign_entity_names") or [])
     rows: list[list[str]] = []
     for item in prepared:
         rid = item["rid"]
-        response = str(llm_responses.get(rid) or item["response"] or "")
+        # A model-assisted paraphrase may be useful for review, but a second
+        # artifact must not silently use a different response than the trace.
+        # Only source-resolved ResponseFinding text is authoritative.
+        response = str(item["response"] or "")
         response = _merge_commitments(response, item["commitments"])
         row = item["row"]
         heading = item["heading"]

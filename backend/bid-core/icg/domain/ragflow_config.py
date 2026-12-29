@@ -20,6 +20,11 @@ from icg.infra.model_config_storage import (
 from icg.infra.ragflow_client import (
     DEFAULT_TIMEOUT_SECONDS,
     RagflowClientError,
+    RagflowBusinessError,
+    RagflowConnectionError,
+    RagflowHttpError,
+    RagflowResponseError,
+    RagflowTimeoutError,
     RagflowConfig,
     RagflowDataset,
     RagflowDocument,
@@ -33,6 +38,55 @@ _REAL_DATASET_ID = re.compile(r"^[0-9a-f]{32}$", re.IGNORECASE)
 
 def _is_real_dataset_id(value: str) -> bool:
     return bool(_REAL_DATASET_ID.match(str(value or "").strip()))
+
+
+_HEALTH_STATES = frozenset({
+    "ok", "healthy", "unhealthy", "ready", "up", "down", "degraded", "warning",
+    "error", "failed", "unknown", "starting", "running", "stopped",
+})
+
+
+def _safe_health_status(body: Mapping[str, Any]) -> dict[str, Any]:
+    """Only health protocol status/scalars, never the arbitrary upstream body.
+
+    The admin modal displays reachability and elapsed time. Secret-looking
+    fields or unrecognized server strings are not needed for that task.
+    """
+    result: dict[str, Any] = {}
+    for field in ("status", "state"):
+        raw = body.get(field)
+        if isinstance(raw, str):
+            result[field] = raw.lower() if raw.lower() in _HEALTH_STATES else "unknown"
+    for field in ("ok", "healthy", "success"):
+        if type(body.get(field)) is bool:
+            result[field] = body[field]
+    if type(body.get("code")) is int and -999999 <= body["code"] <= 999999:
+        result["code"] = body["code"]
+    data = body.get("data")
+    if isinstance(data, dict):
+        # Some RAGFlow builds put health status in a nested response envelope.
+        nested = {field: data[field] for field in ("status", "state", "ok", "healthy", "success", "code")
+                  if field in data}
+        if projected := _safe_health_status(nested):
+            result["data"] = projected
+    return result
+
+
+def _safe_ragflow_failure(error: BaseException) -> str:
+    """Distinguish actionable failure types/codes without server prose."""
+    if isinstance(error, RagflowHttpError):
+        status = error.status_code
+        return f"HTTP {status}" if type(status) is int and 100 <= status <= 599 else "HTTP 请求失败"
+    if isinstance(error, RagflowBusinessError):
+        code = error.code
+        return f"RAGFlow 业务错误 {code}" if type(code) is int and -999999 <= code <= 999999 else "RAGFlow 业务错误"
+    if isinstance(error, RagflowTimeoutError):
+        return "RAGFlow 请求超时"
+    if isinstance(error, RagflowConnectionError):
+        return "RAGFlow 连接失败"
+    if isinstance(error, RagflowResponseError):
+        return "RAGFlow 响应格式异常"
+    return type(error).__name__
 
 
 @dataclass
@@ -339,12 +393,12 @@ class RagflowConfigService:
                 timeout_seconds=min(timeout_seconds, 10.0),
                 transport=transport,
             )
-            health_data = client.health()
+            health_data = _safe_health_status(client.health())
             ok = True
             message = "连接成功"
         except RagflowClientError as exc:
             ok = False
-            message = f"连接失败: {str(exc)}"
+            message = f"连接失败: {_safe_ragflow_failure(exc)}"
         except Exception as exc:
             ok = False
             message = f"请求异常: {type(exc).__name__}"
@@ -631,7 +685,7 @@ class RagflowConfigService:
                     "kb_sync_status": "failed",
                     "snippet_id": target_id,
                     "dataset_id": dataset_id or "",
-                    "error": str(exc),
+                    "error": _safe_ragflow_failure(exc),
                     "message": f"创建租户数据集异常: {type(exc).__name__}",
                 }
 
@@ -676,7 +730,7 @@ class RagflowConfigService:
                 "kb_sync_status": "failed",
                 "snippet_id": target_id,
                 "dataset_id": dataset_id,
-                "error": str(exc),
+                "error": _safe_ragflow_failure(exc),
                 "message": f"同步异常: {type(exc).__name__}",
             }
 

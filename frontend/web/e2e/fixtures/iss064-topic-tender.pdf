@@ -1,0 +1,111 @@
+%PDF-1.3
+%‚„œ”
+1 0 obj
+<<
+/Producer (pypdf)
+>>
+endobj
+2 0 obj
+<<
+/Type /Pages
+/Count 1
+/Kids [ 7 0 R ]
+>>
+endobj
+3 0 obj
+<<
+/Type /Catalog
+/Pages 2 0 R
+>>
+endobj
+4 0 obj
+<<
+/Type /FontDescriptor
+/FontName /STSong-Light
+/Flags 6
+/FontBBox [ -25 -254 1000 880 ]
+/ItalicAngle 0
+/Ascent 880
+/Descent -120
+/CapHeight 880
+/StemV 93
+>>
+endobj
+5 0 obj
+<<
+/Type /Font
+/Subtype /CIDFontType0
+/BaseFont /STSong-Light
+/CIDSystemInfo <<
+/Registry (Adobe)
+/Ordering (GB1)
+/Supplement 4
+>>
+/FontDescriptor 4 0 R
+/DW 1000
+>>
+endobj
+6 0 obj
+<<
+/Type /Font
+/Subtype /Type0
+/BaseFont /STSong-Light
+/Encoding /UniGB-UCS2-H
+/DescendantFonts [ 5 0 R ]
+>>
+endobj
+7 0 obj
+<<
+/Type /Page
+/Resources <<
+/Font <<
+/F1 6 0 R
+>>
+>>
+/MediaBox [ 0.0 0.0 595 842 ]
+/Parent 2 0 R
+/Contents 8 0 R
+>>
+endobj
+8 0 obj
+<<
+/Length 904
+>>
+stream
+BT /F1 12 Tf 16 TL 60 780 Td
+<5408621062db680765874ef6ff1a00490053005300300036003400205de54f5c6d419a8c6536> Tj T*
+<62db68077f1653f7ff1a004500320045002d004900530053003000360034> Tj T*
+<91c78d2d4ebaff1a661f6cb379d16280> Tj T*
+<987976ee540d79f0ff1a6570636e5e937ef44fdd670d52a1> Tj T*
+<670d52a1671f9650ff1a003100324e2a6708> Tj T*
+<6280672f89816c42> Tj T*
+<260563d04f9b6570636e5e9365e55e385de168c0ff0c6bcf670863d04ea45de168c062a5544a> Tj T*
+<91cd59276545969c54cd5e944e0d8d858fc7003300305206949f> Tj T*
+<63d04f9b003700d7003200345c0f65f69a7b573a670d52a1ff0c9a7b573a4eba54584e0d5c114e8e0032540d> Tj T*
+<8bc45206529e6cd5> Tj T*
+<5de168c0670d52a165b96848ff08003100305206ff09ff1a5de168c065b968485b8c65746027ff0c5de168c098916b214e0e6df15ea65b89639254087406> Tj T*
+<5e9f680767614ef6> Tj T*
+<672a63d04f9b003700d7003200345c0f65f69a7b573a670d52a162169a7b573a4eba54585c114e8e0032540d7684ff0c4f5c5e9f680759047406> Tj T*
+ET
+endstream
+endobj
+xref
+0 9
+0000000000 65535 f 
+0000000015 00000 n 
+0000000054 00000 n 
+0000000113 00000 n 
+0000000162 00000 n 
+0000000336 00000 n 
+0000000516 00000 n 
+0000000640 00000 n 
+0000000772 00000 n 
+trailer
+<<
+/Size 9
+/Root 3 0 R
+/Info 1 0 R
+>>
+startxref
+1727
+%%EOF

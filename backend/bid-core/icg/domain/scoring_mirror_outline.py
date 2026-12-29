@@ -92,7 +92,7 @@ def _sub_items(group: dict) -> list[dict]:
     return out
 
 
-def select_outline_mode(workflow: dict, requested_mode: str | None = None) -> dict[str, Any]:
+def select_outline_mode(workflow: dict, requested_mode: str | None = None, *, digest: dict | None = None) -> dict[str, Any]:
     """选择评分镜像或主题目录模式。无细分技术评分表时优雅回退并给出用户可读原因。
 
     否决权只交给「明确标注」的单一来源/最低价评审法（勾选标记形态）；「技术部分：70%
@@ -101,7 +101,9 @@ def select_outline_mode(workflow: dict, requested_mode: str | None = None) -> di
     from icg.domain.scoring_table import non_detailed_scoring_method
     from icg.domain.technical_digest import build_digest
 
-    digest = (workflow or {}).get("tender_digest") or build_digest(workflow)
+    digest = digest if digest is not None else ((workflow or {}).get("tender_digest") or build_digest(workflow))
+    from icg.domain.requirement_mirror_outline import active_anchors
+    anchors = active_anchors(digest)
     scoring = technical_scoring_items(digest)
     pages = _pages(workflow)
     try:
@@ -124,7 +126,13 @@ def select_outline_mode(workflow: dict, requested_mode: str | None = None) -> di
         len(detailed_rows) == 1 and len(_sub_items(detailed_rows[0])) >= 2
     )
     requested = str(requested_mode or "").strip() or None
-    if requested == "topic":
+    explicit_list = any(anchor.get("kind") == "explicit_requirement" for anchor in anchors)
+    lock_anchors = bool(anchors) and ((detailed and not explicit_non_comprehensive) or explicit_list)
+    if lock_anchors and detailed and not explicit_non_comprehensive:
+        mode, reason = "scoring_mirror", "评分顺序为主干，显性需求原文清单为第二锚点"
+    elif explicit_list:
+        mode, reason = "topic", "无细分技术评分项，按已核对的显性需求原文顺序镜像"
+    elif requested == "topic":
         mode, reason = "topic", MANUAL_TOPIC_REASON
     elif requested in (None, "scoring_mirror") and detailed and not explicit_non_comprehensive:
         mode, reason = "scoring_mirror", ""
@@ -132,6 +140,8 @@ def select_outline_mode(workflow: dict, requested_mode: str | None = None) -> di
         mode, reason = "topic", TOPIC_FALLBACK_REASON
     return {
         "outline_mode": mode,
+        "requirement_mirror": lock_anchors,
+        "unresolved_anchor_ids": [anchor["id"] for anchor in anchors if anchor.get("status") != "verified"],
         "outline_mode_reason": reason,
         "tech_scoring": scoring,
         "tech_scoring_count": len(scoring),
@@ -336,7 +346,8 @@ def _model_tech_mounts(workflow: dict, digest: dict, skeleton: list[dict], model
         return _stage_mount(workflow, tech_digest, model, skeleton, digest_index(tech_digest),
                             discrete_share_cap=True, fit_capacity=True)
     except Exception as exc:
-        return {}, {"stage": "mount", "type": type(exc).__name__, "message": str(exc)[:160]}
+        from icg.domain.technical_digest_outline import _error_detail
+        return {}, {"stage": "mount", **_error_detail(exc)}
 
 
 def build_scoring_mirror_tree(workflow: dict, digest: dict, model: Any = None) -> dict[str, Any]:
@@ -441,9 +452,107 @@ def build_scoring_mirror_tree(workflow: dict, digest: dict, model: Any = None) -
             )
         leaf_specs_by_group[group_id] = leaf_specs
 
+    # Explicit functional anchors may not be flattened into score execution
+    # text. Source-verified cross references take precedence; absent explicit
+    # references, only an unambiguous exact source title establishes a score
+    # association. Other source anchors retain their own visible chapter.
+    from icg.domain.requirement_mirror_outline import (active_anchors, source_nodes, anchored_mounts, attach_audit, anchor_title,
+                                                       is_numbered_prose, source_title_overlap)
+    anchors = active_anchors(digest)
+    anchor_refs = {ref for anchor in anchors for ref in anchor.get("refs") or []}
+    independent_anchor_nodes: list[dict] = []
+    if anchors:
+        root_anchors = [anchor for anchor in anchors
+                        if not anchor.get("parent_id") or anchor.get("parent_id") not in {a["id"] for a in anchors}]
+        groups_for_anchor: dict[str, str] = {}
+        secondaries: dict[str, list[str]] = {}
+        alias_nodes: dict[str, dict] = {}
+        child_parents = {str(anchor.get("parent_id") or "") for anchor in anchors}
+        for anchor in root_anchors:
+            aid = anchor["id"]
+            refs = set(anchor["refs"])
+            # Include all descendant refs so a parent grouping title cannot hide
+            # explicit cross-reference evidence on a physical child row.
+            frontier = [aid]
+            seen_parents = set()
+            while frontier:
+                parent = frontier.pop()
+                if parent in seen_parents:
+                    continue
+                seen_parents.add(parent)
+                for child in anchors:
+                    if child.get("parent_id") == parent and child["id"] != aid:
+                        refs.update(child["refs"])
+                        if child["id"] not in frontier:
+                            frontier.append(child["id"])
+            explicit = [str(g.get("id") or "") for g in scoring
+                        if refs.intersection(_cross_reference_ids(g.get("cross_references")))]
+            title = anchor_title(anchor)
+            textual = [str(g.get("id") or "") for g in scoring
+                       if len(title) >= 4 and title in " ".join([
+                           normalize_scoring_title(g.get("item")), str(g.get("criteria") or ""),
+                           *(str(spec.get("title") or "") for spec in leaf_specs_by_group.get(str(g.get("id") or "")) or [])
+                       ])]
+            # A verified explicit many-to-many association gets a single primary
+            # (first physical score), others recorded as secondary references.
+            matches = explicit or (textual if len(textual) == 1 else [])
+            if is_numbered_prose(anchor) and aid not in child_parents and anchor.get("kind") == "explicit_requirement":
+                # Long numbered prose can be expressed by a related explicit
+                # scoring leaf; no free-form lexical fallback on named anchors.
+                candidates = [(source_title_overlap(anchor, node["title"]), node)
+                              for node in nodes if node.get("mirror_key")]
+                best_strength = max((strength for strength, _ in candidates), default=0)
+                best = [node for strength, node in candidates if strength == best_strength and strength >= 2]
+                if len(best) == 1 and not best[0].get("requirement_anchor_id"):
+                    target = best[0]
+                    group_id = str(target.get("mirror_key") or "").split("::", 1)[0]
+                    if not matches or group_id == matches[0]:
+                        alias_nodes[aid] = target
+                        target.update(requirement_anchor_id=aid, requirement_anchor_root=True,
+                                      requirement_anchor_binding_title=target["title"], anchor_refs=anchor["refs"])
+                        if len(matches) > 1:
+                            target["secondary_scoring_item_ids"] = matches[1:]
+                        continue
+            if matches and anchor.get("kind") != "independent_obligation":
+                groups_for_anchor[aid] = matches[0]
+                if len(matches) > 1:
+                    secondaries[aid] = matches[1:]
+        if any(anchor.get("status") != "verified" for anchor in anchors):
+            workflow["scoring_mirror_mount_fallback"] = {"stage": "anchors", "unresolved_anchor_ids": [
+                anchor["id"] for anchor in anchors if anchor.get("status") != "verified"]}
+            return {"tasks": [], "headings": [], "validation": {"passed": False, "issues": ["显性原文锚点待核验"]}}
+        subtrees, errors = source_nodes([anchor for anchor in anchors if anchor["id"] not in alias_nodes],
+                                        levels={aid: 2 for aid in groups_for_anchor}, used_titles=used_titles)
+        if errors:
+            workflow["scoring_mirror_mount_fallback"] = {"stage": "anchors", "unresolved_anchor_ids": errors}
+            return {"tasks": [], "headings": [], "validation": {"passed": False, "issues": ["显性原文锚点待核验"]}}
+        insert_for_group: dict[str, list[dict]] = {}
+        for aid, subtree in subtrees.items():
+            group_id = groups_for_anchor.get(aid)
+            if group_id:
+                for node in subtree:
+                    # Association is structural; no fabricated sub-score.
+                    node["scoring_item_id"] = group_id
+                    if secondaries.get(aid):
+                        node["secondary_scoring_item_ids"] = secondaries[aid]
+                insert_for_group.setdefault(group_id, []).extend(subtree)
+            else:
+                independent_anchor_nodes.extend(subtree)
+        expanded_nodes = []
+        current_group = ""
+        for position, node in enumerate(nodes):
+            if node["level"] == 1:
+                current_group = str(node.get("scoring_item_id") or "")
+            expanded_nodes.append(node)
+            if position == len(nodes) - 1 or nodes[position + 1]["level"] == 1:
+                expanded_nodes.extend(insert_for_group.get(current_group, []))
+        nodes = expanded_nodes
+
     # 与全部评分叶完全零词面信号的强制技术条款不挤压评分主干：背景/资产范围类前置
     # 项目理解章，其余收束为评分章后的独立技术保障章。存在任一相似信号的条款仍走模型/自动挂载。
     background_refs, guarantee_refs = _independent_tech_refs(digest, scoring, leaf_specs_by_group)
+    background_refs = [ref for ref in background_refs if ref not in anchor_refs]
+    guarantee_refs = [ref for ref in guarantee_refs if ref not in anchor_refs]
     independent_refs = {"background": background_refs, "guarantee": guarantee_refs}
     background_nodes: list[dict] = []
     guarantee_nodes: list[dict] = []
@@ -508,7 +617,10 @@ def build_scoring_mirror_tree(workflow: dict, digest: dict, model: Any = None) -
         })
 
     # 重组节点：一级章结束后插入其承诺函；首章偏离表前置，其余偏离表和未绑定承诺函后置。
-    original_nodes = background_nodes + list(nodes) + guarantee_nodes
+    # Score-first keeps the physical scoring sequence as the first response
+    # backbone; independent functional anchors are visible after it.
+    original_nodes = (list(nodes) + independent_anchor_nodes + background_nodes + guarantee_nodes
+                      if anchors else background_nodes + list(nodes) + guarantee_nodes)
     nodes = []
     if any(_deviation_first(form) for form in deviation_forms):
         nodes.extend(deviation_nodes)
@@ -531,14 +643,14 @@ def build_scoring_mirror_tree(workflow: dict, digest: dict, model: Any = None) -
         str(item.get("mirror_key") or ""): str(item.get("number") or "")
         for item in skeleton if item.get("mirror_key")
     }
-    mounts = {}
+    mounts = anchored_mounts(skeleton)
 
     def mount_refs(number: str, refs: list[str]) -> None:
         if not number:
             return
         bucket = mounts.setdefault(number, [])
         for ref in refs:
-            if ref in index and ref not in bucket:
+            if ref in index and ref not in bucket and ref not in anchor_refs:
                 bucket.append(ref)
 
     for group in scoring:
@@ -617,4 +729,4 @@ def build_scoring_mirror_tree(workflow: dict, digest: dict, model: Any = None) -
             task = task_by_id.get(str(item.get("task_id") or ""))
             if isinstance(task, dict):
                 task["word_budget"] = dict(item["word_budget"])
-    return plan
+    return attach_audit(digest, plan, score_first=True)

@@ -1098,21 +1098,46 @@ _COMMITMENT_LABEL = {
     "sla": "服务时限", "staff": "人员配置", "duration": "服务期限",
     "warranty": "质保期限", "performance": "履约指标", "commercial": "商务责任",
     "other_commitment": "履约数值", "training_duration": "培训时长", "frequency": "服务频次", "asset_quantity": "资产数量",
+    "retention": "日志留存期限", "closure": "处置闭环期限", "latency": "性能时延", "rto": "恢复时间目标",
 }
 _PRIVATE_CAPABILITY_CLAIM = re.compile(
     r"(?:已(?:经|正式)?(?:获得|取得|通过|持有|具备|拥有|获|有)|具备|持有|拥有|取得|获得|获)"
-    r"[^。；;，,|\n]{0,12}?(?:原厂(?:服务|产品|技术)?授权|自研(?:平台|系统|产品)|(?:专业|服务|实施|运维|行业|企业)资质)"
+    r"[^。；;，,|\n]{0,12}?(?:原厂(?:服务|产品|技术)?授权|自研(?:运维(?:支撑|管理)?|技术(?:支持)?)?(?:平台|系统|产品|工具)|(?:专业|服务|实施|运维|行业|企业)资质)"
+    r"|(?:我司|我公司|本公司|我方|本单位)(?:已)?(?:采用|依托|使用|拥有)?(?:自主)?自研(?:运维(?:支撑|管理)?|技术(?:支持)?)?(?:平台|系统|产品|工具)"
     r"|(?:金牌|银牌|铜牌|钻石|白金|铂金|一级|二级|核心|高级|战略|官方|独家)(?:授权)?(?:经销商|代理商|合作伙伴|服务商)"
 )
 
 
 _COMMERCIAL_CLAIM = re.compile(
     r"(?:免费(?:提供|赠送|更换)(?:备机|备件|设备|培训|许可证|授权)|"
-    r"终身免费(?:维保|维护|质保|升级)|无条件(?:赔偿|退换|退款)|无限次(?:上门|培训|维修|服务))"
+    r"终身免费(?:维保|维护|质保|升级)|无条件(?:赔偿|退换|退款)|无限次(?:上门|培训|维修|服务)|"
+    r"逾期[^。；;，,|\n]{0,10}?(?:视为|默认为)(?:默认)?(?:通过|合格|接受|完成验收|验收通过)|"
+    r"到期[^。；;，,|\n]{0,10}?(?:视为|默认为)(?:默认)?(?:通过|合格|接受|完成验收|验收通过))"
 )
 
 
-_CAPABILITY_PREFIX = re.compile(r"^(?:已(?:经|正式)?)?(?:获得|取得|通过|持有|具备|拥有|获|有)")
+_HOTLINE_CLAIM = re.compile(
+    r"(?:服务热线|服务电话|技术支持热线|值班电话|报修热线|咨询热线|联系电话|客服电话)"
+    r"\s*(?:为|是|：|:)?\s*"
+    r"(?P<number>(?:400[-－ ]?\d{3}[-－ ]?\d{4}|800[-－ ]?\d{3}[-－ ]?\d{4}|0\d{2,3}[-－ ]?\d{7,8}|1[3-9]\d{9}))(?!\d)"
+)
+
+
+def _verified_hotline_numbers(workflow: dict, materials: str) -> set[str]:
+    from icg.domain.evidence_gate import EvidenceMaterials, _external_org_holder
+    texts = []
+    if isinstance(materials, EvidenceMaterials):
+        for item in materials.material_items:
+            if item.get("source_tier") != "own" or item.get("type") in ("history", "snippet") or _external_org_holder(str(item.get("holder") or ""), materials.company_aliases):
+                continue
+            texts.append(str(item.get("text") or ""))
+    for fact in (workflow.get("facts") or {}).values():
+        if isinstance(fact, dict) and fact.get("status") == "confirmed" and fact.get("source_kind") in ("company_profile", "manual", "manual_confirmed", "approved_commitment") and not re.search(r"采购人|招标人|招标代理|业主", str(fact.get("key") or "")):
+            texts.append(str(fact.get("key") or "") + "：" + str(fact.get("value") or ""))
+    return {re.sub(r"\D", "", match.group("number")) for text in texts for match in _HOTLINE_CLAIM.finditer(text)}
+
+
+_CAPABILITY_PREFIX = re.compile(r"^(?:(?:我司|我公司|本公司|我方|本单位)(?:已)?(?:采用|依托|使用|拥有)?(?:自主)?(?=自研)|(?:已(?:经|正式)?)?(?:获得|取得|通过|持有|具备|拥有|获|有))")
 _CAPABILITY_NON_EVIDENCE = re.compile(
     r"招标|采购|要求|须|应当|需|待|拟|计划|假设|历史|曾经|过往|示例|模板|样本|空白|申请|不具备|未取得|未获得|无授权|不持有|失效|过期|合作方|其他公司"
 )
@@ -1190,18 +1215,27 @@ def _capability_supported(capability: str, evidence: list[tuple[str, str]], *, c
     return False
 
 
-def _admit_generated_facts(body: str, rows: list[dict], workflow: dict | None,
-                           materials: str) -> tuple[str, list[dict]]:
-    """Only actual contractual figures require source; preserve engineering method and table structure."""
+def evaluate_generated_claims(body: str, rows: list[dict], workflow: dict | None,
+                              materials: str = "", *, diagnostics: dict | None = None) -> list[dict]:
+    """Read-only shared claim evaluator. Source/approval precedes repair; spans bind original text."""
     from icg.domain.commitment_ledger import ledger_entries
+    from icg.domain.claim_contracts import payment_findings, complete_statement
     from icg.domain.scope_rules import numeric_commitments
     from icg.domain.technical_fact_sheet import is_scoring_row_text, prompt_fact_sheet_json
     from icg.domain.evidence_gate import _verified_tender_spans, _in_protected
-    wf = workflow or {}
+    # Fact-sheet construction currently appends provenance/prefill diagnostics.
+    # A read-only check must never mutate the active snapshot, even if legacy
+    # fact fields need live derivation. Isolate only those mutable audit fields.
+    from copy import deepcopy
+    wf = dict(workflow or {})
+    for audit_key in ("fact_source_audit", "fact_prefill_audit"):
+        if audit_key in wf:
+            wf[audit_key] = deepcopy(wf[audit_key])
     from icg.domain.metric_slots import parse_interval, sla_slots, SLA_DIMENSIONS, _NUM, _num, _severity
     allowed = set()
     allowed_commercial = set()
     allowed_sla: set[tuple] = set()
+    source_texts: list[str] = []
 
     def elapsed_key(raw: str):
         """Shared duration parser; working days stay in a distinct calendar domain."""
@@ -1218,11 +1252,11 @@ def _admit_generated_facts(body: str, rows: list[dict], workflow: dict | None,
             return (interval.unit, round(amount, 8))
         # Existing scope scanner supports seconds/milliseconds, which the shared
         # parser does not yet expose. Preserve their existing precise elapsed scale.
-        short = re.fullmatch("(" + _NUM + r")\s*(毫秒|秒)", str(raw or ""))
+        short = re.fullmatch("(" + _NUM + r")\s*(毫秒|秒|ms|s)", str(raw or ""))
         if short:
             amount = _num(short.group(1))
             if amount is not None:
-                return ("minute", round(amount / (60000 if short.group(2) == "毫秒" else 60), 8))
+                return ("minute", round(amount / (60000 if short.group(2) in ("毫秒", "ms") else 60), 8))
         return None
 
     def sla_context(text, item, items, *, source=False, forced_dimension="", forced_grade=""):
@@ -1274,11 +1308,33 @@ def _admit_generated_facts(body: str, rows: list[dict], workflow: dict | None,
         prefix, suffix = text[:item.start], text[item.end:]
         left = re.split(r"[。；;，,！？!?\n|]", prefix)[-1][-40:]
         right = re.split(r"[。；;，,！？!?\n|]", suffix, maxsplit=1)[0][:40]
-        if not (left + right).strip():
+        if not (left + right).strip() or re.fullmatch(r"\s*(?:≤|≥|[<>]=?|不超过|不少于|不低于|最多|至少)?\s*(?:以内|以上|以下)?\s*", left + right):
             cells = prefix.rsplit("\n", 1)[-1].split("|")
             if len(cells) >= 2:
-                left = cells[-2].strip()[-40:]
+                left = cells[-2].strip()[-40:] + " " + left
         return left + item.raw + right
+
+    def _claim_relation(text, item):
+        left = re.split(r"[。；;，,！？!?\n|]", text[:item.start])[-1][-12:]
+        right = re.split(r"[。；;，,！？!?\n|]", text[item.end:], maxsplit=1)[0][:8]
+        if re.search(r"(?:不少于|不低于|至少|≥|>=)\s*$", left) or re.match(r"\s*(?:以上|起)", right):
+            return "lower"
+        if re.search(r"(?:不超过|不多于|至多|最多|≤|<=)\s*$", left) or re.match(r"\s*(?:以内|以下)", right):
+            return "upper"
+        return "exact"
+
+    def supported_quantity(key):
+        if key in allowed:
+            return True
+        number, semantic, role = key
+        if semantic not in ("warranty", "duration", "frequency", "training_duration", "retention", "closure", "latency", "rto") or not isinstance(role, str):
+            return False
+        # The source can express a limit while the bid chooses exactly that
+        # verified value. Neither opposite limits nor unauthorized extra values pass.
+        if not role.endswith("exact"):
+            return False
+        prefix = role[:-len("exact")]
+        return (number, semantic, prefix + "lower") in allowed or (number, semantic, prefix + "upper") in allowed
 
     def quantity_key(text, item, semantic, forced_role=""):
         context = number_context(text, item)
@@ -1302,17 +1358,39 @@ def _admit_generated_facts(body: str, rows: list[dict], workflow: dict | None,
             if site:
                 role += ":site:" + site.group(1).lower()
         elif semantic == "frequency":
-            role = next((label for label in ("培训", "巡检", "巡查", "演练", "备份", "会议", "回访", "报告", "检查", "考核") if label in context), "")
-            cadence = re.search(r"每(?:日|天|周|月|季度|年|次)|/(?:日|天|周|月|季度|年)", context)
-            role += ":" + (cadence.group() if cadence else "")
+            # Action and cadence are independent dimensions; same count in a
+            # different service activity or period is not supporting evidence.
+            action_patterns = (
+                ("驻场", r"驻场|驻点|现场(?:技术)?(?:服务|支持|值守)"),
+                ("培训", r"培训|授课"), ("巡检", r"巡检|巡查|健康检查"),
+                ("演练", r"演练"), ("备份", r"备份"), ("会议", r"会议"),
+                ("回访", r"回访"), ("报告", r"报告"),
+                ("检查", r"检查"), ("考核", r"考核"),
+            )
+            role = next((label for label, pattern in action_patterns if re.search(pattern, context)), "")
+            cadence = re.search(r"(?:每|/)\s*(日|天|周|月|季(?:度)?|半年|年|次)", context)
+            period = cadence.group(1) if cadence else ""
+            period = {"日": "天", "季": "季度"}.get(period, period)
+            role += ":" + period
+            # Exact numeric confirmation never replaces a stronger or weaker
+            # comparator with the opposite relation (e.g. 最多 vs 不少于).
+            compare = _claim_relation(text, item)
+            role += ":" + compare
         elif semantic == "asset_quantity":
             from icg.domain.technical_rag_consume import _product_target, _product_markers
             _, vocab = _product_target({}, wf)
             role = tuple(sorted(_product_markers(context, vocab))) or next(
                 (label for label in ("数据库", "服务器", "存储", "交换机", "路由器", "设备", "系统", "主机") if label in context), "")
-        if semantic == "training_duration":
+        if semantic in ("warranty", "duration"):
+            if item.unit in ("月", "年"):
+                # Calendar months/years are comparable, unlike approximating
+                # working days by 24 hours or months by 30 days.
+                return ((float(item.value) * (12 if item.unit == "年" else 1), "calendar_month"), semantic, role + _claim_relation(text, item))
+            role += _claim_relation(text, item)
+        if semantic in ("training_duration", "retention", "closure", "latency", "rto"):
             normalized = elapsed_key(item.raw)
             if normalized is not None:
+                role += _claim_relation(text, item)
                 return (normalized, semantic, role)
         return ((item.value, item.unit), semantic, role)
 
@@ -1362,19 +1440,22 @@ def _admit_generated_facts(body: str, rows: list[dict], workflow: dict | None,
 
     reqs = {**(wf.get("requirements") or {}), **{str(row.get("id") or i): row for i, row in enumerate(rows or [])}}
     for row in reqs.values():
-        if not isinstance(row, dict) or row.get("superseded_by") or row.get("merged_into") or row.get("status") == "rejected" or row.get("effective_status") in ("superseded", "invalid", "inactive"):
+        if not isinstance(row, dict) or row.get("superseded_by") or row.get("merged_into") or row.get("status") == "rejected" or row.get("out_of_scope") or row.get("effective_status") in ("superseded", "invalid", "inactive"):
             continue
         if row.get("score_item") or row.get("is_bonus") or str(row.get("category") or "") == "scoring":
             continue
         value = str(row.get("text") or row.get("extracted_summary") or "")
         if not is_scoring_row_text(value):
             add(value)
+            source_texts.append(value)
     for record in (wf.get("files") or {}).values():
         if not isinstance(record, dict) or record.get("superseded_by") or str(record.get("file_role") or "tender") not in ("tender", "tech_spec", "clarification", "addendum"):
             continue
         from icg.domain.technical_fact_prefill import _strip_format_zones
         pages = [str(page.get("text") if isinstance(page, dict) else page or "") for page in record.get("pages") or []]
-        for page in _strip_format_zones(pages):
+        clean_pages = _strip_format_zones(pages)
+        source_texts.append("\n".join(clean_pages))
+        for page in clean_pages:
             for line in page.splitlines():
                 if not is_scoring_row_text(line):
                     add(line)
@@ -1427,16 +1508,63 @@ def _admit_generated_facts(body: str, rows: list[dict], workflow: dict | None,
     findings = []
     protected = _verified_tender_spans(body, wf)
     body_items = numeric_commitments(body, admission_sla=True)
+    supported_numeric = protected_numeric = 0
     for item in body_items:
-        if item.semantic not in _COMMITMENT_LABEL or _in_protected(protected, item.start, item.end):
+        if item.semantic not in _COMMITMENT_LABEL:
+            continue
+        if _in_protected(protected, item.start, item.end):
+            protected_numeric += 1
             continue
         if item.semantic == "sla":
             if supported_sla(sla_context(body, item, body_items)):
+                supported_numeric += 1
                 continue
-        elif quantity_key(body, item, item.semantic) in allowed:
+        elif supported_quantity(quantity_key(body, item, item.semantic)):
+            supported_numeric += 1
             continue
-        findings.append({"span": [item.start, item.end], "excerpt": item.raw, "semantic": item.semantic,
-                         "replacement": f"[待商务确认：{_COMMITMENT_LABEL[item.semantic]}]"})
+        finding = {"span": [item.start, item.end], "excerpt": item.raw, "semantic": item.semantic,
+                   "replacement": f"[待商务确认：{_COMMITMENT_LABEL[item.semantic]}]"}
+        if item.semantic in ("retention", "closure", "rto", "latency"):
+            # Keep the explicit target inspectable in the original candidate.
+            # The shared compliance check will flag it for approval; replacing the
+            # value in place would erase the very evidence needed for R30.
+            finding["replacement"] = None
+        elif item.semantic == "frequency":
+            left = re.search(r"(?:每\s*(?:日|天|周|月|季(?:度)?|半年|年)\s*(?:不少于|不低于|至少|不超过|至多|最多)?\s*)$", body[:item.start])
+            right = re.match(r"\s*/\s*(?:日|天|周|月|季(?:度)?|半年|年)", body[item.end:])
+            if left or right:
+                finding["repair_span"] = [left.start() if left else item.start, item.end + (right.end() if right else 0)]
+        findings.append(finding)
+    if diagnostics is not None:
+        from hashlib import sha256
+        diagnostics.update(numeric_candidates=len(body_items), supported_numeric=supported_numeric,
+            protected_numeric=protected_numeric, reference_numeric=sum(item.semantic in ("engineering_reference", "background") for item in body_items),
+            unresolved_numeric=sum(item.semantic not in _COMMITMENT_LABEL and item.semantic not in ("engineering_reference", "background") for item in body_items),
+            unsupported_numeric=len(findings),
+            source_basis_hash=sha256(repr((sorted(map(repr, allowed)), sorted(map(repr, allowed_sla)),
+                                           sorted(allowed_commercial), source_texts)).encode("utf-8")).hexdigest())
+    # Absence of a warranty minimum in the chapter/section that owns this
+    # explicit mandatory obligation is a gap, not support inferred from a
+    # generic service period. Require a clear source bound and local ownership.
+    if body.strip():
+        verified_warranty_keys = {quantity_key(body, item, "warranty") for item in body_items
+                                  if item.semantic == "warranty" and not _in_protected(protected, item.start, item.end)}
+        for row in rows or []:
+            if not isinstance(row, dict) or row.get("status") == "rejected" or row.get("superseded_by") or row.get("merged_into") or row.get("out_of_scope") or row.get("score_item") or row.get("category") == "scoring":
+                continue
+            source = str(row.get("text") or "")
+            for item in numeric_commitments(source, admission_sla=True):
+                if item.semantic != "warranty" or _claim_relation(source, item) != "lower":
+                    continue
+                quantity, semantic, role = quantity_key(source, item, "warranty")
+                if (quantity, semantic, role) in verified_warranty_keys or (quantity, semantic, role.removesuffix("lower") + "exact") in verified_warranty_keys:
+                    continue
+                # Keep the original text unchanged. The reviewer must make the
+                # actual promise and can see the source requirement identity.
+                findings.append({"span": [len(body) - len(body.lstrip()), min(len(body), len(body) - len(body.lstrip()) + len(body.lstrip().splitlines()[0]))],
+                    "excerpt": source, "semantic": "warranty_minimum_gap", "status": "conflict",
+                    "requirement_id": row.get("id"), "expected": item.raw, "replacement": None,
+                    "message": "招标明确最低质保期限，当前响应未完整体现该义务。"})
     for match in _COMMERCIAL_CLAIM.finditer(body):
         prefix = re.split(r"[。；;，,\n|]", body[:match.start()])[-1]
         if _in_protected(protected, *match.span()) or re.search(r"(?:不|并不|未|无)\s*$", prefix):
@@ -1462,8 +1590,35 @@ def _admit_generated_facts(body: str, rows: list[dict], workflow: dict | None,
             continue
         findings.append({"span": list(match.span()), "excerpt": phrase, "semantic": "private_capability",
                          "replacement": "[待人工补充：企业资质或能力材料]"})
-    for finding in sorted(findings, key=lambda item: item["span"][0], reverse=True):
-        start, end = finding["span"]
+    hotline_numbers = _verified_hotline_numbers(wf, materials)
+    for match in _HOTLINE_CLAIM.finditer(body):
+        number = re.sub(r"\D", "", match.group("number"))
+        if _in_protected(protected, *match.span()) or number in hotline_numbers:
+            continue
+        left = re.split(r"[。；;，,！？!?\n|]", body[:match.start()])[-1]
+        if re.search(r"(?:招标人|采购人|业主|招标代理机构)(?:的|公布的)?\s*$", left):
+            # A purchaser contact is not a bidder-private service capability.
+            continue
+        start, end = match.span("number")
+        findings.append({"span": [start, end], "excerpt": body[start:end], "semantic": "private_contact",
+                         "status": "missing_evidence", "replacement": "[待人工补充：企业联系方式]"})
+    findings.extend(payment_findings(body, source_texts, protected))
+    for finding in findings:
+        finding.setdefault("status", "missing_evidence" if finding["semantic"] == "private_capability" else "unsupported")
+        finding["sentence"] = complete_statement(body, finding["span"])
+    return findings
+
+
+def _admit_generated_facts(body: str, rows: list[dict], workflow: dict | None,
+                           materials: str) -> tuple[str, list[dict]]:
+    """Repair only the candidate, never the committed body or structured plan."""
+    findings = evaluate_generated_claims(body, rows, workflow, materials)
+    for finding in sorted(findings, key=lambda item: item.get("repair_span", item["span"])[0], reverse=True):
+        # Full-vector conflicts retain the original plan and are blocking check
+        # findings. A model must not synthesize a missing payment event.
+        if finding.get("replacement") is None:
+            continue
+        start, end = finding.get("repair_span", finding["span"])
         body = body[:start] + finding["replacement"] + body[end:]
     return body, findings
 
@@ -1562,7 +1717,8 @@ def produce_section(title: str, row: dict, model: Any, *, knowledge: str = "",
             task.setdefault("section_selfheal", selfheal_report)
     except Exception as exc:
         import logging
-        logging.getLogger(__name__).exception("section self-heal failed")
+        from icg.infra.safe_diagnostics import safe_exception
+        logging.getLogger(__name__).error("section self-heal failed: %s", safe_exception(exc))
         if isinstance(task, dict):
             task["section_selfheal"] = {"error": type(exc).__name__}
     try:
@@ -1570,9 +1726,10 @@ def produce_section(title: str, row: dict, model: Any, *, knowledge: str = "",
         text, gate_report = run_heal(text, workflow=workflow, task=task, materials=materials)
         if isinstance(task, dict):
             task["evidence_gate"] = gate_report
-    except Exception:
+    except Exception as exc:
         import logging
-        logging.getLogger(__name__).exception("section evidence gate failed")
+        from icg.infra.safe_diagnostics import safe_exception
+        logging.getLogger(__name__).error("section evidence gate failed: %s", safe_exception(exc))
         raise
     text, admission = _admit_generated_facts(text, rows, workflow, materials)
     if isinstance(task, dict) and admission:
@@ -2046,7 +2203,8 @@ def render_deferred_deviation_sections(workflow: dict, content: str, outline: di
                 body = markdown_table(sample, workflow, content=content, model=model) if sample else ""
         except Exception as exc:
             body = ""
-            audits.append({"section": str(heading.get("title") or ""), "task_id": heading.get("task_id"), "deviation_render_error": str(exc)[:160]})
+            from icg.infra.safe_diagnostics import safe_exception
+            audits.append({"section": str(heading.get("title") or ""), "task_id": heading.get("task_id"), "deviation_render_error": safe_exception(exc)[:160]})
         if not str(body or "").strip():
             body = "[待人工补充：偏离表模板列结构未能识别，请按招标文件样表人工编制]"
         rendered[key] = body
@@ -2337,7 +2495,12 @@ def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dic
         pass
     body, final_admission = _admit_generated_facts(body, req_rows, workflow, materials)
     if final_admission and isinstance(task, dict):
-        task.setdefault("evidence_gate", {}).setdefault("fact_admission", []).extend(final_admission)
+        persisted = task.setdefault("evidence_gate", {}).setdefault("fact_admission", [])
+        for finding in final_admission:
+            identity = tuple(finding.get(field) for field in ("semantic", "excerpt", "sentence", "requirement_id"))
+            if not any(identity == tuple(item.get(field) for field in ("semantic", "excerpt", "sentence", "requirement_id")) and finding.get("span") == item.get("span")
+                       for item in persisted):
+                persisted.append(finding)
     budget = ((workflow or {}).get("_prompt_budgets") or {}).get(str((task or {}).get("task_id") or key) or title)
     if isinstance(budget, dict):
         rag_audit["prompt_budget"] = dict(budget)
@@ -3162,7 +3325,7 @@ def _response_units(body: str) -> list[dict]:
             cells = [cell for cell in raw_cells if cell and set(cell) != {"-"} and not _unresolved_response_text(cell)]
             headerish = sum(1 for cell in cells if cell in {"故障场景", "响应动作", "恢复目标", "服务内容", "服务要求", "依据来源", "交付物", "评分项", "分值"})
             if len(cells) == 1 and response_roles:
-                units.append({"text": cells[0], "response": cells[0]})
+                units.append({"text": cells[0], "response": cells[0], "line_index": line_index, "excerpt": raw})
                 continue
             if len(cells) >= 2 and headerish < 2:
                 text = "；".join(cells)
@@ -3171,7 +3334,7 @@ def _response_units(body: str) -> list[dict]:
                     response = f"针对{scenario}，" + "；".join(cells[1:])
                 else:
                     response = "；".join(cells)
-                units.append({"text": text, "response": response})
+                units.append({"text": text, "response": response, "line_index": line_index, "excerpt": raw})
             continue
         headers = []
         line = _strip_list_prefix(line)
@@ -3179,7 +3342,7 @@ def _response_units(body: str) -> list[dict]:
             text = _strip_list_prefix(part)
             # 冒号结尾只是引导句，响应列不能截成“……：。”。
             if len(text) >= 6 and not _unresolved_response_text(text) and not text.startswith(("（", "【")) and not text.rstrip("。；; ").endswith(("：", ":")):
-                units.append({"text": text, "response": text})
+                units.append({"text": text, "response": text, "line_index": line_index, "excerpt": raw})
     return units
 
 _ANCHOR_PATTERN = re.compile(
@@ -3237,6 +3400,19 @@ def _anchor_mismatch(clause: str, candidate: str) -> bool:
 def _match_response_unit(clause: str, units: list[str]) -> str:
     from icg.domain.technical_response_distill import qualification_requirement
     requires_qualification = qualification_requirement({"text": clause})
+    # An exact field-value sentence is legitimate even when removing generic
+    # words yields different token lengths (e.g. "期限"/"期限为").
+    explicit_field = re.fullmatch(r"([\u4e00-\u9fff]{2,20})[：:]\s*(.+?)[。；;]?", clause.strip())
+    if explicit_field:
+        field, value = explicit_field.groups()
+        spellings = {field + sep + value for sep in ("：", ":", "为", "是")}
+        for unit in units:
+            plain = _plain_text(unit.get("response") or "").strip("。；; ")
+            if _unresolved_response_text(plain):
+                continue
+            plain = re.sub(r"^(?:本项目|我司|我方|我公司|本公司)", "", plain)
+            if plain in spellings:
+                return str(unit.get("response") or "")
     q_tokens = _query_tokens(clause)
     q_numbers = set(re.findall(r"\d+(?:\.\d+)?", clause))
     best = ""
@@ -3453,6 +3629,7 @@ def _deviation_entries(sample: dict, workflow: dict) -> list[tuple[dict, dict, s
     emitted: set[str] = set()
     emitted_clauses: set[str] = set()
     entries: list[tuple[dict, dict, str]] = []
+    from icg.domain.response_finding import obligation_identity
     from icg.domain.technical_constraint_context import row_is_non_tech
     from icg.domain.technical_clause_cleaning import row_excluded_from_technical
     headings = [(heading, list(dict.fromkeys([
@@ -3476,7 +3653,12 @@ def _deviation_entries(sample: dict, workflow: dict) -> list[tuple[dict, dict, s
                 continue
             if sample.get("mode") == "deviations" and not critical(row) and row.get("response_type") not in ("exceed", "deviate"):
                 continue
-            clause_key = _deviation_clause_key(clause_text, row)
+            physical = obligation_identity(workflow, row)
+            # Historical synthetic/legacy rows have no source at all. Keep the
+            # legacy semantic dedupe only in that shape; a source-bearing row
+            # of uncertain location must remain distinguishable.
+            clause_key = (physical if not physical.startswith("row:") or row.get("source")
+                          else _deviation_clause_key(clause_text, row))
             if sample.get("scope") == "technical" and clause_key and clause_key in emitted_clauses:
                 continue
             emitted.add(str(rid))
