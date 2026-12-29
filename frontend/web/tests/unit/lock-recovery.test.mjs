@@ -3,7 +3,7 @@
 // A 不得自动抢锁、不得用 seq5 的过时正文覆盖服务端 seq6。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { LOCK_LOST_NOTICE, planResumeRecovery, planResumeSync, RESUME_ACTION_LABEL, shouldAutoAcquireLock } from '../../src/editor/lock-recovery.ts';
+import { directoryPreparationPending, LOCK_LOST_NOTICE, planResumeRecovery, planResumeSync, RESUME_ACTION_LABEL, shouldAutoAcquireLock } from '../../src/editor/lock-recovery.ts';
 
 test('shouldAutoAcquireLock: 初次打开（未失锁、无锁、可编辑）允许自动取锁', () => {
   assert.equal(shouldAutoAcquireLock({ canEdit: true, held: false, loading: false, lockLost: false }), true);
@@ -134,4 +134,18 @@ test('有效草稿恢复：采用草稿正文并保留该草稿的来源指纹',
   assert.equal(plan.fingerprintSource, 'draft');
   assert.equal(plan.draftFingerprint, 'fp-draft');
   assert.equal(plan.sequence, 8);
+});
+
+test('directory preparation stays gated from hydration through the first auto-acquire attempt', () => {
+  const base = { chapterLoaded: true, canEdit: true, held: false, loading: false, lockLost: false, autoAcquireAttempted: false };
+  assert.equal(directoryPreparationPending({ ...base, chapterLoaded: false }), true);
+  assert.equal(directoryPreparationPending({ ...base, loading: true }), true);
+  assert.equal(directoryPreparationPending(base), true);
+  // Once the attempt starts the component retains its existing busy gate;
+  // failure/foreign ownership must not leave directory preparation waiting forever.
+  assert.equal(directoryPreparationPending({ ...base, autoAcquireAttempted: true }), false);
+  assert.equal(directoryPreparationPending({ ...base, held: true }), false);
+  assert.equal(directoryPreparationPending({ ...base, canEdit: false }), false);
+  assert.equal(directoryPreparationPending({ ...base, lockLost: true }), false);
+  assert.equal(directoryPreparationPending({ ...base, chapterLoaded: false, canEdit: false }), true);
 });

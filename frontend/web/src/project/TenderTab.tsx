@@ -45,6 +45,10 @@ export function TenderPage() {
   const [parseJobDone, setParseJobDone] = useState(false);
   const technicalOnly = volumeMode(workspace) === 'technical_only';
   const parseJobActive = !!parseJob && !['completed', 'failed', 'cancelled'].includes(parseJob.initial.status) && !parseJobDone;
+  // Draft outline persistence may precede the parse job's final transaction.
+  // Do not advertise a reviewable source snapshot until both local progress
+  // and the authoritative workspace job list have settled.
+  const parseReadyForReview = !parseJobActive && !activeParseJob(workspace.jobs);
   // 目录失败专用告警（含「重新生成目录」按钮）承担目录原因时，parse-honesty 不再重复同一句话；
   // 任务仍在运行时不提前展示失败条（ISSUE-063 终审热修）。
   const honesty = parseHonesty(workspace, { includeOutline: !parseJobActive });
@@ -169,6 +173,7 @@ export function TenderPage() {
   }
 
   async function confirmParse() {
+    if (!parseReadyForReview) { report(new Error('解析任务仍在收尾，请等待完成后确认。')); return; }
     try {
       await mutate(`/api/v1/projects/${workspace.project.id}/parse/confirm`, 'POST', {});
     } catch {
@@ -230,7 +235,7 @@ export function TenderPage() {
         <Alert type="warning" showIcon className="page-notice" data-testid="technical-extract-empty"
           message="这批文件里没有抽到技术响应内容，先不进入目录。请换文件或补充技术规范书后再上传；系统会自动重新解析。" />
       )}
-      {technicalOnly && extracted && workspace.technical_outline && !honesty.degraded && (
+      {technicalOnly && parseReadyForReview && extracted && workspace.technical_outline && !honesty.degraded && (
         <Alert type="success" showIcon className="page-notice" data-testid="technical-outline-ready"
           message="已拟技术目录草稿。"
           action={<Space size={8}>

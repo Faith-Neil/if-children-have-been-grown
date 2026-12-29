@@ -13,6 +13,20 @@ export function shouldAutoAcquireLock(input: {
   return input.canEdit && !input.held && !input.loading && !input.lockLost;
 }
 
+/** 目录操作不能与首次正文加载/自动取锁争用。读取失败时保持不可写；
+ * 自动取锁被拒后无需反复尝试，仍由真实项目权限和目录门禁决定能否准备来源。 */
+export function directoryPreparationPending(input: {
+  chapterLoaded: boolean;
+  canEdit: boolean;
+  held: boolean;
+  loading: boolean;
+  lockLost: boolean;
+  autoAcquireAttempted: boolean;
+}): boolean {
+  return !input.chapterLoaded || input.loading ||
+    (!input.autoAcquireAttempted && shouldAutoAcquireLock(input));
+}
+
 /** 失锁冻结提示文案（与页面提示、恢复按钮配套）。 */
 export const LOCK_LOST_NOTICE = '当前章节已在另一窗口接管，编辑已暂停。';
 

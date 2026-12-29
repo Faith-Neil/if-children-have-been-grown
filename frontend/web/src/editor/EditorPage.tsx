@@ -63,7 +63,7 @@ import { isAbort, type ApplyResult } from './selection-rewrite-core.ts';
 import { activeStreamStage, hasVisibleStreamText, runSectionVolumeStream, streamProgressNotice } from './section-stream.ts';
 import { activeVolumeSession } from '../status/generation-session.ts';
 import { isLockConflict, resolveTakeoverPlan, shouldUseSameAccountAcquire } from './lock-takeover.ts';
-import { LOCK_LOST_NOTICE, planResumeSync, RESUME_ACTION_LABEL, shouldAutoAcquireLock } from './lock-recovery.ts';
+import { directoryPreparationPending, LOCK_LOST_NOTICE, planResumeSync, RESUME_ACTION_LABEL, shouldAutoAcquireLock } from './lock-recovery.ts';
 import { createTextReveal, failedStreamContent, streamFailureNotice, volumeStreamChrome, type TextReveal } from './text-reveal.ts';
 import { EditorDiffDrawer, type ChapterVersionItem } from './EditorDiffDrawer.tsx';
 import { extractCitationIds, type CiteKind, type CitationMeta } from './cite-capsule';
@@ -201,6 +201,16 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
       .then(value => setTimings(editorTimings(value))).catch(() => undefined);
   }, [user?.company_id, token]);
   const { lease, setLease, currentLease, held } = lock;
+  // The first render precedes passive effects: loading/busy alone briefly
+  // exposes enabled directory actions while the automatic lease acquisition
+  // is still scheduled. Keep readiness continuous from the chapter read
+  // through the first attempt; a denied lease does not grant editing rights
+  // and does not trap authorized source preparation in a permanent spinner.
+  const directoryPreparing = directoryPreparationPending({
+    chapterLoaded: !!chapter && chapter.id === chapterId,
+    canEdit, held, loading, lockLost: lock.lockLost,
+    autoAcquireAttempted: autoAcquireAttempted.current,
+  });
 
   // 2. 划词与交互气泡 Hook
   const bubble = useSelectionBubble({
@@ -370,7 +380,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
   useEffect(() => {
     // 失锁冻结（lock.lockLost）期间严禁静默抢锁：只保留显式恢复入口，防止旧窗口回抢并覆盖新窗口草稿。
     if (held || !canEdit) autoAcquireAttempted.current = false;
-    if (!chapter || chapter.id !== chapterId || combinedBusy || autoAcquireAttempted.current
+    if (!chapter || chapter.id !== chapterId || combinedBusy || directorySaving.current || actionRunning.current || autoAcquireAttempted.current
       || !shouldAutoAcquireLock({ canEdit, held, loading, lockLost: lock.lockLost })) return;
     // A busy generation defers the initial attempt; a refused lease does not start a retry loop.
     autoAcquireAttempted.current = true;
@@ -517,7 +527,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
   }
 
   async function acquire(reason: string | null = null, silent = false) {
-    if (!canEdit || combinedBusy) return;
+    if (!canEdit || combinedBusy || directorySaving.current) return;
     await run(async () => {
       const start = epoch.current;
       try {
@@ -849,7 +859,11 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
     auto_mount_unassigned?: boolean;
     acknowledge_scoring_missing?: boolean;
   }) {
-    if (!outlineChapter || directorySaving.current || actionRunning.current || streaming || projectBusy || rebuildingOutline) return;
+    // A stale click must be rejected visibly (and revert a directory tree
+    // optimistic edit), not resolve as though a plan had been saved.
+    if (!outlineChapter || directoryPreparing || directorySaving.current || actionRunning.current || combinedBusy) {
+      throw new Error('编辑台正在准备或处理其他操作，请稍候再调整或确认目录。');
+    }
     if (modified) { setNotice('目录调整可能改变正式正文。请先提交改动或处理当前个人草稿，再调整目录。'); return; }
     directorySaving.current = true; setBusy(true);
     const requestBody = {
@@ -904,7 +918,8 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
   }
 
   async function changeOutlineMode(nextMode: OutlineMode) {
-    if (!technicalOutline || !outlineChapter || outlineModeOf(technicalOutline) === nextMode || projectBusy || busy || streaming) return;
+    if (!technicalOutline || !outlineChapter || outlineModeOf(technicalOutline) === nextMode) return;
+    if (directoryPreparing || directorySaving.current || combinedBusy) { setNotice('编辑台正在准备或处理其他操作，请稍候再切换目录。'); return; }
     if (modified) { setNotice('切换目录会调整正文结构，请先提交当前个人草稿。'); return; }
     setOutlineModeNotice('正在切换目录，请稍候…');
     try {
@@ -1193,7 +1208,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
     confirmed: (workspace.plan_confirmed_effective ?? workspace.plan_confirmed) && !outlineFailure.failed,
     canPrepare: projectCan(workspace, 'prepare_sources') && !modified,
     canGenerate: outlineChapter.permissions?.generate !== false,
-    busy: projectBusy || busy || streaming || loading || rebuildingOutline,
+    busy: combinedBusy || directoryPreparing,
     onSave: saveDirectory,
     onGenerate: generateDirectory,
     onOpen: () => selectChapter(outlineChapter.id, 'technical'),
@@ -1600,7 +1615,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
               <span className="muted" role="status" data-testid="outline-boundary-warning">正文与目录标题无法唯一对应，请核对重复、缺失或顺序错误的标题后再续写。</span>
             )}
             {modified && !streaming && <span className="muted" role="status">请先提交个人草稿，再调整目录或开始生成。</span>}
-            {!generatedDirectory.confirmed && !outlineFailure.failed && <span className="muted">请先核对并确认目录，再开始生成。</span>}
+            {!generatedDirectory.confirmed && !outlineFailure.failed && <span className="muted">{directoryPreparing ? '正在读取正文与准备编辑状态，请稍候。' : '请先核对并确认目录，再开始生成。'}</span>}
           </div>
         )}
         {orphanedOutlineContent.length > 0 && (

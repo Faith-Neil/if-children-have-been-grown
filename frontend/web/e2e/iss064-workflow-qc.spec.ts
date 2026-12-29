@@ -180,6 +180,16 @@ async function workspaceOf(request: APIRequestContext, projectId: string, auth: 
  * 逐条确认条款/事实后重新确认解析，覆盖状态机守卫要求的真实顺序。
  */
 async function confirmParseFormally(request: APIRequestContext, projectId: string, auth: Record<string, string>) {
+  // A committed draft outline is not the terminal parse job. The final job
+  // transaction can advance the project revision even after a draft exists.
+  // Wait for a successful job, then use a fresh authorized snapshot; keep
+  // every If-Match assertion rather than retrying VERSION_CONFLICT blindly.
+  await expect.poll(async () => {
+    const current = await workspaceOf(request, projectId, auth);
+    const parses = (current.jobs ?? []).filter((job: { type: string; status: string }) => job.type === 'parse');
+    return parses.length > 0 && parses.some((job: { status: string }) => job.status === 'completed')
+      && !parses.some((job: { status: string }) => ['queued', 'running'].includes(job.status));
+  }, { timeout: 30_000, message: '必须等真实解析任务完成后才确认矩阵' }).toBe(true);
   let workspace = await workspaceOf(request, projectId, auth);
   for (const row of workspace.requirements ?? []) {
     if (row.status !== 'pending') continue;
@@ -269,14 +279,54 @@ test('招标文件解析成功并拟出目录草稿后出现下一步按钮，�
 
 // ---------------------------------------------------------------- 3. 编辑台：确认目录后出现「下一步：进入覆盖视图质检」，无直达导出按钮
 test('编辑台确认目录后显示下一步进入覆盖视图质检，编辑台不再有直达导出按钮', async ({ page }) => {
+  // Observe the brief initial render as well as the settled UI. The first
+  // authorized chapter read and automatic lease acquisition form one readiness
+  // boundary: a click must not be offered and then swallowed by the lock action.
+  await page.addInitScript(() => {
+    const state = { lockStarted: false, premature: false };
+    (window as any).__directoryReadiness = state;
+    const fetchImpl = window.fetch;
+    window.fetch = function(input, init) {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, location.href);
+      if (/^\/api\/chapters\/[^/]+\/lock$/.test(url.pathname) && (init?.method ?? 'GET') === 'POST') state.lockStarted = true;
+      return fetchImpl.call(this, input, init);
+    };
+    const inspect = () => {
+      const toolbar = document.querySelector('[data-testid="technical-main-path"]');
+      const button = Array.from(toolbar?.querySelectorAll('button') ?? []).find(item => item.textContent?.trim() === '确认目录');
+      if (button && !button.disabled && !state.lockStarted) state.premature = true;
+    };
+    new MutationObserver(inspect).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled'] });
+  });
+  let lockRequests = 0;
+  let confirmRequests = 0;
+  let releaseLock!: () => void;
+  const lockGate = new Promise<void>(resolve => { releaseLock = resolve; });
+  await page.route('**/api/chapters/*/lock', async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    lockRequests += 1;
+    const response = await route.fetch();
+    await lockGate;
+    await route.fulfill({ response });
+  });
+  page.on('request', request => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname === `/api/v1/projects/${sharedProjectId}/plan`) confirmRequests += 1;
+  });
   await page.goto(`/projects/${sharedProjectId}/editor`);
   await uiLogin(page);
   await expect(page.getByTestId('technical-main-path')).toBeVisible({ timeout: 30_000 });
   const confirmButton = page.getByRole('button', { name: '确认目录', exact: true });
-  if (await confirmButton.isVisible().catch(() => false)) {
-    await confirmButton.click();
-    await expect(page.getByRole('button', { name: '目录已确认' })).toBeVisible({ timeout: 30_000 });
+  try {
+    await expect.poll(() => lockRequests).toBe(1);
+    await expect(confirmButton).toBeDisabled();
+  } finally {
+    releaseLock();
   }
+  await expect(confirmButton).toBeEnabled({ timeout: 30_000 });
+  expect(await page.evaluate(() => (window as any).__directoryReadiness.premature), 'confirm must never be offered before its initial lock attempt').toBe(false);
+  await confirmButton.click();
+  await expect(page.getByRole('button', { name: '目录已确认' })).toBeVisible({ timeout: 30_000 });
+  expect(confirmRequests, 'one user click must issue one plan confirmation').toBe(1);
   await expect(page.getByTestId('editor-next-coverage')).toHaveText('下一步：进入覆盖视图质检');
   // ISSUE-064 收口：编辑台不再提供直达导出的主路径按钮
   await expect(page.getByTestId('main-path-export')).toHaveCount(0);
