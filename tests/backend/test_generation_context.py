@@ -233,7 +233,7 @@ def test_preview_and_generation_reject_foreign_project_chapter(context_client):
     assert result["code"] == "NOT_FOUND" and provider.calls == []
 
 
-@pytest.mark.parametrize("change", ["response", "mapping", "evidence"])
+@pytest.mark.parametrize("change", ["response", "response_type", "deviation_reason", "mapping", "evidence"])
 def test_matrix_plan_changes_require_reconfirmation_and_preserve_body(context_client, change):
     client, provider, repository = context_client
     setup = prepare_context(client, repository)
@@ -242,7 +242,13 @@ def test_matrix_plan_changes_require_reconfirmation_and_preserve_body(context_cl
     generate(setup)
     row = next(item for item in flow.state()["requirements"] if item["chapter_id"] == setup["chapter"]["id"])
     payload = {"response": "新核对后的响应内容。"}
-    if change == "mapping":
+    if change == "response_type":
+        payload = {"response_type": "exceed", "deviation_reason": "增加人工核对流程。"}
+    elif change == "deviation_reason":
+        # A real PATCH changing matrix intent/reason must invalidate writing
+        # basis even when a separately sourced response string stays unchanged.
+        payload = {"deviation_reason": "增加人工复核记录。"}
+    elif change == "mapping":
         payload = {"chapter_id": None}
     elif change == "evidence":
         payload = {"evidence_ids": []}
@@ -297,6 +303,11 @@ def test_candidate_retains_historic_input_snapshot_after_source_change(context_c
     flow = setup["flow"]
     candidate = generate(setup)["chapters"][0]["candidate"]
     historic = deepcopy(candidate["input_snapshot"])
+    stored_before = repository.read().workflows[flow.id]["candidates"][setup["chapter"]["id"]]
+    assert stored_before["input_snapshot"] == historic
+    # The optional physical source locator is explicit in the canonical new
+    # snapshot even for ordinary facts; no value is invented.
+    assert all(f["source"].get("source_span_id") is None for f in historic["facts"] if f.get("source"))
     row = next(item for item in flow.state()["requirements"] if item["chapter_id"] == setup["chapter"]["id"])
     flow.write("/requirements/" + row["id"], {"response": "合成来源变化后才写的新响应。"}, "PATCH")
     stored = repository.read().workflows[flow.id]["candidates"][setup["chapter"]["id"]]
@@ -522,3 +533,61 @@ def test_required_non_sla_fact_confirmation_is_manager_only(context_client):
     assert after_project == before_project
     assert {k: v for k, v in after.items() if k != "project"} == {k: v for k, v in before.items() if k != "project"}
     assert provider.calls == []
+
+
+def test_legacy_read_shapes_are_canonical_without_source_or_history_mutation(context_client):
+    """Actual preview/generate routes accept historical list plans and absent reasons."""
+    from icg.domain.generation_context import writing_source_fingerprint, plan_is_current
+    client, provider, repository = context_client
+    setup = prepare_context(client, repository)
+    flow = setup["flow"]
+    cid = setup["chapter"]["id"]
+    fid = setup["selected"]["id"]
+    points = ["首条写作要点", "", "第二条\n包含第二行"]
+    expected_points = "\n".join(points)
+
+    def legacy_storage(state):
+        workflow = state.workflows[flow.id]
+        saved = workflow["writing_plan"]["chapters"][cid]
+        saved["writing_points"] = list(points)
+        workflow["facts"][fid].pop("reason", None)
+        saved["confirmed_input_fingerprint"] = writing_source_fingerprint(state, flow.id, cid)
+
+    repository.transaction(legacy_storage)
+    before = repository.read()
+    assert plan_is_current(before, flow.id, cid)
+    before_hash = writing_source_fingerprint(before, flow.id, cid)
+    old_workflow = deepcopy(before.workflows[flow.id])
+
+    current = preview(client, setup)
+    assert current["ready"] is True and current["input_snapshot"]["plan"]["is_current"]
+    snapshot = current["input_snapshot"]
+    assert snapshot["plan"]["writing_points"] == expected_points
+    fact = next(item for item in snapshot["facts"] if item["id"] == fid)
+    assert fact["reason"] == "" and fact["value"] == setup["selected"]["value"]
+    assert repository.read().workflows[flow.id] == old_workflow
+    assert writing_source_fingerprint(repository.read(), flow.id, cid) == before_hash
+
+    result = generate(setup)
+    candidate = result["chapters"][0]["candidate"]
+    assert candidate["input_snapshot"]["plan"] == snapshot["plan"]
+    assert candidate["input_snapshot"]["facts"] == snapshot["facts"]
+    assert "首条写作要点" in provider.calls[0][1] and "第二条" in provider.calls[0][1]
+    historic = deepcopy(candidate["input_snapshot"])
+    stored = repository.read().workflows[flow.id]
+    assert stored["candidates"][cid]["input_snapshot"] == historic
+    assert stored["writing_plan"]["chapters"][cid]["writing_points"] == points
+    assert "reason" not in stored["facts"][fid]
+
+    # A loaded older archived candidate is normalized for an authorized reader
+    # without rewriting its immutable source snapshot.
+    def legacy_candidate(state):
+        saved = state.workflows[flow.id]["candidates"][cid]["input_snapshot"]
+        saved["plan"]["writing_points"] = list(points)
+        next(item for item in saved["facts"] if item["id"] == fid).pop("reason")
+    repository.transaction(legacy_candidate)
+    archived = deepcopy(repository.read().workflows[flow.id]["candidates"][cid]["input_snapshot"])
+    chapter = next(item for item in flow.state()["chapters"] if item["id"] == cid)
+    assert chapter["candidate"]["input_snapshot"]["plan"]["writing_points"] == expected_points
+    assert next(item for item in chapter["candidate"]["input_snapshot"]["facts"] if item["id"] == fid)["reason"] == ""
+    assert repository.read().workflows[flow.id]["candidates"][cid]["input_snapshot"] == archived

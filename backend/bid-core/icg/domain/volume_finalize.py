@@ -62,9 +62,15 @@ def check_volume_blockers(
     volume_id: str,
     workflow: dict,
     check_id: str | None = None,
-) -> None:
+) -> dict | None:
     """核验分册是否存在未解决的 blocker 严重度缺陷。"""
+    from icg.domain.check_orchestrator import scoring_catalog_incomplete
+    if volume_id == "technical" and scoring_catalog_incomplete(workflow):
+        raise VolumeGateError(409, "SCORING_EXTRACT_MISSING",
+                              "评分原文覆盖不完整或存在待核验分值，仅可继续内部草稿。",
+                              {"reason": "SCORING_CATALOG_INCOMPLETE"})
     checks = workflow.get("checks", {})
+    selected = None
 
     # 1. 如果指定了 check_id，校验该检查批次
     if check_id:
@@ -73,8 +79,12 @@ def check_volume_blockers(
             raise DomainError(404, "NOT_FOUND", "未找到指定检查批次。")
         if chk.get("volume") not in (volume_id, "all"):
             raise VolumeGateError(409, "VOLUME_MISMATCH", "指定的检查批次未覆盖当前分册。")
+        from icg.domain.input_snapshot import project_input_fingerprint
+        if chk.get("fingerprint") != project_input_fingerprint(state, project_id):
+            raise VolumeGateError(409, "CHECK_STALE", "检查输入已变化，请重新检查。")
+        selected = chk
         for issue in chk.get("issues", []):
-            if issue.get("severity") == "blocker":
+            if issue.get("severity") in ("blocker", "blocking", "critical"):
                 raise VolumeGateError(
                     409,
                     "CHECK_BLOCKER_EXISTS",
@@ -84,9 +94,13 @@ def check_volume_blockers(
         # 否则检查最新一次覆盖当前分册的检查结果
         vol_checks = [c for c in checks.values() if c.get("volume") in (volume_id, "all")]
         if vol_checks:
-            latest_check = vol_checks[-1]
+            latest_check = max(vol_checks, key=lambda check: check.get("created_at") or "")
+            from icg.domain.input_snapshot import project_input_fingerprint
+            if latest_check.get("fingerprint") != project_input_fingerprint(state, project_id):
+                raise VolumeGateError(409, "CHECK_STALE", "检查输入已变化，请重新检查。")
+            selected = latest_check
             for issue in latest_check.get("issues", []):
-                if issue.get("severity") == "blocker":
+                if issue.get("severity") in ("blocker", "blocking", "critical"):
                     raise VolumeGateError(
                         409,
                         "CHECK_BLOCKER_EXISTS",
@@ -142,9 +156,11 @@ def check_volume_blockers(
                         if getattr(c, "project_id", "") == project_id and getattr(c, "volume", "") == volume_id]
             from icg.domain.check_orchestrator import release_record_for
             releases = workflow.get("check_releases") or {}
+            from icg.domain.input_snapshot import project_input_fingerprint
+            release_fingerprint = project_input_fingerprint(state, project_id) if releases else None
             gate = [i for i in gate_issues(workflow, chapters=chapters,
                                            materials=enterprise_materials_view(state, project_id, workflow))
-                    if not i.get("released") and not release_record_for(i, releases)]
+                    if not i.get("released") and not release_record_for(i, releases, fingerprint=release_fingerprint)]
             if gate:
                 first = gate[0]
                 raise VolumeGateError(
@@ -154,8 +170,10 @@ def check_volume_blockers(
                 )
         except VolumeGateError:
             raise
-        except Exception:
-            pass
+        except Exception as exc:
+            raise VolumeGateError(409, "EVIDENCE_GATE_BLOCKED", "证据门禁未完成，请重新检查。", {"reason": "EVIDENCE_GATE_UNAVAILABLE"}) from exc
+
+    return selected
 
 
 class VolumeFinalizeMixin:
@@ -239,10 +257,15 @@ class VolumeFinalizeMixin:
 
             # 5. 缺陷门禁：该分册不能存在未消解的 blocker 缺陷
             check_id = payload.get("check_id")
-            check_volume_blockers(state, project_id, volume_id, workflow, check_id=check_id)
+            selected_check = check_volume_blockers(state, project_id, volume_id, workflow, check_id=check_id)
 
             # 5b. 待人工问题清零 + 交叉复核通过且对应当前正文；定稿绑定章节版本快照
             snapshot = require_cross_review(state, project_id, volume_id, workflow)
+            from icg.domain.check_orchestrator import check_passed
+            if selected_check is None:
+                raise VolumeGateError(409, "CHECK_FAILED", "当前分册尚未完成合规检查，请先检查。")
+            if not selected_check.get("passed") or not check_passed(selected_check.get("issues", [])):
+                raise VolumeGateError(409, "CHECK_FAILED", "当前分册检查存在待处理问题，请修正后重新检查。")
 
             # 6. 状态流转与持久化标记
             now_iso = iso_time(now_ts)

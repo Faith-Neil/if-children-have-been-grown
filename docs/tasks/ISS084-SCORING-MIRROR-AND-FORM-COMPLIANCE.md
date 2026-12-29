@@ -154,7 +154,7 @@ PR #90 第二轮 Devin Review：T01 评分缺格与期限折行、T02 数值及�
 | 项目 | 内容 |
 |---|---|
 | Task ID | BE-ISS084-RC4-T02 |
-| 状态 | in-progress |
+| 状态 | in-review |
 | 输入/依赖 | rc3 main / BE-ISS084-T04 |
 | 目标与验收 | 统一当前有效确认、检查快照与核验失效；409 原句与 fail-closed；R31 交付物误报回归 |
 | 验收限制 | 合成与离线证据独立记录，真实四样本与 QA/PD/PM 验收未通过前最高 in-review |
@@ -165,7 +165,7 @@ PR #90 第二轮 Devin Review：T01 评分缺格与期限折行、T02 数值及�
 | 项目 | 内容 |
 |---|---|
 | Task ID | BE-ISS084-RC4-T03 |
-| 状态 | in-progress |
+| 状态 | in-review |
 | 输入/依赖 | rc3 main / BE-ISS084-T01 |
 | 目标与验收 | 原表物理行来源、商务/价格计分、去重、失败亦保留 digest；形式标题/非强制句回归 |
 | 验收限制 | 合成与离线证据独立记录，真实四样本与 QA/PD/PM 验收未通过前最高 in-review |
@@ -176,7 +176,7 @@ PR #90 第二轮 Devin Review：T01 评分缺格与期限折行、T02 数值及�
 | 项目 | 内容 |
 |---|---|
 | Task ID | BE-ISS084-RC4-T04 |
-| 状态 | in-progress |
+| 状态 | in-review |
 | 输入/依赖 | rc3 main / BE-ISS084-T02 |
 | 目标与验收 | 镜像原评分结构保留；确定性扩叶/分配、覆盖与负载约束、失败不假成功、正文迁移 |
 | 验收限制 | 合成与离线证据独立记录，真实四样本与 QA/PD/PM 验收未通过前最高 in-review |
@@ -187,7 +187,7 @@ PR #90 第二轮 Devin Review：T01 评分缺格与期限折行、T02 数值及�
 | 项目 | 内容 |
 |---|---|
 | Task ID | AI-ISS084-RC4-T05 |
-| 状态 | in-progress |
+| 状态 | in-review |
 | 输入/依赖 | rc3 main / BE-ISS084-T02 |
 | 目标与验收 | 适用性硬过滤在消费前；按动作/对象/范围/evidence 限制事实与承诺；合法培训数值保真；工程参考分级 |
 | 验收限制 | 合成与离线证据独立记录，真实四样本与 QA/PD/PM 验收未通过前最高 in-review |
@@ -198,7 +198,7 @@ PR #90 第二轮 Devin Review：T01 评分缺格与期限折行、T02 数值及�
 | 项目 | 内容 |
 |---|---|
 | Task ID | BE-ISS084-RC4-T06 |
-| 状态 | in-progress |
+| 状态 | in-review |
 | 输入/依赖 | rc3 main / BE-ISS084-T03 |
 | 目标与验收 | 从本标正文和有效事实提炼；缺口不得冒充响应；评分锚点与承诺函体裁；上下游净化不破坏技术符号 |
 | 验收限制 | 合成与离线证据独立记录，真实四样本与 QA/PD/PM 验收未通过前最高 in-review |
@@ -209,7 +209,15 @@ PR #90 第二轮 Devin Review：T01 评分缺格与期限折行、T02 数值及�
 | 项目 | 内容 |
 |---|---|
 | Task ID | QA-ISS084-RC4-T07 |
-| 状态 | planned |
+| 状态 | in-review |
 | 输入/依赖 | T01～T06 变更集成 |
 | 目标与验收 | 全量 CI、OpenAPI、治理；QA/PD 独立记录；真实环境须 PM 单独授权 |
 | 验收限制 | 合成与离线证据独立记录，真实四样本与 QA/PD/PM 验收未通过前最高 in-review |
+
+### rc4 二轮审查（对应已有 T01～T07）
+
+按原任务卡修复 PR #91/#92 审查及 CI 失败，验收和限制见 [二轮验证](../testing/iss084-rc4-review-repair-verification.md)。各任务保持 in-review，待新远端 CI 及真实环境验收。
+
+### 第三轮审查与 CI 复跑
+
+沿用原 T01～T07 任务，履行重复标题写入边界、历史输入兼容与真实评分来源的修复，保留警告精确放行和版本保护。[三轮验证](../testing/iss084-rc4-review-repair-verification.md)，状态 in-review。

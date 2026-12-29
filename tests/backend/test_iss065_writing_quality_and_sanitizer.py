@@ -342,15 +342,16 @@ class _LedgerModel:
         )
 
 
-def test_independent_section_generations_rebuild_and_carry_volume_writing_ledger():
+def test_independent_section_generations_carry_tables_but_not_unverified_commitments():
     workflow, state, chapter = _ledger_volume_fixture()
     model = _LedgerModel()
     assert write_volume(state, "p", workflow, None, model, sections=["t1"])["failed"] == []
     assert "volume_writing_ledger" in workflow
     assert write_volume(state, "p", workflow, None, model, sections=["t2"])["failed"] == []
     second_prompt = model.users[-1]
-    assert "内部响应目标（前序章节首次锁定" in second_prompt
-    assert "培训基准频次=培训，每年2次" in second_prompt
+    assert "内部响应目标（前序章节首次锁定" not in second_prompt
+    assert "培训基准频次=培训，每年2次" not in second_prompt
+    assert not workflow["volume_writing_ledger"]["established"]
     assert "培训计划表" in second_prompt
     assert "一句承接" in second_prompt and "严禁重复造同类表格" not in second_prompt
 
@@ -364,7 +365,8 @@ def test_manual_rewrite_of_prior_section_invalidates_stale_ledger_commitments():
     assert write_volume(state, "p", workflow, None, model, sections=["t2"])["failed"] == []
     prompt = model.users[-1]
     assert "培训，每年2次" not in prompt
-    assert "培训，每年4次" in prompt
+    assert "培训，每年4次" not in prompt
+    assert not workflow["volume_writing_ledger"]["established"]
 
 
 def test_short_complete_table_rows_stay_independent_in_markdown_and_docx():

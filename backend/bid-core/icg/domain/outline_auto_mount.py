@@ -11,7 +11,8 @@ import re
 from typing import Any
 
 from icg.domain.technical_digest_outline import BANNED_CHAPTER_TITLES, leaf_share_cap
-from icg.domain.technical_scope import linked_requirement_ids, mount_candidates
+from icg.domain.technical_scope import primary_requirement_ids, mount_candidates
+from icg.domain.outline_capacity import count_limit, prompt_capacity, requirement_cost
 
 
 def _bigrams(text: str) -> set[str]:
@@ -50,7 +51,7 @@ def _leaf_nodes(headings: list[dict]) -> list[dict]:
     for index, item in enumerate(headings):
         if not _is_leaf(headings, index):
             continue
-        if not item.get("task_id"):
+        if not item.get("task_id") or str(item.get("rendering_genre") or "narrative") in ("commitment_letter", "deviation_table"):
             continue
         if str(item.get("title") or "") in BANNED_CHAPTER_TITLES:
             continue
@@ -58,7 +59,7 @@ def _leaf_nodes(headings: list[dict]) -> list[dict]:
     return leaves
 
 
-def auto_mount_remaining(workflow: dict, headings: list[dict], tasks: list[dict], *, cap_share: float | None = None) -> dict:
+def auto_mount_remaining(workflow: dict, headings: list[dict], tasks: list[dict], *, cap_share: float | None = None, for_capacity_reflow: bool = False) -> dict:
     """对未挂进目录的剩余合法技术条款，按确定性打分归入最匹配叶子节。
 
     分数（全部字符 bigram Dice 或 0/1 信号，确定性）：
@@ -72,7 +73,7 @@ def auto_mount_remaining(workflow: dict, headings: list[dict], tasks: list[dict]
     result: dict[str, Any] = {"mounted": [], "unplaced": []}
     if not leaves:
         for row in mount_candidates(workflow):
-            if str(row.get("id") or "") not in linked_requirement_ids(headings):
+            if str(row.get("id") or "") not in primary_requirement_ids(headings):
                 result["unplaced"].append({"rid": str(row.get("id") or ""), "reason": "no_leaf"})
         return result
 
@@ -94,13 +95,16 @@ def auto_mount_remaining(workflow: dict, headings: list[dict], tasks: list[dict]
         })
     total_rows = max(1, len(mount_candidates(workflow)))
     cap = cap_share if cap_share is not None else leaf_share_cap(len(leaf_state))
-    cap_count = max(1, int(total_rows * cap + 0.9999)) if cap < 1.0 else total_rows
+    cap_count = count_limit(total_rows, len(leaf_state))
+    if cap_share is not None:  # Callers may tighten, never bypass, the real cap.
+        cap_count = min(cap_count, max(1, int(total_rows * cap)))
+    max_chars = prompt_capacity()
 
     result["passes"] = 0
     for pass_no in range(3):
         result["passes"] = pass_no + 1
         result["unplaced"] = []
-        already = linked_requirement_ids(headings)
+        already = primary_requirement_ids(headings)
         remaining = [row for row in mount_candidates(workflow) if str(row.get("id") or "") not in already]
         if not remaining:
             break
@@ -124,7 +128,9 @@ def auto_mount_remaining(workflow: dict, headings: list[dict], tasks: list[dict]
                 for mounted_rid in state["rids"]:
                     mounted_row = reqs.get(mounted_rid) or {}
                     mounted_source = mounted_row.get("source") or {}
-                    if row_page and (mounted_source.get("page") or mounted_row.get("page")) == row_page:
+                    if row_page and (mounted_source.get("page") or mounted_row.get("page")) == row_page and (
+                        not source.get("file_id") or source.get("file_id") == mounted_source.get("file_id")
+                    ):
                         s_src = 1.0
                         break
                     if row_section and (mounted_row.get("section_path") or [None])[0] == row_section:
@@ -139,11 +145,19 @@ def auto_mount_remaining(workflow: dict, headings: list[dict], tasks: list[dict]
                 continue
             chosen = None
             for candidate in scored:
-                if len(candidate[2]["rids"]) < cap_count:
+                if candidate[0] <= 0.0:
+                    break
+                if len(candidate[2]["rids"]) < cap_count and sum(
+                    requirement_cost(reqs.get(existing) or {}) for existing in candidate[2]["rids"]
+                ) + requirement_cost(row) <= max_chars:
                     chosen = candidate
                     break
             if chosen is None:
-                # 全部叶子达容量上限：仍挂最优叶子（初编目宁可挂载可微调，不制造强制手拖）。
+                if not for_capacity_reflow:
+                    result["unplaced"].append({"rid": rid, "reason": "capacity_exhausted"})
+                    continue
+                # 初编目只记录语义候选，紧接着由确定性 reflow 扩叶并重新校验。
+                # 此参数不供目录确认/人工操作使用。
                 chosen = scored[0]
             total, _number, state, s_neighbor, s_title, s_theme, s_src, bonus = chosen
             confidence = "normal" if total >= 0.12 else "low"
@@ -154,6 +168,9 @@ def auto_mount_remaining(workflow: dict, headings: list[dict], tasks: list[dict]
                 leaf.setdefault("score_refs", []).append(rid)
             leaf["requirement_id"] = leaf["requirement_ids"][0] if leaf["requirement_ids"] else leaf.get("requirement_id")
             leaf.setdefault("auto_mounted_ids", []).append(rid)
+            digest_id = row.get("digest_id")
+            if text:
+                leaf.setdefault("points", []).append({"text": text, "refs": [digest_id] if digest_id else []})
             task = task_by_id.get(str(leaf.get("task_id") or ""))
             if task is not None:
                 task.setdefault("requirement_ids", [])
@@ -163,6 +180,8 @@ def auto_mount_remaining(workflow: dict, headings: list[dict], tasks: list[dict]
                 task.setdefault("response_points", [])
                 if summary and summary not in task["response_points"]:
                     task["response_points"].append(summary)
+                if digest_id and digest_id not in task.setdefault("digest_refs", []):
+                    task["digest_refs"].append(digest_id)
             row["mount_origin"] = "auto"
             row["auto_mount_confidence"] = confidence
             state["rids"].append(rid)

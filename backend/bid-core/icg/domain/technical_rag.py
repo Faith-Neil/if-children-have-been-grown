@@ -588,6 +588,7 @@ def retrieve_dual(
     section_type: str = "",
     bid_families: set[str] | None = None,
     bid_industry: str = "",
+    product_scope: tuple[set[str], set[str]] | None = None,
 ) -> tuple[list[dict], dict]:
     """支持四物理库（history + manuals/fault_cases/products）并发检索与两库兼容检索。"""
     audit: dict[str, Any] = {
@@ -672,8 +673,18 @@ def retrieve_dual(
             # 限制内），先过滤再截断至最终 top_k；元数据回退阶梯必须以过滤后结果是否为空为准，
             # 严禁看到过滤前原始结果非空就提前终止回退。
             fam_filter = bid_families if kind_key in ("manuals", "fault_cases", "products") else None
-            search_limit = max(k_limit * 4, 12) if fam_filter else k_limit
-            post_filter = (lambda hits: [h for h in hits if _family_allowed(h, fam_filter)]) if fam_filter else None
+            search_limit = min(32, max(k_limit * 4, 12)) if fam_filter or product_scope is not None else k_limit
+            from icg.domain.technical_rag_consume import _product_rank
+            def applicability(hits):
+                detail["raw_hits"] = max(detail["raw_hits"], len(hits))
+                eligible = [h for h in hits if not fam_filter or _family_allowed(h, fam_filter)]
+                if product_scope is not None:
+                    target, vocab = product_scope
+                    ranked = [(h, _product_rank(_hit_to_chunk(h, kind_key), target, vocab, {})) for h in eligible]
+                    detail["product_mismatch_hits"] = detail.get("product_mismatch_hits", 0) + sum(rank[0] <= 1 for _, rank in ranked)
+                    eligible = [h for h, rank in sorted(ranked, key=lambda x: x[1], reverse=True) if rank[0] >= 2]
+                return eligible
+            post_filter = applicability if fam_filter or product_scope is not None else None
 
             def fetch(query_text: str, metadata_cond: dict[str, Any] | None) -> tuple[list[Any], str]:
                 kept, why = _call_kb_search(
@@ -686,7 +697,7 @@ def retrieve_dual(
                 return kept, why
 
             hits, reason = fetch(q, cond)
-            detail["raw_hits"] = len(hits)
+            detail["raw_hits"] = max(detail["raw_hits"], len(hits))
             # 意图拆解的子 Query 过窄零命中时，回落本节节标题基础 Query 再召回一次
             if not hits and q != query:
                 hits, reason = fetch(query, cond)
@@ -800,7 +811,11 @@ def retrieve_dual(
     for item in chunks:
         grouped.setdefault(retrieved_chunk_dataset_kind(item), []).append(item)
     chunks = [item for group in grouped.values() for item in rerank_chunks_by_query(group, query)]
-    chunks.sort(key=lambda item: (-float(item.get("score") or 0), item.get("name") or ""))
+    if product_scope is not None:
+        from icg.domain.technical_rag_consume import _product_rank
+        chunks.sort(key=lambda item: (-_product_rank(item, *product_scope, {})[0], -float(item.get("score") or 0), item.get("name") or ""))
+    else:
+        chunks.sort(key=lambda item: (-float(item.get("score") or 0), item.get("name") or ""))
     return chunks[: max(limit, 10)], audit
 
 
@@ -1052,13 +1067,18 @@ def retrieve_for_section(
     themes: list[str] | None = None,
     use_llm: bool | None = None,
     section_title: str = "",
+    scope_points: list[str] | None = None,
 ) -> tuple[list[dict], dict]:
     """意图拆解 → 并发检索本标补充切片与企业四库 → 按配额合并（资料库优先于历史标书，本标不占满窗口）。"""
     from icg.domain.technical_fact_sheet import prompt_fact_sheet_json
     from icg.domain.technical_query_plan import plan_section_queries
 
     sheet = prompt_fact_sheet_json(workflow)
-    target_models = list(sheet.get("target_models") or [])
+    from icg.domain.technical_rag_consume import _product_scope, _product_rank, _product_markers
+    target, vocab, scope_reason = _product_scope({"title": section_title, "own_points": [*(points or []), *(scope_points or [])], "path": breadcrumb}, workflow)
+    product_scope = target, vocab
+    target_models = [m for m in sheet.get("target_models") or [] if _product_markers(str(m), target)]
+    tech_stack = sorted(target)
     import os
     if use_llm is None and os.environ.get("ICG_SECTION_QUERY_PLAN", "rule") != "model":
         use_llm = False
@@ -1093,7 +1113,7 @@ def retrieve_for_section(
     # §3.5：本标 tech_route → 产品族集合（manuals/fault_cases/products 元数据条件）；
     # 本标行业 → history 同行业加成。标签缺失的文档由回退阶梯与权重 1 兜底。
     from icg.domain.taxonomy_data import families_for_terms
-    tech_terms = [part.strip() for part in re.split(r"[,，、;；/]+", str(sheet.get("tech_route") or "")) if part.strip()]
+    tech_terms = sorted(target)
     tech_terms.extend(str(m or "").strip() for m in target_models if str(m or "").strip())
     bid_families = families_for_terms(tech_terms)
     bid_industry = ""
@@ -1108,7 +1128,7 @@ def retrieve_for_section(
     company_hits, company_audit = retrieve_dual(
         kb, company_id, query, limit=limit, query_plan=q_plan, allow_fault_cases=allow_fault,
         history_user_meta={"deid_allow": allow_entities} if allow_entities else None,
-        workflow=workflow, section_type=section_type, bid_families=bid_families, bid_industry=bid_industry,
+        workflow=workflow, section_type=section_type, bid_families=bid_families, bid_industry=bid_industry, product_scope=product_scope,
     )
     if suppress_generic_product_intro(query, breadcrumb, points):
         before = len(company_hits)
@@ -1125,7 +1145,7 @@ def retrieve_for_section(
     # §3.6/S10：跨库按归一化最终分排序，不再固定 materials 居前；history 不设 3 条硬顶（预算在消费层配比）
     ordered_company = sorted(
         company_hits,
-        key=lambda item: (-float(item.get("score") or 0), str(item.get("name") or "")),
+        key=lambda item: (-_product_rank(item, *product_scope, {})[0], -float(item.get("score") or 0), str(item.get("name") or "")),
     )
 
     # §3.2/S11：本节路由需要的库为空库时显式降级原因，禁止静默跳过
@@ -1156,6 +1176,9 @@ def retrieve_for_section(
     audit = {
         "query": query,
         "query_plan_source": q_plan.source if q_plan else "direct",
+        "product_scope": sorted(target),
+        "product_scope_mode": "bound_products" if target else "generic_only_no_scoped_product",
+        "product_scope_reason": scope_reason,
         "section_type": section_type,
         "degraded_reason": degraded[0] if degraded else "",
         "degraded_datasets": degraded,

@@ -350,7 +350,11 @@ def test_five_column_deviation_explanation_merges_status_and_reason_without_rema
     content = "1.1 巡检服务\n我方承诺故障响应时间不超过15分钟。"
 
     rows = deviation_table_rows(workflow, content, _five_column_form())
-    assert rows[0][3] == "正偏离：15分钟响应优于30分钟"
+    assert rows[0][3] == "正偏离：[待商务确认：偏离说明依据]"
+    assert row["deviation_reason"] == "15分钟响应优于30分钟"  # Original review evidence retained.
+    row["deviation_reason"] = "响应过程中增加人工复核节点"
+    rows = deviation_table_rows(workflow, content, _five_column_form())
+    assert rows[0][3] == "正偏离：响应过程中增加人工复核节点"
 
     rows = deviation_table_rows(workflow, content, _five_column_form("偏离情况"))
     assert rows[0][3] == "正偏离"

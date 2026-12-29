@@ -22,6 +22,26 @@ def scoring_items(workflow: dict) -> list[dict]:
     商务/价格项从技术矩阵现状补齐——它们不进技术目录挂载，但必须给评委分册指引。"""
     digest = (workflow or {}).get("tender_digest") or {}
     items = [item for item in (digest.get("scoring") or []) if isinstance(item, dict)]
+    if "scoring_catalog" in (workflow or {}) and isinstance(workflow.get("scoring_catalog"), list):
+        # Catalog is the all-volume source ledger, including rows intentionally
+        # absent from technical narrative. Keep the digest's section-mapping
+        # identity and points only when exact source/digest identity is proven.
+        by_source = {str(item.get("source_span_id")): item for item in items if item.get("source_span_id")}
+        by_digest = {str(item.get("id")): item for item in items if item.get("id")}
+        out = []
+        for row in workflow["scoring_catalog"]:
+            if not isinstance(row, dict) or row.get("score") in (None, ""):
+                continue
+            match = by_source.get(str(row.get("id") or "")) or by_digest.get(str(row.get("digest_id") or ""))
+            merged = {**(match or {}), **row}
+            if match:
+                merged["id"] = match["id"]
+                merged["points"] = list(match.get("points") or [])
+                merged["requirement_ids"] = list(dict.fromkeys([
+                    *(row.get("requirement_ids") or []), *_requirement_ids(match),
+                ]))
+            out.append(merged)
+        return out
     if not items:
         items = [item for item in ((workflow or {}).get("scoring_rows") or (workflow or {}).get("scoring") or []) if isinstance(item, dict)]
     from icg.domain.scoring_table import scoring_item_key as _item_key

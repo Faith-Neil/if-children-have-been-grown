@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from icg.domain.commitment_ledger import freeze_commitment_ledger
-from icg.domain.domain import Chapter, DemoState, Project
+from icg.domain.domain import Account, Chapter, DemoState, Project, DomainError
 from icg.domain.evidence_gate import enterprise_materials_view
 from icg.domain.technical_outline import confirm_directory
 from icg.domain.technical_response_distill import qualification_evidence_pending
@@ -37,7 +37,10 @@ def _context(certificate=None, *, linked=("ev1",), extra=None):
     }
     state = DemoState(chapters={"c1": chapter}, projects={"p1": project},
                       workflows={"p1": workflow}, library={"ev1": certificate or _certificate(), **(extra or {})})
-    principal = SimpleNamespace(user=SimpleNamespace(id="u1", name="测试"))
+    state.accounts["u1"] = Account("u1", "测试", "co1", "company_admin")
+    state.project_teams["p1"] = {"members": {"u1": {"user_id": "u1", "project_role": "lead", "volumes": ["technical"]}},
+                                 "owners": {"technical": "u1"}, "volume_mode": "technical_only"}
+    principal = SimpleNamespace(user=state.accounts["u1"])
     return state, principal, workflow
 
 
@@ -122,6 +125,9 @@ def test_generation_refreeze_keeps_valid_link_and_loses_it_after_revocation():
     assert not result["failed"]
     assert _status(workflow) == "company_profile"
     state.library["ev1"]["status"] = "rejected"
+    with pytest.raises(DomainError, match="目录确认已失效"):
+        write_volume(state, "p1", workflow, "t1", LocalModel(), knowledge_base=LocalKnowledge())
+    confirm_directory(state, principal, "p1", workflow, now=1)
     result = write_volume(state, "p1", workflow, "t1", LocalModel(), knowledge_base=LocalKnowledge())
     assert not result["failed"]
     assert _status(workflow) == "missing_evidence"

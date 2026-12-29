@@ -261,6 +261,14 @@ def assert_ready(state: Any, project_id: str, workflow: dict) -> None:
     require_model_outline_ready(workflow)
     if not workflow.get("plan_confirmed") or not workflow.get("technical_outline"):
         raise DomainError(409, "REQUIREMENT_NOT_READY", "目录还没确认。")
+    # Real repository/API snapshots must also have a current confirmation fingerprint.
+    # Lightweight standalone unit fixtures have no repository state and cannot check it.
+    from icg.domain.domain import DemoState
+    if isinstance(state, DemoState):
+        from icg.domain.generation_context import plan_is_current
+        chapter_id = str((workflow.get("technical_outline") or {}).get("chapter_id") or "")
+        if not chapter_id or not plan_is_current(state, project_id, chapter_id):
+            raise DomainError(409, "REQUIREMENT_NOT_READY", "目录确认已失效，请重新确认当前写作方案。")
     if workflow.get("technical_retrieval") == "running":
         raise DomainError(409, "REQUIREMENT_NOT_READY", "历史检索还在进行，请稍后再生成。")
 
@@ -949,7 +957,7 @@ def build_volume_writing_ledger(workflow: dict | None) -> dict:
         baseline[key] = str(inferred.get(key) or _MISSING_BASELINE)
     return {
         "baseline": baseline,
-        "established": dict(existing.get("established") or {}),
+        "established": {},
         "table_topics": list(existing.get("table_topics") or []),
         "sections": dict(existing.get("sections") or {}),
     }
@@ -958,19 +966,9 @@ def build_volume_writing_ledger(workflow: dict | None) -> dict:
 def update_volume_writing_ledger(ledger: dict, title: str, body: str) -> dict:
     """从完成正文提取关键承诺数值与专题表类型，追加给后续章节。"""
     text = str(body or "")
+    # Generated prose is not an authority for later sections' contractual values.
+    # Only the structured baselines assembled by build_volume_writing_ledger are binding.
     established = ledger.setdefault("established", {})
-    patterns = (
-        ("training_frequency", r"培训[^\n。；]{0,30}(?:每年|/年)\s*\d+\s*次|(?:每年|/年)\s*\d+\s*次[^\n。；]{0,20}培训"),
-        ("inspection_frequency", r"每(?:日|周|月|季度|年)[^\n。；]{0,18}巡检|巡检[^\n。；]{0,18}每(?:日|周|月|季度|年)"),
-        ("log_retention", r"日志[^\n。；]{0,20}(?:留存|保存)[^\n。；]{0,12}\d+\s*年"),
-        ("availability_target", r"可用(?:率|性)[^\n。；]{0,12}\d+(?:\.\d+)?\s*%"),
-        ("on_site_staff", r"驻场[^\n。；]{0,20}\d+\s*(?:人|名)"),
-    )
-    for key, pattern in patterns:
-        if key not in established:
-            match = re.search(pattern, text, re.IGNORECASE)
-            if match:
-                established[key] = re.sub(r"\s+", "", match.group(0))[:80]
     if re.search(r"^\|.+\|$", text, re.MULTILINE):
         topics = ledger.setdefault("table_topics", [])
         for label, words in _TABLE_TOPICS:
@@ -1023,6 +1021,18 @@ def _section_user(title: str, rows: list[dict], task: dict | None, workflow: dic
     entry = ((document.get("sections") or {}).get(key) or {}) if isinstance(document, dict) else {}
     if not entry:
         entry = dict((wf.get("writing_blueprints") or {}).get(key) or {})
+    from icg.domain.technical_rag_consume import _product_target, _product_markers
+    from icg.domain.technical_fact_sheet import prompt_fact_sheet_json
+    section_points = [*list((task or {}).get("response_points") or []), *(str(r.get("text") or r.get("extracted_summary") or "") for r in rows)]
+    target, vocab = _product_target({"title": title, "own_points": section_points, "path": path}, wf)
+    facts = dict(prompt_fact_sheet_json(wf) or {})
+    if "tech_route" in facts:
+        facts["tech_route"] = "、".join(term.strip() for term in re.split(r"[,，、;；/]+", str(facts["tech_route"] or ""))
+                                      if _product_markers(term, target) and not _product_markers(term, vocab) - target)
+    if "target_models" in facts:
+        facts["target_models"] = [m for m in facts["target_models"] or [] if _product_markers(str(m), target)]
+    if isinstance(facts.get("fact_meta"), dict):
+        facts["fact_meta"] = {k: v for k, v in facts["fact_meta"].items() if k not in ("tech_route", "target_models")}
     graded = build_constraint_context(rows, workflow, task)
     memory = str(memory_block or "").strip()
     ledger_memory = volume_ledger_prompt(workflow)
@@ -1030,12 +1040,32 @@ def _section_user(title: str, rows: list[dict], task: dict | None, workflow: dic
         memory = (memory + "\n" if memory else "") + ledger_memory
     if running_summary and running_summary not in memory:
         memory = (memory + "\n" if memory else "") + "章节摘要：" + running_summary
+    memory = "\n".join(line for line in memory.splitlines() if not _product_markers(line, vocab) - target)
     blocks = knowledge_blocks if knowledge_blocks is not None else ({"参考资料": knowledge} if str(knowledge or "").strip() else {})
     prompt, audit = build_section_prompt(
         title, rows, task, workflow, blocks,
-        entry=entry, memory_block=memory, path=path,
+        entry=entry, memory_block=memory, path=path, fact_sheet=facts,
         constraint_groups={"project": list(graded.project), "section": list(graded.section)},
     )
+    # Audit the text actually present after the final prompt budget, not just selected candidates.
+    from icg.domain.knowledge_anonymize import _HANDLE_RE
+    consumed = {}
+    for block in blocks.values():
+        raw = str(block or "")
+        handles = list(_HANDLE_RE.finditer(raw))
+        for index, handle in enumerate(handles):
+            label = handle.group(0)
+            excerpt = raw[handle.end():handles[index + 1].start() if index + 1 < len(handles) else len(raw)].strip()
+            at = prompt.find(label)
+            actual = prompt[at + len(label):].lstrip() if at >= 0 else ""
+            retained = 0
+            for expected, observed in zip(excerpt, actual):
+                if expected != observed:
+                    break
+                retained += 1
+            consumed[label] = {"retained_chars": retained, "original_chars": len(excerpt),
+                               "status": "full" if retained and retained == len(excerpt) else "partial" if retained else "not_rendered"}
+    audit["consumed_handles"] = consumed
     if isinstance(workflow, dict):
         workflow.setdefault("_prompt_budgets", {})[key or title] = audit
     return prompt
@@ -1067,11 +1097,18 @@ def is_model_infra_failure(exc: BaseException) -> bool:
 _COMMITMENT_LABEL = {
     "sla": "服务时限", "staff": "人员配置", "duration": "服务期限",
     "warranty": "质保期限", "performance": "履约指标", "commercial": "商务责任",
-    "other_commitment": "履约数值",
+    "other_commitment": "履约数值", "training_duration": "培训时长", "frequency": "服务频次", "asset_quantity": "资产数量",
 }
 _PRIVATE_CAPABILITY_CLAIM = re.compile(
     r"(?:已(?:经|正式)?(?:获得|取得|通过|持有|具备|拥有|获|有)|具备|持有|拥有|取得|获得|获)"
     r"[^。；;，,|\n]{0,12}?(?:原厂(?:服务|产品|技术)?授权|自研(?:平台|系统|产品)|(?:专业|服务|实施|运维|行业|企业)资质)"
+    r"|(?:金牌|银牌|铜牌|钻石|白金|铂金|一级|二级|核心|高级|战略|官方|独家)(?:授权)?(?:经销商|代理商|合作伙伴|服务商)"
+)
+
+
+_COMMERCIAL_CLAIM = re.compile(
+    r"(?:免费(?:提供|赠送|更换)(?:备机|备件|设备|培训|许可证|授权)|"
+    r"终身免费(?:维保|维护|质保|升级)|无条件(?:赔偿|退换|退款)|无限次(?:上门|培训|维修|服务))"
 )
 
 
@@ -1111,22 +1148,35 @@ def _verified_capability_evidence(workflow: dict, materials: str) -> list[tuple[
                     or str(item.get("type") or "") in ("history", "snippet")
                     or _external_org_holder(str(item.get("holder_name") or item.get("holder") or ""), aliases)):
                 continue
+            from datetime import date
+            expiry = str(item.get("valid_to") or item.get("expires_at") or item.get("expiry_date") or "")[:10]
+            if expiry:
+                try:
+                    if date.fromisoformat(expiry) < date.today():
+                        continue
+                except ValueError:
+                    continue
             title = str(item.get("name") or item.get("title") or item.get("certificate_name") or "")
             evidence.append((title, " ".join(str(item.get(k) or "") for k in ("content", "description", "value"))))
     return evidence
 
 
-def _capability_supported(capability: str, evidence: list[tuple[str, str]]) -> bool:
+def _capability_supported(capability: str, evidence: list[tuple[str, str]], *, context: str = "", workflow: dict | None = None) -> bool:
     capability = re.sub(r"\s+", "", capability)
     if not capability:
         return False
+    from icg.domain.technical_rag_consume import _product_target, _product_markers
+    _, vocabulary = _product_target({}, workflow)
+    claimed_products = _product_markers(context, vocabulary)
     for title, content in evidence:
+        if claimed_products - _product_markers(title + " " + content, vocabulary):
+            continue
         # Specific title can be primary evidence for an authorization letter, actual
         # qualification certificate or registered self-developed product.
         clean_title = re.sub(r"\s+", "", title)
         if (capability in clean_title and not _CAPABILITY_NON_EVIDENCE.search(clean_title)
                 and (re.search(r"授权书|授权证明|资质证书|资质证明|登记证书|登记证明", clean_title)
-                     or clean_title == capability)):
+                     or clean_title == capability or re.search(r"(?:经销商|代理商|合作伙伴|服务商)(?:证书|资格证明|授权证明)$", clean_title))):
             return True
         # Otherwise require an affirmative statement, not mere mention of the desired
         # certificate or product in a requirement/reference/negative sentence.
@@ -1146,10 +1196,11 @@ def _admit_generated_facts(body: str, rows: list[dict], workflow: dict | None,
     from icg.domain.commitment_ledger import ledger_entries
     from icg.domain.scope_rules import numeric_commitments
     from icg.domain.technical_fact_sheet import is_scoring_row_text, prompt_fact_sheet_json
-    from icg.domain.evidence_gate import _protected_spans, _in_protected
+    from icg.domain.evidence_gate import _verified_tender_spans, _in_protected
     wf = workflow or {}
     from icg.domain.metric_slots import parse_interval, sla_slots, SLA_DIMENSIONS, _NUM, _num, _severity
     allowed = set()
+    allowed_commercial = set()
     allowed_sla: set[tuple] = set()
 
     def elapsed_key(raw: str):
@@ -1219,8 +1270,56 @@ def _admit_generated_facts(body: str, rows: list[dict], workflow: dict | None,
             for value, source_dimension, source_grade in allowed_sla
         )
 
-    def add(text, forced="", forced_dimension="", forced_grade="", *, only_sla=False):
+    def number_context(text, item):
+        prefix, suffix = text[:item.start], text[item.end:]
+        left = re.split(r"[。；;，,！？!?\n|]", prefix)[-1][-40:]
+        right = re.split(r"[。；;，,！？!?\n|]", suffix, maxsplit=1)[0][:40]
+        if not (left + right).strip():
+            cells = prefix.rsplit("\n", 1)[-1].split("|")
+            if len(cells) >= 2:
+                left = cells[-2].strip()[-40:]
+        return left + item.raw + right
+
+    def quantity_key(text, item, semantic, forced_role=""):
+        context = number_context(text, item)
+        role = ""
+        if semantic == "staff":
+            # Explicit role names and on-site/total placement are not interchangeable.
+            staff_roles = (
+                ("manager", r"项目经理|项目负责人"), ("technical_lead", r"技术负责人|技术主管"),
+                ("onsite", r"驻场|驻点|现场(?:人员|工程师)"), ("remote", r"远程(?:人员|工程师)|后方(?:人员|工程师)"),
+                ("total", r"总人数|合计|总计|团队|项目组|人员配置|人员总数|共计"),
+            )
+            start = context.find(item.raw)
+            candidates = []
+            for label, words in staff_roles:
+                for match in re.finditer(words, context):
+                    distance = min(abs(start - match.end()), abs(start + len(item.raw) - match.start()))
+                    candidates.append((distance, match.start() > start, label))
+            role = min(candidates)[2] if candidates else ""
+            role = role or forced_role or "staff"
+            site = re.search(r"(?:站点|机房|园区|区域)\s*[:：]?\s*([A-Za-z][A-Za-z0-9_-]{0,15})", context)
+            if site:
+                role += ":site:" + site.group(1).lower()
+        elif semantic == "frequency":
+            role = next((label for label in ("培训", "巡检", "巡查", "演练", "备份", "会议", "回访", "报告", "检查", "考核") if label in context), "")
+            cadence = re.search(r"每(?:日|天|周|月|季度|年|次)|/(?:日|天|周|月|季度|年)", context)
+            role += ":" + (cadence.group() if cadence else "")
+        elif semantic == "asset_quantity":
+            from icg.domain.technical_rag_consume import _product_target, _product_markers
+            _, vocab = _product_target({}, wf)
+            role = tuple(sorted(_product_markers(context, vocab))) or next(
+                (label for label in ("数据库", "服务器", "存储", "交换机", "路由器", "设备", "系统", "主机") if label in context), "")
+        if semantic == "training_duration":
+            normalized = elapsed_key(item.raw)
+            if normalized is not None:
+                return (normalized, semantic, role)
+        return ((item.value, item.unit), semantic, role)
+
+    def add(text, forced="", forced_dimension="", forced_grade="", *, only_sla=False, forced_role=""):
         text = str(text or "")
+        if not only_sla:
+            allowed_commercial.update(match.group(0) for match in _COMMERCIAL_CLAIM.finditer(text))
         items = numeric_commitments(text, admission_sla=True)
         has_sla = False
         for item in items:
@@ -1241,7 +1340,7 @@ def _admit_generated_facts(body: str, rows: list[dict], workflow: dict | None,
                     has_sla = True
                     allowed_sla.add(candidate)
             elif semantic in _COMMITMENT_LABEL:
-                allowed.add((item.value, item.unit, semantic))
+                allowed.add(quantity_key(text, item, semantic, forced_role))
         return has_sla
 
     def matching_scalar_quote(quote: str, baseline_value: str) -> bool:
@@ -1263,7 +1362,7 @@ def _admit_generated_facts(body: str, rows: list[dict], workflow: dict | None,
 
     reqs = {**(wf.get("requirements") or {}), **{str(row.get("id") or i): row for i, row in enumerate(rows or [])}}
     for row in reqs.values():
-        if not isinstance(row, dict) or row.get("superseded_by") or row.get("merged_into") or row.get("status") == "rejected":
+        if not isinstance(row, dict) or row.get("superseded_by") or row.get("merged_into") or row.get("status") == "rejected" or row.get("effective_status") in ("superseded", "invalid", "inactive"):
             continue
         if row.get("score_item") or row.get("is_bonus") or str(row.get("category") or "") == "scoring":
             continue
@@ -1273,8 +1372,10 @@ def _admit_generated_facts(body: str, rows: list[dict], workflow: dict | None,
     for record in (wf.get("files") or {}).values():
         if not isinstance(record, dict) or record.get("superseded_by") or str(record.get("file_role") or "tender") not in ("tender", "tech_spec", "clarification", "addendum"):
             continue
-        for page in record.get("pages") or []:
-            for line in str(page.get("text") if isinstance(page, dict) else page or "").splitlines():
+        from icg.domain.technical_fact_prefill import _strip_format_zones
+        pages = [str(page.get("text") if isinstance(page, dict) else page or "") for page in record.get("pages") or []]
+        for page in _strip_format_zones(pages):
+            for line in page.splitlines():
                 if not is_scoring_row_text(line):
                     add(line)
     for entry in ledger_entries(wf):
@@ -1318,13 +1419,13 @@ def _admit_generated_facts(body: str, rows: list[dict], workflow: dict | None,
         # display value. They are not an independent source; the structured ledger
         # above has already admitted each verified numeric slot with its own role.
         if source not in ("scoring_row", "model_candidate", "ledger"):
-            add(sheet.get(field), semantic, "response" if field == "sla_response" else "")
+            add(sheet.get(field), semantic, "response" if field == "sla_response" else "", forced_role="onsite" if field == "on_site_staff" else "")
     for fact in (wf.get("facts") or {}).values():
         if isinstance(fact, dict) and fact.get("status") == "confirmed" and fact.get("source_kind") not in ("scoring_row", "model_candidate"):
             add(str(fact.get("key") or "") + " " + str(fact.get("value") or ""))
 
     findings = []
-    protected = _protected_spans(body)
+    protected = _verified_tender_spans(body, wf)
     body_items = numeric_commitments(body, admission_sla=True)
     for item in body_items:
         if item.semantic not in _COMMITMENT_LABEL or _in_protected(protected, item.start, item.end):
@@ -1332,17 +1433,32 @@ def _admit_generated_facts(body: str, rows: list[dict], workflow: dict | None,
         if item.semantic == "sla":
             if supported_sla(sla_context(body, item, body_items)):
                 continue
-        elif (item.value, item.unit, item.semantic) in allowed:
+        elif quantity_key(body, item, item.semantic) in allowed:
             continue
         findings.append({"span": [item.start, item.end], "excerpt": item.raw, "semantic": item.semantic,
                          "replacement": f"[待商务确认：{_COMMITMENT_LABEL[item.semantic]}]"})
+    for match in _COMMERCIAL_CLAIM.finditer(body):
+        prefix = re.split(r"[。；;，,\n|]", body[:match.start()])[-1]
+        if _in_protected(protected, *match.span()) or re.search(r"(?:不|并不|未|无)\s*$", prefix):
+            continue
+        if match.group(0) not in allowed_commercial and not any(
+                max(match.start(), f["span"][0]) < min(match.end(), f["span"][1]) for f in findings):
+            findings.append({"span": list(match.span()), "excerpt": match.group(0), "semantic": "commercial_claim",
+                             "replacement": "[待商务确认：商务责任]"})
     evidence = _verified_capability_evidence(wf, materials)
     for match in _PRIVATE_CAPABILITY_CLAIM.finditer(body):
         if _in_protected(protected, *match.span()):
             continue
         phrase = match.group(0)
         capability = _CAPABILITY_PREFIX.sub("", phrase)
-        if _capability_supported(capability, evidence):
+        left = re.split(r"[。；;，,！？!?\n|]", body[:match.start()])[-1]
+        right = re.split(r"[。；;，,！？!?\n|]", body[match.end():], maxsplit=1)[0]
+        context = left + phrase + right
+        # Only negation attached to the assertion itself is exempt; an unrelated
+        # negative statement elsewhere in the sentence is not proof or exemption.
+        if re.search(r"(?:尚未|未|不|并非|不是|没有|不属于)(?:获得|取得|具备|持有|成为|属于|是)?\s*$", left):
+            continue
+        if _capability_supported(capability, evidence, context=context, workflow=wf):
             continue
         findings.append({"span": list(match.span()), "excerpt": phrase, "semantic": "private_capability",
                          "replacement": "[待人工补充：企业资质或能力材料]"})
@@ -1444,19 +1560,23 @@ def produce_section(title: str, row: dict, model: Any, *, knowledge: str = "",
         text, selfheal_report = heal_section_body(text, workflow=workflow)
         if isinstance(task, dict) and selfheal_report.get("changed"):
             task.setdefault("section_selfheal", selfheal_report)
-    except Exception:
-        pass
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).exception("section self-heal failed")
+        if isinstance(task, dict):
+            task["section_selfheal"] = {"error": type(exc).__name__}
     try:
         from icg.domain.evidence_gate import run_heal
         text, gate_report = run_heal(text, workflow=workflow, task=task, materials=materials)
         if isinstance(task, dict):
             task["evidence_gate"] = gate_report
     except Exception:
-        pass
-    if _local_model(model):
-        text, admission = _admit_generated_facts(text, rows, workflow, materials)
-        if isinstance(task, dict) and admission:
-            task.setdefault("evidence_gate", {})["fact_admission"] = admission
+        import logging
+        logging.getLogger(__name__).exception("section evidence gate failed")
+        raise
+    text, admission = _admit_generated_facts(text, rows, workflow, materials)
+    if isinstance(task, dict) and admission:
+        task.setdefault("evidence_gate", {})["fact_admission"] = admission
     # ISSUE-084 终验 P1-4：确定性最小加粗兜底放在全部自愈/门禁之后、返回之前，
     # 避免加粗标记干扰上游规则匹配；蓝图中无 required_phrases 时原文不动。
     anchor_phrases: list[str] = []
@@ -1825,6 +1945,25 @@ def _assemble(outline: dict, bodies: dict[str, str], reviews: set[str]) -> str:
     return "\n".join(lines).strip() + "\n"
 
 
+def _merge_current_rag_audits(previous: list[dict], latest: list[dict], outline: dict) -> list[dict]:
+    """Keep at most one audit per current outline leaf, including untouched sections."""
+    leaves = list(_leaves(outline))
+    current = {str(leaf.get("task_id") or _leaf_key(leaf)): leaf for leaf in leaves
+               if leaf.get("task_id") or _leaf_key(leaf)}
+    by_title = {}
+    for key, leaf in current.items():
+        title = str(leaf.get("title") or "")
+        by_title[title] = key if title and title not in by_title else None
+    merged = {}
+    for item in [*(previous or []), *(latest or [])]:
+        if not isinstance(item, dict):
+            continue
+        key = str(item.get("task_id") or item.get("section_key") or by_title.get(str(item.get("section") or "")) or "")
+        if key in current:
+            merged[key] = item
+    return [merged[key] for key in current if key in merged]
+
+
 def _apply_one(patch: dict, bodies: dict[str, str], failed: list[str], audits: list[dict]) -> None:
     if patch.get("cancelled"):
         if patch.get("audit"):
@@ -1983,6 +2122,7 @@ def _retrieve_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: 
         }
     ctx = plan_ctx or {}
     section_points = list((task or {}).get("response_points") or [])
+    scope_points = [str(r.get("text") or r.get("extracted_summary") or "") for r in req_rows]
     query = section_query(title, points=section_points)
     # 预取线程不得回写 workflow。浅拷贝已足够隔离 tender_index / fact_prefill_audit 等顶层懒加载写；
     # 已存在的审计嵌套对象单独复制，避免后台线程与主线程共用可变 dict。
@@ -2000,7 +2140,7 @@ def _retrieve_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: 
         knowledge_base, company_id, query, retrieval_workflow,
         breadcrumb=ctx.get("path") or "", points=section_points, model=model,
         section_key=key, tech_stack=tech_stack, themes=theme_labels,
-        section_title=title,
+        section_title=title, scope_points=scope_points,
     )
     rag_audit["section"] = title
     rag_audit["task_id"] = heading.get("task_id")
@@ -2067,7 +2207,12 @@ def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dic
     rag_audit = dict(retrieved.get("audit") or {})
     if isinstance(workflow, dict):
         from icg.domain.technical_rag_consume import record_usage, select_for_prompt
-        blueprint_for_key = (workflow.get("writing_blueprints") or {}).get(key) or {}
+        blueprint_for_key = dict(((workflow.get("document_blueprint") or {}).get("sections") or {}).get(key)
+                                 or (workflow.get("writing_blueprints") or {}).get(key) or {})
+        blueprint_for_key["title"] = title
+        blueprint_for_key["path"] = ctx.get("path") or ""
+        blueprint_for_key["own_points"] = [*list((task or {}).get("response_points") or []),
+                                            *(str(r.get("text") or r.get("extracted_summary") or "") for r in req_rows)]
         usage = workflow.setdefault("rag_usage_ledger", {"version": 1, "chunks": {}})
         from icg.domain.industry_profile import project_profile
         profile = project_profile(workflow)
@@ -2162,7 +2307,25 @@ def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dic
             "key": key, "title": title, "failed": True, "body": fallback, "audit": rag_audit,
             "task": task, "task_patch": task_patch, "transport_error": transport,
         }
-    if handle_map:
+    budget = ((workflow or {}).get("_prompt_budgets") or {}).get(str((task or {}).get("task_id") or key) or title)
+    if isinstance(budget, dict):
+        consumed = budget.get("consumed_handles") or {}
+        actual = {label: dict(item, **(consumed.get(label) or {"status": "not_rendered", "retained_chars": 0}))
+                  for label, item in handle_map.items()}
+        rag_audit["consumed_handles"] = actual
+        rendered = {label: item for label, item in actual.items() if item["retained_chars"] > 0}
+        rag_audit["prompt_consumed_counts"] = {"history": sum(item["kind"] == "history" for item in rendered.values()),
+                                                 "materials": sum(item["kind"] != "history" for item in rendered.values())}
+        handle_map = rendered
+        # Correct the cooldown ledger: a budget-dropped slice was not actually used.
+        if isinstance(workflow, dict) and "selected_chunks" in locals():
+            rendered_ids = {item["source_id"] for item in rendered.values()}
+            actual_selected = {kind: ([c for c in values if str(c.get("chunk_id") or c.get("id") or "") in rendered_ids]
+                                     if kind != "tender" else values)
+                               for kind, values in selected_chunks.items()}
+            workflow["rag_usage_ledger"] = record_usage(usage, key, actual_selected)
+            workflow["rag_injection_usage"] = workflow["rag_usage_ledger"]
+    if handle_map or isinstance(budget, dict):
         body = relink_handles(body, handle_map)
     # ISSUE-079：独立后置去痕器（humanizer pass）——消除模板拼贴重复、中文叠词病句、
     # 星号冒号引导小标题、AI 起承废句与悬空占位；只删机械痕迹，绝不篡改 SLA 数值、
@@ -2172,15 +2335,19 @@ def _draft_one(heading: dict, rows: dict, tasks: dict, model: Any, workflow: dic
         body = humanize_text(body)
     except Exception:
         pass
+    body, final_admission = _admit_generated_facts(body, req_rows, workflow, materials)
+    if final_admission and isinstance(task, dict):
+        task.setdefault("evidence_gate", {}).setdefault("fact_admission", []).extend(final_admission)
     budget = ((workflow or {}).get("_prompt_budgets") or {}).get(str((task or {}).get("task_id") or key) or title)
     if isinstance(budget, dict):
         rag_audit["prompt_budget"] = dict(budget)
     if emit is not None:
         emit({"event": "section.done", "section_id": key, "text": body})
-    company_hits = int(rag_audit.get("history_hits") or 0) + int(rag_audit.get("material_hits") or 0)
+    counts = rag_audit.get("prompt_consumed_counts", rag_audit.get("injected_counts")) or {}
+    company_hits = int(counts.get("history") or 0) + int(counts.get("materials") or 0)
     task_patch = {
         "generation_status": "generated",
-        "response_status": "generated" if company_hits else "needs_confirm",
+        "response_status": "generated" if company_hits and not ((task or {}).get("evidence_gate") or {}).get("fact_admission") else "needs_confirm",
         "rag": rag_summary(rag_audit, searched_at=_now_iso()), "failure_reason": "",
         "confirmed_by": None, "confirmed_at": None,
     } if task is not None else None
@@ -2687,7 +2854,7 @@ def write_volume(state: Any, project_id: str, workflow: dict, section: str | Non
                 })
             emit({"event": "section.done", "section_id": key, "text": body})
         audits.extend(deviation_audits)
-    workflow["technical_rag_audit"] = audits[-20:]
+    workflow["technical_rag_audit"] = _merge_current_rag_audits(workflow.get("technical_rag_audit") or [], audits, outline)
     if model is not None:
         name = str(
             getattr(model, "display_name", "")
@@ -2875,7 +3042,7 @@ def complete_clause_text(row: dict) -> str:
     中与该片段最匹配的完整句子；取不到原文时不编造，保留原片段。
     已通过招标原文校验的清洗补全（fragment_completed）是更高置信度事实，直接使用。"""
     if row.get("fragment_completed") and str(row.get("text") or "").strip():
-        return _plain_text(row.get("text"))[:200]
+        return _plain_text(row.get("text"))
     text = _plain_text(row.get("extracted_summary") or row.get("text") or "")
     quote = _plain_text((row.get("source") or {}).get("quote") or "")
     if not quote:
@@ -2886,7 +3053,7 @@ def complete_clause_text(row: dict) -> str:
         if len(cleaned) >= 6 and cleaned not in candidates:
             candidates.append(cleaned)
     if not candidates:
-        return text or quote[:200]
+        return text or quote
     probes = [text]
     if len(text) >= 6:
         probes.extend([text[-10:], text[-6:]])
@@ -2901,11 +3068,11 @@ def complete_clause_text(row: dict) -> str:
             score += 0.5
         if score > best_score:
             best, best_score = candidate, score
-    if _fragmentary_clause(text) and best:
-        return best[:200]
-    if text and len(text) >= 12 and best_score < 0.18:
-        return text[:200]
-    return (best or text or quote)[:200]
+    if _fragmentary_clause(text) and best and best_score >= 0.18:
+        return best
+    if text and best_score < 0.18:
+        return text
+    return best or text or quote
 
 
 # 保留通用停用词契约；业务对象、产品和行业专名不列入停用词。
@@ -2953,37 +3120,65 @@ def _core_response_match(clause: str, candidate: str) -> bool:
     return bool(_query_tokens(clause) & _query_tokens(candidate))
 
 
+def _unresolved_response_text(text: str) -> bool:
+    """A quote, placeholder, or buyer instruction is not a bidder undertaking."""
+    return bool(re.search(
+        r"待(?:人工|补充|核验|确认|生成|提供|落实)|尚未|暂无|无法(?:提供|满足|确认|承诺)|"
+        r"未能|不(?:予|能|会|具备|提供|承诺|满足|支持)|"
+        r"^(?:招标|采购)(?:文件|要求|条款|人|方)|^(?:投标人|供应商|服务商)(?:应|须|需|必须)|"
+        r"(?:招标|采购)文件(?:要求|规定|指出)",
+        str(text or "").strip(),
+    ))
+
+
 def _response_units(body: str) -> list[dict]:
     """正文候选单元。text 用于匹配，response 用于填表；表格行优先取动作/指标列，
     不把「故障场景」误拼成“我司数据库实例崩溃”这种病句。"""
     units: list[dict] = []
     raw_lines = (body or "").splitlines()
+    headers: list[str] = []
     for line_index, raw in enumerate(raw_lines):
         line = raw.strip()
         if not line or line.startswith(("#", "---")) or re.match(r"^\d+(?:\.\d+)*\s+\S{1,30}$", line):
             continue
-        if line.startswith("|") and line.endswith("|") and not re.match(r"^\|?\s*:?-{2,}", line):
+        if line.startswith("|") and line.endswith("|") and re.match(r"^\|?\s*:?-{2,}", line):
+            continue  # keep semantic headers for the following data rows
+        if line.startswith("|") and line.endswith("|"):
             # 下一行是 Markdown 表格分隔线时，本行是表头，不得当作响应句。
             next_line = raw_lines[line_index + 1].strip() if line_index + 1 < len(raw_lines) else ""
             if re.match(r"^\|?\s*:?-{2,}", next_line):
+                headers = [cell.strip() for cell in line.strip("|").split("|")]
                 continue
-            cells = [_strip_list_prefix(_plain_text(cell)) for cell in line.strip("|").split("|")]
-            cells = [cell for cell in cells if cell and set(cell) != {"-"} and "待人工补充" not in cell]
+            raw_cells = [_strip_list_prefix(_plain_text(cell)) for cell in line.strip("|").split("|")]
+            # Tender/source/citation columns are neither bidder responses nor evidence of performance.
+            response_roles: list[int] = []
+            if len(headers) == len(raw_cells):
+                forbidden = r"招标|采购要求|技术要求|服务要求|原文|依据来源|证明材料|备注|评分|分值|条款|页码|偏离"
+                response_roles = [i for i, h in enumerate(headers) if re.search(r"^响应$|我方响应|投标响应|响应内容|技术响应|投标人响应|应答|实际响应|响应措施|响应说明", h)]
+                if response_roles:
+                    raw_cells = [raw_cells[i] for i in response_roles]
+                else:
+                    raw_cells = [c for i, c in enumerate(raw_cells) if not re.search(forbidden, headers[i])]
+            cells = [cell for cell in raw_cells if cell and set(cell) != {"-"} and not _unresolved_response_text(cell)]
             headerish = sum(1 for cell in cells if cell in {"故障场景", "响应动作", "恢复目标", "服务内容", "服务要求", "依据来源", "交付物", "评分项", "分值"})
+            if len(cells) == 1 and response_roles:
+                units.append({"text": cells[0], "response": cells[0]})
+                continue
             if len(cells) >= 2 and headerish < 2:
                 text = "；".join(cells)
                 if len(cells) >= 3 and len(cells[0]) <= 42 and re.search(r"故障|异常|场景|崩溃|宕机|旺季|无法|不可", cells[0]):
                     scenario = cells[0] if cells[0].endswith("场景") else cells[0] + "场景"
-                    response = f"针对{scenario}，" + "；".join(cells[2:] or cells[1:])
+                    response = f"针对{scenario}，" + "；".join(cells[1:])
                 else:
-                    response = "；".join(cells[1:] if len(cells) >= 3 and len(cells[0]) <= 18 else cells)
+                    response = "；".join(cells)
                 units.append({"text": text, "response": response})
             continue
+        headers = []
         line = _strip_list_prefix(line)
         for part in _sentence_parts(line):
             text = _strip_list_prefix(part)
             # 冒号结尾只是引导句，响应列不能截成“……：。”。
-            if len(text) >= 10 and not text.startswith(("（", "【")) and not text.rstrip("。；; ").endswith(("：", ":")):
+            if len(text) >= 6 and not _unresolved_response_text(text) and not text.startswith(("（", "【")) and not text.rstrip("。；; ").endswith(("：", ":")):
                 units.append({"text": text, "response": text})
     return units
 
@@ -3047,8 +3242,8 @@ def _match_response_unit(clause: str, units: list[str]) -> str:
     best = ""
     best_score = 0.0
     for unit in units:
-        plain = _plain_text(unit.get("text") or "")
-        if len(plain) < 10 or _anchor_mismatch(clause, plain):
+        plain = _plain_text(unit.get("response") or unit.get("text") or "")
+        if len(plain) < 6 or _unresolved_response_text(plain) or _anchor_mismatch(clause, plain):
             continue
         c_tokens = _query_tokens(plain)
         if not q_tokens & c_tokens:
@@ -3102,23 +3297,10 @@ def _truncate_complete_sentence(text: str, limit: int = 160) -> str:
 def _shape_response_sentence(text: str, clause: str) -> str:
     picked = _strip_list_prefix(_plain_text(text))
     picked = re.sub(r"^(?:特别说明|注|承诺事实声明|项目事实唯一性确认)[:：]?", "", picked).strip()
-    if len(picked) > 160:
-        picked = _truncate_complete_sentence(picked, 160).strip()
     if not picked:
         return ""
-    if picked.startswith("本项目"):
-        picked = "我司" + picked[3:]
-    elif picked.startswith("本方案"):
-        picked = "我司方案" + picked[3:]
-    elif not picked.startswith(("我司", "我们", "我公司")):
-        if re.match(r"^\d+\s*(?:分钟|小时|天|日)", picked):
-            picked = "我司在" + picked
-        elif re.match(r"^(?:文件|系统|合同|项目过程|服务过程|纸质|电子)", picked):
-            picked = "我司在" + picked
-        elif "→" in picked and not picked.startswith(("我司按", "按")):
-            picked = "我司按“" + picked.rstrip("。；; ") + "”流程执行"
-        else:
-            picked = "我司" + picked
+    if _unresolved_response_text(picked):
+        return ""
     picked = re.sub(r"^我司(一|二|三|四|五|六|七|八|九|十)+[、.．]", "我司", picked)
     if picked.endswith(("；", ";")):
         picked = picked[:-1] + "。"
@@ -3134,6 +3316,8 @@ def _fallback_clause_response(clause: str) -> str:
 
 def _content_response_detail(content: str, heading: dict, row: dict, markers: frozenset | None = None) -> tuple[str, str]:
     """返回（响应, matched/fallback/unavailable），供兜底池只收集真正未命中的条款。"""
+    if heading.get("_unmounted"):
+        return "待人工核验（条款尚未分配响应章节）", "unavailable"
     if not content:
         return "待生成后回填", "unavailable"
     number = str(heading.get("number") or "")
@@ -3240,14 +3424,14 @@ def _is_deviation_ineligible(row: dict, clause: str) -> bool:
     text = clause.strip()
     if not text:
         return True
-    if re.search(r"(?:招标人|招标方|甲方|业主)(?:不得|应当|须|应)", text):
+    if re.match(r"^(?:招标人|招标方|甲方|业主)(?:不得|应当|须|应)", text) and not re.search(r"(?:投标人|供应商|乙方|服务商)(?:不得|应当|须|应)", text):
         return True
     # 过渡引导句（「……如下表：」「……将覆盖以下服务范围：」等）不是可响应条款——
     # 通用句型判定，严禁硬编码样本原句（ISSUE-076 T02 去过拟合）。
     if re.search(r"(?:如下表|如下)[:：]?$", text) or re.search(r"以下[一-鿿]{0,10}(?:范围|内容|情况|方面)?[:：]?\s*$", text):
         return True
     # 「加N分」档位碎片：通用数字模式，严禁内嵌样本具体分值（ISSUE-076 T02 去过拟合）。
-    if re.search(r"加\s*\d+(?:-\d+)?\s*分", text):
+    if re.search(r"加\s*\d+(?:-\d+)?\s*分", text) and not re.search(r"(?:须|必须|应当|应提供|应提交)", text):
         return True
     # 评分表表名、公式与档位碎片不是可响应技术条款；付款协定属于商务条款。
     # 「XX得分」「XX评分表」均为通用评分公式/表名句型，不特指任何样本项目。
@@ -3271,10 +3455,16 @@ def _deviation_entries(sample: dict, workflow: dict) -> list[tuple[dict, dict, s
     entries: list[tuple[dict, dict, str]] = []
     from icg.domain.technical_constraint_context import row_is_non_tech
     from icg.domain.technical_clause_cleaning import row_excluded_from_technical
-    for heading in _leaves(outline):
-        requirement_ids = list(heading.get("requirement_ids") or [])
-        if not requirement_ids and heading.get("requirement_id"):
-            requirement_ids = [heading.get("requirement_id")]
+    headings = [(heading, list(dict.fromkeys([
+        *(heading.get("requirement_ids") or []),
+        *([heading["requirement_id"]] if heading.get("requirement_id") else []),
+        *(heading.get("constraint_ids") or []),
+    ]))) for heading in _leaves(outline)]
+    if sample.get("scope") == "technical":
+        # A required technical row does not disappear merely because planning failed.
+        mounted = {rid for _, ids in headings for rid in ids}
+        headings.append(({"_unmounted": True}, [rid for rid in rows if rid not in mounted]))
+    for heading, requirement_ids in headings:
         for rid in requirement_ids:
             row = rows.get(rid)
             if row is None or row.get("status") == "rejected" or str(rid) in emitted:

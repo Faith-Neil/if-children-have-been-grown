@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 from .chapter_loop import OPEN_STATUSES
 from .domain import DemoState, DomainError, Principal, iso_time
+from .input_snapshot import project_input_fingerprint
 from .project_access import VOLUMES, lead, project_volumes, member, normalize_role, volume_owner, writable
 
 REVIEW_DECISIONS = {"approved": "复核通过", "returned": "退回修改"}
@@ -50,12 +51,14 @@ def pending_human_issues(workflow: dict, state: DemoState, project_id: str, volu
 def public_review(state: DemoState, project_id: str, volume: str, workflow: dict) -> dict:
     review = dict(workflow.get("volume_reviews", {}).get(volume) or {"status": "none"})
     if review.get("status") == "approved":
-        review["stale"] = review.get("snapshot") != volume_snapshot(state, project_id, volume)
+        review["stale"] = (review.get("snapshot") != volume_snapshot(state, project_id, volume)
+                           or review.get("compliance_fingerprint") != project_input_fingerprint(state, project_id))
     else:
         review["stale"] = False
     reviewer = review.get("reviewer_id")
     review["reviewer_name"] = state.accounts[reviewer].name if reviewer in state.accounts else None
     review.pop("snapshot", None)
+    review.pop("compliance_fingerprint", None)
     review["history"] = list(review.get("history", []))[-10:]
     return review
 
@@ -73,8 +76,9 @@ def require_cross_review(state: DemoState, project_id: str, volume: str, workflo
         raise DomainError(409, "CROSS_REVIEW_REQUIRED",
                           f"{VOLUME_LABELS.get(volume, volume)}须由非本册编写人完成交叉复核后才能定稿。",
                           {"status": review.get("status", "none")})
-    if review.get("snapshot") != snapshot:
-        raise DomainError(409, "CROSS_REVIEW_REQUIRED", "复核之后正文有改动，须重新交叉复核后再定稿。",
+    if (review.get("snapshot") != snapshot
+            or review.get("compliance_fingerprint") != project_input_fingerprint(state, project_id)):
+        raise DomainError(409, "CROSS_REVIEW_REQUIRED", "复核之后正文、事实或证据有改动，须重新交叉复核后再定稿。",
                           {"status": "stale"})
     return snapshot
 
@@ -145,6 +149,7 @@ class VolumeReviewMixin:
             review["decided_at"] = now
             review["decision_note"] = note
             review["snapshot"] = volume_snapshot(state, project_id, volume) if decision == "approved" else None
+            review["compliance_fingerprint"] = project_input_fingerprint(state, project_id) if decision == "approved" else None
             review.setdefault("history", []).append({"at": now, "action": decision, "actor_id": principal.user.id,
                                                      "note": note})
             return {"volume_id": volume, "cross_review": public_review(state, project_id, volume, workflow)}

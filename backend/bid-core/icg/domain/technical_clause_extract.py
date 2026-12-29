@@ -485,7 +485,9 @@ def _objective_row(line: str) -> bool:
 _SCORING_AREA_HINT = re.compile(r"评标办法|评分标准|评审标准|综合评分|详细评审|评分细则|评审因素|评分因素|评分表|评审表")
 _NON_SCORING_AREA_HEAD = re.compile(
     r"^\s*(?:第[一二三四五六七八九十百千万0-9]+[章节篇部分]\s*)?"
-    r"(?:合同(?:条款|主要条款|格式|协议书)|技术(?:规格|需求|要求|标准和要求)|项目需求|采购需求|服务需求|投标文件格式|附件|附表|投标人须知|投标须知)"
+    r"(?:合同(?:条款|主要条款|格式|协议书)|技术(?:规格|规范|需求|要求|标准和要求)|(?:项目|采购|服务|商务)(?:需求|要求)|"
+    r"(?:服务|项目|质量|履约|交付)?验收(?:要求|标准|办法|流程|方案|方式|条件)?|服务考核(?:要求|标准|办法)?|"
+    r"投标文件格式|附件|附表|投标人须知|投标须知)"
     r"(?:(?:及|与)[一-鿿]{1,12})*"
     r"(?:\s*$|[：:（(]|\s)"
 )
@@ -493,12 +495,24 @@ _NON_SCORING_AREA_HEAD = re.compile(
 
 def _non_scoring_area_heading(line: str) -> bool:
     """明确的非评分章节结构标题；带分值的评分项绝不被当作章节边界。"""
+    from icg.domain.scoring_table import is_scoring_block_heading
+
     text = str(line or "").strip()
+    scoring_heading = is_scoring_block_heading(text)
+    markdown = bool(re.match(r"^#{1,6}\s+", text))
+    text = re.sub(r"^#{1,6}\s+", "", text).rstrip("#").strip()
     compact = re.sub(r"[\s|]+", "", text)
     matched = _NON_SCORING_AREA_HEAD.match(text)
-    if not matched:
-        return False
     score = SCORE_VALUE.search(text)
+    if not matched:
+        # An actual Markdown heading is a section boundary, except when
+        # explicitly naming scoring or its technical/business/price subpart,
+        # or itself bearing the score of a scoring item.
+        return bool(markdown and not score and not scoring_heading
+                    and compact not in {"技术部分", "商务部分", "价格部分"})
+    # A score table may be introduced as an appendix headed by scoring.
+    if re.match(r"^(?:附件|附表)", text) and (scoring_heading or _SCORING_AREA_HINT.search(text)):
+        return False
     chapter_prefixed = bool(re.match(r"^\s*第[一二三四五六七八九十百千万0-9]+[章节篇部分]\s*", text))
     if score and score.start() < matched.end():
         return False
@@ -515,16 +529,35 @@ def _part_total_context(line: str) -> str:
 
 def _scoring_area_start(line: str) -> bool:
     """混排抽取的评分区起点：评分章节词、评分表头或分区总分；分区总分形态与状态机一致。"""
+    from icg.domain.scoring_table import is_scoring_block_heading
+
     text = str(line or "").strip()
     compact = re.sub(r"[\s|]+", "", text)
-    if _SCORING_AREA_HINT.search(text):
+    if is_scoring_block_heading(text) or _SCORING_AREA_HINT.search(text):
         return True
     if _SCORING_TABLE_HEAD.search(text) and ("|" in text or len(compact) <= 30):
         return True
     return bool(_PART_TOTAL.match(compact))
 
 
-def extract_scoring_rows(pages: list[str]) -> list[TechnicalClause]:
+def _same_physical_scoring_line(left: dict | None, right: dict | None) -> bool:
+    return bool(left and right and left.get("page") == right.get("page")
+                and left.get("line") is not None and left.get("line") == right.get("line"))
+
+
+def distinct_scoring_sources(left: dict | None, right: dict | None, left_quote: str = "", right_quote: str = "") -> bool:
+    """Different proven row/cell identities are independent unless same exact
+    source text is an evidenced OCR duplicate. Never fuzzy-merge by labels."""
+    if not left or not right:
+        return False
+    if left.get("file_id") and right.get("file_id") and left["file_id"] != right["file_id"]:
+        return True
+    if _same_physical_scoring_line(left, right):
+        return left.get("cell", 0) != right.get("cell", 0)
+    return not (left_quote and right_quote and _quote_key(left_quote) == _quote_key(right_quote))
+
+
+def extract_scoring_rows(pages: list[str], *, include_non_mountable: bool = False) -> list[TechnicalClause]:
     """列感知评分表解析（scoring_table）优先，原表头状态机补漏。
 
     ISSUE-076：裸数字分值列、跨页合并单元格续表、一格一行变体由列映射解析覆盖；
@@ -574,7 +607,7 @@ def extract_scoring_rows(pages: list[str]) -> list[TechnicalClause]:
             return False
         return c_quote[:30] in e_quote or e_quote[:30] in c_quote or c_quote == e_quote
 
-    table_rows, _audit = parse_scoring_tables(pages)
+    table_rows, _audit = parse_scoring_tables(pages, include_non_mountable=include_non_mountable)
     found: list[TechnicalClause] = []
     for scoring_row in table_rows:
         found.append(TechnicalClause(
@@ -585,7 +618,7 @@ def extract_scoring_rows(pages: list[str]) -> list[TechnicalClause]:
                 "category": scoring_row.category, "volume": scoring_row.volume, "response_mode": scoring_row.response_mode,
                 # ISSUE-084 §3.1：评分五件套与分区标签随行入矩阵——镜像大纲排节、目视锚定
                 # 与评分备注形式约束闭环（form_requirements）都直接消费这些字段。
-                "part_name": scoring_row.part_name,
+                "part_name": scoring_row.part_name, "scoring_physical_row": scoring_row.physical_row,
                 "parent_summary": scoring_row.parent_summary,
                 "sub_items": scoring_row.sub_items,
                 "required_phrases": scoring_row.required_phrases,
@@ -595,13 +628,43 @@ def extract_scoring_rows(pages: list[str]) -> list[TechnicalClause]:
                 "grading_rubric": scoring_row.grading_rubric,
             },
         ))
-    machine_rows = _extract_scoring_rows_state_machine(pages)
+    machine_rows = _extract_scoring_rows_state_machine(pages, include_non_mountable=include_non_mountable)
     for clause in machine_rows:
+        # OCR may split the score cell into the next physical line. The
+        # state machine can then name the whole previous pipe row, losing
+        # the actual factor. Bind it only when the unresolved column row
+        # and standalone adjacent score line match exactly.
+        if "|" in clause.text and re.fullmatch(r"(?:分值[：:]?\s*)?\d+(?:\.\d+)?\s*分", str(clause.quote or "").strip()):
+            candidates = []
+            page_lines = str(pages[clause.page - 1] or "").splitlines() if 1 <= clause.page <= len(pages) else []
+            for pending in _audit.get("unresolved_rows") or []:
+                line = pending.get("line")
+                if (pending.get("page") == clause.page and isinstance(line, int) and 0 < line < len(page_lines)
+                        and _quote_key(pending.get("quote") or "") == _quote_key(clause.text)
+                        and page_lines[line].strip() == str(clause.quote or "").strip()):
+                    candidates.append(pending)
+            if len(candidates) == 1:
+                pending = candidates[0]
+                old_quote = clause.quote
+                clause.text = pending["item"]
+                clause.quote = pending["quote"] + "\n" + old_quote
+                clause.extra["score_item"] = pending["item"]
+                clause.extra["criteria"] = pending.get("criteria") or ""
+                clause.extra["part_name"] = pending.get("part") or ""
+                clause.extra["scoring_group"] = False
+                clause.extra["scoring_physical_row"] = {key: pending[key] for key in ("page", "table", "line", "cell", "part")}
+                clause.sources = [{"page": clause.page, "quote": clause.quote, "kind": "scoring"}]
+            elif any(pending.get("page") == clause.page for pending in _audit.get("unresolved_rows") or []):
+                continue  # unbound score is not a source-proven factor
+        # A standalone grand total cannot lend its score to a preceding row.
+        if re.fullmatch(r"(?:总分|评分总分|合计分值|合计)[（(:：]?\s*\d+(?:\.\d+)?\s*分[）)]?", re.sub(r"\s+", "", clause.quote or "")):
+            continue
         # For an explicit score-column row, the column parser owns the label and
         # score. The state machine can mistake award conditions for another item.
         if clause.extra.get("scoring_physical_row") and any(
-            row.page == clause.page and row.quote == clause.quote
-            and row.extract_source == "scoring_table"
+            row.page == clause.page and row.extract_source == "scoring_table"
+            and (row.quote == clause.quote or _same_physical_scoring_line(
+                row.extra.get("scoring_physical_row"), clause.extra.get("scoring_physical_row")))
             for row in found
         ):
             continue
@@ -610,6 +673,10 @@ def extract_scoring_rows(pages: list[str]) -> list[TechnicalClause]:
             scoring_identity(clause.text),
         } - {""}
         def volume_conflicts(existing: TechnicalClause) -> bool:
+            if include_non_mountable and distinct_scoring_sources(
+                    existing.extra.get("scoring_physical_row"), clause.extra.get("scoring_physical_row"),
+                    existing.quote, clause.quote):
+                return True
             # ISSUE-084 §3.2 尾项 #1：scoring_volume 不同的同名评分行（技术部分 团队配置(4分)
             # 与商务部分 团队配置(4分)）绝不合并互吞；任一方缺省不拦截（存量状态机行无 volume）。
             # ISSUE-084 封板 P0：无分区上下文时状态机把 volume 缺省为 technical——缺省值不算
@@ -666,7 +733,7 @@ def extract_scoring_rows(pages: list[str]) -> list[TechnicalClause]:
     return found
 
 
-def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClause]:
+def _extract_scoring_rows_state_machine(pages: list[str], *, include_non_mountable: bool = False) -> list[TechnicalClause]:
     """评分表头状态机：命中评分表头/评标办法评分区域后，数据行命中分值形态即抽出；
     区域外单行兜底仍要求评分关键词。商务/价格部分不混入技术评分。
 
@@ -898,7 +965,7 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
             criteria = "；".join(piece for piece in rest if piece)[:400]
             if explicit_price_item(label):
                 part_volume = "price"
-            if _objective_row(label) and part_volume not in {"business", "price"}:
+            if not include_non_mountable and _objective_row(label) and part_volume not in {"business", "price"}:
                 continue
             is_sub = bool(_SCORE_RANGE.search(label_cell)) and score <= 4
             physical_row = {
@@ -906,6 +973,7 @@ def _extract_scoring_rows_state_machine(pages: list[str]) -> list[TechnicalClaus
                 "table": table_number,
                 "section": section_number,
                 "line": line_index + 1,
+                "cell": cells.index(label_cell) if label_cell in cells else 0,
                 "part": part_context,
                 "item": _matter_key(label),
                 "score": score,
@@ -1238,22 +1306,30 @@ def _remember_scoring(row: dict, clause: TechnicalClause) -> None:
         row["score"] = clause.extra["score"]
     if row.get("section_kind") == "scoring" or row.get("score_item"):
         from icg.domain.scoring_table import infer_response_mode, scoring_volume
+        from icg.domain.scoring_table import explicit_price_item
         volume = str(clause.extra.get("volume") or "")
+        if explicit_price_item(str(row.get("score_item") or row.get("text") or "")):
+            volume = "price"
         if volume not in {"technical", "business", "price"}:
             volume = scoring_volume(
                 str(row.get("score_item") or row.get("text") or ""), str(row.get("criteria") or ""),
                 str(clause.extra.get("category") or row.get("category") or ""), str((row.get("source") or {}).get("quote") or row.get("text") or ""),
                 str(clause.extra.get("part_name") or row.get("part_name") or ""),
             )
-        if volume in {"business", "price"}:
-            # requirements.volume 只表示投标分册路由（technical/business）；price 是评分来源分类，
-            # 不是可写分册。价格/商务评分点默认归入商务卷，来源分类另存 scoring_volume。
-            row["volume"] = "business"
+        # Keep document route, source scoring volume and source category
+        # distinct; a price score is not a technical category or a third volume.
+        previous_volume = row.get("scoring_volume")
         row["scoring_volume"] = volume
-        if str(row.get("response_mode") or "") not in {"narrative", "evidentiary", "hybrid"}:
+        row["scoring_category"] = str(clause.extra.get("category") or row.get("scoring_category") or "")
+        if not row.get("manually_edited"):
+            row["volume"] = "technical" if volume == "technical" else "business"
+            row["category"] = "technical" if volume == "technical" else "business"
+        if volume in {"business", "price"} or previous_volume not in (None, "", volume) or str(row.get("response_mode") or "") not in {"narrative", "evidentiary", "hybrid"}:
             row["response_mode"] = infer_response_mode(str(row.get("score_item") or row.get("text") or ""), str(row.get("criteria") or ""), volume)
     if _valid_score_value(row.get("score")):
         row["score_point"] = False
+        if (row.get("source") or {}).get("source_span_id"):
+            row["source_span_id"] = row["source"]["source_span_id"]
 
 
 def refresh_scoring_extract_gate(workflow: dict) -> None:
@@ -1271,7 +1347,7 @@ def refresh_scoring_extract_gate(workflow: dict) -> None:
         workflow["scoring_extract_files"] = per_file
     for stale_id in list(per_file):
         record = files.get(stale_id)
-        if record is None or superseded(record):
+        if record is None or superseded(record) or str(record.get("file_role") or "tender") not in {"tender", "tech_spec", "clarification", "addendum"}:
             del per_file[stale_id]
     aggregate_signal_pages = sorted({page for item in per_file.values() for page in (item.get("signal_pages") or [])})
     aggregate_rows = sum(int(item.get("scoring_rows") or 0) for item in per_file.values())
@@ -1298,7 +1374,17 @@ def refresh_scoring_extract_gate(workflow: dict) -> None:
         "llm_fallback": latest_fallback,
         "scoring_fallback_truncated": aggregate_fallback_truncated,
     }
-    workflow["scoring_extract_missing"] = bool(aggregate_signal_pages and aggregate_technical_rows == 0)
+    catalog_files = workflow.get("scoring_catalog_files") or {}
+    for stale_id in list(catalog_files):
+        record = files.get(stale_id)
+        if files and (record is None or superseded(record) or str(record.get("file_role") or "tender") not in {"tender", "tech_spec", "clarification", "addendum"}):
+            del catalog_files[stale_id]
+    partial = any(bool((item.get("catalog") or {}).get("incomplete")) for item in per_file.values())
+    workflow["scoring_catalog_audit"] = {
+        "files": {file_id: item.get("catalog") or {} for file_id, item in per_file.items()},
+        "incomplete": partial,
+    }
+    workflow["scoring_extract_missing"] = bool((aggregate_signal_pages and aggregate_technical_rows == 0) or partial)
     workflow["scoring_fallback_truncated"] = aggregate_fallback_truncated
     # ISSUE-084 封板：文件替代/删除刷新门禁的同一时机，活跃形式库同步按有效文件重建——
     # 旧版独有的偏离表/承诺函模板随文件废止退出，新版规则自然顶替同模板旧规则。
@@ -1538,19 +1624,21 @@ def apply_technical_extract(
     )
 
     regex_clauses = extract_technical_clauses(pages)
-    scoring_clauses = extract_scoring_rows(pages)
-    # ISSUE-079：格式/样表区条款不进入技术清单——该区域是投标人填写模板，
-    # 示例占位数值（样表 SLA/人数/证书）不是正式需求，穿透后会与正式事实跨章冲突。
+    full_scoring_clauses = extract_scoring_rows(pages, include_non_mountable=True)
+    from icg.domain.scoring_table import objective_or_price_item
     zone_offsets = format_zone_offsets(pages)
     if any(zone_offsets):
-        regex_clauses = [
-            clause for clause in regex_clauses
-            if not quote_in_format_zone(pages, clause.page, clause.quote or clause.text, zone_offsets)
-        ]
-        scoring_clauses = [
-            clause for clause in scoring_clauses
-            if not quote_in_format_zone(pages, clause.page, clause.quote or clause.text, zone_offsets)
-        ]
+        regex_clauses = [clause for clause in regex_clauses
+                         if not quote_in_format_zone(pages, clause.page, clause.quote or clause.text, zone_offsets)]
+        full_scoring_clauses = [clause for clause in full_scoring_clauses
+                                if not quote_in_format_zone(pages, clause.page, clause.quote or clause.text, zone_offsets)]
+    # Derive the matrix projection from the same physical source interpretation.
+    # A separate name-based parser would collapse independently scored rows.
+    scoring_clauses = [
+        clause for clause in full_scoring_clauses
+        if not (clause.extra.get("volume") == "technical" and objective_or_price_item(
+            clause.extra.get("score_item") or clause.text, clause.extra.get("criteria") or ""))
+    ]
     workflow["technical_extract_version"] = EXTRACTOR_VERSION
     workflow["technical_scoring_rows_extracted"] = len(scoring_clauses)
     # 完整性信号（ISSUE-076 通用化）：页内命中评标/评分章节词且（含分值形态或表头含分值列）。
@@ -1680,11 +1768,14 @@ def apply_technical_extract(
         physical_row = clause.extra.get("scoring_physical_row")
 
         def _same_source_row(candidate) -> bool:
-            if not physical_row or candidate.page != clause.page or not _exact_hit(candidate):
+            if not physical_row or candidate.page != clause.page:
                 return False
             candidate_identity = candidate.extra.get("scoring_physical_row")
             if candidate_identity:
-                return candidate_identity == physical_row
+                return (_same_physical_scoring_line(candidate_identity, physical_row)
+                        and candidate_identity.get("cell", 0) == physical_row.get("cell", 0))
+            if not _exact_hit(candidate):
+                return False
             quote = re.sub(r"[\s|]+", "", candidate.quote or "")
             original_quote = re.sub(r"[\s|]+", "", clause.quote or "")
             # Only use a quoted source anchor to override a conflicting volume.
@@ -1695,14 +1786,17 @@ def apply_technical_extract(
         exact_candidates = [
             candidate for candidate in clauses
             if _exact_hit(candidate) and not _volume_conflicts(candidate)
-            and not (physical_row and candidate.extra.get("scoring_physical_row")
-                     and candidate.extra["scoring_physical_row"] != physical_row)
+            and not distinct_scoring_sources(candidate.extra.get("scoring_physical_row"), physical_row, candidate.quote, clause.quote)
+            and (not physical_row or candidate.page == clause.page
+                 or bool(candidate.extra.get("scoring_physical_row")))
         ]
         target = None
         if len(same_row_candidates) == 1:
             target = same_row_candidates[0]
             if not clause.extra.get("volume_defaulted"):
                 target.extra["volume"] = clause.extra["volume"]
+            if _valid_score_value(clause.extra.get("score")):
+                target.extra["score"] = clause.extra["score"]
         elif exact_candidates:
             target = next(
                 (c for c in exact_candidates if c.kind == "scoring" or c.extra.get("score_item")),
@@ -1732,9 +1826,19 @@ def apply_technical_extract(
     fallback_rejected = []
     if isinstance(fallback_payload, dict):
         fallback_rejected = list(fallback_payload.get("rejected") or [])
+        from icg.domain.scoring_table import verify_llm_scoring_items
         for item in fallback_payload.get("items") or []:
             if not isinstance(item, dict):
                 continue
+            # Revalidate even precomputed recovery payloads against the
+            # actual source pages (cached/legacy payloads may be stale).
+            verified_rows, rejected = verify_llm_scoring_items([item], pages)
+            if not verified_rows:
+                fallback_rejected.extend(rejected)
+                continue
+            verified = verified_rows[0]
+            item = {**item, "item": verified.item, "quote": verified.quote, "page": verified.page,
+                    "score": verified.score, "criteria": verified.criteria}
             name = str(item.get("item") or "").strip()
             if not name:
                 continue
@@ -1759,11 +1863,13 @@ def apply_technical_extract(
                 if not key or key not in (_matter_key(existing.extra.get("score_item") or existing.text), _matter_key(existing.text)):
                     return False
                 other = str(existing.extra.get("volume") or "")
-                return not (
-                    volume in {"technical", "business", "price"}
-                    and other in {"technical", "business", "price"}
-                    and volume != other
-                )
+                if volume in {"technical", "business", "price"} and other in {"technical", "business", "price"} and volume != other:
+                    return False
+                if existing.page != clause.page:
+                    return False
+                # Same label does not establish source identity. Preserve
+                # independently verified rows with distinct evidence spans.
+                return _same_source_line(existing.quote, clause.quote)
 
             if any(_fallback_duplicate(existing) for existing in clauses):
                 continue
@@ -1786,6 +1892,8 @@ def apply_technical_extract(
         form_audit = workflow.setdefault("form_extract_audit", {})
         form_audit["scoring_remark_forms"] = int(form_audit.get("scoring_remark_forms") or 0) + int(
             remark_form_stats.get("scoring_remark_items") or 0)
+    from icg.domain.technical_digest import store_scoring_candidates
+    catalog_audit = store_scoring_candidates(workflow, file_id, pages, full_scoring_clauses, final_scoring_rows)
     from icg.domain.scoring_table import parse_scoring_tables as _parse_scoring_tables
     table_row_count = len(_parse_scoring_tables(pages)[0])
     # ISSUE-084 封板：技术评分行数与全量评分行数拆分统计——缺失门禁与兜底只看技术卷，
@@ -1808,7 +1916,8 @@ def apply_technical_extract(
     # 多文件聚合：每个文件独立保存信号页与评分行审计，项目级缺失门禁按全部有效文件合并。
     # 后续上传无评分信号的技术规范书，绝不能把主文件已有的评分缺失门禁覆盖掉。
     file_audit = {
-        "signal_pages": signal_pages,
+        "signal_pages": sorted(set(signal_pages) | set(catalog_audit.get("signal_pages") or [])),
+        "catalog": catalog_audit,
         "table_rows": table_row_count,
         "scoring_rows": len(final_scoring_rows),
         "technical_scoring_rows": technical_row_count,
@@ -1847,6 +1956,10 @@ def apply_technical_extract(
         }
         if clause.extra.get("scoring_physical_row"):
             source["scoring_physical_row"] = {"file_id": file_id, **clause.extra["scoring_physical_row"]}
+        if clause.kind == "scoring" and _valid_score_value(clause.extra.get("score")):
+            from icg.domain.technical_digest import scoring_source_id
+            source["source_span_id"] = scoring_source_id(file_id, clause.page, source.get("scoring_physical_row"),
+                                                        clause.quote, str(clause.extra.get("score_item") or clause.text), clause.extra["score"])
         if clause.extract_source:
             source["extract_source"] = clause.extract_source
         # Devin Review 二轮修复3：落库去重同样按评分项身份严格匹配——matter_key 精确相等才命中；
@@ -1872,7 +1985,7 @@ def apply_technical_extract(
                     if str(matter) == key:
                         row_identity = (row.get("source") or {}).get("scoring_physical_row")
                         identity = source.get("scoring_physical_row")
-                        if row_identity and identity and row_identity != identity:
+                        if distinct_scoring_sources(row_identity, identity, str((row.get("source") or {}).get("quote") or ""), clause.quote):
                             continue
                         if _cross_score_item_conflict(row, clause) or _volume_conflicts(row):
                             continue
@@ -1893,6 +2006,8 @@ def apply_technical_extract(
             sources = hit.setdefault("sources", [])
             if source not in sources:
                 sources.append(source)
+            if source.get("scoring_physical_row") and not (hit.get("source") or {}).get("scoring_physical_row"):
+                hit["source"] = dict(source)
             if clause.kind == "scoring" and hit.get("section_kind") != "scoring":
                 hit["text"] = clause.text
                 hit["section_kind"] = "scoring"
@@ -1910,13 +2025,16 @@ def apply_technical_extract(
             if source_key in seen_source_keys:
                 continue
             seen_source_keys.add(source_key)
-            sources.append({
+            source_entry = {
                 "file_id": file_id,
                 "page": source_page,
                 "quote": source_quote,
                 "kind": str(clause_source.get("kind") or clause.kind),
                 "chunk_id": resolve_chunk_id(workflow, file_id, pages, source_page, source_quote),
-            })
+            }
+            if (source_page, source_quote) == (source["page"], source["quote"]):
+                source_entry.update(source)
+            sources.append(source_entry)
         if (source.get("page"), source.get("quote")) not in seen_source_keys:
             sources.insert(0, source)
         row = {
@@ -1929,7 +2047,7 @@ def apply_technical_extract(
             "response": "",
             "reason": "",
             "evidence_ids": [],
-            "source": {"file_id": file_id, "page": clause.page, "quote": clause.quote, "chunk_id": chunk_id},
+            "source": dict(source),
             "sources": sources,
             "references": [],
             "reference_status": "none",
@@ -1967,5 +2085,7 @@ def apply_technical_extract(
                 continue
             if any(needle in seg for seg in compact_segments):
                 row["service_conditional_exempted"] = True
+    from icg.domain.technical_digest import build_scoring_catalog
+    build_scoring_catalog(workflow)
     return {"technical": True, "structured": True, "sections": 0, "extracted": len(clauses),
             "mandatory": 0, "by_section_kind": {}, "skipped_items": {}}

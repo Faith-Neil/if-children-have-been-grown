@@ -2679,7 +2679,14 @@ class ComplianceRulesEngine:
                     break
 
             for kw in REPORT_KEYWORDS:
-                if kw in text:
+                if kw in text and any(
+                    re.search(r"(?:\d{4}年\d{1,2}月|\d{4}[-/]\d{1,2}[-/]\d{1,2})", part)
+                    and re.search(r"(?:巡检人员|检测人员|巡检日期|客户名称|设备编号|序列号|温度|现场记录|检测结果|实测|已完成|已发现)", part)
+                    or re.search(r"(?:客户名称|项目名称|设备编号|序列号)\s*[：:]\s*\S+", part)
+                    and re.search(r"(?:巡检人员|检测人员|实测|检测结果|运行状态|已完成|已发现)", part)
+                    for match in re.finditer(re.escape(kw), text)
+                    for part in [text[max(0, match.start()-100):match.end()+300]]
+                ):
                     issues.append(
                         ComplianceRuleIssue(
                             id=new_id("issue"),

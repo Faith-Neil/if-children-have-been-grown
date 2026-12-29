@@ -66,7 +66,7 @@ def completion_for(requirements: int, facts: int, signal: dict) -> tuple[str, st
     elif low_coverage:
         parts.append(f"抽取覆盖不足：{chunks_attempted} 块只读完 {pages_read} 块，不能当作完整抽取。")
     if scoring_missing:
-        parts.append("原文含评分表但评分项疑似未抽出（已尝试模型定向兜底仍未抽出），评分响应无法挂载，建议重新解析。")
+        parts.append("评分原文覆盖不完整或存在待核验分值，建议重新解析并核对评分清册。")
     if scoring_truncated:
         parts.append("评分表模型兜底输出被截断，评分项可能不完整，请核对或重新解析。")
     if tree_failed:

@@ -333,7 +333,8 @@ def _model_tech_mounts(workflow: dict, digest: dict, skeleton: list[dict], model
         from icg.domain.technical_digest import digest_index
         from icg.domain.technical_digest_outline import _stage_mount
         tech_digest = {**digest, "scoring": [], "tech": tech_items}
-        return _stage_mount(workflow, tech_digest, model, skeleton, digest_index(tech_digest), discrete_share_cap=True)
+        return _stage_mount(workflow, tech_digest, model, skeleton, digest_index(tech_digest),
+                            discrete_share_cap=True, fit_capacity=True)
     except Exception as exc:
         return {}, {"stage": "mount", "type": type(exc).__name__, "message": str(exc)[:160]}
 
@@ -341,8 +342,10 @@ def _model_tech_mounts(workflow: dict, digest: dict, skeleton: list[dict], model
 def build_scoring_mirror_tree(workflow: dict, digest: dict, model: Any = None) -> dict[str, Any]:
     """按评分表原顺序生成镜像树，并返回与主题模式一致的 tasks/headings/validation。"""
     from icg.domain.technical_digest import digest_index
-    from icg.domain.technical_digest_outline import build_from_mounts
+    from icg.domain.technical_digest_outline import build_from_mounts, narrative_digest
+    from icg.domain.outline_auto_mount import dice
 
+    digest = narrative_digest(workflow, digest)
     scoring = technical_scoring_items(digest)
     if not scoring:
         raise ValueError("scoring mirror requires technical narrative scoring items")
@@ -409,6 +412,23 @@ def build_scoring_mirror_tree(workflow: dict, digest: dict, model: Any = None) -
             for spec, point_id in zip(leaf_specs, point_ids):
                 if not spec["refs"] and point_id:
                     spec["refs"] = [point_id]
+        # Pin every actual score point to its own scoring parent's hierarchy.
+        # Explicit source mappings win. An unmatched point cannot be pronounced
+        # covered merely because the parent title exists: choose the best source
+        # title/criteria match within this same score (stable order on ties).
+        assigned = {ref for spec in leaf_specs for ref in spec["refs"]}
+        available_points = {str(point.get("id") or ""): point for point in group.get("points") or []}
+        if group_id in assigned:
+            assigned.update(available_points)
+        for point_id, point in available_points.items():
+            if not point_id or point_id in assigned:
+                continue
+            best = max(leaf_specs, key=lambda spec: dice(
+                str(point.get("text") or point.get("quote") or ""),
+                str(spec.get("title") or "") + " " + str((spec.get("sub") or {}).get("criteria") or ""),
+            ))
+            best["refs"].append(point_id)
+
         for spec in leaf_specs:
             leaf = add_node(
                 2, spec["title"],
@@ -548,7 +568,7 @@ def build_scoring_mirror_tree(workflow: dict, digest: dict, model: Any = None) -
     ]
     model_mounts, mount_failure = _model_tech_mounts(
         workflow, digest, mount_skeleton, model,
-        exclude_refs={ref for refs in independent_refs.values() for ref in refs},
+        exclude_refs={ref for refs in mounts.values() for ref in refs},
     )
     if mount_failure:
         workflow["scoring_mirror_mount_fallback"] = mount_failure
@@ -558,53 +578,38 @@ def build_scoring_mirror_tree(workflow: dict, digest: dict, model: Any = None) -
 
     plan = build_from_mounts(workflow, digest, skeleton, mounts)
     task_by_id = {str(task.get("task_id") or ""): task for task in (plan.get("tasks") or [])}
-    headings_by_number = {str(item.get("number") or ""): item for item in (plan.get("headings") or [])}
     for group in scoring:
         for spec in leaf_specs_by_group.get(str(group.get("id") or "")) or []:
-            number = number_by_mirror_key.get(str(spec.get("mirror_key") or ""), "")
-            heading = headings_by_number.get(number) or {}
-            task = task_by_id.get(str(heading.get("task_id") or ""))
-            if not isinstance(task, dict) or task.get("response_points"):
+            # Reflow can renumber and split leaves; never locate old ordinal
+            # against the changed tree and seed an unrelated task.
+            candidates = [task for task in task_by_id.values() if task.get("scoring_item_id") == spec.get("scoring_item_id")
+                          and task.get("rendering_genre") == "narrative" and not task.get("response_points")]
+            if len(candidates) != 1:
                 continue
+            task = candidates[0]
             sub = spec.get("sub") or {}
             seed = _clean_text(
                 sub.get("criteria") or group.get("parent_summary") or group.get("criteria") or spec.get("title") or ""
             )
             if seed:
-                task["response_points"] = [seed[:300]]
+                task["response_points"] = [seed]
 
+    # Source-only score groups may receive a seed after initial fit. Recheck
+    # final prompt estimation against that complete task set.
+    from icg.domain.outline_capacity import capacity_diagnostics
     validation = plan.get("validation") or {}
-    if isinstance(validation, dict):
-        mounted_rids = {
-            str(rid)
-            for item in (plan.get("headings") or [])
-            for rid in (item.get("requirement_ids") or [])
-            if rid
-        }
-        structurally_covered_refs: set[str] = set()
-        for group in scoring:
-            group_id = str(group.get("id") or "")
-            if not leaf_specs_by_group.get(group_id):
-                continue
-            structurally_covered_refs.add(group_id)
-            structurally_covered_refs.update(
-                str(point.get("id") or "")
-                for point in (group.get("points") or [])
-                if point.get("id")
-            )
-        remaining_missing: list[str] = []
-        for ref in validation.get("unmounted_digest_refs") or []:
-            if ref in structurally_covered_refs:
-                continue
-            rids = [str(rid) for rid in (index.get(ref) or []) if rid]
-            if not rids or not any(rid in mounted_rids for rid in rids):
-                remaining_missing.append(ref)
-        validation["unmounted_digest_refs"] = remaining_missing
-        issues = [issue for issue in (validation.get("issues") or []) if "清单编号未挂载" not in str(issue)]
-        if remaining_missing:
-            issues.append(f"{len(remaining_missing)} 条清单编号未挂载，保留在未挂载池")
-        validation["issues"] = issues
-        validation["passed"] = not issues
+    original_capacity = validation.get("capacity") or {}
+    final_capacity = capacity_diagnostics(workflow, plan.get("headings") or [], plan.get("tasks") or [])
+    final_capacity["additional_leaves"] = original_capacity.get("additional_leaves", 0)
+    validation["capacity"] = final_capacity
+    if not final_capacity["passed"] and original_capacity.get("passed", True):
+        validation.setdefault("issues", []).append("评分源文字与挂载容量超出单节可行预算")
+        validation["passed"] = False
+
+    # No title-only waiver: build_from_mounts validates the final primary
+    # mount IDs and actual digest references after all deterministic reflow.
+    # A recovered group without requirement rows is represented by its source
+    # score metadata and seed; do not invent requirement IDs.
 
     for item in plan.get("headings") or []:
         if str(item.get("rendering_genre") or "") in ("commitment_letter", "deviation_table"):

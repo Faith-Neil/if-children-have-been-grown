@@ -34,6 +34,22 @@ _SCORING_TABLE_TITLE = re.compile(
     r"^(?:\d+(?:\.\d+)*[、.．\s]*|[（(]\d+[)）]\s*)?[^|。；;，,]{0,24}?"
     r"(?:评分表|评审表|评分细则|评审细则|评标办法|评分办法|评价办法|评分标准|评审标准)\s*$"
 )
+def is_scoring_block_heading(text: str) -> bool:
+    """Recognize an actual score-section title, not a prose reference or a scored item.
+
+    The same title predicate opens scope in the table parser, embedded score
+    state machine and signal detection (including Markdown heading prefixes).
+    """
+    line = re.sub(r"^#{1,6}\s+", "", str(text or "").strip()).rstrip("#").strip().rstrip("：:").strip()
+    if not line or len(line) > 40 or re.search(r"[|。；;，,]|\d+(?:\.\d+)?\s*分", line):
+        return False
+    body = re.sub(r"^(?:第[0-9一二三四五六七八九十百]+[章节篇]\s*|[一二三四五六七八九十]+、\s*|\d+(?:\.\d+)*[、.．\s]*)", "", line)
+    if re.match(r"^(?:请|须|应|可)?(?:参照|参见|详见|按照|依据|根据|见|执行|采用)", body):
+        return False
+    return bool(_SCORING_TABLE_TITLE.fullmatch(line) or SCORING_SECTION_HINT.fullmatch(body)
+                or (_STRUCTURAL_HEAD.match(line) and SCORING_SECTION_HINT.search(body)))
+
+
 _LLM_DOWNWARD_LINES = 3
 _PAGE_NOISE = re.compile(r"^第\s*\d+\s*页|^\d{1,3}\s*$|^-+\s*\d+\s*-+$")
 
@@ -78,6 +94,9 @@ class ScoringRow:
     cross_references: list[dict] = field(default_factory=list)
     evidence_format: list[str] = field(default_factory=list)
     grading_rubric: dict = field(default_factory=dict)
+    # Physical identity survives adapter merges; file/version is bound by the
+    # extraction caller. Display names are never the sole source identity.
+    physical_row: dict[str, Any] = field(default_factory=dict)
 
 
 _OCR_SCORE_TOKEN = re.compile(r"([0-9OＯ][0-9OＯ.\s]*?)\s*分")
@@ -104,6 +123,12 @@ def parse_score(cell: str) -> float | None:
     text = normalize_score_ocr(str(cell or "").strip())
     if not text or len(text) > 40:
         return None
+    from icg.domain.metric_slots import _NUM, _num
+    chinese = re.fullmatch(rf"(?:满分|最高)?[（(]?({_NUM})分[）)]?", text)
+    if chinese:
+        value = _num(chinese.group(1))
+        if value is not None:
+            return float(value)
     matched = _SCORE_PLAIN.match(text)
     if matched:
         return float(matched.group(1))
@@ -310,11 +335,16 @@ def scoring_volume(item: str, criteria: str = "", category: str = "", quote: str
 
 def infer_response_mode(item: str, criteria: str = "", volume: str = "") -> str:
     """ISSUE-084 前向轻量字段：叙述型 / 举证型 / 混合型，读时按规则推断。"""
-    if volume in {"business", "price"}:
+    if volume == "price":
         return "evidentiary"
     blob = re.sub(r"\s+", "", str(item or "") + str(criteria or ""))
     narrative = bool(_NARRATIVE_HINT.search(blob))
     evidentiary = bool(_EVIDENCE_HINT.search(blob) or objective_or_price_item(item, criteria))
+    if volume == "business":
+        # Business routing excludes technical mounts independently of
+        # response mode. Actual narrative + documentary evidence may coexist.
+        explicit_evidence = bool(re.search(r"证书|资格证|职称|学历|社保|业绩|案例|合同|证明|检测报告|审计报告|人数|年以上|人以上", blob))
+        return "hybrid" if narrative and explicit_evidence else "evidentiary"
     if narrative and evidentiary:
         return "hybrid"
     if evidentiary:
@@ -792,7 +822,9 @@ def ensure_five_pack_extra(extra: dict) -> dict:
 def annotate_scoring_row(row: ScoringRow) -> ScoringRow:
     """补齐 ScoringRow 的三分流与响应模式派生字段（人工显式值优先）。"""
     row.volume = row.volume if row.volume in {"technical", "business", "price"} else scoring_volume(row.item, row.criteria, row.category, row.quote, row.part_name)
-    if row.volume == "technical":
+    if explicit_price_item(row.item):
+        row.volume = "price"
+    elif row.volume == "technical":
         inferred = scoring_volume(row.item, row.criteria, row.category, row.quote, row.part_name)
         row.volume = inferred
     # dataclass 默认 narrative 只是缺省占位，不代表人工显式选择；缺省值仍按语义重推断。
@@ -813,9 +845,39 @@ def _row_from_cells(
     values: dict[str, str] = dict(prev)
     row_cells = list(cells)
     if len(row_cells) < ncols:
-        # 左缺：现存格对齐右侧列，左侧缺失格继承上一行。
-        offset = ncols - len(row_cells)
-        aligned = [""] * offset + row_cells
+        missing = ncols - len(row_cells)
+
+        def alignment_evidence(candidate: list[str]) -> int:
+            rank = 0
+            factor_idx = col_map.get("factor")
+            score_idx = col_map.get("score")
+            number_idx = col_map.get("number")
+            if factor_idx is not None:
+                value = candidate[factor_idx].strip()
+                if value:
+                    if re.search(r"[一-鿿A-Za-z]", value) and not _SCORE_PLAIN.fullmatch(value):
+                        rank += 3
+                    elif _SCORE_PLAIN.fullmatch(value):
+                        rank -= 4
+            if score_idx is not None:
+                value = candidate[score_idx].strip()
+                if _SCORE_PLAIN.fullmatch(normalize_score_ocr(value)):
+                    rank += 5
+                elif parse_score(value) is not None:
+                    rank += 2
+                elif value:
+                    rank -= 4
+            if number_idx is not None and candidate[number_idx].strip():
+                rank += 2 if re.fullmatch(r"[0-9.、．()（）]+", candidate[number_idx].strip()) else -1
+            return rank
+
+        # An omitted trailing cell and a left-rowspan absence are different.
+        # Prefer a right alignment only when the role evidence supports it.
+        candidates = [
+            [""] * offset + row_cells + [""] * (missing - offset)
+            for offset in range(missing + 1)
+        ]
+        aligned = max(candidates, key=lambda candidate: (alignment_evidence(candidate), -candidates.index(candidate)))
     else:
         aligned = row_cells[:ncols]
     extra_cells = row_cells[ncols:] if len(row_cells) > ncols else []
@@ -827,6 +889,10 @@ def _row_from_cells(
     number = values.get("number", "")
     factor = values.get("factor", "")
     criteria = values.get("criteria", "")
+    explicit_factor = col_map.get("factor") is not None and bool(aligned[col_map["factor"]].strip())
+    if explicit_factor and "criteria" in col_map and not aligned[col_map["criteria"]].strip():
+        criteria = ""
+        values.pop("criteria", None)
     category = values.get("category", "")
     # 本行显式出现的格优先于继承：逐列用 aligned 刷新。
     for role, idx in col_map.items():
@@ -1113,21 +1179,24 @@ def _merge_scoring_row(target: ScoringRow, source: ScoringRow) -> None:
         target.grading_rubric = source.grading_rubric
 
 
-def normalize_scoring_rows(rows: list[ScoringRow]) -> list[ScoringRow]:
+def normalize_scoring_rows(rows: list[ScoringRow], *, include_non_mountable: bool = False) -> list[ScoringRow]:
     """评分项代表行归一：说明行不独立计分；同一评分项同一总分合并为一条（证据互补不丢失）。"""
     normalized: list[ScoringRow] = []
-    seen: dict[tuple[str, str, float | None], ScoringRow] = {}
+    seen: dict[tuple, ScoringRow] = {}
     for row in rows:
         annotate_scoring_row(row)
         item = re.sub(r"\s+", "", str(row.item or ""))
         if _SCORING_INSTRUCTION_ITEM.search(item):
             continue
-        explicit_technical_part = bool(re.search(
-            r"技术部分|技术评审|技术评分", str(row.part_name or "") + str(row.category or "")
-        ))
-        if objective_or_price_item(row.item, row.criteria) and (row.volume == "technical" or explicit_technical_part):
-            continue  # 技术卷客观项不进技术写作矩阵；明确商务/价格分区行由下游 volume 门禁拦截挂载，保留给评标索引分册指引。
+        if not include_non_mountable and objective_or_price_item(row.item, row.criteria) and row.volume == "technical":
+            continue  # 技术客观项不进入旧技术写作视图；全量清册仍需保留。
+        if row.volume == "technical" and objective_or_price_item(row.item, row.criteria):
+            row.response_mode = "evidentiary"
+        # Exact same normalized source quote is a duplicated OCR representation.
+        # Distinct criteria or physical cells must not be collapsed by name/score.
         key = (row.volume, scoring_item_key(row.item), row.score)
+        if include_non_mountable:
+            key += (re.sub(r"\s+", "", row.quote), re.sub(r"\s+", "", row.criteria))
         if key in seen:
             _merge_scoring_row(seen[key], row)
             continue
@@ -1143,10 +1212,10 @@ def part_hint_from_heading(text: str) -> str:
     交由表内分区列或独立分区标签决定。非标题行（句读长文、普通正文）一律返回空串。
     状态机（technical_clause_extract）复用同一识别，保证跨解析器分区上下文一致。
     """
-    line = str(text or "").strip()
+    line = re.sub(r"^#{1,6}\s+", "", str(text or "").strip()).rstrip("#").strip()
     if not line:
         return ""
-    if not (_STRUCTURAL_HEAD.match(line) or _SCORING_TABLE_TITLE.match(line)):
+    if not (_STRUCTURAL_HEAD.match(line) or is_scoring_block_heading(line)):
         return ""
     value = re.sub(r"[\s|]+", "", line)
     # 括号内只是标题修饰语（如「技术人员配置」），不参与分区并列判断；
@@ -1166,9 +1235,11 @@ def part_hint_from_heading(text: str) -> str:
     return parts[0] if len(parts) == 1 else ""
 
 
-def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
+def parse_scoring_tables(pages: list[str], *, include_non_mountable: bool = False) -> tuple[list[ScoringRow], dict]:
     """列感知评分表解析主入口。跨页续表：活动表头在换页后同列数时保持；
     遇连续 ≥2 行长度 >30 的非表格正文、新表头或结构标题结束。返回 (rows, audit)。"""
+    from icg.domain.technical_clause_extract import _non_scoring_area_heading
+
     rows: list[ScoringRow] = []
     audit: dict[str, Any] = {"non_technical_rows": 0, "skipped_objective": 0, "tables": 0}
     active_map: dict[str, int] | None = None
@@ -1177,10 +1248,15 @@ def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
     prose_run = 0
     part_context = ""
     pending_part = ""
+    table_width = 0
+    table_sequence = 0
+    pending_candidates: list[dict] = []
+    headerless_scoring = False
 
     def end_table(clear_pending: bool = False) -> None:
-        nonlocal active_map, active_weight_only, prev_values, prose_run, part_context, pending_part
+        nonlocal active_map, active_weight_only, prev_values, prose_run, part_context, pending_part, table_width, headerless_scoring
         active_map = None
+        table_width = 0
         active_weight_only = False
         prev_values = {}
         prose_run = 0
@@ -1188,6 +1264,7 @@ def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
         part_context = ""
         if clear_pending:
             pending_part = ""
+            headerless_scoring = False
 
     def title_part(text: str) -> str:
         return part_hint_from_heading(text)
@@ -1203,7 +1280,7 @@ def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
         return ""
 
     for page_no, raw_page in enumerate(pages, start=1):
-        for raw in str(raw_page or "").splitlines():
+        for line_no, raw in enumerate(str(raw_page or "").splitlines(), start=1):
             line = raw.strip()
             if not line:
                 continue
@@ -1211,13 +1288,24 @@ def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
                 continue  # 页眉页脚短行忽略不计，不中断续表
             cells = _cells(line)
             if cells is None:
-                if _STRUCTURAL_HEAD.match(line) or _SCORING_TABLE_TITLE.match(line):
+                # Share the semantic non-scoring boundary with the embedded
+                # score state machine. Plain OCR headings and Markdown
+                # headings are equally authoritative section boundaries.
+                if _non_scoring_area_heading(line):
                     end_table(clear_pending=True)
-                    # 进入新的结构标题即离开上一独立分区标签；标题自身声明的分区随后重新生效。
-                    # 评分表标题行（3.商务资质评分表）同样是分表边界：上一表不得吞并下一表行。
-                    pending_part = title_part(line)
                     continue
-                label_part = standalone_part(line)
+                heading = re.sub(r"^#{1,6}\s+", "", line).rstrip("#").strip()
+                label_part = standalone_part(heading)
+                scoring_heading = is_scoring_block_heading(line)
+                structural_boundary = bool(_STRUCTURAL_HEAD.match(heading)
+                                           and not re.search(r"\d+(?:\.\d+)?\s*分(?!钟|贝|米)", heading))
+                if not label_part and (structural_boundary or scoring_heading):
+                    end_table(clear_pending=True)
+                    # A new scoring heading explicitly reopens scope; other
+                    # structural headings end it, including headerless mode.
+                    pending_part = title_part(heading)
+                    headerless_scoring = scoring_heading
+                    continue
                 if label_part:
                     if active_map is not None:
                         # 独立分区标签同时服务两类后续内容：同表头续行立即切换当前分区；
@@ -1229,7 +1317,7 @@ def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
                     else:
                         pending_part = label_part
                     continue
-                if active_map is not None:
+                if active_map is not None or headerless_scoring:
                     if len(line) > 30:
                         prose_run += 1
                         if prose_run >= 2:
@@ -1244,6 +1332,8 @@ def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
             if header is not None:
                 continued = "续" in line or active_map == header
                 active_map = header
+                table_width = len(cells)
+                table_sequence += 1
                 active_weight_only = weight_only_header(cells, header)
                 prev_values = {}
                 prose_run = 0
@@ -1254,6 +1344,30 @@ def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
                 audit["tables"] += 1
                 continue
             if active_map is None:
+                # Some OCR sources retain the scored rows but lose the table
+                # header. Accept only source-declared scoring context and
+                # exact numbered factor | score | total geometry. Both score
+                # cells must carry explicit point units, never ordinary
+                # quantities from a requirements or quotation table.
+                if headerless_scoring and len(cells) == 4 and re.fullmatch(r"\d+", cells[0].strip()):
+                    body, score_cell, total_cell = (str(value).strip() for value in cells[1:])
+                    score_match = re.fullmatch(r"(\d+(?:\.\d+)?)\s*分", score_cell)
+                    total_match = re.fullmatch(r"(\d+(?:\.\d+)?)\s*分", total_cell)
+                    if score_match and total_match and 0 < float(score_match.group(1)) <= float(total_match.group(1)):
+                        name, criteria = split_scoring_item_text(body)
+                        score = float(score_match.group(1))
+                        boundary = title_boundary_score(body)
+                        if name and len(name) >= 2 and (boundary is None or boundary == score):
+                            row = annotate_scoring_row(ScoringRow(
+                                item=name[:60], score=score, criteria=criteria[:400], category=pending_part,
+                                page=page_no, quote=line[:400], source="table", part_name=pending_part,
+                                physical_row={"page": page_no, "line": line_no, "cell": 1, "layout": "headerless",
+                                              "part": pending_part, "item": scoring_item_key(name), "score": score},
+                            ))
+                            rows.append(row)
+                            prose_run = 0
+                            if row.volume in {"business", "price"}:
+                                audit["non_technical_rows"] += 1
                 continue
             if active_weight_only:
                 prose_run = 0
@@ -1261,40 +1375,73 @@ def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
                     active_weight_only = False
                 else:
                     continue  # 权重汇总行不是逐项评审细则，不参与评分明细与镜像触发。
-            if len(cells) != (max(active_map.values()) + 1) and len(cells) > (max(active_map.values()) + 1):
-                pass  # 多格并入 criteria，仍按本表解析
+            # With an explicit score column, a flattened OCR line can hold
+            # several logical rows. Only split on a complete repeated header
+            # geometry and score/factor evidence, never on a condition score
+            # inside a standard or remark.
+            cell_groups = [(0, cells)]
+            if table_width and "score" in active_map and "factor" in active_map and len(cells) > table_width:
+                score_col, factor_col = active_map["score"], active_map["factor"]
+
+                def proved_group(group: list[str]) -> bool:
+                    return (max(score_col, factor_col) < len(group)
+                            and bool(re.search(r"[一-鿿A-Za-z]", group[factor_col]))
+                            and bool(_SCORE_PLAIN.fullmatch(normalize_score_ocr(group[score_col].strip()))))
+
+                groups = [(start, cells[start:start + table_width]) for start in range(0, len(cells), table_width)]
+                if len(groups) > 1 and all(proved_group(group) for _, group in groups):
+                    cell_groups = groups
             prose_run = 0
-            # 部分上下文：技术部分/商务部分/价格部分切换。逐格识别部分总分格
-            # （常与本部分首项同行，如 `2.2.4(2) | 商务部分（20分） | 人员配置（4分） | …`）。
-            part_switched = False
-            for cell in cells:
-                compact_cell = re.sub(r"[\s|]+", "", cell)
-                cell_part = _PART_TOTAL.match(compact_cell)
-                if cell_part:
-                    part_context = cell_part.group(1)
-                    part_switched = True
-                elif re.fullmatch(r"[\d.\s、．()（）]*(?:技术部分|商务部分|价格部分)", compact_cell):
-                    part_context = re.search(r"技术部分|商务部分|价格部分", compact_cell).group(0)
-                    part_switched = True
-            if part_switched:
-                # 表内分区单元格明确切换后，后续换表头也应继承“当前实际分区”；
-                # 普通同表头数据行不消费这个跨表头状态。
-                pending_part = part_context
-            row, prev_values = _row_from_cells(cells, active_map, prev_values, page_no, line, part_context)
-            if row is None:
-                continue
-            # ISSUE-084 §3.2 尾项 #2：分区标签显式落行并拼入类别，part_name 置顶锁定商务/价格分流，
-            # 带细分类别的商务评分行绝不混入技术卷。
-            row.part_name = part_context
-            if part_context and part_context not in row.category:
-                row.category = f"{part_context}·{row.category}" if row.category else part_context
-            annotate_scoring_row(row)
-            # ISSUE-084 §3.2 尾项 #1：商务/价格评分行不再解析即丢，携带准确 volume 完整保留；
-            # 技术挂载由下游 technical_scope.scoring_volume_allows_mount 统一拦截，
-            # 卷首《评标索引表》因此可见技术 + 商务 + 价格全量评分清单。
-            if row.volume in {"business", "price"}:
-                audit["non_technical_rows"] += 1
-            rows.append(row)
+            for cell_offset, group_cells in cell_groups:
+                # 部分上下文：技术部分/商务部分/价格部分切换。逐格识别部分总分格
+                # （常与本部分首项同行，如 `2.2.4(2) | 商务部分（20分） | 人员配置（4分） | …`）。
+                part_switched = False
+                for cell in group_cells:
+                    compact_cell = re.sub(r"[\s|]+", "", cell)
+                    cell_part = _PART_TOTAL.match(compact_cell)
+                    if cell_part:
+                        part_context = cell_part.group(1)
+                        part_switched = True
+                    elif re.fullmatch(r"[\d.\s、．()（）]*(?:技术部分|商务部分|价格部分)", compact_cell):
+                        part_context = re.search(r"技术部分|商务部分|价格部分", compact_cell).group(0)
+                        part_switched = True
+                if part_switched:
+                    # 表内分区单元格明确切换后，后续换表头也应继承“当前实际分区”；
+                    # 普通同表头数据行不消费这个跨表头状态。
+                    pending_part = part_context
+                group_quote = "|".join(group_cells) if len(cell_groups) > 1 else line
+                row, prev_values = _row_from_cells(group_cells, active_map, prev_values, page_no, group_quote, part_context)
+                if row is None:
+                    score_idx = active_map.get("score")
+                    factor_idx = active_map.get("factor")
+                    # An explicit factor with an absent score is a visible unresolved
+                    # source row, not silent success. Empty merged continuation cells
+                    # are not score rows.
+                    if (score_idx is not None and factor_idx is not None
+                            and factor_idx < len(group_cells)
+                            and re.search(r"[一-鿿A-Za-z]", group_cells[factor_idx])
+                            and not _PART_TOTAL.match(re.sub(r"[\s|]+", "", group_cells[factor_idx]))):
+                        criteria_idx = active_map.get("criteria")
+                        pending_candidates.append({"page": page_no, "table": table_sequence, "line": line_no,
+                                                   "cell": cell_offset + factor_idx, "part": part_context,
+                                                   "item": group_cells[factor_idx][:80], "quote": group_quote[:400],
+                                                   "criteria": group_cells[criteria_idx][:400] if criteria_idx is not None and criteria_idx < len(group_cells) else ""})
+                    continue
+                row.physical_row = {"page": page_no, "table": table_sequence, "line": line_no,
+                                    "cell": cell_offset + active_map.get("factor", 0),
+                                    "part": part_context, "item": scoring_item_key(row.item), "score": row.score}
+                # ISSUE-084 §3.2 尾项 #2：分区标签显式落行并拼入类别，part_name 置顶锁定商务/价格分流，
+                # 带细分类别的商务评分行绝不混入技术卷。
+                row.part_name = part_context
+                if part_context and part_context not in row.category:
+                    row.category = f"{part_context}·{row.category}" if row.category else part_context
+                annotate_scoring_row(row)
+                # ISSUE-084 §3.2 尾项 #1：商务/价格评分行不再解析即丢，携带准确 volume 完整保留；
+                # 技术挂载由下游 technical_scope.scoring_volume_allows_mount 统一拦截，
+                # 卷首《评标索引表》因此可见技术 + 商务 + 价格全量评分清单。
+                if row.volume in {"business", "price"}:
+                    audit["non_technical_rows"] += 1
+                rows.append(row)
 
     # 一格一行形态：≥2 个连续表头词行 → 列数 k，后续按 k 行一组，组内 score 列可解析才接受。
     rows.extend(_parse_line_by_line(pages, audit))
@@ -1302,13 +1449,26 @@ def parse_scoring_tables(pages: list[str]) -> tuple[list[ScoringRow], dict]:
     # 旧审计消费者（含既有测试）读取口径不变——计数含义为「识别为商务/价格的评分行」，
     # 区别仅在行不再被丢弃而是携带 volume 完整保留。
     audit["skipped_business"] = audit.get("non_technical_rows", 0)
-    return normalize_scoring_rows(rows), audit
+    audit["unresolved_rows"] = pending_candidates
+    if include_non_mountable:
+        duplicate_quotes = {}
+        for row in rows:
+            key = (row.volume, scoring_item_key(row.item), row.score, re.sub(r"\s+", "", row.quote))
+            duplicate_quotes.setdefault(key, []).append(row)
+        audit["ambiguous_duplicates"] = [
+            {"item": group[0].item, "score": group[0].score, "volume": group[0].volume,
+             "quote": group[0].quote, "page": group[0].page, "physical_rows": [row.physical_row for row in group]}
+            for group in duplicate_quotes.values() if len(group) > 1
+            and len({(row.page, row.physical_row.get("line"), row.physical_row.get("cell")) for row in group}) > 1
+        ]
+    return normalize_scoring_rows(rows, include_non_mountable=include_non_mountable), audit
 
 
 def _parse_line_by_line(pages: list[str], audit: dict) -> list[ScoringRow]:
     found: list[ScoringRow] = []
     for page_no, raw_page in enumerate(pages, start=1):
-        lines = [ln.strip() for ln in str(raw_page or "").splitlines() if ln.strip()]
+        indexed_lines = [(n, ln.strip()) for n, ln in enumerate(str(raw_page or "").splitlines(), 1) if ln.strip()]
+        lines = [ln for _, ln in indexed_lines]
         idx = 0
         while idx < len(lines):
             roles: list[str] = []
@@ -1343,6 +1503,7 @@ def _parse_line_by_line(pages: list[str], audit: dict) -> list[ScoringRow]:
                 line_row = annotate_scoring_row(ScoringRow(
                     item=item[:60], score=score, criteria=criteria[:400], category="",
                     page=page_no, quote="\n".join(group)[:400], source="table",
+                    physical_row={"page": page_no, "line": indexed_lines[idx][0], "cell": 0, "layout": "flat"},
                 ))
                 if line_row.volume in {"business", "price"}:
                     audit["non_technical_rows"] += 1
@@ -1369,7 +1530,7 @@ def non_detailed_scoring_method(pages: list[str]) -> bool:
 def scoring_signal(pages: list[str]) -> dict:
     """评分章节信号：页内命中评标/评分章节词，且（含分值形态或表头含分值列）。
     不再要求 SCORE_VALUE 字面形态——裸数字分值列的表同样算有信号。"""
-    from icg.domain.technical_clause_extract import SCORE_VALUE
+    from icg.domain.technical_clause_extract import SCORE_VALUE, _non_scoring_area_heading
 
     signal_pages: list[int] = []
     has_table_header = False
@@ -1377,9 +1538,28 @@ def scoring_signal(pages: list[str]) -> dict:
     non_detailed = non_detailed_scoring_method(pages)
     for page_no, raw_page in enumerate(pages, start=1):
         text = str(raw_page or "")
-        if not SCORING_SECTION_HINT.search(text):
+        heading_proved = any(is_scoring_block_heading(raw) for raw in text.splitlines())
+        if not SCORING_SECTION_HINT.search(text) and not heading_proved:
             continue
         score_form = bool(SCORE_VALUE.search(text))
+        if heading_proved and not score_form:
+            # Headerless explicit point cells are a signal only within
+            # the positively recognized scoring block, not a later checklist.
+            in_block = False
+            for raw in text.splitlines():
+                line = raw.strip()
+                if _non_scoring_area_heading(line):
+                    in_block = False
+                elif is_scoring_block_heading(line):
+                    in_block = True
+                elif _STRUCTURAL_HEAD.match(line) and not re.search(r"\d+(?:\.\d+)?\s*分(?!钟|贝|米)", line):
+                    in_block = False
+                elif in_block and (cells := _cells(line)) is not None and len(cells) == 4:
+                    if re.fullmatch(r"\d+", cells[0].strip()) and all(
+                        re.fullmatch(r"\d+(?:\.\d+)?\s*分", cell.strip()) for cell in cells[2:]
+                    ):
+                        score_form = True
+                        break
         header_form = False
         for raw in text.splitlines():
             cells = _cells(raw.strip())
@@ -1898,7 +2078,7 @@ def verify_llm_scoring_items(items: list[dict], pages: list[str]) -> tuple[list[
     return accepted, rejected
 
 
-def extract_scoring_with_model(pages: list[str], signal_pages: list[int], model: Any) -> dict:
+def extract_scoring_with_model(pages: list[str], signal_pages: list[int], model: Any, *, all_volumes: bool = False) -> dict:
     """零命中兜底：对信号页 ±1 页窗口做定向 LLM 评分表抽取。无本地模型显式记录，不吞错。"""
     from icg.domain.technical_model_extract import usable_local_model
 
@@ -1912,23 +2092,57 @@ def extract_scoring_with_model(pages: list[str], signal_pages: list[int], model:
         for candidate in (page - 1, page, page + 1):
             if 1 <= candidate <= total:
                 wanted.add(candidate)
-    blob_parts: list[str] = []
-    for page in sorted(wanted):
-        blob_parts.append(f"[第 {page} 页]")
-        blob_parts.append(str(pages[page - 1] or "")[:6000])
-    blob = "\n".join(blob_parts)[:16000]
-    try:
-        raw = call_with_profile(model.suggest, SCORING_FALLBACK_SYSTEM, f"起始页码 {min(wanted) if wanted else 1}：\n{blob}", profile=EXTRACT_CALL)
-    except Exception as exc:
-        return {"attempted": True, "items": [], "rejected": [], "error": f"{type(exc).__name__}: {str(exc).strip()[:160]}"}
-    from icg.domain.technical_model_extract import _parse_payload
-
     from icg.domain.technical_model_extract import _parse_payload_with_meta
 
-    payload, parse_meta = _parse_payload_with_meta(str(raw or ""))
-    items = payload.get("scoring") if isinstance(payload, dict) else None
-    if not isinstance(items, list):
-        items = []
+    system = SCORING_FALLBACK_SYSTEM
+    windows: list[tuple[int, str]] = []
+    if all_volumes:
+        system = system.replace("只收技术评分（技术方案、服务方案等主观分），不收报价、资质、业绩分。",
+                                "逐项收录技术、商务、价格评分（含客观分），保留真实物理行；分区小计和满分说明不是评分项。")
+        # No first-N-page blind spot: partition all signal-neighbour pages into
+        # bounded overlapping windows, preserving page anchors. Very long OCR
+        # lines can exceed a window, so use overlap instead of dropping tail.
+        for page in sorted(wanted):
+            body = str(pages[page - 1] or "")
+            for offset in range(0, max(1, len(body)), 6500):
+                start = max(0, offset - 1000)
+                end = min(len(body), offset + 7500)
+                windows.append((page, f"[第 {page} 页]\n{body[start:end]}"))
+    else:
+        blob_parts = []
+        for page in sorted(wanted):
+            blob_parts.extend([f"[第 {page} 页]", str(pages[page - 1] or "")[:6000]])
+        windows.append((min(wanted) if wanted else 1, "\n".join(blob_parts)[:16000]))
+    items = []
+    errors = []
+    raw_chars = 0
+    finish_reasons = []
+    completion_tokens = []
+    truncated = False
+    for page_no, blob in windows:
+        try:
+            raw = call_with_profile(model.suggest, system, f"起始页码 {page_no}：\n{blob}", profile=EXTRACT_CALL)
+        except Exception as exc:
+            errors.append(f"{type(exc).__name__}: {str(exc).strip()[:160]}")
+            continue
+        raw_chars += len(str(raw or ""))
+        finish_reasons.append(str(getattr(model, "last_finish_reason", "") or ""))
+        tokens = getattr(model, "last_completion_tokens", None)
+        if isinstance(tokens, int):
+            completion_tokens.append(tokens)
+        payload, parse_meta = _parse_payload_with_meta(str(raw or ""))
+        part_items = payload.get("scoring") if isinstance(payload, dict) else None
+        if isinstance(part_items, list):
+            items.extend(part_items)
+        if not str(raw or "").strip():
+            errors.append("empty_model_output")
+        elif not payload:
+            errors.append(str(parse_meta.get("parse_error") or "json_parse_failed"))
+        if parse_meta.get("truncated") or finish_reasons[-1] == "length":
+            errors.append("json_truncated_recovered")
+            truncated = True
+    if not windows:
+        errors.append("empty_source_window")
     prefiltered: list[dict] = []
     price_rejected: list[dict] = []
     for raw_item in items:
@@ -1938,7 +2152,7 @@ def extract_scoring_with_model(pages: list[str], signal_pages: list[int], model:
             str(raw_item.get("item") or ""), str(raw_item.get("criteria") or ""),
             str(raw_item.get("category") or ""), str(raw_item.get("quote") or ""),
         )
-        if volume == "price":
+        if volume == "price" and not all_volumes:
             price_rejected.append({"item": str(raw_item.get("item") or "")[:60], "quote": str(raw_item.get("quote") or "")[:120],
                                    "reason": "objective_or_price_item", "volume": "price",
                                    "response_mode": "evidentiary"})
@@ -1949,13 +2163,13 @@ def extract_scoring_with_model(pages: list[str], signal_pages: list[int], model:
         prefiltered.append(raw_item)
     accepted, rejected = verify_llm_scoring_items(prefiltered, pages)
     rejected.extend(price_rejected)
-    error = ""
-    if not str(raw or "").strip():
-        error = "empty_model_output"
-    elif not payload:
-        error = str(parse_meta.get("parse_error") or "json_parse_failed")
-    elif parse_meta.get("truncated"):
-        error = "json_truncated_recovered"
+    # Independent windows may emit the same quoted row. Preserve source
+    # distinctions through page/quote, never name-only dedup.
+    unique = {}
+    for row in accepted:
+        key = (row.volume, row.page, row.item, row.score, re.sub(r"\s+", "", row.quote))
+        unique.setdefault(key, row)
+    accepted = list(unique.values())
     return {
         "attempted": True,
         "items": [
@@ -1964,9 +2178,10 @@ def extract_scoring_with_model(pages: list[str], signal_pages: list[int], model:
             for row in accepted
         ],
         "rejected": rejected,
-        "error": error,
-        "finish_reason": str(getattr(model, "last_finish_reason", "") or ""),
-        "completion_tokens": getattr(model, "last_completion_tokens", None),
-        "raw_chars": len(str(raw or "")),
-        "truncated": bool(parse_meta.get("truncated")),
+        "error": "; ".join(dict.fromkeys(errors))[:200],
+        "finish_reason": "length" if "length" in finish_reasons else (finish_reasons[-1] if finish_reasons else ""),
+        "completion_tokens": sum(completion_tokens) if completion_tokens else None,
+        "raw_chars": raw_chars,
+        "truncated": truncated,
+        "windows_attempted": len(windows),
     }

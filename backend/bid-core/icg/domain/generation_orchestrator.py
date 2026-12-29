@@ -578,6 +578,7 @@ class GenerationOrchestratorMixin:
             if chapter is not None and (chapter.content or "").strip():
                 ordered_outline_spans(chapter.content, outline)
         return {
+            "generation_cas": technical_generation_anchor(snapshot, project_id),
             "snapshot": snapshot, "workflow": workflow, "payload": payload, "expected": expected,
             "key": key, "principal": principal, "project_id": project_id,
         }
@@ -664,6 +665,7 @@ class GenerationOrchestratorMixin:
 
         snapshot = prepared["snapshot"]
         workflow = prepared["workflow"]
+        generation_cas = prepared.get("generation_cas")
         payload = prepared["payload"]
         project_id = prepared["project_id"]
         principal = prepared["principal"]
@@ -727,6 +729,7 @@ class GenerationOrchestratorMixin:
                     "cross_dedupe_audit": workflow.get("cross_dedupe_audit"),
                     "fact_source_audit": workflow.get("fact_source_audit"),
                     **_draft_ledger_payload(workflow, generation_anchors),
+                    "generation_cas": generation_cas,
                 }
                 def live_revision() -> str:
                     return str(self.repository.read().projects[project_id].revision)
@@ -781,6 +784,7 @@ class GenerationOrchestratorMixin:
                 provider = None
         knowledge_base = getattr(self.demo, "knowledge_base", None)
         generation_anchors = _generation_anchors(workflow)
+        generation_cas = technical_generation_anchor(state, project_id)
         result = write_volume(
             state, project_id, workflow, (payload.get("section") or "").strip() or None, provider,
             knowledge_base=knowledge_base,
@@ -791,6 +795,7 @@ class GenerationOrchestratorMixin:
         drafted_chapter = state.chapters[result["chapter_id"]]
         return {
             **_draft_ledger_payload(workflow, generation_anchors),
+            "generation_cas": generation_cas,
             "result": result,
             "content": drafted_chapter.content,
             "revision": drafted_chapter.revision,
@@ -816,6 +821,8 @@ class GenerationOrchestratorMixin:
         chapter = state.chapters.get(result["chapter_id"])
         if chapter is None:
             raise DomainError(404, "NOT_FOUND", "没有服务方案这一章。")
+        if drafted.get("generation_cas") is not None:
+            assert_technical_generation_anchor(state, chapter.project_id, drafted["generation_cas"])
         chapter.content = drafted["content"]
         # 版本号严禁从启动快照回写（drafted["revision"] 是生成开始时快照章节 +1）：
         # 逐节落库期间 live 版本已单调推进（如 r11→r12→r13），快照覆盖会让版本倒退（回退到 r11/r12），
@@ -846,9 +853,16 @@ class GenerationOrchestratorMixin:
                 facts = actual.setdefault("technical_facts", {})
                 if isinstance(facts, dict):
                     facts["commitment_ledger"] = deepcopy(drafted_ledger)
+        anchor = drafted.get("fact_sheet_anchor")
+        fact_changed = anchor is not None and anchor != _fact_sheet_hash(actual.get("global_fact_sheet"))
         touched = result.get("task_ids")
         if touched is not None and drafted.get("response_tasks") is not None:
             actual["response_tasks"] = merge_volume_tasks(live_tasks, drafted["response_tasks"], touched)
+        if fact_changed:
+            actual.pop("technical_verify", None)
+            for task in (actual.get("response_tasks") or {}).values():
+                task.pop("verify_body_hash", None)
+                task.pop("verify_warnings", None)
         message = "技术分册已写入当前正文。" if not result["failed"] else "有的节没有生成成功，这些节保持原样，其他节已写入。"
         quality = result.get("quality") or {}
         if quality.get("warning"):
@@ -857,6 +871,35 @@ class GenerationOrchestratorMixin:
         message = completion_message(message, result.get("constraint_check"))
         job = self._job(state, chapter.project_id, "generate", message)
         return {"job": job, "chapters": [self._chapter_summary(state, actual, chapter, principal.user.id)]}
+
+
+def technical_generation_anchor(state, project_id: str) -> dict:
+    """CAS over authoritative writing source and the expected committed chapter.
+    Only this session's successful per-section writes advance the chapter token.
+    Generated response projections / progress are not part of the source token."""
+    from icg.domain.technical_fact_sheet import prompt_fact_sheet_json
+    workflow = state.workflows.get(project_id) or {}
+    chapter_id = str((workflow.get("technical_outline") or {}).get("chapter_id") or "")
+    chapter = state.chapters.get(chapter_id)
+    if chapter is None:
+        raise DomainError(409, "REQUIREMENT_NOT_READY", "没有服务方案这一章。")
+    return {
+        "chapter_id": chapter_id,
+        "chapter_revision": chapter.revision,
+        "chapter_content_hash": _fact_sheet_hash({"content": chapter.content or ""}),
+        "plan_source": writing_source_fingerprint(state, project_id, chapter_id),
+        "plan_confirmed": plan_is_current(state, project_id, chapter_id),
+        "fact_sheet": _fact_sheet_hash(prompt_fact_sheet_json(workflow, state=state, project_id=project_id)),
+        "manual_fact_sheet": _fact_sheet_hash(workflow.get("global_fact_sheet")),
+        "ledger_version": _ledger_version(workflow),
+    }
+
+
+def assert_technical_generation_anchor(state, project_id: str, anchor: dict) -> None:
+    if technical_generation_anchor(state, project_id) != anchor:
+        raise DomainError(409, "INPUT_FINGERPRINT_STALE",
+                          "生成期间目录、事实、承诺或正文已更新；停止旧输入写回，已提交小节请核对后重新生成。",
+                          {"reason": "generation_input_stale"})
 
 
 def _fact_sheet_hash(sheet: Any) -> str:

@@ -690,6 +690,11 @@ def test_deviation_table_copies_the_tender_sample(client):
     assert health[2] == "待生成后回填" and health[3] == "正偏离" and "高于" in health[4]
     deviation_titles = [row[1] for row in table_rows(samples[1], filled)]
     assert deviation_titles == ["健康检查", "★废标响应时限"]
+    assert not current["plan_confirmed_effective"]
+    stale = client.post(f"/api/v1/projects/{project_id}/generate",
+        headers={**headers, "If-Match": str(current["revision"]), "Idempotency-Key": str(uuid4())}, json={})
+    assert stale.status_code == 409 and stale.json()["code"] == "REQUIREMENT_NOT_READY"
+    current = _confirm_plan(client, headers, project_id)
     token = bind_section_writer(lambda title, row: stand_in(title, row))
     try:
         generated = client.post(
@@ -703,7 +708,8 @@ def test_deviation_table_copies_the_tender_sample(client):
     workspace = client.get(f"/api/v1/projects/{project_id}/workspace", headers=headers).json()
     chapter = next(item for item in workspace["chapters"] if item["id"] == workspace["technical_outline"]["chapter_id"])
     assert "技术偏离表" not in chapter["content"]
-    assert "每30分钟巡检一次" in chapter["content"]
+    assert "每30分钟巡检一次" not in chapter["content"]
+    assert "[待商务确认：服务频次]" in chapter["content"]
     exported = client.post(
         f"/api/v1/projects/{project_id}/exports",
         headers={**headers, "If-Match": str(workspace["revision"]), "Idempotency-Key": str(uuid4())},
@@ -716,8 +722,8 @@ def test_deviation_table_copies_the_tender_sample(client):
     assert main.status_code == 200 and extra.status_code == 200
     main_text = _docx_text(main.content)
     extra_text = _docx_text(extra.content)
-    assert "每30分钟巡检一次" in main_text and "运维保障与巡检" in main_text and "商务偏离表" not in main_text
-    assert "每30分钟巡检一次" in extra_text and "健康检查" in extra_text
+    assert "每30分钟巡检一次" not in main_text and "运维保障与巡检" in main_text and "商务偏离表" not in main_text
+    assert "每30分钟巡检一次" not in extra_text and "健康检查" in extra_text
     rejected = client.patch(
         f"/api/v1/projects/{project_id}/requirements/{rows['健康检查']['id']}",
         headers={**headers, "If-Match": str(client.get(f"/api/v1/projects/{project_id}/workspace", headers=headers).json()["revision"]), "Idempotency-Key": str(uuid4())},
@@ -726,7 +732,7 @@ def test_deviation_table_copies_the_tender_sample(client):
     assert rejected.status_code == 422 and rejected.json()["code"] == "VALIDATION_ERROR"
     kept = client.get(f"/api/v1/projects/{project_id}/workspace", headers=headers).json()
     kept_chapter = next(item for item in kept["chapters"] if item["id"] == kept["technical_outline"]["chapter_id"])
-    assert "每30分钟巡检一次" in kept_chapter["content"]
+    assert "[待商务确认：服务频次]" in kept_chapter["content"]
     locked = client.post(f"/api/chapters/{kept_chapter['id']}/lock", headers=headers, json={})
     assert locked.status_code == 200, locked.text
     saved = client.post(

@@ -22,7 +22,16 @@ def project_input_fingerprint(state: DemoState, project_id: str) -> str:
     chapters = sorted((c for c in state.chapters.values() if c.project_id == project_id),
                       key=lambda chapter: (positions.get(chapter.id, len(positions)), chapter.id))
     payload = {
+        "fingerprint_version": 2,
         "project": project,
+        "global_fact_sheet": workflow.get("global_fact_sheet"),
+        "global_fact_sheet_snapshot": workflow.get("global_fact_sheet_snapshot"),
+        "commitment_ledger": (workflow.get("technical_facts") or {}).get("commitment_ledger"),
+        "technical_outline": workflow.get("technical_outline"),
+        "form_requirements": workflow.get("form_requirements"),
+        "tender_digest": workflow.get("tender_digest"),
+        "scoring_catalog_incomplete": bool(workflow.get("scoring_extract_missing")
+                                           or (workflow.get("scoring_catalog_audit") or {}).get("incomplete")),
         "team": state.project_teams.get(project_id, {}),
         "member_company_roles": {identity: state.accounts[identity].role
                                  for identity in state.project_teams.get(project_id, {}).get("members", {})
@@ -62,4 +71,6 @@ def project_input_fingerprint(state: DemoState, project_id: str) -> str:
     if workflow.get("volume_epochs"):
         # 分册解锁轮次（Wave 11）：解锁后旧检查、旧导出一律过期。为空时不写入，保持既有指纹不变。
         payload["volume_epochs"] = workflow["volume_epochs"]
+    for key in ("files", "requirements", "facts", "conflicts"):
+        payload[key] = sorted(payload[key], key=lambda item: (str(item.get("id") or ""), json.dumps(item, sort_keys=True, ensure_ascii=False)))
     return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()

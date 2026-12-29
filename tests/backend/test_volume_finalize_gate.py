@@ -22,6 +22,7 @@ from test_reference_flow import ProjectFlow, client, login
 def test_volume_finalize_normal_by_project_lead(client):
     """验证项目负责人（project_lead / manager）正常触发分册定稿通过，记录状态与时间戳。"""
     flow = ProjectFlow(client).ready().cross_reviewed("technical")
+    flow.check_all_volumes()
     lead_headers = login(client, "alpha-manager")
 
     rev = flow.state()["revision"]
@@ -56,6 +57,7 @@ def test_volume_finalize_normal_by_project_lead(client):
 def test_volume_finalize_normal_by_company_admin(client):
     """验证公司管理员（company_admin）正常触发分册定稿通过。"""
     flow = ProjectFlow(client).ready().cross_reviewed("business")
+    flow.check_all_volumes()
     admin_headers = login(client, "alpha-company-admin")
 
     rev = flow.state()["revision"]
@@ -150,6 +152,7 @@ def test_volume_finalize_invalid_volume_returns_404(client):
 def test_volume_finalize_gate_blocks_when_chapter_is_locked(client):
     """前置门禁 1：验证分册存在处于排他锁定的章节时，定稿被拦截 409 LOCK_HELD。"""
     flow = ProjectFlow(client).ready().cross_reviewed("technical")
+    flow.check_all_volumes()
     lead_headers = login(client, "alpha-manager")
 
     # 获取技术分册的某个章节
@@ -300,8 +303,10 @@ def test_volume_finalize_gate_blocks_when_blocker_defects_exist(client):
         },
         "PATCH",
     )
-    # 重新检查
-    clean_check = flow.write("/checks", {"volume": "technical"})["check"]
+    # 条款来源更新后须重新确认解析和写作方案，再检查当前输入。
+    flow.write("/parse/confirm", {})
+    flow.confirm_plan()
+    clean_check = flow.check_all_volumes()
     assert not any(i.get("severity") == "blocker" for i in clean_check["issues"]), clean_check["issues"]
 
     # 消解 blocker 后完成交叉复核再定稿 -> 预期放行 200
@@ -323,6 +328,7 @@ def test_volume_finalize_gate_blocks_when_blocker_defects_exist(client):
 def test_volume_unlock_lifecycle_and_reason_requirement(client):
     """验证定稿后解锁（unlock）全生命周期：编写人拦截、必填原因与状态回退。"""
     flow = ProjectFlow(client).ready().cross_reviewed("technical")
+    flow.check_all_volumes()
     lead_headers = login(client, "alpha-manager")
     writer_headers = login(client, "alpha-editor")
 
@@ -473,7 +479,7 @@ def test_volume_finalize_in_non_demo_eight_roles_environment(monkeypatch):
                                headers={**tokens[token], "If-Match": str(current), "Idempotency-Key": str(uuid4())})
             assert done.status_code == 200, done.text
 
-    # 4. 交叉复核后，项目负责人 lead-usr 触发定稿 -> 200
+    # 4. 仅完成交叉复核、尚无权威检查，负责人不得定稿。
     review("technical")
     review("business")
     rev = client.get(f"/api/v1/projects/{pid}/workspace", headers=tokens["lead-usr"]).json()["revision"]
@@ -482,17 +488,15 @@ def test_volume_finalize_in_non_demo_eight_roles_environment(monkeypatch):
         json={},
         headers={**tokens["lead-usr"], "If-Match": str(rev), "Idempotency-Key": str(uuid4())},
     )
-    assert resp_lead.status_code == 200, resp_lead.text
-    assert resp_lead.json()["is_finalized"] is True
-    assert resp_lead.json()["finalized_by"] == "lead-usr"
+    assert resp_lead.status_code == 409, resp_lead.text
+    assert resp_lead.json()["code"] == "CHECK_FAILED"
 
-    # 5. 公司管理员 admin-usr 触发商务分册定稿 -> 200
+    # 5. 公司管理员同样不能绕过当前检查。
     rev = client.get(f"/api/v1/projects/{pid}/workspace", headers=tokens["lead-usr"]).json()["revision"]
     resp_admin = client.post(
         f"/api/v1/projects/{pid}/volumes/business/finalize",
         json={},
         headers={**tokens["admin-usr"], "If-Match": str(rev), "Idempotency-Key": str(uuid4())},
     )
-    assert resp_admin.status_code == 200, resp_admin.text
-    assert resp_admin.json()["is_finalized"] is True
-    assert resp_admin.json()["finalized_by"] == "admin-usr"
+    assert resp_admin.status_code == 409, resp_admin.text
+    assert resp_admin.json()["code"] == "CHECK_FAILED"

@@ -41,8 +41,13 @@ def test_process_and_time_responses_are_grammatical():
     heading = {"number": "3", "title": "故障响应与应急机制"}
     process = _content_response(content, heading, {"text": "故障告警闭环处理", "source": {}})
     timed = _content_response(content, heading, {"text": "15分钟内回电话", "source": {}})
-    assert process.startswith("我司按“故障告警触发")
-    assert timed.startswith("我司在15分钟内回电话")
+    # 应答提炼保留当前正文中的原始流程和时限，不机械补添第一人称承诺。
+    assert process == "故障告警触发 → 告警自动推送 → 值班工程师15分钟内拨通电话 → 修复后提交恢复报告。"
+    assert timed == "15分钟内回电话：确认系统仍可运行但性能异常。"
+    # 招标原文、未落实动作即使包含相同时限也不是投标人履约响应。
+    forbidden = "3 故障响应与应急机制\n招标文件要求15分钟内回电话。\n无法提供15分钟内回电话服务。"
+    unresolved = _content_response(forbidden, heading, {"text": "15分钟内回电话", "source": {}})
+    assert "待人工核验" in unresolved and "我司" not in unresolved
 
 
 def test_procedure_and_printing_clauses_are_non_technical():

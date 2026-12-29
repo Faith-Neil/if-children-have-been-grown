@@ -53,6 +53,9 @@ def test_finalize_requires_review_on_current_content(client):
     assert stale.status_code == 409 and stale.json()["details"]["status"] == "stale"
 
     flow.cross_reviewed("technical")
+    no_check = _post(flow, "/volumes/technical/finalize", {})
+    assert no_check.status_code == 409 and no_check.json()["code"] == "CHECK_FAILED"
+    flow.check_all_volumes()
     done = _post(flow, "/volumes/technical/finalize", {})
     assert done.status_code == 200, done.text
     assert done.json()["volume"]["snapshot"][0]["chapter_id"] == _technical(flow)["id"]
@@ -74,7 +77,7 @@ def test_pending_human_issues_block_finalize(client):
 
 def test_finalized_volume_is_read_only_in_backend_and_unlock_invalidates(client):
     flow = ProjectFlow(client).ready()
-    check = flow.write("/checks", {"volume": "all"})["check"]
+    check = flow.check_all_volumes()
     flow.cross_reviewed("technical")
     assert _post(flow, "/volumes/technical/finalize", {"check_id": check["id"]}).status_code == 200
 
@@ -105,7 +108,9 @@ def test_volume_owner_can_finalize_own_volume(client):
         "assembly_owner_id": "alpha-manager"}, "PUT")
     owner_reviews_self = _post(flow, "/volumes/technical/cross-review", {"reviewer_id": "alpha-editor"}, "alpha-editor")
     assert owner_reviews_self.json()["code"] == "CROSS_REVIEWER_IS_EDITOR"
+    flow.confirm_plan()
     flow.cross_reviewed("technical", reviewer="alpha-tech", assigner="alpha-editor")
+    flow.check_all_volumes()
     done = _post(flow, "/volumes/technical/finalize", {}, "alpha-editor")
     assert done.status_code == 200, done.text
     other_volume = _post(flow, "/volumes/business/finalize", {}, "alpha-editor")

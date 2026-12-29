@@ -58,7 +58,8 @@ def test_confirmation_removes_leaf_with_only_rejected_requirements(monkeypatch):
     class ReachedAssignmentCheck(Exception):
         pass
 
-    def replace(state, project_id, updated, headings, title):
+    def replace(state, project_id, updated, headings, title, *, actor_id, now):
+        assert actor_id == "system" and now == 0
         assert headings == [retained, form]
         updated["technical_outline"]["headings"] = headings
         updated["response_tasks"].pop("obsolete")
@@ -72,6 +73,23 @@ def test_confirmation_removes_leaf_with_only_rejected_requirements(monkeypatch):
     monkeypatch.setattr(technical_outline, "unassigned_pool", verify_pool)
     with pytest.raises(ReachedAssignmentCheck):
         confirm_directory(SimpleNamespace(chapters={"chapter": chapter}), None, "project", workflow, now=0)
+
+
+def test_internal_readiness_without_principal_cannot_approve_directory():
+    chapter = SimpleNamespace(id="chapter")
+    active = {"id": "active", "text": "每月巡检设备并出具记录",
+              "technical_clause": True, "status": "confirmed", "section_kind": "spec"}
+    heading = {"level": 1, "title": "巡检安排", "number": "1", "task_id": "t",
+               "requirement_id": "active", "requirement_ids": ["active"]}
+    workflow = {
+        "parse_confirmed": True, "requirements": {"active": active},
+        "technical_outline": {"chapter_id": chapter.id, "headings": [heading]},
+        "response_tasks": {"t": {"task_id": "t", "requirement_ids": ["active"], "generation_status": "pending"}},
+    }
+    with pytest.raises(DomainError) as caught:
+        confirm_directory(SimpleNamespace(chapters={"chapter": chapter}), None, "project", workflow, now=0)
+    assert caught.value.status == 403 and caught.value.code == "FORBIDDEN"
+    assert not workflow.get("plan_confirmed") and not workflow.get("writing_plan")
 
 
 def test_saving_and_confirming_an_outline_prunes_rejected_leaf(client):
@@ -117,6 +135,16 @@ def test_saving_and_confirming_an_outline_prunes_rejected_leaf(client):
     workspace = flow.state()
     assert [heading["title"] for heading in workspace["technical_outline"]["headings"]] == ["巡检安排"]
     assert {task["task_id"] for task in workspace["response_tasks"]} == {"task-inspection"}
+    # Real authorized confirmation must preserve the user actor, not attribute
+    # the migrated body or plan signature to the internal system fallback.
+    stored = client.app.state.service.repository.read()
+    assert stored.workflows[flow.id]["writing_plan"]["confirmed_by"] == "alpha-manager"
+    chapter = stored.chapters[chapter_id]
+    assert chapter.versions[-1]["actor_id"] == "alpha-manager"
+    assert chapter.versions[-1]["source"] == "system_generated"
+    assert chapter.versions[-1]["revision"] == chapter.revision
+    assert chapter.versions[-1]["content"] == chapter.content
+    assert chapter.versions[-1]["paragraphs"]
 
     # An originally unassigned task does not qualify for obsolete-leaf cleanup.
     def seed_unassigned(state):

@@ -285,8 +285,20 @@ def assign_word_budgets(
     if not cap_words and cap_pages:
         cap_words = cap_pages * CHARS_PER_PAGE
     capacity_source = "explicit" if cap_words else "baseline"
+    capacity = ((workflow or {}).get("plan_validation") or {}).get("capacity") or {}
+    fitted = bool(capacity.get("passed"))
+    min_targets: list[int] = []
+    if fitted:
+        import math
+        from icg.domain.outline_capacity import minimum_response_chars
+        for info in narrative:
+            floor = 80 + sum(minimum_response_chars(row_map.get(rid) or {}) for rid in info["req_ids"])
+            min_targets.append(int(math.ceil(floor / 50) * 50))
     if not cap_words:
         cap_words = max(1, len(narrative)) * 1600 + len(commitments) * COMMITMENT_WORD_BUDGET["target_words"]
+        if fitted:
+            min_targets = [max(800, floor) for floor in min_targets]
+            cap_words = max(cap_words, int(math.ceil((sum(min_targets) + len(commitments) * COMMITMENT_WORD_BUDGET["target_words"]) / (1 - RESERVE_RATIO))))
     usable = int(round(cap_words * (1 - RESERVE_RATIO)))
     fixed = len(commitments) * COMMITMENT_WORD_BUDGET["target_words"]
     remaining = max(0, usable - fixed)
@@ -318,8 +330,19 @@ def assign_word_budgets(
     # remaining；压缩/冲突事实显式落审计，绝不静默下发超出页数上限的预算。
     compressed = False
     conflict = False
+    if fitted:
+        targets = [max(target, floor) for target, floor in zip(targets, min_targets)]
     raw_total = sum(targets)
-    if targets and raw_total > remaining:
+    if fitted and targets and raw_total > remaining:
+        compressed = True
+        while sum(targets) > remaining:
+            candidates = [i for i, target in enumerate(targets) if target > min_targets[i]]
+            if not candidates:
+                conflict = True
+                break
+            position = max(candidates, key=lambda i: (targets[i] - min_targets[i], -i))
+            targets[position] -= 50
+    elif targets and raw_total > remaining:
         compressed = True
         if remaining >= len(targets) * 50:
             scale = remaining / raw_total
@@ -415,10 +438,14 @@ def build_document_blueprint(
         owned = [theme for theme, owner in owners.items() if owner == key]
         own_points: list[str] = []
         cross_points: list[dict[str, str]] = []
+        # Theme ownership controls shared mechanism exposition, not obligation
+        # ownership. Actual primary mount points stay in *their* leaf prompt.
+        # Only unbound legacy/auxiliary point text may be handed off across leaves.
+        has_primary = bool(_leaf_req_ids(info["leaf"], info["task"]))
         for point in info["points"]:
             theme = _best_point_theme(point)
             owner = owners.get(theme, "")
-            if not theme or not owner or owner == key:
+            if has_primary or not theme or not owner or owner == key:
                 if point not in own_points:
                     own_points.append(point)
             else:

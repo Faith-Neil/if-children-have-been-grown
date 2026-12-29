@@ -13,8 +13,8 @@ def scoring_volume_allows_mount(row: dict) -> bool:
     """评分行技术分流条件：business/price 评分行绝不进入技术挂载/技术任务。"""
     if not (row.get("section_kind") == "scoring" or row.get("score_item")):
         return True
-    from icg.domain.technical_digest import scoring_volume_for_row
-    return scoring_volume_for_row(row) not in {"business", "price"}
+    from icg.domain.technical_digest import scoring_response_mode, scoring_volume_for_row
+    return scoring_volume_for_row(row) not in {"business", "price"} and scoring_response_mode(row) != "evidentiary"
 
 
 def is_mount_candidate(row: dict) -> bool:
@@ -51,7 +51,10 @@ def is_mount_candidate(row: dict) -> bool:
 
 def mount_candidates(workflow: dict) -> list[dict]:
     """当前工作流全部可挂载条款（目录校验、未挂载池、质量规则、uncovered 的共同分母）。"""
-    return [row for row in (workflow.get("requirements") or {}).values() if is_mount_candidate(row)]
+    files = workflow.get("files") or {}
+    retired = {str(fid) for fid, file in files.items() if isinstance(file, dict) and file.get("superseded_by")} if isinstance(files, dict) else set()
+    return [row for row in (workflow.get("requirements") or {}).values()
+            if is_mount_candidate(row) and str((row.get("source") or {}).get("file_id") or row.get("file_id") or "") not in retired]
 
 
 def linked_requirement_ids(headings: list[dict]) -> set[str]:
@@ -70,3 +73,17 @@ def linked_requirement_ids(headings: list[dict]) -> set[str]:
                 if rid:
                     linked.add(str(rid))
     return linked
+
+
+def primary_requirement_ids(headings: list[dict]) -> set[str]:
+    """实际正文叶的主响应义务；约束、形式节与辅助引用不得冒充主挂载。"""
+    primary: set[str] = set()
+    items = headings or []
+    for position, item in enumerate(items):
+        is_leaf = position + 1 >= len(items) or int(items[position + 1].get("level") or 1) <= int(item.get("level") or 1)
+        if not is_leaf or str(item.get("rendering_genre") or "narrative") in ("commitment_letter", "deviation_table"):
+            continue
+        primary.update(str(rid) for rid in (item.get("requirement_ids") or []) if rid)
+        if item.get("requirement_id"):
+            primary.add(str(item["requirement_id"]))
+    return primary

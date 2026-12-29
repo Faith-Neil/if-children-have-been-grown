@@ -27,6 +27,8 @@ def test_trace_lists_every_requirement_with_full_columns(client):
     assert first[12] == "甲公司项目经理（合成）" and first[13] == "已确认"
     business = next(r for r in body if r[6] == "商务分册")
     assert "合成企业资质（v1）" in business[9]
+    assert "非正文引用" in business[9] and "待核验对应关系" in business[9]
+    assert "待人工核验" in business[5] and not business[8]
     assert all(r[7] != "未对应章节" for r in body)
 
 

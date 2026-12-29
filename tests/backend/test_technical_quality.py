@@ -90,7 +90,7 @@ def test_apply_quality_markers_appends_once():
     assert twice.count("需要核对") == 1
 
 
-def test_quality_outline_shell_counts_listed_ids_and_defers_body_rules():
+def test_quality_outline_shell_counts_primary_ids_excludes_real_constraints_and_defers_body_rules():
     headings = [
         {"level": 1, "number": "1", "title": "运维保障", "requirement_id": None, "requirement_ids": []},
         {
@@ -98,8 +98,8 @@ def test_quality_outline_shell_counts_listed_ids_and_defers_body_rules():
             "number": "1.1",
             "title": "巡检与主机",
             "requirement_id": "r1",
-            "requirement_ids": ["r2"],
-            "mount_ids": ["r3"],
+            "requirement_ids": ["r1", "r2", "r3"],
+            "mount_ids": ["r1", "r2", "r3"],
             "constraint_ids": ["r4"],
         },
     ]
@@ -117,8 +117,9 @@ def test_quality_outline_shell_counts_listed_ids_and_defers_body_rules():
             "technical_clause": True, "section_kind": "scoring",
         },
         "r4": {
-            "id": "r4", "text": "不得转包关键运维", "status": "confirmed",
+            "id": "r4", "text": "不得转包关键运维，违反此项将导致投标无效", "status": "confirmed",
             "technical_clause": True, "section_kind": "spec",
+            "clause_role": "rejection_constraint", "is_rejection_criterion": True,
         },
     }
     content = "1 运维保障\n1.1 巡检与主机\n"
@@ -133,6 +134,17 @@ def test_quality_outline_shell_counts_listed_ids_and_defers_body_rules():
     assert by_id[7]["passed"] is True
     assert by_id[7]["detail"] != "待生成正文后再检"
     assert result["review_titles"] == []
+
+    # Paired negative: an ordinary technical obligation cannot count as covered
+    # merely because the same ID appears in a non-primary constraint link.
+    requirements["r4"] = {"id": "r4", "text": "每季度执行恢复演练并留存记录",
+                          "status": "confirmed", "technical_clause": True, "section_kind": "spec"}
+    result = evaluate_quality(_workflow(headings=headings, requirements=requirements), content)
+    by_id = {rule["id"]: rule for rule in result["rules"]}
+    assert by_id[1]["passed"] is False
+    assert by_id[1]["detail"] == "未挂目录条款 1 条"
+    assert by_id[7]["passed"] is False
+    assert by_id[2]["detail"] == "待生成正文后再检"
 
 
 def test_quality_rules_3_5_6_pass_for_project_table_leaf():

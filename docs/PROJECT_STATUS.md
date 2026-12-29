@@ -12,7 +12,9 @@
 
 依据已批准的四样本深层诊断与前端补充方案推进，基线 main@76bb6fd；三份生成、一个内部稿导出、一个制造大纲未确认，均未放行正式稿。新增六个并行开发任务和独立 QA/PD 验收任务，详见 [ISSUE-084](../issues/ISSUE-084.md) 与 [任务卡](tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md)。仅进行离线合成验证，禁止内网访问与部署。
 
-第一阶段 FE T01 已本地 in-review：840 前端测试、lint、build、5 浏览器 E2E、独立 30,930 字长文真实标记和读请求验证通过（见 [验证记录](testing/iss084-rc4-t01-verification.md)）。真实环境性能与其余模块合龙仍待验证。
+第一阶段 FE T01 已由 [PR #91](https://github.com/Faith-Neil/if-children-have-been-grown/pull/91) 提交评审（未合入）：840 前端测试、lint、build、5 浏览器 E2E、独立 30,930 字长文真实标记和读请求验证通过（见 [验证记录](testing/iss084-rc4-t01-verification.md)）。真实环境性能与其余模块合龙仍待验证。
+
+rc4 T02～T06 已完成本地主要收敛并进入 in-review：确认有效状态、并发事实 CAS 与正式表单，源评分清册/分流，容量重平衡，产品资格与生成事实，偏离追溯和 Word 保真。独立 QA 首次 787 项中 13 失败；定向修复后 67/67、完整受影响后端 791/791、浏览器 delta 18/18、前端 846/846。真机、MySQL 与生产性能仍未验收；见 [QA](testing/iss084-rc4-qa-verification.md)、[PD](testing/iss084-rc4-pd-review.md)。
 
 ## ISSUE-084 评分镜像结构、评委纸质翻阅目视可达性与招标形式要求三段管线（2026-12-22，in-review）
 
@@ -374,3 +376,11 @@ ISSUE-076 五张任务卡已完成实现与合成验证并推进至 in-review：
 ## 2026-12-10 ISSUE-078 解析质量根治
 
 ISSUE-078 / BE-ISS078-T01 已推进至 in-review：覆盖目录残片、规则兜底目录碎片化、身份标签误值、评分行重复计分、截断块对半拆分重试与分贝单位排除。证据为合成回归、受影响套件、冒烟/OpenAPI 与快照离线对照；未写生产库、未重新部署、未重启重庆中烟全量生成。
+
+## rc4 审查二轮修复
+
+PR #91 / #92 新审查及全量 CI 失败已登记于 [ISSUE-084](../issues/ISSUE-084.md)。离线修复范围、失败原因、阶段回归及仍未验证真实环境的边界见 [二轮验证](testing/iss084-rc4-review-repair-verification.md)。禁止将待复跑 CI 当作正式放行。
+
+RC4 第三轮：原 #91 全绿，#92 MySQL/前端/E2E/治理全绿、后台 20 项失败。修复历史快照兼容、目录空身份、重复标题局部写回、非评分标题边界和警告格式映射复核。依据[三轮验证](testing/iss084-rc4-review-repair-verification.md)，新完整 CI 待复跑，不代表放行。
+
+第三轮补充：整卷流式预览明确授权例外与局部/重连不猜位置区分；原 E2E 失败断言复跑通过，联合 10/10。后端树不变，继续等待新 head 完整 CI。

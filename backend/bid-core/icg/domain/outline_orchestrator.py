@@ -116,6 +116,7 @@ class OutlineOrchestratorMixin:
                 if payload.get("outline_headings") is not None:
                     chapter = replace_outline(
                         state, project_id, workflow, payload["outline_headings"], payload.get("outline_title"),
+                        actor_id=principal.user.id, now=self.demo._now(),
                     )
                 should_confirm = payload.get("confirm_outline") or (
                     payload.get("outline_headings") is None and not payload.get("outline_mode")

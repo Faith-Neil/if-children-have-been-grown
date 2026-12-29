@@ -499,8 +499,9 @@ def _fabrication_warnings(body: str, workflow: dict | None) -> list[str]:
     假人名与无佐证过往战绩的判定源是 `evidence_gate.scan_body`，本函数只做映射。"""
     from icg.domain.evidence_gate import achievement_hits, person_name_hits
     warnings: list[str] = []
-    for hit in person_name_hits(body, workflow=workflow)[:1]:
-        warnings.append(str(hit.get("message") or ""))
+    names = list(dict.fromkeys(str(hit.get("excerpt") or "") for hit in person_name_hits(body, workflow=workflow)))
+    if names:
+        warnings.append("疑似 AI 占位假人名/未登记人员姓名：{}出现在人员配置/岗位语境，请人工复核真实人员材料".format("、".join(names[:4])))
     for hit in achievement_hits(body, workflow=workflow)[:1]:
         clip = str(hit.get("excerpt") or "")[:36]
         warnings.append(f"疑似虚构过往战绩：{clip}未在项目材料中找到佐证，请人工复核")
@@ -587,23 +588,24 @@ def _registered_stack_corpus(workflow: dict) -> str:
     return "\n".join(parts).lower()
 
 
-def _stack_warnings(body: str, workflow: dict) -> list[str]:
-    from icg.domain.technical_fact_prefill import find_stack_terms, registered_stack, split_stack_token, stack_entailed, unregistered_version
-    registered = registered_stack(workflow)
-    unknown: list[str] = []
-    bad_versions: list[str] = []
-    for token in find_stack_terms(body):
-        if not stack_entailed(token, registered):
-            unknown.append(token)
-        elif unregistered_version(token, registered):
-            canonical, version = split_stack_token(token)
-            known = "、".join(sorted(registered.get(canonical) or []))
-            bad_versions.append(f"{canonical}{version}（已登记{known}）")
+def _stack_warnings(body: str, workflow: dict, section: dict | None = None) -> list[str]:
+    from icg.domain.technical_fact_prefill import stack_warning_occurrences
+    occurrences = stack_warning_occurrences(body, workflow)
+    unknown = list(dict.fromkeys(display for kind, display, _, _, _ in occurrences if kind == "unknown"))
+    bad_versions = list(dict.fromkeys(display for kind, display, _, _, _ in occurrences if kind == "version"))
     warnings: list[str] = []
     if unknown:
         warnings.append("出现本标未登记技术栈：" + "、".join(unknown[:6]))
     if bad_versions:
         warnings.append("出现未登记软件版本号：" + "、".join(bad_versions[:6]))
+    if section:
+        from icg.domain.technical_rag_consume import _product_target, _product_markers
+        entry = {"title": section.get("title"), "path": section.get("path"),
+                 "own_points": [str(r.get("text") or r.get("extracted_summary") or "") for r in section.get("rows") or []]}
+        target, vocabulary = _product_target(entry, workflow)
+        foreign = _product_markers(body, vocabulary) - target
+        if target and foreign:
+            warnings.append("疑似跨章节产品事实：" + "、".join(sorted(foreign)[:6]))
     return warnings
 
 
@@ -765,7 +767,7 @@ def verify_sections(workflow: dict | None, sections: list[dict]) -> dict[str, An
         warnings.extend(_headcount_section_conflicts(body))
         warnings.extend(_team_capacity_conflicts(body, sheet))
         warnings.extend(_case_year_conflicts(body, sheet))
-        warnings.extend(_stack_warnings(body, wf))
+        warnings.extend(_stack_warnings(body, wf, sec))
         warnings.extend(_scoring_gaps(body, sec.get("rows") or []))
         warnings.extend(_clause_reference_warnings(body, clause_texts))
         warnings.extend(_leak_warnings(body, wf))
@@ -915,7 +917,7 @@ def _rows_for_leaf(workflow: dict, leaf: dict) -> list[dict]:
 
 def _verification_sections(workflow: dict, content: str, outline: dict) -> list[dict]:
     from icg.domain.technical_volume import section_body, outline_heading_markers
-    from icg.domain.technical_volume import _leaves
+    from icg.domain.technical_volume import _leaves, _breadcrumb
 
     markers = outline_heading_markers(outline)
     sections: list[dict] = []
@@ -925,6 +927,7 @@ def _verification_sections(workflow: dict, content: str, outline: dict) -> list[
         sections.append({
             "key": key,
             "title": leaf.get("title") or "",
+            "path": _breadcrumb(leaf, outline),
             "body": body,
             "rows": _rows_for_leaf(workflow, leaf),
         })

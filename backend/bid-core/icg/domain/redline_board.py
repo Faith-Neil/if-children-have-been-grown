@@ -315,9 +315,10 @@ def _collect_evidence_gate(
     chapter_id: str = "",
     materials: str = "",
     releases: dict | None = None,
+    release_fingerprint: str | None = None,
 ) -> None:
     from icg.domain.check_orchestrator import release_record_for
-    from icg.domain.evidence_gate import GATE_ISSUE_CODE, hit_key_for, scan_body
+    from icg.domain.evidence_gate import GATE_ISSUE_CODE, INTERNAL_HARD_CATEGORIES, hit_key_for, scan_body
 
     text = str(content or "")
     if not text.strip():
@@ -333,10 +334,11 @@ def _collect_evidence_gate(
         issue = {
             "code": GATE_ISSUE_CODE,
             "chapter_id": chapter_id,
+            "severity": "blocker" if category in INTERNAL_HARD_CATEGORIES else "warning",
             "message": message,
             "details": {"quote": raw_excerpt[:200], "hit_key": hit_key},
         }
-        if release_record_for(issue, releases or {}):
+        if release_record_for(issue, releases or {}, fingerprint=release_fingerprint):
             continue
         span = hit.get("span")
         section = _VOLUME_SECTION
@@ -536,7 +538,7 @@ def _scoring_rows(workflow: dict) -> list[Any]:
     return list((workflow or {}).get("scoring_rows") or [])
 
 
-def _scoring_context_for_heading(workflow: dict, heading: dict) -> dict[str, Any] | None:
+def _single_scoring_context(workflow: dict, heading: dict) -> dict[str, Any] | None:
     scoring_id = str((heading or {}).get("scoring_item_id") or "").strip()
     if not scoring_id:
         return None
@@ -588,6 +590,54 @@ def _scoring_context_for_heading(workflow: dict, heading: dict) -> dict[str, Any
             "response_mode": "narrative", "volume": "technical",
         }
     return None
+
+
+def scoring_contexts_for_heading(workflow: dict, heading: dict) -> list[dict[str, Any]]:
+    """Scoring atom ownership is independent of scoring-mirror vs topic mode."""
+    direct = _single_scoring_context(workflow, heading)
+    if direct:
+        return [direct]
+    refs = {str(ref) for key in ("score_refs", "digest_refs", "requirement_ids", "mount_ids")
+            for ref in (heading.get(key) or []) if ref}
+    tasks = (workflow or {}).get("response_tasks") or {}
+    task = tasks.get(heading.get("task_id"), {}) if isinstance(tasks, dict) else {}
+    refs.update(str(ref) for ref in task.get("digest_refs") or [])
+    contexts = []
+    for row in _scoring_rows(workflow):
+        if str(_obj_get(row, "volume", "") or "technical") != "technical":
+            continue
+        ids = {str(_obj_get(row, "id", "") or ""), str(_obj_get(row, "digest_id", "") or "")}
+        ids.update(str(item) for item in _obj_get(row, "requirement_ids", []) or [])
+        for point in _obj_get(row, "points", []) or []:
+            ids.add(str(_obj_get(point, "id", "") or ""))
+            ids.update(str(item) for item in _obj_get(point, "requirement_ids", []) or [])
+        matched_subs = []
+        for sub in _obj_get(row, "sub_items", []) or []:
+            sub_ids = {str(_obj_get(sub, key, "") or "") for key in ("id", "sub_id", "digest_id", "scoring_item_id")}
+            sub_ids.update(str(item) for item in _obj_get(sub, "requirement_ids", []) or [])
+            if refs & (sub_ids - {""}):
+                matched_subs.append(sub)
+        if matched_subs:
+            for sub in matched_subs:
+                from icg.domain.scoring_table import subitem_required_phrases
+                payload = {"title": _obj_get(sub, "title", ""), "criteria": _obj_get(sub, "criteria", ""),
+                           "required_phrases": _obj_get(sub, "required_phrases", [])}
+                contexts.append({"id": str(_obj_get(sub, "digest_id", "") or _obj_get(sub, "sub_id", "")),
+                    "phrases": _phrase_list(subitem_required_phrases(payload)), "volume": "technical",
+                    "response_mode": str(_obj_get(sub, "response_mode", "") or _obj_get(row, "response_mode", "") or "narrative")})
+        elif refs & (ids - {""}):
+            context = _single_scoring_context(workflow, {**heading, "scoring_item_id": _obj_get(row, "id", "")})
+            if context:
+                contexts.append(context)
+    return contexts
+
+
+def _scoring_context_for_heading(workflow: dict, heading: dict) -> dict[str, Any] | None:
+    contexts = [item for item in scoring_contexts_for_heading(workflow, heading)
+                if item.get("response_mode") in ("narrative", "hybrid") and item.get("volume") == "technical"]
+    if not contexts:
+        return None
+    return {**contexts[0], "phrases": list(dict.fromkeys(phrase for item in contexts for phrase in item.get("phrases", [])))}
 
 
 def _is_numbered_subheading(line: str) -> bool:
@@ -726,8 +776,9 @@ def _commitment_missing_elements(body: str, form: Any) -> list[str]:
         has_salutation = len(custom) >= 2 and _phrase_present(custom, "\n".join(lines[:2]))
 
     mandates = _phrase_list(_obj_get(form, "body_mandates", []) or [])
-    has_body = any(_phrase_present(item, text) for item in mandates)
-    if not has_body:
+    numbered = [line for line in lines if re.match(r"^(?:[一二三四五六七八九十]+|\d+)[、．.、]\s*\S", line)]
+    has_body = all(any(_phrase_present(item, line) for line in numbered) for item in mandates) if mandates else False
+    if not has_body and not mandates:
         promise_lines = [
             line for line in lines
             if re.search(r"承诺|声明|保证", line) and "特此承诺" not in line and not re.match(r"^致\s*[:：]", line)
@@ -750,7 +801,8 @@ def _commitment_missing_elements(body: str, form: Any) -> list[str]:
         missing.append("称呼")
     if not has_body:
         missing.append("承诺正文")
-    if not any(re.match(r"^(?:[一二三四五六七八九十]+|\d+)[、．.]\s*\S", line) for line in lines):
+    numbered_obligations = [line for line in numbered if re.search(r"承诺|声明|保证|我公司|本公司|我司|我方", line)]
+    if not numbered or (not mandates and not numbered_obligations) or (mandates and not all(any(_phrase_present(item, line) for line in numbered) for item in mandates)):
         missing.append("承诺分条")
     if not has_closing:
         missing.append("特此承诺结语")
@@ -1133,7 +1185,7 @@ def _ledger_entries(workflow: dict) -> dict[str, dict]:
     return entries
 
 
-def _collect_commitments(workflow: dict, sections: list[dict], groups: dict, *, releases: dict | None = None) -> None:
+def _collect_commitments(workflow: dict, sections: list[dict], groups: dict, *, releases: dict | None = None, release_fingerprint: str | None = None) -> None:
     from icg.domain.check_orchestrator import release_record_for
     from icg.domain.evidence_gate import GATE_ISSUE_CODE, hit_key_for, t2_pending_hits
 
@@ -1146,10 +1198,11 @@ def _collect_commitments(workflow: dict, sections: list[dict], groups: dict, *, 
         release_issue = {
             "code": GATE_ISSUE_CODE,
             "chapter_id": "",
+            "severity": "warning",
             "message": str(hit.get("message") or ""),
             "details": {"quote": quote_for_release[:200], "hit_key": hit_key},
         }
-        if release_record_for(release_issue, releases or {}):
+        if release_record_for(release_issue, releases or {}, fingerprint=release_fingerprint):
             continue
         entry = entries.get(entry_id) or {}
         owner = str(entry.get("owner_chapter_id") or "")
@@ -1224,6 +1277,7 @@ def build_redline_board(
     *,
     materials: str = "",
     releases: dict | None = None,
+    release_fingerprint: str | None = None,
 ) -> dict[str, Any]:
     """只读聚合覆盖视图红线台。分组键为（类别、根因码、规范化事实键、章节）。"""
     workflow = workflow or {}
@@ -1238,7 +1292,7 @@ def build_redline_board(
             content=body,
             chapter_id=str(outline.get("chapter_id") or ""),
             materials=materials,
-            releases=releases or {},
+            releases=releases or {}, release_fingerprint=release_fingerprint,
         )
         verify_ready = _collect_verify_warnings(workflow, sections, grouped, body, outline)
         if not verify_ready:
@@ -1246,7 +1300,7 @@ def build_redline_board(
         _collect_scoring_visual(workflow, sections, grouped)
         _collect_form_compliance(workflow, outline, body, sections, grouped)
     _collect_form_seal_packaging(workflow, sections, grouped)
-    _collect_commitments(workflow, sections, grouped, releases=releases or {})
+    _collect_commitments(workflow, sections, grouped, releases=releases or {}, release_fingerprint=release_fingerprint)
     if sections:
         _collect_empty_libraries(workflow, sections, grouped)
 
