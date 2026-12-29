@@ -16,7 +16,7 @@ PENDING = "pending_review"
 
 def section_body_hash(body: str) -> str:
     # 证据与匹配口径已变化，拒绝复用旧版本宽松匹配产生的已响应投影。
-    return hashlib.sha256(("rc3-a4:" + (body or "").strip()).encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha256(("rc4-output:" + (body or "").strip()).encode("utf-8")).hexdigest()[:16]
 
 
 _QUANTITY_TOKEN = re.compile(r"\d+(?:\.\d+)?\s*(?:分钟|小时|钟头|分|个工作日|工作日|自然日|周|个月|月|年|天|日|人|名|次|台|套|项|%|％|TB|GB|MB)", re.IGNORECASE)
@@ -62,8 +62,8 @@ def qualification_evidence_pending(workflow: dict | None, row: dict) -> bool:
         return not any(entry.get("evidence_status") in {"ready", "company_profile"}
                        for entry in entries)
     # 招标原文或正文自述不是企业资质/业绩证据；没有企业证据只能待核。
-    return not bool(row.get("evidence_ids")
-                    or row.get("evidence_status") in {"ready", "company_profile"})
+    # A raw evidence ID is only a link, not proof of verification or tenant ownership.
+    return True
 
 
 def _validation_text(entry: dict, row: dict) -> str:
@@ -179,11 +179,12 @@ def effective_response_type(row: dict, task: dict, section_body: str, workflow: 
         return None
     if qualification_evidence_pending(workflow, row):
         return PENDING
-    from icg.domain.technical_volume import _content_response_detail
+    from icg.domain.technical_volume import _content_response_detail, _response_units
     _text, status = _content_response_detail(section_body, {}, row)
     if status != "matched":
         return PENDING
 
+    section_body = "。".join(unit["response"] for unit in _response_units(section_body))
     entries = _row_ledger_entries(workflow, row)
     if entries:
         if any(str(entry.get("stance") or "") == "missing_evidence" or str(entry.get("evidence_status") or "") == "missing_evidence" for entry in entries):
@@ -197,6 +198,9 @@ def effective_response_type(row: dict, task: dict, section_body: str, workflow: 
             return "comply"
         return PENDING
 
+    required_text = str(row.get("text") or row.get("extracted_summary") or "")
+    if not _quantities_satisfied(required_text, section_body):
+        return PENDING
     from icg.domain.metric_slots import compare, memoized_sla_slots
     fact_slots = memoized_sla_slots(str(row.get("text") or row.get("extracted_summary") or ""))
     body_slots = memoized_sla_slots(section_body)

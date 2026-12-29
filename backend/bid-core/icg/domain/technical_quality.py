@@ -18,8 +18,8 @@ def _leaves(outline: dict) -> list[dict]:
 
 def _linked_ids(headings: list[dict]) -> set[str]:
     # ISSUE-076 T02：挂载集合判定委托 technical_scope 唯一口径。
-    from icg.domain.technical_scope import linked_requirement_ids
-    return linked_requirement_ids(headings)
+    from icg.domain.technical_scope import primary_requirement_ids
+    return primary_requirement_ids(headings)
 
 
 def _body_pending(body: str) -> bool:

@@ -1,0 +1,135 @@
+"""Synthetic all-volume scoring completeness and physical identity regressions."""
+from icg.domain.technical_digest import build_digest, build_scoring_catalog, preflight_scoring_coverage
+from icg.domain.technical_clause_extract import extract_scoring_rows
+from icg.domain.form_template_extract import extract_form_requirements, extract_formal_deliverables
+
+SCORE_PAGE = """评标办法
+技术部分（30分）
+| 评分因素 | 分值 | 评分标准 |
+| 设备方案 | 14 | 提供设备方案，完整得14分 |
+| 质量措施 | 7 | 提供质量控制措施，完整得7分 |
+| 人员安排 | 4 | 提供人员计划，完整得4分 |
+| 交付方案 | 5 | 提供交付方案，完整得5分 |
+商务部分（10分）
+| 评分因素 | 分值 | 评分标准 |
+| 企业资质 | 4 | 具有资格证书得4分 |
+| 类似业绩 | 6 | 提供业绩证明得6分 |
+价格部分（60分）
+| 评分因素 | 分值 | 评分标准 |
+| 投标报价 | 60 | 报价按照评标基准价计算得分 |
+总分（100分）"""
+
+
+def test_all_volume_physical_catalog_and_technical_digest():
+    workflow = {"files": {"tender": {"file_role": "tender", "pages": [SCORE_PAGE]},
+                          "sample": {"file_role": "attachment", "pages": [SCORE_PAGE]}}, "requirements": {}}
+    digest = build_digest(workflow)
+    catalog = workflow["scoring_catalog"]
+    assert len(catalog) == 7
+    assert len({row["id"] for row in catalog}) == 7
+    assert all(row["file_id"] == "tender" and row["source"]["scoring_physical_row"]["line"] for row in catalog)
+    assert {row["volume"] for row in catalog} == {"technical", "business", "price"}
+    price, = [row for row in catalog if row["volume"] == "price"]
+    assert (price["score"], price["document_volume"], price["response_mode"]) == (60, "business", "evidentiary")
+    assert sum(row["score"] for row in digest["scoring"]) == 30
+    assert preflight_scoring_coverage([SCORE_PAGE])["observed_totals"] == {"technical": 30, "business": 10, "price": 60, "all": 100}
+    assert not preflight_scoring_coverage([SCORE_PAGE])["incomplete"]
+
+
+def test_partial_score_not_masked_by_one_technical_hit():
+    incomplete = SCORE_PAGE.replace("| 类似业绩 | 6 | 提供业绩证明得6分 |\n", "")
+    audit = preflight_scoring_coverage([incomplete])
+    assert audit["incomplete"]
+    assert {entry["volume"] for entry in audit["score_mismatches"]} == {"business", "all"}
+    assert audit["observed_totals"]["technical"] == 30
+
+
+def test_same_title_and_score_independent_criteria_not_collapsed():
+    text = """评标办法
+技术部分（8分）
+| 评分因素 | 分值 | 评分标准 |
+| 安全方案 | 4 | 访问控制措施完整得4分 |
+| 安全方案 | 4 | 现场消防措施完整得4分 |
+| 安全方案 | 4 | 现场消防措施完整得4分 |"""
+    workflow = {"files": {"f": {"pages": [text]}}, "requirements": {}}
+    catalog = build_scoring_catalog(workflow)
+    assert len(catalog) == 2
+    assert len({row["id"] for row in catalog}) == 2
+    assert sum(row["score"] for row in catalog) == 8
+    assert {row["criteria"] for row in catalog} == {"访问控制措施完整得4分", "现场消防措施完整得4分"}
+
+
+def test_optional_report_is_not_mandatory_form():
+    assert extract_formal_deliverables("供应商可以提供第三方检测报告。") == []
+    assert extract_formal_deliverables("供应商必须提供第三方检测报告。")
+
+
+def test_matrix_entry_uses_same_physical_catalog_and_rejects_price_mount():
+    from icg.domain.technical_clause_extract import apply_technical_extract
+
+    workflow = {"files": {"f": {"file_role": "tender", "pages": [SCORE_PAGE]}}, "requirements": {}}
+    apply_technical_extract(workflow, "f", [SCORE_PAGE], set())
+    price, = [row for row in workflow["requirements"].values() if row.get("score_item") == "投标报价"]
+    assert (price["volume"], price["category"], price["scoring_volume"]) == ("business", "business", "price")
+    assert len(workflow["scoring_catalog"]) == 7
+    assert not workflow["scoring_extract_missing"]
+    assert all(row["requirement_ids"] for row in workflow["scoring_catalog"])
+    score_row = next(row for row in workflow["requirements"].values() if row.get("score_item") == "质量措施")
+    score_row["status"] = "rejected"
+    digest = build_digest(workflow)
+    assert not any(group["item"] == "质量措施" for group in digest["scoring"])
+    rejected = next(row for row in workflow["scoring_catalog"] if row["item"] == "质量措施")
+    assert rejected["excluded_from_digest"] is True
+
+
+def test_same_label_matrix_keeps_two_physical_requirements():
+    from icg.domain.technical_clause_extract import apply_technical_extract
+
+    page = """评标办法
+技术部分（8分）
+| 评分因素 | 分值 | 评分标准 |
+| 安全方案 | 4 | 访问控制措施完整得4分 |
+| 安全方案 | 4 | 现场消防措施完整得4分 |"""
+    workflow = {"files": {"f": {"pages": [page]}}, "requirements": {}}
+    apply_technical_extract(workflow, "f", [page], set())
+    digest = build_digest(workflow)
+    assert len(workflow["scoring_catalog"]) == len(digest["scoring"]) == 2
+    assert all(row["item"] == "安全方案" and len(row["requirement_ids"]) == 1 for row in workflow["scoring_catalog"])
+    assert len({row["source_span_id"] for row in digest["scoring"]}) == 2
+
+
+def test_exact_repeated_physical_rows_without_total_require_review():
+    page = """评标办法
+| 评分因素 | 分值 | 评分标准 |
+| 安全方案 | 4 | 访问控制措施完整得4分 |
+| 安全方案 | 4 | 访问控制措施完整得4分 |"""
+    audit = preflight_scoring_coverage([page])
+    assert audit["incomplete"]
+    assert any(row.get("reason") == "ambiguous_duplicate_physical_rows" for row in audit["unresolved_rows"])
+
+
+def test_all_volume_fallback_reaches_late_signal_pages():
+    from icg.domain.scoring_table import extract_scoring_with_model
+    import json
+
+    class Model:
+        is_real_model = True
+        is_local = True
+        base_url = ""
+
+        def __init__(self):
+            self.calls = []
+
+        def suggest(self, system, user, **kwargs):
+            self.calls.append(user)
+            if "末页评分项" not in user:
+                return '{"scoring":[]}'
+            return json.dumps({"scoring": [{"item": "末页评分项", "score": 5, "criteria": "",
+                "quote": "末页评分项（5分）", "page": 4}]}, ensure_ascii=False)
+
+    pages = ["评标办法\n" + "说明文字。" * 3000, "普通说明", "普通说明", "评标办法\n末页评分项（5分）"]
+    model = Model()
+    result = extract_scoring_with_model(pages, [1, 4], model, all_volumes=True)
+    assert result["windows_attempted"] > 1
+    assert any(item["item"] == "末页评分项" and item["page"] == 4 for item in result["items"])
+    assert not result["truncated"]

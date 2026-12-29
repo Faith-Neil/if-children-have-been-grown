@@ -199,6 +199,15 @@ def plan_merges(rows: list[dict], category_of: Callable[[dict], str]) -> dict:
                     and volume_b in {"technical", "business", "price"}
                     and volume_a != volume_b):
                 continue
+            if ((a.get("section_kind") == "scoring" or a.get("score_item"))
+                    and (b.get("section_kind") == "scoring" or b.get("score_item"))):
+                from icg.domain.technical_clause_extract import distinct_scoring_sources
+                sa, sb = a.get("source") or {}, b.get("source") or {}
+                if distinct_scoring_sources(sa.get("scoring_physical_row"), sb.get("scoring_physical_row"),
+                                            str(sa.get("quote") or ""), str(sb.get("quote") or "")):
+                    continue
+                if a.get("score") is not None and b.get("score") is not None and a["score"] != b["score"]:
+                    continue
             score = same_requirement(a.get("text"), b.get("text"), norms[a["id"]], norms[b["id"]], True)
             if not score or frozenset((a["id"], b["id"])) in blocked:
                 continue

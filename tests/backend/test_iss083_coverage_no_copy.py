@@ -20,7 +20,16 @@ def test_coverage_rows_never_copy_task_verify_warnings():
     }
     outline = {"headings": [{"number": "1", "title": "巡检服务", "task_id": "t1"}]}
 
-    rows = coverage_rows(workflow, outline, "1 巡检服务\n每月巡检并提交报告。")
+    content = "1 巡检服务\n每月巡检并提交报告。"
+    # Legacy unbound warnings must not be projected as current.
+    stale = coverage_rows(workflow, outline, content)
+    assert "后置核验待复核" not in stale[0]["confirm_reasons"]
+    from icg.domain.technical_verifier import _verify_cache_hash
+    from icg.domain.technical_fact_sheet import prompt_fact_sheet_json
+    warning = workflow["response_tasks"]["t1"]["verify_warnings"][0]
+    workflow["response_tasks"]["t1"]["verify_body_hash"] = _verify_cache_hash("每月巡检并提交报告。", prompt_fact_sheet_json(workflow))
+    workflow["technical_verify"] = {"sections": {"t1": [warning]}}
+    rows = coverage_rows(workflow, outline, content)
 
     assert len(rows) == 1
     assert rows[0]["verify_warnings"] == []

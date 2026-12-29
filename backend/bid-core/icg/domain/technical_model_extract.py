@@ -132,10 +132,19 @@ def _cross_score_item_conflict(left: dict, right: dict) -> bool:
     return bool(left_item and right_item and left_item != right_item)
 
 
-def _merge_duplicate(entry: dict, item: dict, result: dict) -> None:
+def _merge_duplicate(entry: dict, item: dict, result: dict, *, page: int, quote: str) -> None:
     """同一事项在需求和评分里各出现一次时，保留一条并补上评分项名、分值与评分标准。"""
     if entry["role"] != "response_mount" or str(item.get("role") or "response_mount") != "response_mount":
         return
+    original_source = {"page": entry["page"], "quote": entry["quote"], "kind": entry["kind"]}
+    incoming_source = {"page": page, "quote": quote, "kind": item.get("kind") or "spec"}
+    sources = entry.setdefault("sources", [original_source])
+    if incoming_source not in sources:
+        sources.append(incoming_source)
+    if item.get("kind") == "scoring" and _valid_score(item.get("score")) and not _valid_score(entry.get("score")):
+        # Scoring identity must refer to the verified scoring span, rather
+        # than the duplicate requirement prose; retain both as evidence.
+        entry["page"], entry["quote"] = page, quote[:400]
     if item.get("kind") == "scoring" and entry["kind"] != "scoring":
         result[LIST_OF_ROLE[("response_mount", entry["kind"])]] -= 1
         if item.get("score") not in (None, ""):
@@ -720,7 +729,7 @@ def extract_with_model(pages: list[str], model: Any, on_chunk=None) -> dict[str,
     from icg.infra.openai_model import EXTRACT_CALL, call_with_profile
 
     seen: dict[str, dict] = {}
-    seen_scoring_keys: set[tuple[str, str]] = set()
+    seen_scoring_keys: set[tuple] = set()
     chunks = build_extract_windows(pages)
     total = len(chunks)
     timeouts = 0
@@ -828,12 +837,14 @@ def extract_with_model(pages: list[str], model: Any, on_chunk=None) -> dict[str,
         for item in _payload_items(payload):
             text = str(item.get("text") or "").strip()
             score_item_name = str(item.get("score_item") or "").strip()
+            quote = str(item.get("quote") or text).strip()
+            exact_page = resolve_quote_page(pages, quote, page_no, item.get("page"))
             if str(item.get("kind") or "") == "scoring" and score_item_name:
                 compact_text = __import__("re").sub(r"\s+", "", text)
                 if compact_text.startswith("的"):
                     text = score_item_name
                     item = {**item, "text": text}
-                score_key = (score_item_name, str(item.get("score") or ("point:" + text)))
+                score_key = (score_item_name, str(item.get("score") or ("point:" + text)), item.get("volume"), exact_page, re.sub(r"\s+", "", quote))
                 if score_key in seen_scoring_keys:
                     continue
                 seen_scoring_keys.add(score_key)
@@ -844,7 +855,22 @@ def extract_with_model(pages: list[str], model: Any, on_chunk=None) -> dict[str,
             if not key:
                 continue
             existing = None
-            for old, candidate in seen.items():
+            for candidate in seen.values():
+                old = _matter_key(str(candidate.get("text") or ""))
+                if candidate.get("kind") == item.get("kind") == "scoring":
+                    same_source = (candidate.get("page") == exact_page
+                                   and candidate.get("volume") == item.get("volume")
+                                   and re.sub(r"\s+", "", str(candidate.get("quote") or "")) == re.sub(r"\s+", "", quote))
+                    if not same_source:
+                        continue
+                    # A point and its own scored representative with the
+                    # same matter text are one obligation; peers with
+                    # distinct scoring spans must remain separate.
+                    if candidate.get("score") != item.get("score") and not (
+                        key == old and candidate.get("score_item") == item.get("score_item")
+                        and (candidate.get("score_point") or item.get("score_point"))
+                    ):
+                        continue
                 if key == old:
                     if _cross_score_item_conflict(candidate, item):
                         continue
@@ -861,7 +887,7 @@ def extract_with_model(pages: list[str], model: Any, on_chunk=None) -> dict[str,
                 existing = candidate
                 break
             if existing is not None:
-                _merge_duplicate(existing, item, result)
+                _merge_duplicate(existing, item, result, page=exact_page, quote=quote)
                 continue
             role = str(item.get("role") or "response_mount").strip()
             if role not in ("response_mount", "rejection_constraint"):
@@ -881,7 +907,7 @@ def extract_with_model(pages: list[str], model: Any, on_chunk=None) -> dict[str,
             if _valid_score(entry.get("score")):
                 entry["score_point"] = False
             result["items"].append(entry)
-            seen[key] = entry
+            seen[(key, len(result["items"]))] = entry
             if not (role == "response_mount" and kind == "scoring" and item.get("score") in (None, "")):
                 result[LIST_OF_ROLE[(role, kind)]] += 1
     result["timeout_count"] = timeouts
@@ -909,6 +935,7 @@ def clauses_from_model(payload: dict[str, Any]) -> list[TechnicalClause]:
             extract_source="model",
             role=item.get("role") or "response_mount",
             extra=extra,
+            sources=list(item.get("sources") or []),
         ))
     return found
 

@@ -68,11 +68,11 @@ def migrate_outline_content(
         for item in previous_headings
         if item.get("task_id")
     }
-    old_by_title = {
-        _outline_title_key(str(item.get("title") or "")): item
-        for item in previous_headings
-        if item.get("title")
-    }
+    old_by_title: dict[str, list[dict]] = {}
+    for item in previous_headings:
+        if item.get("title"):
+            old_by_title.setdefault(_outline_title_key(str(item.get("title") or "")), []).append(item)
+    claiming_task_ids = {str(item["task_id"]) for item in cleaned if item.get("task_id")}
     carried = [dict(item) for item in carried_orphans or [] if isinstance(item, dict) and str(item.get("body") or "").strip()]
     carried_by_title: dict[str, list[int]] = {}
     for index, item in enumerate(carried):
@@ -91,9 +91,17 @@ def migrate_outline_content(
     preserved: dict[str, str] = {}
     for item in cleaned:
         title_key = _outline_title_key(str(item.get("title") or ""))
-        source = old_by_task.get(str(item.get("task_id") or "")) or old_by_title.get(title_key)
+        source = old_by_task.get(str(item.get("task_id") or ""))
+        if source is None:
+            # A split preserves the former task id on one child. The ancestor
+            # may retain its title, but must not copy the same text again.
+            candidates = [candidate for candidate in old_by_title.get(title_key, [])
+                          if str(candidate.get("task_id") or "") not in claiming_task_ids
+                          and _outline_source_key(candidate) not in matched_sources]
+            if len(candidates) == 1:
+                source = candidates[0]
         body = ""
-        if source:
+        if source and _outline_source_key(source) not in matched_sources:
             matched_sources.add(_outline_source_key(source))
             body = body_for(source)
         if not _substantive_outline_body(body):
@@ -420,7 +428,14 @@ def _fill_technical_outline(state: Any, project_id: str, workflow: dict) -> None
     chapter = _chapter(state, project_id, title)
     previous = (workflow.get("technical_outline") or {}).get("text") or ""
     current = chapter.content or ""
+    old_outline = workflow.get("technical_outline") or {}
+    orphans = list(old_outline.get("orphaned_content") or [])
     if current.strip() and current != previous:
+        # The same migration path is used by the asynchronous orchestrator.
+        # Without it the direct planner could publish new headings over old text.
+        migration = migrate_outline_content(current, old_outline, headings, text, carried_orphans=orphans)
+        chapter.content = migration["text"]
+        orphans = migration["orphaned_content"]
         pending = list(workflow.get("needs_regeneration") or [])
         if chapter.id not in pending:
             pending.append(chapter.id)
@@ -440,6 +455,7 @@ def _fill_technical_outline(state: Any, project_id: str, workflow: dict) -> None
         "outline_mode": workflow.get("outline_mode") or "topic",
         "outline_mode_reason": workflow.get("outline_mode_reason") or "",
         "headings": headings,
+        "orphaned_content": orphans,
         "plan_validation": plan["validation"],
         "outline_source": workflow.get("outline_source") or "rule",
         "tree_model_failed": bool(workflow.get("tree_model_failed")),
@@ -465,13 +481,8 @@ def _mountable_clauses(workflow: dict) -> list[dict]:
 def unassigned_pool(workflow: dict, headings: list[dict] | None = None) -> list[dict]:
     """返回当前目录中尚未挂载的评分点与技术要求（未挂载池）。"""
     items = headings if headings is not None else ((workflow.get("technical_outline") or {}).get("headings") or [])
-    mounted: set[str] = set()
-    for item in items:
-        if item.get("requirement_id"):
-            mounted.add(str(item["requirement_id"]))
-        for rid in item.get("requirement_ids") or []:
-            if rid:
-                mounted.add(str(rid))
+    from icg.domain.technical_scope import primary_requirement_ids
+    mounted = primary_requirement_ids(items)
     out: list[dict] = []
     for row in _mountable_clauses(workflow):
         rid = str(row.get("id") or "")
@@ -500,7 +511,7 @@ def uncovered(state: Any, project_id: str, workflow: dict) -> list[dict]:
       挂载计入 linked（用户在编辑台删掉标题行 → 该节条款重新算缺失，保留原意）；
     - missing = 可挂载条款（technical_scope 唯一口径）中 id 不在 linked 的行。
     """
-    from icg.domain.technical_scope import linked_requirement_ids
+    from icg.domain.technical_scope import primary_requirement_ids
     outline = workflow.get("technical_outline") or {}
     chapter = state.chapters.get(outline.get("chapter_id") or "")
     content = chapter.content if chapter is not None else ""
@@ -508,14 +519,14 @@ def uncovered(state: Any, project_id: str, workflow: dict) -> list[dict]:
     clauses = _mountable_clauses(workflow)
     headings = outline.get("headings") or []
     if content.strip() == stored and stored:
-        linked = linked_requirement_ids(headings)
+        linked = primary_requirement_ids(headings)
         return [row for row in clauses if str(row.get("id") or "") not in linked]
     content_lines = {line.strip() for line in (content or "").splitlines() if line.strip()}
     surviving = [
         item for item in headings
         if f"{item.get('number')} {item.get('title')}".strip() in content_lines
     ]
-    linked = linked_requirement_ids(surviving)
+    linked = primary_requirement_ids(surviving)
     return [row for row in clauses if str(row.get("id") or "") not in linked]
 
 
@@ -555,7 +566,7 @@ def _sync_response_tasks(workflow: dict, headings: list[dict], chapter_id: str) 
         item["requirement_id"] = rids[0] if rids else None
         old = existing_tasks.get(candidate_tid)
         default_points = [
-            str((reqs.get(rid) or {}).get("extracted_summary") or (reqs.get(rid) or {}).get("text") or "")[:60]
+            str((reqs.get(rid) or {}).get("extracted_summary") or (reqs.get(rid) or {}).get("text") or "")
             for rid in rids if reqs.get(rid)
         ]
         if old is not None and set(old.get("requirement_ids") or []) == set(rids):
@@ -720,7 +731,12 @@ def replace_outline(state: Any, project_id: str, workflow: dict, headings: list[
     ]
     validation = validate_plan(rows, validation_tasks, cleaned)
     from icg.domain.technical_blueprint import attach_outline_warnings
+    from icg.domain.outline_capacity import capacity_diagnostics
     validation = attach_outline_warnings(validation, cleaned)
+    validation["capacity"] = capacity_diagnostics(workflow, cleaned, list((workflow.get("response_tasks") or {}).values()))
+    if not validation["capacity"]["passed"]:
+        validation.setdefault("issues", []).append("目录挂载容量不足或存在重复主响应")
+        validation["passed"] = False
     workflow["plan_validation"] = validation
     workflow["technical_outline"] = {
         "title": chapter.title,
@@ -776,11 +792,13 @@ def confirm_directory(
     # 绝不静默以 0 评分点进入写作；人工显式确认后放行。
     if workflow.get("scoring_extract_missing") and not acknowledge_scoring_missing:
         audit = workflow.get("scoring_extract_audit") or {}
+        catalog_audit = workflow.get("scoring_catalog_audit") or {}
         raise DomainError(
             409,
             "SCORING_EXTRACT_MISSING",
-            "原文含评标/评分章节但评分项未能抽出（已尝试模型定向兜底），请重新解析或显式确认后继续。",
-            {"signal_pages": list(audit.get("signal_pages") or []), "scoring_extract_audit": audit},
+            "评分原文覆盖不完整或存在待核验分值，请重新解析或显式确认后仅继续内部草稿。",
+            {"signal_pages": list(audit.get("signal_pages") or []), "scoring_extract_audit": audit,
+             "scoring_catalog_audit": catalog_audit},
         )
 
     headings = list(outline.get("headings") or [])
@@ -811,7 +829,7 @@ def confirm_directory(
 
             current_headings = [dict(h) for h in (outline.get("headings") or [])]
             tasks = list((workflow.get("response_tasks") or {}).values())
-            auto_mount_remaining(workflow, current_headings, tasks, cap_share=1.0)
+            auto_mount_remaining(workflow, current_headings, tasks)
             chapter = replace_outline(state, project_id, workflow, current_headings, outline.get("title"))
             outline = workflow.get("technical_outline") or {}
             pool = unassigned_pool(workflow, outline.get("headings") or [])
@@ -826,6 +844,22 @@ def confirm_directory(
                 details,
             )
 
+    from icg.domain.outline_capacity import capacity_diagnostics
+    capacity = capacity_diagnostics(workflow, outline.get("headings") or [],
+                                    list((workflow.get("response_tasks") or {}).values()))
+    if not capacity["passed"]:
+        raise DomainError(
+            409, "MATRIX_MAPPING_MISSING",
+            "目录挂载容量不足或存在重复主响应，请拆分超载章节或修正挂载后再确认。",
+            {"capacity": capacity},
+        )
+    # Persist the capacity contract consumed by the actual generation prompt
+    # guard; a manual re-confirm must not remove that safety check.
+    validation = dict(outline.get("plan_validation") or workflow.get("plan_validation") or {})
+    validation["capacity"] = capacity
+    outline["plan_validation"] = validation
+    workflow["plan_validation"] = validation
+
     from icg.domain.technical_fact_sheet import freeze_global_fact_sheet
     from icg.domain.commitment_ledger import freeze_commitment_ledger
     from icg.domain.evidence_gate import enterprise_materials_view
@@ -833,11 +867,10 @@ def confirm_directory(
     freeze_commitment_ledger(workflow, now=now, materials=enterprise_materials_view(state, project_id, workflow))
     freeze_global_fact_sheet(state, project_id, workflow, now=now)
     stamped = iso_time(now)
-    fingerprint = writing_source_fingerprint(state, project_id, chapter.id)
     saved = {
         "id": chapter.id, "fact_ids": [], "writing_points": "", "target_length": None,
         "confirmed_by": principal.user.id, "confirmed_by_name": principal.user.name,
-        "confirmed_at": stamped, "confirmed_input_fingerprint": fingerprint,
+        "confirmed_at": stamped, "confirmed_input_fingerprint": None,
         "confirmation_pending": False,
     }
     workflow["plan_confirmed"] = True
@@ -855,6 +888,7 @@ def confirm_directory(
         "headings": list(outline.get("headings") or []),
         "confirmed_at": stamped,
     }
+    saved["confirmed_input_fingerprint"] = writing_source_fingerprint(state, project_id, chapter.id)
     return chapter
 
 
@@ -942,6 +976,8 @@ def workspace_fields(state: Any, project_id: str, workflow: dict) -> dict[str, A
             "plan_confirmed": effective_confirmed,
             "plan_confirmed_effective": effective_confirmed,
             "technical_outline": None,
+            "scoring_catalog": workflow.get("scoring_catalog") or [],
+            "scoring_catalog_audit": workflow.get("scoring_catalog_audit") or {},
             "global_fact_sheet": build_global_fact_sheet(state, project_id, workflow),
             "technical_deviation_note": "",
             "technical_needs_review": [],
@@ -975,6 +1011,7 @@ def workspace_fields(state: Any, project_id: str, workflow: dict) -> dict[str, A
         }
     confirmed = bool(
         workflow.get("parse_confirmed") and workflow.get("plan_confirmed") and outline is not None
+        and plan_is_current(state, project_id, str(outline.get("chapter_id") or ""))
         and not outline.get("tree_model_failed") and not workflow.get("outline_mode_refresh_token")
         and workflow.get("outline_reason") != TREE_PENDING
     )
@@ -992,10 +1029,14 @@ def workspace_fields(state: Any, project_id: str, workflow: dict) -> dict[str, A
     from icg.domain.evidence_gate import enterprise_materials_view
     materials = enterprise_materials_view(state, project_id, workflow)
     releases = workflow.get("check_releases") or {}
+    from icg.domain.input_snapshot import project_input_fingerprint
+    release_fingerprint = project_input_fingerprint(state, project_id) if releases else None
     redline_board = (
-        build_redline_board(workflow, outline, content, materials=materials, releases=releases)
+        build_redline_board(workflow, outline, content, materials=materials, releases=releases, release_fingerprint=release_fingerprint)
         if stored else build_redline_board(workflow, {}, "")
     )
+    from icg.domain.technical_verifier import effective_verify_warnings
+    warnings = effective_verify_warnings(workflow, content, outline or {}) if stored else {}
     filtered_clause_rows = []
     for row in (workflow.get("requirements") or {}).values():
         scope = str(row.get("requirement_scope") or "")
@@ -1023,11 +1064,14 @@ def workspace_fields(state: Any, project_id: str, workflow: dict) -> dict[str, A
         "technical_kb": dataset_presence(state, company_id, workflow),
         # ISSUE-083 PR-3：质量 8 条用户面退役；字段保留一个版本，恒为 null。
         "technical_quality": None,
-        "response_tasks": list((workflow.get("response_tasks") or {}).values()) if stored else [],
+        "response_tasks": [{**task, "verify_warnings": warnings.get(str(task.get("task_id") or ""), [])}
+                           for task in (workflow.get("response_tasks") or {}).values()] if stored else [],
         "coverage_rows": coverage_rows(workflow, outline, content) if stored else [],
         "redline_board": redline_board,
         "filtered_clause_rows": filtered_clause_rows,
         "tender_digest": workflow.get("tender_digest"),
+        "scoring_catalog": workflow.get("scoring_catalog") or [],
+        "scoring_catalog_audit": workflow.get("scoring_catalog_audit") or {},
         "plan_validation": (stored or {}).get("plan_validation") or workflow.get("plan_validation"),
         "technical_rag_audit": public_rag_audit(workflow),
         "tender_index": public_tender_index(workflow.get("tender_index")),

@@ -34,8 +34,11 @@ def test_commitment_percent_supported_by_tender_ok():
 
 def test_t3_blocked_but_tender_quote_allowed():
     body = "本承诺不可撤销。[标: 投标人所作承诺不可撤销，自开标起生效]"
-    hits = legal_t3_hits(body, workflow=_wf())
+    wf = _wf()
+    wf["files"]["f"]["pages"].append({"text": "投标人所作承诺不可撤销，自开标起生效"})
+    hits = legal_t3_hits(body, workflow=wf)
     assert len(hits) == 1 and hits[0]["excerpt"] == "不可撤销"
+    assert len(legal_t3_hits(body, workflow=_wf())) == 2
 
 
 def test_heal_replaces_unsourced_cert_and_percent():
@@ -329,14 +332,16 @@ def test_hit_identity_distinct_and_finalize_partial_release():
         "2 保障措施\n\n本节内容乙，围绕保障措施展开论述。[待人工补充：真实案例] 其余正文。\n"
     )
     chapter = SimpleNamespace(id="c1", project_id="p1", volume="technical", content=content)
-    state = SimpleNamespace(
-        chapters={"c1": chapter}, library={},
-        projects={"p1": SimpleNamespace(company_id="alpha", deadline="")},
-    )
+    from icg.domain.domain import Chapter, DemoState, Project
+    chapter = Chapter("c1", "p1", "技术", "technical", content)
+    state = DemoState(chapters={"c1": chapter}, projects={"p1": Project("p1", "合成项目", "alpha")})
     wf = {
         "technical_outline": {"chapter_id": "c1"}, "requirements": {}, "checks": {},
         "files": {}, "technical_facts": {"commitment_ledger": {"entries": [], "version": 1}},
     }
+    state.workflows["p1"] = wf
+    from icg.domain.input_snapshot import project_input_fingerprint
+    fingerprint = project_input_fingerprint(state, "p1")
     issues = gate_issues(wf, chapters=[chapter])
     placeholders = [i for i in issues if (i["details"] or {}).get("gate_category") == "placeholder_gap"]
     assert len(placeholders) == 2, placeholders
@@ -345,13 +350,13 @@ def test_hit_identity_distinct_and_finalize_partial_release():
     assert len(set(keys)) == 2, "相同摘录不同命中的 release_key 必须不同"
     assert len(set(ids)) == 2, "相同摘录不同命中的 id 必须不同"
     # 放行第一节命中 → 定稿扫描仍拦截第二节（不连带放行）。
-    wf["check_releases"] = {keys[0]: {"reason": "人工确认第一节占位由商务补齐"}}
+    wf["check_releases"] = {keys[0]: {"reason": "人工确认第一节占位由商务补齐", "fingerprint": fingerprint}}
     with pytest.raises(Exception) as err:
         check_volume_blockers(state, "p1", "technical", wf)
     assert "EVIDENCE_GATE_BLOCKED" in str(getattr(err.value, "code", "") or err.value)
     assert "共 1 项" in str(getattr(err.value, "detail", "") or err.value), "放行一节后仅剩第二节一项拦截"
     # 两节均放行 → 不再拦截。
-    wf["check_releases"] = {key: {"reason": "人工确认"} for key in keys}
+    wf["check_releases"] = {key: {"reason": "人工确认", "fingerprint": fingerprint} for key in keys}
     check_volume_blockers(state, "p1", "technical", wf)
 
 

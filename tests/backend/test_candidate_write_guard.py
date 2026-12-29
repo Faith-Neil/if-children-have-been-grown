@@ -92,6 +92,8 @@ def test_saved_draft_retains_original_fingerprint_and_cannot_commit_after_change
     loaded = client.get(f"/api/chapters/{chapter['id']}", headers=flow.headers).json()
     assert loaded["draft"]["input_fingerprint"] == candidate["input_fingerprint"]
     assert loaded["draft"]["input_fingerprint"] != flow.state()["input_fingerprint"]
+    assert loaded["input_fingerprint"] == flow.state()["input_fingerprint"]
+    assert loaded["input_fingerprint"] != loaded["draft"]["input_fingerprint"]
     before = repository.read()
     response = client.post(f"/api/chapters/{chapter['id']}/versions", headers=flow.headers,
                            json={**payload, "idempotency_key": str(uuid4())})

@@ -38,7 +38,7 @@ _FORBIDDEN = re.compile(r"历史做法|历史标书|负偏离|不满足|无法�
 _ABSOLUTE = re.compile(r"杜绝|完全避免|无中断|确保不发生")
 _OBLIGATION = re.compile(r"违约|赔偿|保密|损失|责任|泄漏|泄露")
 _SERVICE_EVIDENCE = re.compile(r"巡检|复盘|优化|评估|报告|会议|演练|响应|审计|更换|诊断|热线|电话|每月|每季度|\d|项目总监|工程师")
-_PROMPT_VERSION = "t30-deviation-v10-calendar-grounding"
+_PROMPT_VERSION = "rc4-grounded-v11"
 
 
 
@@ -191,7 +191,12 @@ def _grounded_response(candidate: str, clause: str, body: str) -> bool:
     """Only accept facts supported by the same structured obligation in the section."""
     from icg.domain.metric_slots import sla_slots
     from icg.domain.technical_constraint_coverage import action_hits, feature_tokens
-    from icg.domain.technical_volume import _core_response_match, _GENERIC_ACTIONS
+    from icg.domain.technical_volume import _core_response_match, _GENERIC_ACTIONS, _response_units, _unresolved_response_text
+    # Only bidder-facing response units may support a new distilled sentence.
+    # In particular, a requirement cell or a negative/placeholder claim is not evidence.
+    body = "。".join(unit["response"] for unit in _response_units(body))
+    if _unresolved_response_text(candidate):
+        return False
     if not (_core_response_match(clause, body) and _core_response_match(clause, candidate)
             and _core_response_match(candidate, body)):
         return False

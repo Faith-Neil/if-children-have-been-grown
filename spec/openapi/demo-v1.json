@@ -60359,6 +60359,30 @@
             "description": "技术分册按教程抽出的条款；同一件事只有一行",
             "default": false
           },
+          "scoring_volume": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scoring Volume",
+            "description": "评分分类 technical/business/price；区别于物理卷 volume"
+          },
+          "source_span_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Span Id",
+            "description": "评分清册稳定源行标识"
+          },
           "response_origin": {
             "type": "string",
             "enum": [
@@ -64053,6 +64077,31 @@
           "quote": {
             "type": "string",
             "title": "Quote"
+          },
+          "source_span_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Span Id",
+            "description": "评分表源行稳定身份"
+          },
+          "scoring_physical_row": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scoring Physical Row",
+            "description": "原始评分表行/列定位"
           }
         },
         "additionalProperties": true,
@@ -64892,6 +64941,22 @@
             "title": "Auto Mounted Ids",
             "description": "初始编目确定性自动挂载归入本节的条款（允许用户可选微调）"
           },
+          "constraint_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Constraint Ids",
+            "description": "节引用的约束，不计作重复主响应"
+          },
+          "digest_refs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Digest Refs",
+            "description": "实际挂载的清单编号"
+          },
           "rendering_genre": {
             "type": "string",
             "enum": [
@@ -65324,6 +65389,40 @@
             },
             "type": "array",
             "title": "Top"
+          },
+          "product_scope": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Product Scope",
+            "description": "当前小节经本标可信资产约束后的适用产品"
+          },
+          "product_scope_mode": {
+            "type": "string",
+            "title": "Product Scope Mode",
+            "default": ""
+          },
+          "product_scope_reason": {
+            "type": "string",
+            "title": "Product Scope Reason",
+            "default": ""
+          },
+          "consumed_handles": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "object",
+            "title": "Consumed Handles",
+            "description": "最终 Prompt 实际保留的来源句柄及字符数"
+          },
+          "prompt_consumed_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Prompt Consumed Counts"
           }
         },
         "additionalProperties": true,
@@ -68363,6 +68462,21 @@
             ],
             "title": "Tender Digest",
             "description": "三张清单：tech、scoring、rejection，带编号与原文页码"
+          },
+          "scoring_catalog": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Scoring Catalog",
+            "description": "技术、商务、价格原始评分行清册（独立于技术目录）"
+          },
+          "scoring_catalog_audit": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Scoring Catalog Audit",
+            "description": "评分源行与分数核对：文件级观察值、声明总分、未解析行、冲突及 incomplete"
           },
           "plan_validation": {
             "anyOf": [

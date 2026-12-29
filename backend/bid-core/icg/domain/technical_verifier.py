@@ -587,7 +587,7 @@ def _registered_stack_corpus(workflow: dict) -> str:
     return "\n".join(parts).lower()
 
 
-def _stack_warnings(body: str, workflow: dict) -> list[str]:
+def _stack_warnings(body: str, workflow: dict, section: dict | None = None) -> list[str]:
     from icg.domain.technical_fact_prefill import find_stack_terms, registered_stack, split_stack_token, stack_entailed, unregistered_version
     registered = registered_stack(workflow)
     unknown: list[str] = []
@@ -604,6 +604,14 @@ def _stack_warnings(body: str, workflow: dict) -> list[str]:
         warnings.append("出现本标未登记技术栈：" + "、".join(unknown[:6]))
     if bad_versions:
         warnings.append("出现未登记软件版本号：" + "、".join(bad_versions[:6]))
+    if section:
+        from icg.domain.technical_rag_consume import _product_target, _product_markers
+        entry = {"title": section.get("title"), "path": section.get("path"),
+                 "own_points": [str(r.get("text") or r.get("extracted_summary") or "") for r in section.get("rows") or []]}
+        target, vocabulary = _product_target(entry, workflow)
+        foreign = _product_markers(body, vocabulary) - target
+        if target and foreign:
+            warnings.append("疑似跨章节产品事实：" + "、".join(sorted(foreign)[:6]))
     return warnings
 
 
@@ -765,7 +773,7 @@ def verify_sections(workflow: dict | None, sections: list[dict]) -> dict[str, An
         warnings.extend(_headcount_section_conflicts(body))
         warnings.extend(_team_capacity_conflicts(body, sheet))
         warnings.extend(_case_year_conflicts(body, sheet))
-        warnings.extend(_stack_warnings(body, wf))
+        warnings.extend(_stack_warnings(body, wf, sec))
         warnings.extend(_scoring_gaps(body, sec.get("rows") or []))
         warnings.extend(_clause_reference_warnings(body, clause_texts))
         warnings.extend(_leak_warnings(body, wf))
@@ -915,7 +923,7 @@ def _rows_for_leaf(workflow: dict, leaf: dict) -> list[dict]:
 
 def _verification_sections(workflow: dict, content: str, outline: dict) -> list[dict]:
     from icg.domain.technical_volume import section_body, outline_heading_markers
-    from icg.domain.technical_volume import _leaves
+    from icg.domain.technical_volume import _leaves, _breadcrumb
 
     markers = outline_heading_markers(outline)
     sections: list[dict] = []
@@ -925,6 +933,7 @@ def _verification_sections(workflow: dict, content: str, outline: dict) -> list[
         sections.append({
             "key": key,
             "title": leaf.get("title") or "",
+            "path": _breadcrumb(leaf, outline),
             "body": body,
             "rows": _rows_for_leaf(workflow, leaf),
         })

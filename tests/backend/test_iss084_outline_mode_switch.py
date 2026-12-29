@@ -157,3 +157,31 @@ def test_outline_mode_switch_preserves_unmatched_written_body_through_confirm(cl
     assert written_sentence in stored_chapter.content
     assert written_sentence not in stored_outline["text"]  # outline.text 保持纯骨架，后续重建才不会把正文误判成可覆盖骨架
     assert not any(written_sentence in str(item.get("body") or "") for item in restored_outline.get("orphaned_content") or [])
+
+
+def test_failed_switch_keeps_actual_mode_and_persists_independent_digest(client, monkeypatch):
+    flow = ProjectFlow(client).ready()
+    chapter = _seed_technical_scoring(client, flow)
+    repository = client.app.state.service.repository
+    from icg.domain import technical_digest_outline
+
+    def fail(draft):
+        draft["tree_model_failed"] = True
+        draft["outline_reason"] = "合成目录规划失败"
+        draft["outline_model_error"] = {
+            "stage": "mount", "requested_mode": "scoring_mirror",
+            "selected_mode": "scoring_mirror", "selection_reason": "",
+        }
+        return {"headings": [], "tasks": []}
+
+    monkeypatch.setattr(technical_digest_outline, "plan_technical_outline", fail)
+    flow.write("/plan", _mode_payload(flow, chapter, "scoring_mirror"))
+    workflow = repository.read().workflows[flow.id]
+    assert workflow["technical_outline"]["outline_mode"] == "topic"
+    assert workflow["outline_mode"] == "topic"
+    assert workflow["outline_mode_preference"] == "scoring_mirror"
+    assert workflow["outline_model_error"]["selected_mode"] == "scoring_mirror"
+    assert workflow["outline_model_error"]["selection_reason"] == ""
+    assert workflow["plan_confirmed"] is False
+    assert any(group["item"] == "运维服务方案" for group in workflow["tender_digest"]["scoring"])
+    assert workflow["scoring_catalog"]

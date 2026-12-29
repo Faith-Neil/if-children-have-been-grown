@@ -96,7 +96,9 @@ def test_missing_refs_go_to_unassigned_pool_not_fallback_chapter():
     ]}, ensure_ascii=False)
     mounts = json.dumps({"mounts": [{"node": "1.1", "refs": ["T-01", "T-02"]}]}, ensure_ascii=False)
     workflow = _workflow()
-    # 3 条漏 1 条=33% 漏挂比例；MIN_MOUNT_RATIO 0.6 → 2/3=66% 接受，残余进池
+    # 3 条漏 1 条=33% 漏挂比例；MIN_MOUNT_RATIO 0.6 → 2/3=66% 接受。
+    # 无词面/主题/同源证据时，真正未挂载才进池；已自动挂载不可残留假缺失。
+    workflow["requirements"]["r3"].update(text="液体密度计读数校准", source={"page": 99, "quote": "液体密度计读数校准"})
     plan = plan_technical_outline(workflow, FakeModel([skeleton, mounts, mounts, mounts]))
     titles = [h["title"] for h in plan["headings"]]
     assert "其他服务承诺" not in titles

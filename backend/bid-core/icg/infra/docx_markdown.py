@@ -41,7 +41,15 @@ def runs(text: str) -> list[tuple[str, bool]]:
     text = re.sub(r"</?u>", "", text, flags=re.IGNORECASE)
 
     def clean(fragment: str) -> str:
-        return _LEFTOVER.sub(lambda m: m.group(1) or m.group(2), fragment)
+        # Use the same technical wildcard grammar as the export sanitizer.
+        from icg.domain.export_sanitizer import _technical_wildcard
+        def preserve(match: re.Match) -> str:
+            if match.group(2) is not None:
+                return match.group(2)
+            if _technical_wildcard(fragment, match.start(), match.start() + 1) or _technical_wildcard(fragment, match.end() - 1, match.end()):
+                return match.group(0)
+            return match.group(1)
+        return _LEFTOVER.sub(preserve, fragment)
 
     out, last = [], 0
     for match in _BOLD.finditer(text):

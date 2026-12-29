@@ -350,6 +350,8 @@ class Source(ResponseBody):
     file_id: str
     page: int
     quote: str
+    source_span_id: str | None = Field(default=None, description="评分表源行稳定身份")
+    scoring_physical_row: dict[str, Any] | None = Field(default=None, description="原始评分表行/列定位")
 
 
 class FormColumnSpec(ResponseBody):
@@ -457,6 +459,8 @@ class Requirement(ResponseBody):
     amends: str | None = Field(default=None, description="补遗条目修改的原条款")
     source_stale: str | None = Field(default=None, description="重新解析后原句在新文字里找不到，请对照原件核对")
     technical_clause: bool = Field(default=False, description="技术分册按教程抽出的条款；同一件事只有一行")
+    scoring_volume: str | None = Field(default=None, description="评分分类 technical/business/price；区别于物理卷 volume")
+    source_span_id: str | None = Field(default=None, description="评分清册稳定源行标识")
     response_origin: Literal["", "history", "model", "retrieval_failed", "draft_failed", "no_evidence", "awaiting_generation", "generation_distilled", "manual"] = ""
     history_filename: str = ""
     history_quote: str = ""
@@ -1008,6 +1012,8 @@ class TechnicalHeading(ResponseBody):
     task_id: str | None = None
     requirement_ids: list[str] = Field(default_factory=list)
     auto_mounted_ids: list[str] = Field(default_factory=list, description="初始编目确定性自动挂载归入本节的条款（允许用户可选微调）")
+    constraint_ids: list[str] = Field(default_factory=list, description="节引用的约束，不计作重复主响应")
+    digest_refs: list[str] = Field(default_factory=list, description="实际挂载的清单编号")
     rendering_genre: RenderingGenre = Field(default="narrative", description="节体裁：叙述、承诺函、偏离表或结构化表格")
     form_template_id: str | None = Field(default=None, description="关联的招标形式要求模板 ID")
     scoring_item_id: str | None = Field(default=None, description="对应评分项标识（如 S-02 或 S-02.1）")
@@ -1212,6 +1218,11 @@ class TechnicalRagAuditRow(ResponseBody):
     material_hits: int = 0
     skip_reason: str = ""
     top: list[dict[str, Any]] = Field(default_factory=list)
+    product_scope: list[str] = Field(default_factory=list, description="当前小节经本标可信资产约束后的适用产品")
+    product_scope_mode: str = ""
+    product_scope_reason: str = ""
+    consumed_handles: dict[str, dict[str, Any]] = Field(default_factory=dict, description="最终 Prompt 实际保留的来源句柄及字符数")
+    prompt_consumed_counts: dict[str, int] = Field(default_factory=dict)
 
 
 class TechnicalQualitySectionHit(ResponseBody):
@@ -1349,6 +1360,8 @@ class Workspace(ResponseBody):
     form_compliance_checklist: list[dict[str, Any]] = Field(default_factory=list, description="ISSUE-084：商务/封装类形式要求检查清单（不塞入技术卷）")
     filtered_clause_rows: list[FilteredClauseRow] = Field(default_factory=list, description="已过滤的非技术/残句条款只读查阅区")
     tender_digest: dict[str, Any] | None = Field(default=None, description="三张清单：tech、scoring、rejection，带编号与原文页码")
+    scoring_catalog: list[dict[str, Any]] = Field(default_factory=list, description="技术、商务、价格原始评分行清册（独立于技术目录）")
+    scoring_catalog_audit: dict[str, Any] = Field(default_factory=dict, description="评分源行与分数核对：文件级观察值、声明总分、未解析行、冲突及 incomplete")
     plan_validation: dict[str, Any] | None = Field(default=None, description="生成计划确定性校验结果")
     technical_rag_audit: list[TechnicalRagAuditRow] = Field(default_factory=list, description="分节检索审计")
     tender_index: TenderIndexStatus | None = Field(default=None, description="本标索引状态，不含页正文")

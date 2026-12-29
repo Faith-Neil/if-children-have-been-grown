@@ -194,6 +194,7 @@ def test_env():
             "writing_points": "1. 总体设计规范\n2. 详细技术实现\n3. 应急运维保障",
             "target_length": 800,
             "confirmed_at": now_iso,
+            "confirmed_by": "alpha-manager",
             "evidence": [state.library[ev_id]],
             "retrieved_evidence": [
                 {
@@ -207,7 +208,6 @@ def test_env():
             "requirements": [wf["requirements"]["req-arch"] if cid == "ch-tech-01" else wf["requirements"]["req-letter"]],
         }
         wf["writing_plan"]["chapters"][cid] = plan_obj
-        plan_obj["confirmed_input_fingerprint"] = writing_source_fingerprint(state, "alpha-project", cid)
 
     # 设置分册负责人与团队
     state.project_teams["alpha-project"] = {
@@ -233,6 +233,10 @@ def test_env():
             },
         },
     }
+
+    # Confirmation binds a real authorized confirmer and the installed project team.
+    for cid, plan_obj in wf["writing_plan"]["chapters"].items():
+        plan_obj["confirmed_input_fingerprint"] = writing_source_fingerprint(state, "alpha-project", cid)
 
     repo = MemoryRepository(state)
     demo = DemoService(

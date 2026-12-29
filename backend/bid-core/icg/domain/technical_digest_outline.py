@@ -31,7 +31,7 @@ SKELETON_SYSTEM = (
     "投标有效期、保证金、报价、格式装订等商务/资格/格式条款不得写成技术目录章节。"
     "若给出编制顺序，一级标题按它排。禁止编造清单外的服务和指标。"
     "首个叶子节为项目理解与总体服务架构，是全书唯一的背景综述；"
-    "同一主题（巡检、故障应急、人员团队、交付验收、培训、安全）只设一个叶子节；"
+    "同一主题优先成章；密集主题允许按来源子主题拆出多个实施小节，不得合并互不相关的强制要点；"
     "常规运维类目录叶子节总数宜为10～14个，条款特别多时可适当增加。"
 )
 # 阶段二：把全部清单编号挂到骨架叶子。全量、均衡、不重复、不遗漏。
@@ -401,6 +401,26 @@ def _normalize_mounts(raw_mounts: Any, skeleton: list[dict], index: dict[str, li
     return mounts, sorted(set(problems))
 
 
+def narrative_digest(workflow: dict, digest: dict) -> dict:
+    """Only mounted narrative obligations enter the plan, not the all-volume score catalog."""
+    from icg.domain.technical_scope import mount_candidates
+    from icg.domain.scoring_mirror_outline import technical_scoring_items
+
+    rows = workflow.get("requirements") or {}
+    mountable = {str(row["id"]) for row in mount_candidates(workflow) if row.get("id")}
+
+    def eligible(ref: dict) -> bool:
+        rid = str(ref.get("requirement_id") or "")
+        return not rid or rid not in rows or rid in mountable
+
+    groups = []
+    for item in technical_scoring_items(digest):
+        item.pop("_source_order", None)
+        item["points"] = [point for point in item.get("points") or [] if eligible(point)]
+        groups.append(item)
+    return {**digest, "tech": [item for item in digest.get("tech") or [] if eligible(item)], "scoring": groups}
+
+
 def _expected_refs(digest: dict) -> list[str]:
     expected = [item["id"] for item in digest.get("tech") or []]
     for group in digest.get("scoring") or []:
@@ -621,7 +641,7 @@ def _points_for_refs(refs: list[str], digest: dict, index: dict[str, list[str]])
                 expanded = [point["id"] for point in group["points"]]
                 break
         for leaf_ref in expanded:
-            text = _digest_text(digest, leaf_ref)[:60]
+            text = _digest_text(digest, leaf_ref)
             if text:
                 points.append({"text": text, "refs": [leaf_ref]})
             for rid in index.get(leaf_ref) or []:
@@ -634,10 +654,31 @@ def build_from_mounts(workflow: dict, digest: dict, skeleton: list[dict], mounts
     """骨架 + 全量挂载 → 目录任务/标题。漏挂编号只进校验与未挂载池，绝不倾倒兜底章。"""
     from icg.domain.technical_response_plan import validate_plan
 
+    digest = narrative_digest(workflow, digest)
     index = digest_index(digest)
     expected = _expected_refs(digest)
-    mounted_refs = sorted({ref for refs in mounts.values() for ref in refs})
-    missing_refs = [ref for ref in expected if ref not in mounted_refs]
+    normalized_mounts: dict[str, list[str]] = {}
+    owner_by_rid: dict[str, str] = {}
+    seen_refs: set[str] = set()
+    leaf_numbers = {node["number"] for node in skeleton if node.get("leaf") and
+                    str(node.get("rendering_genre") or "narrative") not in ("commitment_letter", "deviation_table")}
+    for number, refs in mounts.items():
+        if number not in leaf_numbers:
+            continue
+        for ref in refs:
+            for key in _expand_refs(ref, index):
+                if key in seen_refs:
+                    continue
+                rids = index.get(key) or []
+                owners = {owner_by_rid[rid] for rid in rids if rid in owner_by_rid}
+                if len(owners) > 1:
+                    continue  # conflicting group cannot pretend to be a single response
+                destination = next(iter(owners), number)
+                normalized_mounts.setdefault(destination, []).append(key)
+                seen_refs.add(key)
+                for rid in rids:
+                    owner_by_rid[rid] = destination
+    mounts = normalized_mounts
     reqs = workflow.get("requirements") or {}
     rejection_ids = [
         row["id"] for row in reqs.values()
@@ -686,8 +727,15 @@ def build_from_mounts(workflow: dict, digest: dict, skeleton: list[dict], mounts
         heading for heading in headings
         if str(heading.get("rendering_genre") or "narrative") not in ("commitment_letter", "deviation_table")
     ]
-    auto = auto_mount_remaining(workflow, mountable_headings, tasks)
-    missing_rids = sorted({rid for ref in missing_refs for rid in (index.get(ref) or [])})
+    auto = auto_mount_remaining(workflow, mountable_headings, tasks, for_capacity_reflow=True)
+    from icg.domain.outline_capacity import fit_capacity
+    headings, tasks, capacity = fit_capacity(workflow, headings, tasks, digest)
+    from icg.domain.technical_scope import primary_requirement_ids
+    actual_rids = primary_requirement_ids(headings)
+    actual_refs = {ref for task in tasks for ref in task.get("digest_refs") or []}
+    missing_refs = [ref for ref in expected if ref not in actual_refs and (
+        not index.get(ref) or not set(index[ref]) <= actual_rids
+    )]
     rows = [
         row for row in reqs.values()
         if row.get("technical_clause") and row.get("status") != "rejected" and not row.get("merged_into")
@@ -700,7 +748,13 @@ def build_from_mounts(workflow: dict, digest: dict, skeleton: list[dict], mounts
         )
     ]
     check = validate_plan(rows, validation_tasks, headings)
-    check["auto_mounted"] = auto["mounted"]
+    # Auto-assignment diagnostics follow renumbered *actual* leaf locations.
+    numbers_by_rid = {rid: heading["number"] for heading in headings for rid in heading.get("requirement_ids") or []}
+    check["auto_mounted"] = [{**entry, "leaf_number": numbers_by_rid.get(entry["rid"], entry["leaf_number"])} for entry in auto["mounted"]]
+    check["capacity"] = capacity
+    if not capacity["passed"]:
+        check["issues"] = list(check.get("issues") or []) + ["目录挂载容量不可行，需拆分或修正超长原始条款"]
+        check["passed"] = False
     if auto["unplaced"]:
         check["auto_unplaced"] = auto["unplaced"]
     from icg.domain.technical_blueprint import attach_outline_warnings
@@ -777,7 +831,7 @@ def _mount_batches(expected: list[str]) -> list[list[str]]:
 
 def _stage_mount(
     workflow: dict, digest: dict, model: Any, skeleton: list[dict], index: dict[str, list[str]],
-    *, discrete_share_cap: bool = False,
+    *, discrete_share_cap: bool = False, fit_capacity: bool = False,
 ) -> tuple[dict[str, list[str]], dict[str, Any] | None]:
     expected = list(dict.fromkeys(_expected_refs(digest)))
     if not expected:
@@ -785,7 +839,7 @@ def _stage_mount(
     batches = _mount_batches(expected)
     leaf_count = sum(1 for node in skeleton if node.get("leaf"))
     cap = leaf_share_cap(leaf_count)
-    limit = _discrete_share_limit(len(expected), cap) if discrete_share_cap else math.floor(len(expected) * cap)
+    limit = _discrete_share_limit(len(expected), cap) if discrete_share_cap else max(1, math.floor(len(expected) * cap))
     diagnostics: list[dict[str, Any]] = []
     candidates: list[dict[str, list[str]]] = []
     last_error: dict[str, Any] | None = None
@@ -880,6 +934,14 @@ def _stage_mount(
             merge(combined, patch)
 
         excess = overloaded(combined)
+        if fit_capacity and not missing:
+            # Semantic assignment is complete. Re-running the same model against
+            # an inherently inadequate fixed skeleton cannot solve feasibility;
+            # the actual plan is expanded and checked in build_from_mounts.
+            diagnostics.append({"stage": "mount", "round": round_no, "phase": "capacity_reflow",
+                                "batch_index": None, "missing_refs": [], "duplicate_refs": [],
+                                "overloaded_leaves": excess, "coverage_ratio": 1.0, "raw_output_excerpt": ""})
+            return combined, None
         if excess:
             moving = [ref for node in excess for ref in combined[node]]
             retained = {node: refs[:] for node, refs in combined.items() if node not in excess}
@@ -912,6 +974,11 @@ def _stage_mount(
         feedback = f"上轮遗留：遗漏编号 {'、'.join(missing)}，超载叶子 {excess}。请按本批清单重跑挂载。"
 
     if candidates:
+        if fit_capacity:
+            ordered = sorted(candidates, key=lambda item: _mount_quality(item, _ref_weights(digest)), reverse=True)
+            merged = _merge_missing_mounts(ordered[0], ordered, expected)
+            if {ref for bucket in merged.values() for ref in bucket} == set(expected):
+                return merged, None
         merged = _select_merged_mounts(
             candidates, expected, _ref_weights(digest), leaf_count, discrete_share_cap=discrete_share_cap,
         )
@@ -930,7 +997,7 @@ def outline_two_stage(workflow: dict, digest: dict, model: Any) -> dict[str, Any
         workflow["_outline_model_error"] = failure
         return None
     index = digest_index(digest)
-    mounts, failure = _stage_mount(workflow, digest, model, skeleton, index)
+    mounts, failure = _stage_mount(workflow, digest, model, skeleton, index, fit_capacity=True)
     if failure is not None:
         workflow["_outline_model_error"] = failure
         return None
@@ -944,6 +1011,8 @@ def outline_two_stage(workflow: dict, digest: dict, model: Any) -> dict[str, Any
 def _failure_reason(record: dict[str, Any] | None) -> str:
     if not record:
         return f"{MODEL_FAILED}。"
+    if record.get("stage") == "capacity":
+        return "目录容量校验失败：挂载数或必答输入超出单节可行预算。请核对原始条款和目录，旧稿仅供参考。"
     stage = "章节骨架" if record.get("stage") == "skeleton" else "要点挂载"
     if record.get("timeout"):
         cause = "模型调用超时"
@@ -960,8 +1029,15 @@ def _failure_reason(record: dict[str, Any] | None) -> str:
     )
 
 
-def _failed_plan(workflow: dict, failure: dict[str, Any] | None) -> dict[str, Any]:
+def _failed_plan(workflow: dict, failure: dict[str, Any] | None, selection: dict | None = None,
+                 requested_mode: str | None = None) -> dict[str, Any]:
     # Keep the visible tree for reference. It cannot be confirmed while this failure is active.
+    # Requested mode is diagnostics; actual mode remains the mode that produced the retained tree.
+    failure = dict(failure or {})
+    if selection:
+        failure.update({"requested_mode": requested_mode, "selected_mode": selection.get("outline_mode"),
+                        "selection_reason": selection.get("outline_mode_reason")})
+    workflow["plan_confirmed"] = False
     workflow["outline_source"] = workflow.get("outline_source") or ""
     workflow["tree_model_failed"] = True
     workflow["outline_reason"] = _failure_reason(failure)
@@ -980,26 +1056,39 @@ def plan_technical_outline(workflow: dict, model: Any = None) -> dict[str, Any]:
     from icg.domain.technical_model_extract import usable_local_model
     from icg.domain.technical_response_plan import apply_response_plan
 
-    digest = build_digest(workflow)
+    digest = narrative_digest(workflow, build_digest(workflow))
     if model is None:
         model = workflow.get("tree_model")
     from icg.domain.scoring_mirror_outline import build_scoring_mirror_tree, select_outline_mode
     requested_mode = workflow.get("outline_mode_preference") or workflow.get("requested_outline_mode")
     selection = select_outline_mode(workflow, requested_mode)
-    workflow["outline_mode"] = selection["outline_mode"]
-    workflow["outline_mode_reason"] = selection["outline_mode_reason"]
+    def failed(failure: dict | None) -> dict:
+        return _failed_plan(workflow, failure, selection, requested_mode)
+
+    def finish(plan: dict) -> dict:
+        validation = plan.get("validation") or {}
+        capacity = validation.get("capacity")
+        if isinstance(capacity, dict) and not capacity.get("passed"):
+            return failed({"stage": "capacity", "capacity": capacity, "message": "挂载/必答预算不可行"})
+        workflow["outline_mode"] = selection["outline_mode"]
+        workflow["outline_mode_reason"] = selection["outline_mode_reason"]
+        return plan
+
     if model is not None and not usable_local_model(model):
         failure = _failure_record("skeleton", 0, {"type": "ModelUnavailable", "message": "本地目录模型不可用"}, False)
         failure["diagnostics"] = []
-        return _failed_plan(workflow, failure)
+        return failed(failure)
     if selection["outline_mode"] == "scoring_mirror":
         # 评分镜像的骨架由评分表确定性锁定，不要求模型可用；模型只用于 T-xx 归类，
         # 无模型时 build_from_mounts 的确定性自动挂载仍保证目录可先进入人工确认闸门。
         plan = build_scoring_mirror_tree(workflow, digest, model)
         mirror_failure = workflow.pop("scoring_mirror_mount_fallback", None)
         if mirror_failure:
-            return _failed_plan(workflow, mirror_failure)
+            return failed(mirror_failure)
         if plan.get("headings"):
+            plan = finish(plan)
+            if not plan.get("headings"):
+                return plan
             workflow.pop("_outline_model_error", None)
             workflow.pop("outline_model_error", None)
             workflow["response_tasks"] = {task["task_id"]: task for task in plan["tasks"]}
@@ -1008,11 +1097,15 @@ def plan_technical_outline(workflow: dict, model: Any = None) -> dict[str, Any]:
             workflow["tree_model_failed"] = False
             workflow["outline_reason"] = ""
             return plan
+        return failed({"stage": "mount", "type": "NoScoringMirrorPlan", "message": "评分镜像未形成可用目录"})
     if model is None:
-        return apply_response_plan(workflow, model=None)
+        return finish(apply_response_plan(workflow, model=None))
     plan = outline_two_stage(workflow, digest, model)
     if plan is None or not plan.get("headings"):
-        return _failed_plan(workflow, workflow.pop("_outline_model_error", None))
+        return failed(workflow.pop("_outline_model_error", None))
+    plan = finish(plan)
+    if not plan.get("headings"):
+        return plan
     workflow.pop("_outline_model_error", None)
     workflow.pop("outline_model_error", None)
     workflow["response_tasks"] = {task["task_id"]: task for task in plan["tasks"]}

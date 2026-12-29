@@ -169,7 +169,7 @@ def _effective_status(row: dict, task: dict, body: str, workflow: dict, labels: 
         return f"{labels['comply']}（资料缺口，须人工确认）", notes
     if value in {None, "", PENDING, "pending_review"}:
         notes.append("响应状态待人工复核")
-        return labels["comply"], notes
+        return "待人工核验", notes
     if value == "exceed":
         return labels["exceed"], notes
     if value == "deviate":
@@ -236,6 +236,8 @@ def _clause_number(row: dict, clause_text: str, ordinal: int) -> str:
 
 def _section_ref(heading: dict) -> str:
     task_id = str(heading.get("task_id") or "").strip()
+    if heading.get("_unmounted"):
+        return "待分配响应章节"
     if task_id:
         return f"详见第 {format_section_ref(task_id)} 节"
     number = str(heading.get("number") or "").strip()
@@ -278,7 +280,7 @@ def deviation_table_rows(workflow: dict, content: str, form_template: Any, *, mo
         task = _task_for_heading(workflow, heading)
         body = _body_for(content or "", outline, heading)
         effective_type = effective_response_type(row, task, body, workflow)
-        if deviations_only and not critical(row) and effective_type not in {"exceed", "deviate"}:
+        if deviations_only and not critical(row) and effective_type == "comply":
             continue
         if effective_type == "not_applicable":
             response = str(row.get("deviation_reason") or "").strip() or "不适用（待人工确认说明）"
@@ -290,6 +292,8 @@ def deviation_table_rows(workflow: dict, content: str, form_template: Any, *, mo
         commitments = _ledger_commitments(workflow, row, body) if source == "matched" else []
         response = _merge_commitments(response, commitments)
         status, notes = _effective_status(row, task, body, workflow, labels)
+        if source in {"fallback", "unavailable"} and status in {labels["comply"], labels["exceed"]}:
+            status = (f"{labels['comply']}（资料缺口，须人工确认）" if critical(row) else "待人工核验")
         if row.get("response_type"):
             notes.append("响应状态依据人工/矩阵确认")
         if source in {"fallback", "unavailable"}:
@@ -300,7 +304,7 @@ def deviation_table_rows(workflow: dict, content: str, form_template: Any, *, mo
             "task": task, "body": body, "response": response, "response_source": source,
             "commitments": commitments, "status": status, "notes": notes, "rid": rid,
         })
-        if source == "fallback" and _core_response_match(clause_text, body):
+        if source == "fallback" and not qualification_evidence_pending(workflow, row) and _core_response_match(clause_text, body):
             fallback_pool.append({
                 "id": rid,
                 "clause": clause_text,
@@ -334,6 +338,16 @@ def deviation_table_rows(workflow: dict, content: str, form_template: Any, *, mo
         row = item["row"]
         heading = item["heading"]
         reason = str(row.get("deviation_reason") or row.get("reason") or "").strip()
+        if reason:
+            # Matrix/history explanations are not independent evidence for
+            # additional numeric or commercial undertakings. The derived table
+            # must not reintroduce a claim that section admission withheld.
+            # Preserve the stored explanation for review; only withhold its
+            # derived export copy, as a whole, with a visible unresolved mark.
+            from icg.domain.technical_volume import _admit_generated_facts
+            _safe_reason, unsupported_reason = _admit_generated_facts(reason, [row], workflow, "")
+            if unsupported_reason:
+                reason = "[待商务确认：偏离说明依据]"
         notes = list(item["notes"])
         if reason and reason not in notes and (row.get("response_type") or item["status"] != labels["comply"]):
             notes.append(reason)
@@ -351,7 +365,7 @@ def deviation_table_rows(workflow: dict, content: str, form_template: Any, *, mo
             elif role == "deviation_status":
                 value = item["status"]
                 if merge_status_notes and "偏离说明" in column["raw_header"]:
-                    detail = str(row.get("deviation_reason") or row.get("reason") or "").strip()
+                    detail = reason
                     if detail and item["status"] in {labels["exceed"], labels["deviate"]}:
                         value = f"{value}：{detail}"
             elif role == "section_page_ref":

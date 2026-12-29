@@ -511,19 +511,15 @@ def update_global_fact_sheet(state: Any, project_id: str, workflow: dict, patch:
     # 目录确认后的冻结快照不是永久缓存：人工更新事实表时必须同步刷新，
     # 否则后续分节生成会继续读取旧快照，结构化 service_modules/scoring_rules 无法注入。
     if isinstance(workflow.get("global_fact_sheet_snapshot"), dict):
-        workflow["global_fact_sheet_snapshot"].update(current)
-        # 快照的 fact_sources 平行映射必须同步人工修订，否则槽位/账本来源会
-        # 盖过人工值，prompt_fact_sheet_json 读到旧口径。
-        snap_sources = workflow["global_fact_sheet_snapshot"].get("fact_sources")
-        if isinstance(snap_sources, dict):
-            for key in FACT_SHEET_FIELDS:
-                if key in patch and patch[key] is not None and isinstance(current.get(key), dict):
-                    snap_sources[key] = dict(current[key])
+        # Rebuild the entire projection (including derived metric slots and source
+        # maps) instead of mixing fresh field values with obsolete derived facts.
+        workflow["global_fact_sheet_snapshot"] = build_global_fact_sheet(state, project_id, workflow)
     workflow.pop("technical_verify", None)
     workflow.pop("technical_deviation_llm_cache", None)
     for task in (workflow.get("response_tasks") or {}).values():
         if isinstance(task, dict):
             task.pop("verify_body_hash", None)
+            task.pop("verify_warnings", None)
     return build_global_fact_sheet(state, project_id, workflow)
 
 

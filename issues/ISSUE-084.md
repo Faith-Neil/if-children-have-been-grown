@@ -111,13 +111,15 @@ rc3 PR #89/#90 均已合入 main@76bb6fd；用户提供的终验记录：三个�
 | Task | 范围 | 状态 |
 |---|---|---|
 | [FE-ISS084-RC4-T01](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#fe-iss084-rc4-t01) | 前端质检锚点、防呆、请求协调与性能基线 | in-review |
-| [BE-ISS084-RC4-T02](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-rc4-t02) | 状态契约、事实变更失效与导出门禁 | in-progress |
-| [BE-ISS084-RC4-T03](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-rc4-t03) | 来源清册、全卷评分三分流与形式解析 | in-progress |
-| [BE-ISS084-RC4-T04](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-rc4-t04) | 可行容量规划及模式状态 | in-progress |
-| [AI-ISS084-RC4-T05](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#ai-iss084-rc4-t05) | 产品适用性、生成事实授权与 R30 | in-progress |
-| [BE-ISS084-RC4-T06](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-rc4-t06) | 偏离追溯、目视信函与 Word 保真 | in-progress |
-| [QA-ISS084-RC4-T07](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#qa-iss084-rc4-t07) | 离线集成独立验证与产品验收 | planned |
+| [BE-ISS084-RC4-T02](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-rc4-t02) | 状态契约、事实变更失效与导出门禁 | in-review |
+| [BE-ISS084-RC4-T03](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-rc4-t03) | 来源清册、全卷评分三分流与形式解析 | in-review |
+| [BE-ISS084-RC4-T04](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-rc4-t04) | 可行容量规划及模式状态 | in-review |
+| [AI-ISS084-RC4-T05](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#ai-iss084-rc4-t05) | 产品适用性、生成事实授权与 R30 | in-review |
+| [BE-ISS084-RC4-T06](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-rc4-t06) | 偏离追溯、目视信函与 Word 保真 | in-review |
+| [QA-ISS084-RC4-T07](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#qa-iss084-rc4-t07) | 离线集成独立验证与产品验收 | in-review |
 
 PRD 业务范围不扩张；正式提交门禁和权限保持；ROADMAP 与 ARCHITECTURE 经本轮逐卡复核，阶段交付记录描述具体影响。
 
 设计补充：[rc4 收敛设计](../docs/superpowers/specs/2026-12-29-iss084-rc4-convergence.md)。
+
+本地六个开发任务主要收敛已为 in-review。QA 受影响复跑 791/791，PD 阶段性部分通过（均 in-review）：[阶段 QA](../docs/testing/iss084-rc4-qa-verification.md)；[PD](../docs/testing/iss084-rc4-pd-review.md)。尚不可放行真实递交。

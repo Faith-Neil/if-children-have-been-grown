@@ -188,29 +188,160 @@ def _product_markers(text: str, vocabulary: set[str]) -> set[str]:
         rf"(?<![A-Za-z0-9_]){re.escape(term)}(?![A-Za-z0-9_])", text, re.IGNORECASE)}
 
 
-def _product_target(entry: dict, workflow: dict | None) -> tuple[set[str], set[str]]:
-    from icg.domain.taxonomy_data import family_terms
-    from icg.domain.technical_fact_sheet import prompt_fact_sheet_json
-    sheet = prompt_fact_sheet_json(workflow) or {}
+_PRODUCT_NEGATIVE = re.compile(r"不包括|不包含|不含|不涉及|排除|不(?:在|属于)本(?:项目|标段)|不支持|无需|不需要|不要求|不提供|不采购|而非|并非|而不是|不得(?:使用|采用|采购)")
+_PRODUCT_REFERENCE = re.compile(r"参考|对比|相比|比较|类比|例如|以.+为例|替代方案|候选方案")
+_PRODUCT_ACTION = re.compile(r"原厂授权|授权证明|驻场|培训|数据迁移|迁移服务|备份|演练|巡检|升级|扩容|维修|数据恢复|技术支持")
+
+
+def _source_product_mentions(text: str, vocabulary: set[str]) -> tuple[set[str], set[str], set[str]]:
+    """Return affirmative scope, explicit exclusions, and reference/negative-action mentions.
+
+    An alternate action's negation is not a project-wide product exclusion, but a
+    product mentioned *only* in negative or comparison context cannot authorize retrieval.
+    """
+    positive, excluded, reference = set(), set(), set()
+    for clause in re.split(r"[。；;，,！？!?\n|]", text):
+        if not clause.strip():
+            continue
+        for term in vocabulary:
+            for match in re.finditer(rf"(?<![A-Za-z0-9_]){re.escape(term)}(?![A-Za-z0-9_])", clause, re.I):
+                before, after = clause[:match.start()], clause[match.end():]
+                # A positive connector starts a new assertion inside a clause.
+                local_before = re.split(r"但(?:包括|包含|提供|维护|支持)|而(?:包括|包含|提供|维护|支持)|另(?:包括|包含|提供|维护|支持)|同时(?:包括|包含|提供|维护|支持)|仅(?:包括|包含|维护|支持)", before)[-1]
+                negative = _PRODUCT_NEGATIVE.search(local_before)
+                post_exclusion = re.match(r"\s*(?:产品|数据库|设备|系统|平台|软件)?\s*(?:除外|不在(?:本项目|本标段|服务|采购)范围|不纳入(?:本项目|本标段|服务|采购)范围|不属于(?:本项目|本标段))", after)
+                negative_action = re.match(r"\s*(?:产品|数据库|设备|系统|平台|软件)?\s*不(?:提供|支持|涉及|开展|要求|需要)", after)
+                comparison_only = _PRODUCT_REFERENCE.search(clause) and not re.search(r"(?:本项目|本标段|采购人|招标人).{0,12}(?:采用|采购|使用|包含|包括|维护|部署|提供|现有|仅有)", clause)
+                compared = comparison_only or _PRODUCT_REFERENCE.search(local_before) or re.match(r"\s*(?:产品|数据库|设备|系统|平台|软件)?\s*(?:相比|比较|作为(?:示例|参考)|为例)", after)
+                if post_exclusion:
+                    excluded.add(term)
+                elif negative:
+                    explicit = re.search(r"不包括|不包含|不含|不涉及|排除|不(?:在|属于)本(?:项目|标段)", negative.group())
+                    # "不包括产品的备份/培训/授权" excludes that action, not
+                    # the product when another clause independently includes it.
+                    if explicit and not _PRODUCT_ACTION.search(after):
+                        excluded.add(term)
+                    else:
+                        reference.add(term)
+                elif compared or negative_action:
+                    reference.add(term)
+                else:
+                    positive.add(term)
+    return positive, excluded, reference
+
+
+def _product_scope(entry: dict, workflow: dict | None) -> tuple[set[str], set[str], str]:
+    """Section headings narrow independently grounded project scope; they never create it."""
+    from icg.domain.taxonomy_data import family_terms, product_family_data
+    from icg.domain.technical_fact_sheet import prompt_fact_sheet_json, is_scoring_row_text
+    from icg.domain.technical_fact_prefill import _strip_format_zones
+    wf = workflow or {}
+    sheet = prompt_fact_sheet_json(wf) or {}
+    raw = wf.get("global_fact_sheet_snapshot") or {}
+    manual = wf.get("global_fact_sheet") or {}
+    # Manual target registry is explicit. Old snapshots without metadata remain legacy
+    # compatible; newly inferred candidate models must occur in current tender evidence.
     models = {str(x).strip().lower() for x in sheet.get("target_models") or [] if str(x).strip()}
-    vocabulary = {t.strip().lower() for ts in family_terms().values() for t in ts} | models
-    target = _product_markers(str(entry.get("title") or ""), vocabulary)
-    if not target:
-        target = _product_markers(" ".join(str(x) for x in entry.get("own_points") or []), vocabulary)
-    if not target:
-        target = _product_markers(str(sheet.get("tech_route") or ""), vocabulary) | models
+    manual_models = {str(x).strip().lower() for x in manual.get("target_models") or [] if str(x).strip()}
+    generic = {str(t).strip().lower() for t in product_family_data().get("scope_generic_terms") or []}
+    vocabulary = ({t.strip().lower() for ts in family_terms().values() for t in ts} - generic) | models | manual_models
+    source_parts: list[str] = []
+    for row in (wf.get("requirements") or {}).values():
+        if not isinstance(row, dict) or row.get("status") == "rejected" or row.get("superseded_by") or row.get("merged_into") or row.get("effective_status") in ("inactive", "superseded", "invalid"):
+            continue
+        if row.get("score_item") or row.get("is_bonus") or row.get("synthetic_scoring_row"):
+            continue
+        text = str(row.get("text") or "")
+        if text and not is_scoring_row_text(text):
+            source_parts.append(text)
+    for file in (wf.get("files") or {}).values():
+        if not isinstance(file, dict) or file.get("superseded_by") or file.get("file_role") not in ("tender", "tech_spec", "clarification", "addendum"):
+            continue
+        pages = [str(page.get("text") if isinstance(page, dict) else page or "") for page in file.get("pages") or []]
+        source_parts.extend(line for page in _strip_format_zones(pages) for line in page.splitlines() if not is_scoring_row_text(line))
+    for fact in (wf.get("facts") or {}).values():
+        if not isinstance(fact, dict) or fact.get("status") != "confirmed" or fact.get("source_kind") in ("model_candidate", "scoring_row"):
+            continue
+        if re.search(r"产品|型号|资产|技术(?:路线|栈)|product|model|asset|tech_route", str(fact.get("key") or ""), re.I):
+            source_parts.append(str(fact.get("value") or ""))
+    corpus = "\n".join(source_parts)
+    source_positive, source_excluded, source_reference = _source_product_mentions(corpus, vocabulary)
+    project = set(source_positive) | manual_models
+    source = ((sheet.get("fact_meta") or {}).get("tech_route") or {}).get("source_kind") or ""
+    if source in ("manual", "legacy", "ledger") or (source == "tender_clause" and not source_parts):
+        route_positive, route_excluded, route_reference = _source_product_mentions(str(sheet.get("tech_route") or ""), vocabulary)
+        project |= route_positive - (source_reference - source_positive) if source not in ("manual", "ledger") else route_positive
+        source_excluded |= route_excluded
+    if isinstance(raw, dict) and raw and not raw.get("fact_sources"):
+        # A pre-provenance frozen user snapshot is the migration-compatible source.
+        project |= models - (source_reference - source_positive)
+    # Structured asset rows are included only when manually maintained. Auto-extracted
+    # rows may suggest vocabulary but cannot independently authorize a product.
+    import json
+    for field in ("asset_inventory", "asset_profile"):
+        value = manual.get(field)
+        if value:
+            project |= _product_markers(json.dumps(value, ensure_ascii=False), vocabulary)
+    # Explicit scope exclusions override stale/auto inferred facts. Contradictory
+    # current positive and explicit exclusion evidence is ambiguous: fail closed.
+    project -= source_excluded
+    title = str(entry.get("title") or "")
+    path = str(entry.get("path") or "")
+    points, _, _ = _source_product_mentions("；".join(str(x) for x in entry.get("own_points") or []), vocabulary)
+    target, _, _ = _source_product_mentions(title, vocabulary)
+    inherited = set()
+    for ancestor in reversed(path.split(" / ")):
+        inherited, _, _ = _source_product_mentions(ancestor, vocabulary)
+        if inherited:
+            break
+    path_products = set().union(*(_source_product_mentions(part, vocabulary)[0] for part in path.split(" / ")))
+    explicit = target | points | path_products
+    if explicit & source_excluded:
+        return set(), vocabulary, "explicit_product_excluded_by_source"
+    if explicit - project:
+        # Do not broaden to all bid products when an explicit heading/plan conflicts.
+        return set(), vocabulary, "explicit_product_outside_trusted_project"
+    if target:
+        return target, vocabulary, "section_title"
+    if inherited:
+        return (points & inherited) or inherited, vocabulary, "ancestor"
+    if points:
+        return points, vocabulary, "section_points"
+    neutral = re.search(r"沟通|汇报|会议|人员|团队|岗位|组织|保密|知识产权|制度|商务|承诺函|质量管理|服务管理", title)
+    technical = re.search(r"技术|架构|总体|巡检|运维|监控|故障|应急|抢修|备份|恢复|迁移|实施|部署|培训|验收|交付|维护", title)
+    if (technical and not neutral) or (len(project) == 1 and not neutral):
+        return project, vocabulary, "trusted_project_scope" if project else "no_trusted_product"
+    return set(), vocabulary, "generic_only_neutral_or_unbound"
+
+
+def _product_target(entry: dict, workflow: dict | None) -> tuple[set[str], set[str]]:
+    target, vocabulary, _reason = _product_scope(entry, workflow)
     return target, vocabulary
 
 
 def _product_rank(chunk: dict, target: set[str], vocabulary: set[str], entry: dict) -> tuple[int, int]:
-    if not target:
-        return 0, 0
     meta = chunk.get("meta_fields") or chunk.get("meta") or {}
     meta = meta if isinstance(meta, dict) else {}
     blob = " ".join([str(chunk.get("name") or chunk.get("document_name") or ""),
                      str(chunk.get("content") or chunk.get("text") or ""),
                      *[str(meta.get(k) or "") for k in ("product_name", "brand", "model", "tech_stack")]])
     markers = _product_markers(blob, vocabulary)
+    # Explicit product/model metadata is not generic merely because taxonomy omits it.
+    declared = {str(meta.get(k) or "").strip().lower() for k in ("product_name", "model")
+                if str(meta.get(k) or "").strip()}
+    from icg.domain.taxonomy_data import product_family_data
+    generic = {str(t).strip().lower() for t in product_family_data().get("scope_generic_terms") or []}
+    def compact(value: str) -> str:
+        return re.sub(r"[\s_-]+", "", value).lower()
+    # Exact full metadata aliases may differ only by space/hyphen/underscore.
+    aliases = {compact(term): term for term in sorted(vocabulary)}
+    for value in declared:
+        if compact(value) in aliases:
+            markers.add(aliases[compact(value)])
+    unknown_declared = {value for value in declared if value not in generic
+                        and compact(value) not in aliases and not _product_markers(value, vocabulary)}
+    if unknown_declared:
+        markers |= unknown_declared
     rank = 3 if markers & target and not markers - target else 1 if markers & target else 0 if markers else 2
     return rank, int(_theme_match(blob, entry))
 
@@ -242,12 +373,13 @@ def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | Non
     section_entry = dict(entry or {})
     if not section_entry.get("title") and workflow:
         section_entry["title"] = ((workflow.get("response_tasks") or {}).get(section_key) or {}).get("title") or ""
-    target, vocabulary = _product_target(section_entry, workflow)
+    target, vocabulary, scope_reason = _product_scope(section_entry, workflow)
+    from icg.domain.taxonomy_data import families_for_terms
+    _bid_families = families_for_terms(target)
     candidates = [_as_chunk(original) for original in chunks or []]
     # Product-specific material competes before the budget is consumed; tender is never filtered.
     candidates.sort(key=lambda c: _product_rank(c, target, vocabulary, section_entry)
                     if retrieved_chunk_dataset_kind(c) in ("materials", "history") else (0, 0), reverse=True)
-    has_eligible_exact = False
     for original in candidates:
         chunk = copy.deepcopy(original)
         product_rank = _product_rank(chunk, target, vocabulary, section_entry)
@@ -259,7 +391,9 @@ def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | Non
         decision = "used"
         if kind not in selected:
             continue
-        if is_low_information_fragment(content):
+        if kind in ("materials", "history") and product_rank[0] <= 1:
+            decision = "product_mismatch"
+        elif is_low_information_fragment(content):
             decision = "fragment"
         elif kind == "materials" and is_generic_product_intro_chunk(chunk):
             role = str((entry or {}).get("role") or "")
@@ -317,11 +451,6 @@ def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | Non
             placeholders = len(re.findall(r"〔(?:指标|日期|本标对应平台)〕", content))
             if placeholders and placeholders * 6 / max(1, len(content)) > 0.3:
                 decision = "low_value"
-        if decision == "used" and kind in ("materials", "history") and target:
-            if product_rank[0] == 3:
-                has_eligible_exact = True
-            elif product_rank[0] <= 1 and has_eligible_exact:
-                decision = "product_mismatch"
         if decision == "used" and kind == "history":
             # materials 的未用额度在主线程消费阶段动态让渡给 history，先把候选保住再统一配比。
             if cross_domain and cross_domain.get("stripped"):
@@ -344,7 +473,7 @@ def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | Non
         if decision == "used":
             selected[kind].append(chunk)
             group_chars[kind] += len(str(chunk.get("content") or ""))
-        audit_row = {"kind": kind, "name": name, "chunk_id": cid[:8], "chars": len(content), "decision": decision}
+        audit_row = {"kind": kind, "name": name, "chunk_id": cid[:8], "source_chunk_id": cid, "chars": len(content), "decision": decision, "product_scope_reason": scope_reason}
         if cross_domain and cross_domain.get("stripped"):
             audit_row["cross_domain_stripped"] = len(cross_domain.get("stripped") or [])
             audit_row["foreign_terms"] = list(cross_domain.get("removed_terms") or [])[:8]
@@ -403,7 +532,7 @@ def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | Non
             chunk["content"] = content
             selected["history"].append(chunk)
             group_chars["history"] += len(content)
-        audit_row = {"kind": "history", "name": name, "chunk_id": cid[:8], "chars": len(content), "decision": decision}
+        audit_row = {"kind": "history", "name": name, "chunk_id": cid[:8], "source_chunk_id": cid, "chars": len(content), "decision": decision, "product_scope_reason": scope_reason}
         if chunk.get("_cross_domain_stripped"):
             audit_row["cross_domain_stripped"] = chunk.get("_cross_domain_stripped")
             audit_row["foreign_terms"] = list(chunk.get("_foreign_terms") or [])
@@ -425,7 +554,7 @@ def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | Non
     for chunk, name, cid, content in sorted(fault_pending, key=lambda item: (item[0].get("_product_match_rank", (0, 0)), float(item[0].get("score") or 0)), reverse=True):
         content = _trim(content, GROUP_CAPS["materials"][1])
         if fault_count >= GROUP_CAPS["materials"][0] or fault_used + len(content) > fault_cap:
-            injected.append({"kind": "materials", "name": name, "chunk_id": cid[:8],
+            injected.append({"kind": "materials", "name": name, "chunk_id": cid[:8], "source_chunk_id": cid,
                              "chars": len(content), "decision": "budget_fault_cap"})
             continue
         chunk["content"] = content
@@ -433,7 +562,7 @@ def select_for_prompt(chunks: list[dict], *, section_key: str, entry: dict | Non
         group_chars["materials"] += len(content)
         fault_used += len(content)
         fault_count += 1
-        injected.append({"kind": "materials", "name": name, "chunk_id": cid[:8],
+        injected.append({"kind": "materials", "name": name, "chunk_id": cid[:8], "source_chunk_id": cid,
                          "chars": len(content), "decision": "used"})
     return selected, injected
 
@@ -467,26 +596,9 @@ def usage_without(usage: dict | None, keys: list[str] | set[str] | tuple[str, ..
     return ledger
 
 
-def _registered_product_names(chunks: list[dict]) -> list[str]:
-    """从 materials/products 切片元数据收集企业已登记产品名（brand/product_name/model）。"""
-    names: list[str] = []
-    for chunk in chunks or []:
-        meta = chunk.get("meta_fields") or chunk.get("meta") or {}
-        if not isinstance(meta, dict):
-            continue
-        for key in ("product_name", "product_family", "model", "brand"):
-            value = str(meta.get(key) or "").strip()
-            if value and value not in names:
-                names.append(value)
-        if len(names) >= 12:
-            break
-    return names
-
-
 def render_knowledge_blocks_with_handles(selected: dict[str, list[dict]], workflow: dict | None = None) -> tuple[dict[str, str], dict[str, dict[str, str]]]:
     """渲染匿名知识块并返回 handle_map。文件名、内部 chunk/document id 不进 Prompt。"""
     from icg.domain.knowledge_anonymize import anonymize_selected
-    raw_materials = [chunk for chunk in (selected or {}).get("materials") or [] if isinstance(chunk, dict)]
     grouped, handle_map = anonymize_selected(selected or {})
     blocks: dict[str, str] = {}
     headings = {"tender": TENDER_CONSUME_HEADING, "materials": MATERIALS_CONSUME_HEADING, "history": HISTORY_CONSUME_HEADING}
@@ -495,14 +607,7 @@ def render_knowledge_blocks_with_handles(selected: dict[str, list[dict]], workfl
             continue
         lines = [HISTORY_HEADING + "\n" + headings[kind]] if kind == "history" else [headings[kind]]
         if kind == "materials":
-            # ISSUE-083 PR-2 §4.3：企业资料块注入「本公司可写的产品清单」——
-            # 来自已登记 products/materials 文档元数据；空则显式提示待人工补充，
-            # 模型不得凭记忆写产品名。
-            names = _registered_product_names(raw_materials)
-            if names:
-                lines.append("本公司可写的产品清单：" + "、".join(names) + "。清单外产品名不得写。")
-            else:
-                lines.append("产品清单待人工补充：企业库未登记产品名，本节不得写任何具体产品/型号名。")
+            lines.append("资料仅为本节技术参考，不构成企业产品登记、资质、交付能力或商务承诺的证明。具体产品与型号仅以本节招标事实为准。")
         for chunk in items:
             content = str(chunk.get("content") or "").strip()
             if not content:

@@ -24,6 +24,36 @@ from icg.domain.check_orchestrator import (
 DOCX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 
+def evidence_gate_error(items: list[dict]) -> DomainError:
+    """Preserve clause context and stable identities in the RFC 7807 details."""
+    return DomainError(
+        409, "EVIDENCE_GATE_BLOCKED",
+        "正文存在证据门禁硬阻断项，修正后才可导出。",
+        {"items": [{"id": i.get("id"), "chapter_id": i.get("chapter_id"),
+                    "category": (i.get("details") or {}).get("gate_category"),
+                    **(i.get("details") or {}), "message": i.get("message")}
+                   for i in items[:20]], "total": len(items)},
+    )
+
+
+def require_safe_artifact(body: str, workflow: dict, materials, chapter_id: str, *, formal: bool = False, release_fingerprint: str | None = None) -> list[dict]:
+    from icg.domain.evidence_gate import gate_issues_for_body, internal_hard_blockers
+    try:
+        issues = gate_issues_for_body(body, workflow=workflow, chapter_id=chapter_id, materials=materials)
+    except Exception as exc:
+        raise DomainError(409, "EVIDENCE_GATE_BLOCKED", "证据门禁未完成，不能导出，请重新检查。", {"reason": "EVIDENCE_GATE_UNAVAILABLE"}) from exc
+    hard = internal_hard_blockers(issues)
+    if hard:
+        raise evidence_gate_error(hard)
+    if formal:
+        from icg.domain.check_orchestrator import release_record_for
+        releases = workflow.get("check_releases") or {}
+        unresolved = [issue for issue in issues if not release_record_for(issue, releases, fingerprint=release_fingerprint)]
+        if unresolved:
+            raise evidence_gate_error(unresolved)
+    return issues
+
+
 def chapter_export_block(title: str, body: str) -> str:
     # 分册里的章节名要成为一级标题，正文仍按原行保留。
     return f"# {title}\n{body}"
@@ -76,12 +106,13 @@ def _deviation_table_body(markdown: str) -> str:
     return "\n".join(lines).strip()
 
 
-def technical_export_parts(workflow: dict, title: str, content: str, *, model: Any = None) -> dict:
+def technical_export_parts(workflow: dict, title: str, content: str, *, model: Any = None, formal: bool = False) -> dict:
     """技术内部稿导出装配：偏离表单轨走 deviation_renderer，卷首索引启用时旁路旧评分补丁。"""
     from icg.domain.deviation_renderer import (
         deviation_templates_for_workflow,
         render_deviation_table,
         template_from_legacy_sample,
+        template_columns,
     )
     from icg.domain.export_sanitizer import inject_scoring_scorecard, sanitize_markdown
     from icg.domain.scoring_index_docx import has_scoring_index_entries
@@ -93,14 +124,40 @@ def technical_export_parts(workflow: dict, title: str, content: str, *, model: A
         find_samples,
         outline_heading_markers,
         replace_section_body,
+        section_body_for,
     )
 
     outline = workflow.get("technical_outline") or {}
     samples = find_samples(workflow)
     templates = deviation_templates_for_workflow(workflow)
     extracted_template = bool(templates)
-    if not templates:
+    if not templates and not formal:
         templates = [template_from_legacy_sample(dict(FALLBACK_DEVIATION_SAMPLE))]
+
+    def form_error(form: Any, reason: str) -> None:
+        raise DomainError(409, "RULES_INCOMPLETE", "必需形式表单尚未完整装配，不能生成正式递交版。",
+                          {"reason": reason, "template_id": _obj_get(form, "template_id"),
+                           "title": _obj_get(form, "title")})
+
+    if formal:
+        # Explicit official forms must never be quietly replaced with a generic
+        # fallback or omitted. Packaging requirements are checked separately.
+        for form in workflow.get("form_requirements") or []:
+            if _obj_get(form, "target_volume", "technical") not in ("technical", "both", ""):
+                continue
+            genre, placement = _obj_get(form, "genre"), _obj_get(form, "placement")
+            if genre == "deviation_table" and not template_columns(form):
+                form_error(form, "FORM_COLUMNS_INCOMPLETE")
+            if genre == "structured_form" and placement in ("inline_section", "standalone_attachment"):
+                form_error(form, "MANDATORY_FORM_ASSEMBLY_UNAVAILABLE")
+            if genre == "commitment_letter":
+                headings = [h for h in outline.get("headings", [])
+                            if h.get("form_template_id") == _obj_get(form, "template_id")]
+                from icg.domain.redline_board import _commitment_missing_elements
+                if placement == "standalone_attachment" or not headings:
+                    form_error(form, "MANDATORY_FORM_ASSEMBLY_UNAVAILABLE")
+                if any(_commitment_missing_elements(section_body_for(content, outline, h), form) for h in headings):
+                    form_error(form, "COMMITMENT_FORM_INCOMPLETE")
 
     rendered_cache: dict[str, str] = {}
 
@@ -111,7 +168,25 @@ def technical_export_parts(workflow: dict, title: str, content: str, *, model: A
             str(id(form_template)),
         ])
         if key not in rendered_cache:
-            rendered_cache[key] = render_deviation_table(workflow, content, form_template, model=model)
+            rendered_cache[key] = render_deviation_table(workflow, content, form_template, model=None if formal else model)
+            if formal:
+                # Check the un-sanitized authoritative table: pending notes are
+                # not proof merely because final formatting removes internal marks.
+                columns = template_columns(form_template)
+                rows = [line.strip().strip("|").split("|")
+                        for line in rendered_cache[key].splitlines() if line.lstrip().startswith("|")][2:]
+                if not rows and (_obj_get(form_template, "fill_rules", {}) or {}).get("scope_mode") != "deviations_only":
+                    form_error(form_template, "DEVIATION_ROWS_MISSING")
+                for row in rows:
+                    if len(row) != len(columns):
+                        form_error(form_template, "DEVIATION_ROWS_INCOMPLETE")
+                    for column, cell in zip(columns, row):
+                        role = column["semantic_role"]
+                        if (column.get("required", True) and role in ("tender_req", "bid_response", "deviation_status")
+                                and not cell.strip()):
+                            form_error(form_template, "DEVIATION_ROWS_INCOMPLETE")
+                        if role != "tender_req" and re.search(r"待(?:人工|商务|核验|核对|复核|补|确认)|资料缺口|需要核对", cell):
+                            form_error(form_template, "DEVIATION_RESPONSE_UNRESOLVED")
         return rendered_cache[key]
 
     headings = list(outline.get("headings") or [])
@@ -123,18 +198,31 @@ def technical_export_parts(workflow: dict, title: str, content: str, *, model: A
     }
     working_content = str(content or "")
     markers = outline_heading_markers(outline)
+    mounted_forms = set()
     for heading in mounted:
-        form = forms_by_id.get(str(heading.get("form_template_id") or ""), templates[0])
+        key = str(heading.get("form_template_id") or "")
+        form = forms_by_id.get(key)
+        if form is None:
+            inline_templates = [item for item in templates if _template_placement(item) == "inline_section"]
+            if formal and (key or len(inline_templates) != 1):
+                form_error({"template_id": key, "title": heading.get("title")}, "MANDATORY_FORM_MOUNT_MISSING")
+            form = (inline_templates or templates)[0] if templates else None
+        if form is None:
+            continue
+        mounted_forms.add(id(form))
         table_markdown = render_form(form)
         body = _deviation_table_body(table_markdown)
         if body:
-            working_content = replace_section_body(
+            updated = replace_section_body(
                 working_content,
                 str(heading.get("number") or ""),
                 str(heading.get("title") or ""),
                 body,
                 markers,
             )
+            if formal and _deviation_table_body(table_markdown) not in updated:
+                form_error(form, "MANDATORY_FORM_MOUNT_MISSING")
+            working_content = updated
 
     markdown = chapter_markdown(title, working_content)
     fact_prompt = prompt_fact_sheet_json(workflow)
@@ -145,12 +233,16 @@ def technical_export_parts(workflow: dict, title: str, content: str, *, model: A
     )
 
     # 目录已挂载偏离表节时，正文内不再在卷末重复拼一份；独立附件仍稳定产出。
-    if not mounted:
-        inline = [form for form in templates if _template_placement(form) == "inline_section"]
-        if inline:
-            markdown += "\n\n" + "\n\n".join(render_form(form) for form in inline)
-    attached = [form for form in templates if _template_placement(form) == "standalone_attachment"] or templates[:1]
+    inline = [form for form in templates if _template_placement(form) == "inline_section" and id(form) not in mounted_forms]
+    if formal and inline:
+        form_error(inline[0], "MANDATORY_FORM_MOUNT_MISSING")
+    if inline:
+        markdown += "\n\n" + "\n\n".join(render_form(form) for form in inline)
+    attached = [form for form in templates if _template_placement(form) == "standalone_attachment"]
+    if not formal and not attached:
+        attached = templates[:1]
     attachment = "\n\n".join(render_form(form) for form in attached)
+    raw_markdown, raw_attachment = markdown, attachment
     markdown = sanitize_markdown(markdown)
     attachment = sanitize_markdown(attachment)
     from icg.domain.section_refs import resolve_section_refs
@@ -162,6 +254,8 @@ def technical_export_parts(workflow: dict, title: str, content: str, *, model: A
     return {
         "markdown": markdown,
         "attachment": attachment,
+        "raw_markdown": raw_markdown,
+        "raw_attachment": raw_attachment,
         "note": "" if (samples or extracted_template) else NO_SAMPLE + "已按标准五列模板导出。",
     }
 
@@ -256,7 +350,9 @@ class ExportServiceMixin(CheckOrchestratorMixin):
                 raise DomainError(409, "CHECK_STALE", "正文、项目资料或证据已更新，请重新检查。")
 
             check_issues = check.get("issues", [])
-            has_blockers = any(i.get("severity") == "blocker" for i in check_issues)
+            if any(i.get("code") == "EVIDENCE_GATE_UNAVAILABLE" for i in check_issues):
+                raise DomainError(409, "EVIDENCE_GATE_BLOCKED", "证据门禁未完成，不能导出，请重新检查。", {"reason": "EVIDENCE_GATE_UNAVAILABLE"})
+            has_blockers = any(i.get("severity") in ("blocker", "blocking", "critical") for i in check_issues)
 
             # ISSUE-083 PR-2 §5.2 导出分层：内部评审稿同样硬阻断 T3 越权法律措辞
             # 与 SLA 负偏离两类；其余 gate 缺口允许带提示导出（warning 不挡内部稿）。
@@ -264,13 +360,7 @@ class ExportServiceMixin(CheckOrchestratorMixin):
                 from icg.domain.evidence_gate import internal_hard_blockers
                 hard = internal_hard_blockers(check_issues)
                 if hard:
-                    raise DomainError(
-                        409, "EVIDENCE_GATE_BLOCKED",
-                        "正文存在 Evidence Gate 硬阻断项（T3 越权法律措辞或 SLA 负偏离），修正后才可导出。",
-                        {"items": [{"category": (i.get("details") or {}).get("gate_category"),
-                                    "quote": (i.get("details") or {}).get("quote"),
-                                    "message": i.get("message")} for i in hard[:20]]},
-                    )
+                    raise evidence_gate_error(hard)
 
             if payload.get("kind") == "submission" and has_blockers:
                 raise CheckBlockerError("分册最新检查结果存在未解决的废标或星号条款阻断项，无法导出正式递交版。")
@@ -282,6 +372,10 @@ class ExportServiceMixin(CheckOrchestratorMixin):
             required_volumes = set(project_volumes(state, project_id)) if scope == "all" else {scope}
 
             if payload.get("kind") == "submission":
+                from icg.domain.check_orchestrator import scoring_catalog_incomplete
+                if "technical" in required_volumes and scoring_catalog_incomplete(workflow):
+                    raise DomainError(409, "SCORING_EXTRACT_MISSING", "评分原文覆盖不完整，不能生成正式递交版。",
+                                      {"reason": "SCORING_CATALOG_INCOMPLETE"})
                 # 分册定稿闸门（PRD §5.8.5）：所选分册必须全部经负责人或管理员定稿锁定
                 volumes_state = workflow.get("volumes", {})
                 unfinalized = [
@@ -319,6 +413,7 @@ class ExportServiceMixin(CheckOrchestratorMixin):
             now = self.demo._now()
             batch_no = next_batch_no(workflow, payload["kind"], datetime.fromtimestamp(now, SHANGHAI))
             documents, volumes = {}, []
+            deviation_entry = None
             # 导出命名（APP-M2-T086）：内部稿“{编写人}_{版本}_{日期}_{项目名称}”，递交版不带编写人
             from icg.domain.export_naming import filenames as export_filenames
             names, naming_rule = export_filenames(
@@ -350,6 +445,32 @@ class ExportServiceMixin(CheckOrchestratorMixin):
                         preserve_unnumbered_headings=(volume == "business"),
                     )
                     block = chapter_export_block(self._mask(c.title), chapter_body)
+                    if volume == "technical" and workflow.get("technical_outline"):
+                        from icg.domain.evidence_gate import enterprise_materials_view
+                        materials = enterprise_materials_view(state, project_id, workflow)
+                        formal = payload.get("kind") == "submission"
+                        # The outline chapter is exactly the SSOT used by internal
+                        # export. Formal output uses deterministic assembly, no model.
+                        if formal and c.id == workflow["technical_outline"].get("chapter_id"):
+                            parts = technical_export_parts(workflow, self._mask(c.title),
+                                self._mask(resolve_fact_variables(state, project_id, c.content)), formal=True)
+                            require_safe_artifact(parts["raw_markdown"], workflow, materials, c.id, formal=True, release_fingerprint=check["fingerprint"])
+                            require_safe_artifact(parts["raw_attachment"], workflow, materials, c.id, formal=True, release_fingerprint=check["fingerprint"])
+                            block = parts["markdown"]
+                            if parts["attachment"]:
+                                require_safe_artifact(parts["attachment"], workflow, materials, c.id, formal=True, release_fingerprint=check["fingerprint"])
+                                deviation_entry = {"volume": "deviation", "filename": "技术偏离表.docx"}
+                                documents["deviation"] = {
+                                    "title": "技术偏离表", "project_name": self._mask(project.name),
+                                    "content": parts["attachment"], "style": style, "attachments": [],
+                                    "cover": {"kind": payload["kind"], "volume_name": "技术偏离表",
+                                              "tender_number": project.tender_number, "bidder": "",
+                                              "dark_bid": blind == volume,
+                                              "date": datetime.fromtimestamp(now, SHANGHAI).strftime("%Y年%m月%d日").replace("年0", "年").replace("月0", "月")},
+                                }
+                            require_safe_artifact(block, workflow, materials, c.id, formal=True, release_fingerprint=check["fingerprint"])
+                        else:
+                            require_safe_artifact(chapter_body, workflow, materials, c.id, formal=formal, release_fingerprint=check["fingerprint"])
                     doc_content += ("\n\n" if doc_content else "") + block
                     line_ends[c.id] = len(doc_content.splitlines()) - 1  # 本章最后一行，附件插在它后面
                 plan, skipped = ([], []) if payload.get("insert_attachments") is False else export_plan(
@@ -397,15 +518,17 @@ class ExportServiceMixin(CheckOrchestratorMixin):
                 # 原子批次（APP-M2-T202）：全部分册都生成成功才保存；一册失败整批记“失败”，不留可下载文件
                 render_batch(
                     documents,
-                    volumes,
-                    validators=docx_validators(workflow, [entry["volume"] for entry in volumes]),
+                    volumes + ([deviation_entry] if deviation_entry else []),
+                    validators=docx_validators(workflow, [entry["volume"] for entry in volumes] + (["deviation"] if deviation_entry else [])),
                     render_options={
                         entry["volume"]: docx_render_options(workflow, entry["volume"], style=style)
-                        for entry in volumes
+                        for entry in volumes + ([deviation_entry] if deviation_entry else [])
                     },
                     **self._render_override(),
                 )
             except ExportRenderError as error:
+                if error.volume == "deviation":
+                    error = ExportRenderError("technical", "独立偏离表：" + error.message)
                 failed = failed_record(identity, batch_no, payload["kind"], check, iso_time(now), error, scope)
                 failed["created_by"] = principal.user.id
                 workflow["exports"][identity] = failed
@@ -415,6 +538,8 @@ class ExportServiceMixin(CheckOrchestratorMixin):
                 notify(state, [principal.user.id], "job_failed", f"导出批次 {batch_no} 生成失败", failed["error_message"],
                        now=iso_time(now), project_id=project_id, target_id=identity)
                 return {"export": self._public_export(state, project_id, failed), "job": job}
+            if deviation_entry:
+                documents["deviation"].update(deviation_entry)
             combined_content = "\n---\n".join(documents[v]["content"] for v in documents)
             record_sha = hashlib.sha256(combined_content.encode("utf-8")).hexdigest()
             compliance_notice = (
@@ -449,6 +574,8 @@ class ExportServiceMixin(CheckOrchestratorMixin):
                 "created_by": principal.user.id,
                 "bound_volumes": volume_bindings(workflow, sorted(required_volumes)),
             }
+            if deviation_entry:
+                record["deviation_download_url"] = f"/api/v1/projects/{project_id}/exports/{identity}/deviation"
             record["volume_mode"] = "technical_only" if technical_only else "both"
             if record["is_submission"] and not technical_only:
                 # PRD §5.9.2：导出递交版时必定同时生成合标核对清单，随批次保存；只写技术标的项目不合标
@@ -483,19 +610,9 @@ class ExportServiceMixin(CheckOrchestratorMixin):
         if chapter is None or not (chapter.content or "").strip():
             raise DomainError(409, "REQUIREMENT_NOT_READY", "还没有可导出的技术分册正文。")
         # ISSUE-083 PR-2 §5.2：技术分册内部稿同样执行 T3/SLA 负偏离硬阻断。
-        from icg.domain.evidence_gate import enterprise_materials_view, gate_issues_for_body, internal_hard_blockers
-        hard = internal_hard_blockers(gate_issues_for_body(
-            chapter.content, workflow=workflow,
-            materials=enterprise_materials_view(state, project_id, workflow),
-        ))
-        if hard:
-            raise DomainError(
-                409, "EVIDENCE_GATE_BLOCKED",
-                "正文存在 Evidence Gate 硬阻断项（T3 越权法律措辞或 SLA 负偏离），修正后才可导出内部稿。",
-                {"items": [{"category": (i.get("details") or {}).get("gate_category"),
-                            "quote": (i.get("details") or {}).get("quote"),
-                            "message": i.get("message")} for i in hard[:20]]},
-            )
+        from icg.domain.evidence_gate import enterprise_materials_view
+        materials = enterprise_materials_view(state, project_id, workflow)
+        require_safe_artifact(chapter.content, workflow, materials, chapter.id)
         provider = None
         if hasattr(self.demo, "resolve_model_provider"):
             try:
@@ -504,6 +621,12 @@ class ExportServiceMixin(CheckOrchestratorMixin):
                 # 偏离表 LLM 兜底是增强项；模型路由不可用时仍保持确定性导出主干。
                 provider = None
         parts = technical_export_parts(workflow, chapter.title or outline.get("title") or "服务方案", chapter.content, model=provider)
+        # The assembled artifact may introduce generated deviation responses (or
+        # scorecard content) not present in the submitted chapter; scan both.
+        artifact_issues = require_safe_artifact(parts["raw_markdown"], workflow, materials, chapter.id)
+        artifact_issues += require_safe_artifact(parts["raw_attachment"], workflow, materials, chapter.id)
+        artifact_issues += require_safe_artifact(parts["markdown"], workflow, materials, chapter.id)
+        artifact_issues += require_safe_artifact(parts["attachment"], workflow, materials, chapter.id)
         now = self.demo._now()
         batch_no = next_batch_no(workflow, payload.get("kind") or "internal", datetime.fromtimestamp(now, SHANGHAI))
         identity = new_id("export")
@@ -556,7 +679,23 @@ class ExportServiceMixin(CheckOrchestratorMixin):
         ]
         selected_check = (workflow.get("checks") or {}).get(payload.get("check_id"))
         current_check = selected_check if selected_check in current_checks else max(current_checks, key=lambda c: c.get("created_at") or "", default=None)
-        has_blockers = any(issue.get("severity") == "blocker" for issue in (current_check or {}).get("issues", []))
+        has_blockers = current_check is None or any(
+            issue.get("severity") in ("blocker", "blocking", "critical") for issue in current_check.get("issues", []))
+        if current_check is None:
+            check_notice = "当前检查已过期，请重新检查；" if any(
+                check.get("volume") in ("technical", "all") for check in (workflow.get("checks") or {}).values()
+            ) else "当前正文尚未完成合规检查；"
+        elif not current_check.get("passed"):
+            check_notice = "当前检查未通过，存在待处理问题；"
+        else:
+            check_notice = "当前已实现的检查通过，不代表全部规则通过；"
+        from icg.domain.check_orchestrator import scoring_catalog_incomplete
+        if scoring_catalog_incomplete(workflow):
+            has_blockers = True
+            check_notice += "评分原文覆盖不完整，须核验；"
+        if artifact_issues:
+            has_blockers = True
+            check_notice += "导出装配后的表单或正文仍有证据缺口，须核验；"
         record = {
             "id": identity,
             "kind": payload.get("kind") or "internal",
@@ -568,7 +707,7 @@ class ExportServiceMixin(CheckOrchestratorMixin):
             "documents": documents,
             "has_blockers": has_blockers,
             "compliance_notice": completion_message(
-                ("当前检查存在递交阻断；" if has_blockers else "") + (parts["note"] or "仅供内部评审，不可作为正式递交文件。"),
+                check_notice + (parts["note"] or "") + "仅供内部评审，不可作为正式递交文件。",
                 workflow.get("constraint_check"),
             ),
             "sha256": content_sha,

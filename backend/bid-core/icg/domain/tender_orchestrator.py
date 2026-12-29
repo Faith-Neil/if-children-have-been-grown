@@ -303,18 +303,20 @@ class TenderOrchestratorMixin:
                 parse_scoring_tables,
                 scoring_signal,
             )
+            from icg.domain.technical_digest import preflight_scoring_coverage
             for identity, result in parsed.items():
-                signal = scoring_signal(result.pages)
-                if not signal.get("pages"):
+                coverage = preflight_scoring_coverage(result.pages)
+                if not coverage.get("signal_pages"):
                     continue
                 table_rows, _audit = parse_scoring_tables(result.pages)
                 payload = model_payloads.get(identity)
-                # ISSUE-084 封板：兜底跳过判定只统计技术评分行——商务/价格评分表存在
-                # 绝不能顶替技术评分兜底（模型 scoring 提示词本就只收技术评分，口径一致）。
-                if has_verified_technical_scoring(table_rows, payload):
+                # Source completeness cannot be inferred from any one
+                # verified technical item. Partial physical/total gaps also
+                # require an independently source-verified all-volume pass.
+                if has_verified_technical_scoring(table_rows, payload) and not coverage["incomplete"]:
                     continue
                 scoring_fallbacks[identity] = extract_scoring_with_model(
-                    result.pages, list(signal["pages"]), provider,
+                    result.pages, list(coverage["signal_pages"]), provider, all_volumes=True,
                 )
 
             # ISSUE-084 §3.3：形式要求与格式模板语义提取（事务外，与 extract_with_model 同级）。
@@ -509,11 +511,17 @@ class TenderOrchestratorMixin:
                         row.get("technical_clause") for row in actual["requirements"].values())
                     actual["technical_extract_empty"] = technical_empty
                     if technical_empty:
+                        from icg.domain.technical_digest import build_digest
+                        build_digest(actual)
                         actual.pop("technical_outline", None)
                         # 抽出为空：停在说明页，不自动当作已确认解析。
                         actual["parse_confirmed"] = False
                     else:
                         from icg.domain.technical_outline import apply_technical_outline
+                        # Persist parsed scoring facts, digest and form links
+                        # in this source transaction, before any planner call.
+                        from icg.domain.technical_digest import build_digest
+                        build_digest(actual)
                         from icg.domain.technical_tender_index import build_local_index
                         # 本标页本地索引可在锁内算；RAGFlow 上传放到事务外，避免再占 RLock。
                         build_local_index(actual)
@@ -626,7 +634,7 @@ class TenderOrchestratorMixin:
             return
         import copy
         draft = {
-            "requirements": dict(workflow.get("requirements") or {}),
+            "requirements": copy.deepcopy(workflow.get("requirements") or {}),
             # 残句补全必须能看到招标原文页；否则重跑存量目录时只能凭碎片猜，甚至把可补全条款永久过滤。
             "files": dict(workflow.get("files") or {}),
             "technical_sidecars": dict(workflow.get("technical_sidecars") or {}),
@@ -636,10 +644,17 @@ class TenderOrchestratorMixin:
             # 锁外草稿必须携带形式库与人工目录模式偏好：评分镜像刷新依赖它们保留
             # 承诺函/应答表体裁节；缺省时生产模型路径会把镜像目录退化冲掉。
             "form_requirements": copy.deepcopy(workflow.get("form_requirements") or []),
+            "scoring_catalog_files": copy.deepcopy(workflow.get("scoring_catalog_files") or {}),
+            "technical_outline": copy.deepcopy(workflow.get("technical_outline") or {}),
+            "outline_mode": workflow.get("outline_mode"),
+            "outline_mode_reason": workflow.get("outline_mode_reason") or "",
+            "technical_extract_model": copy.deepcopy(workflow.get("technical_extract_model") or {}),
             "outline_mode_preference": workflow.get("outline_mode_preference") or workflow.get("requested_outline_mode"),
             "requested_outline_mode": workflow.get("requested_outline_mode"),
             "tree_model": model,
         }
+        from icg.domain.technical_digest import build_digest
+        build_digest(draft)
         plan_error: Exception | None = None
         try:
             from icg.domain.technical_digest_outline import plan_technical_outline
@@ -663,7 +678,7 @@ class TenderOrchestratorMixin:
         failed = bool(draft.get("tree_model_failed"))
         reason = draft.get("outline_reason") or ""
         outline_mode = str(draft.get("outline_mode") or workflow.get("outline_mode") or "topic")
-        outline_mode_reason = str(draft.get("outline_mode_reason") or workflow.get("outline_mode_reason") or "")
+        outline_mode_reason = str(draft["outline_mode_reason"] if "outline_mode_reason" in draft else workflow.get("outline_mode_reason") or "")
         from icg.domain.technical_outline import detect_title, render
 
         title = detect_title(draft)
@@ -696,6 +711,15 @@ class TenderOrchestratorMixin:
                 if "digest_id" not in source_row:
                     row.pop("digest_id", None)  # 本轮未进清单（被拦截/排除）的行不得残留旧编号。
                 clear_stale_judgment_fields(row)
+            # Source facts survive both success and failed outline attempts.
+            # Preserve current form objects (including concurrent human edits)
+            # and rederive their links against the current scored source facts.
+            if "tender_digest" in draft:
+                actual["tender_digest"] = draft["tender_digest"]
+            if "scoring_catalog" in draft:
+                actual["scoring_catalog"] = draft["scoring_catalog"]
+            from icg.domain.form_template_extract import link_scoring_form_ids
+            link_scoring_form_ids(actual)
             if not headings:
                 # 模型规划明确失败：不覆盖可见目录（旧模型目录/规则草稿原样保留），
                 # outline_source 维持可见目录的真相，失败原因上浮供前端「重新生成目录」。
@@ -707,20 +731,22 @@ class TenderOrchestratorMixin:
                     outline["outline_source"] = kept
                     outline["tree_model_failed"] = failed
                     outline["outline_reason"] = reason
-                    outline["outline_mode"] = outline_mode
-                    outline["outline_mode_reason"] = outline_mode_reason
+                    # Existing headings reflect their actual mode. Do not
+                    # relabel them with the unsuccessful attempted mode.
                 if failed:
                     actual["plan_confirmed"] = False
-                if draft.get("outline_model_error"):
-                    actual["outline_model_error"] = draft["outline_model_error"]
+                if failed:
+                    diagnostic = dict(draft.get("outline_model_error") or {})
+                    diagnostic.setdefault("requested_mode", draft.get("outline_mode_preference") or draft.get("requested_outline_mode"))
+                    diagnostic.setdefault("selected_mode", outline_mode)
+                    diagnostic.setdefault("selection_reason", outline_mode_reason)
+                    actual["outline_model_error"] = diagnostic
                 return {"ok": True}
             actual["outline_source"] = source or actual.get("outline_source") or "rule"
             actual.pop("outline_model_error", None)  # 规划成功即清掉上一次失败的错误记录。
             actual["plan_confirmed"] = False
             actual["response_tasks"] = {task["task_id"]: task for task in tasks}
             actual["plan_validation"] = plan.get("validation")
-            if draft.get("tender_digest"):
-                actual["tender_digest"] = draft["tender_digest"]
             chapter = _chapter(state, project_id, title)
             from icg.domain.technical_outline import migrate_outline_content
             previous_outline = actual.get("technical_outline") or {}

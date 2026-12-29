@@ -12,7 +12,9 @@
 
 依据已批准的四样本深层诊断与前端补充方案推进，基线 main@76bb6fd；三份生成、一个内部稿导出、一个制造大纲未确认，均未放行正式稿。新增六个并行开发任务和独立 QA/PD 验收任务，详见 [ISSUE-084](../issues/ISSUE-084.md) 与 [任务卡](tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md)。仅进行离线合成验证，禁止内网访问与部署。
 
-第一阶段 FE T01 已本地 in-review：840 前端测试、lint、build、5 浏览器 E2E、独立 30,930 字长文真实标记和读请求验证通过（见 [验证记录](testing/iss084-rc4-t01-verification.md)）。真实环境性能与其余模块合龙仍待验证。
+第一阶段 FE T01 已由 [PR #91](https://github.com/Faith-Neil/if-children-have-been-grown/pull/91) 提交评审（未合入）：840 前端测试、lint、build、5 浏览器 E2E、独立 30,930 字长文真实标记和读请求验证通过（见 [验证记录](testing/iss084-rc4-t01-verification.md)）。真实环境性能与其余模块合龙仍待验证。
+
+rc4 T02～T06 已完成本地主要收敛并进入 in-review：确认有效状态、并发事实 CAS 与正式表单，源评分清册/分流，容量重平衡，产品资格与生成事实，偏离追溯和 Word 保真。独立 QA 首次 787 项中 13 失败；定向修复后 67/67、完整受影响后端 791/791、浏览器 delta 18/18、前端 846/846。真机、MySQL 与生产性能仍未验收；见 [QA](testing/iss084-rc4-qa-verification.md)、[PD](testing/iss084-rc4-pd-review.md)。
 
 ## ISSUE-084 评分镜像结构、评委纸质翻阅目视可达性与招标形式要求三段管线（2026-12-22，in-review）
 

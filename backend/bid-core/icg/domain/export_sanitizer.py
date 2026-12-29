@@ -10,8 +10,8 @@ from __future__ import annotations
 import re
 
 # 内部引用标记：[标:xxx]、[片:xxx]、[证:xxx]（允许中文冒号）
-_CITATION = re.compile(r"\[(?:标|片|证)[:：][^\]\n]{0,80}\]")
-_CITATION_LABELED = re.compile(r"\[(?:标|片|证)[:：]([^\]\n]{0,80})\]")
+_CITATION_TOKEN = r"(?:\[\s*(?:标|片|证)\s*[:：][^\[\]\n]*\]|［\s*(?:标|片|证)\s*[:：][^［］\n]*］|【\s*(?:标|片|证)\s*[:：][^【】\n]*】)"
+_CITATION = re.compile(_CITATION_TOKEN)
 # 风险等级标签：[medium]、[high]、[low]（大小写不敏感）
 _RISK_TAG = re.compile(r"\[(?:high|medium|low)\]", re.IGNORECASE)
 # 32 位十六进制文档/chunk ID
@@ -24,7 +24,6 @@ _REVIEW_INLINE = re.compile(r"[（(【\[]\s*需要核对\s*[）)】\]]")
 # Prompt 内部标签括注与中文匿名句柄：导出前必须完全清除
 _INTERNAL_LABEL_PAREN = re.compile(r"[（(]\s*(?:本标切片|本标项目事实|企业资料|企业权威资料|检索切片|参考实践|同类服务参考|故障处置参考)\s*\d*\s*[:：]?[^）)]{0,80}[）)]")
 _CN_HANDLE = re.compile(r"【(?:参考实践|故障处置参考|同类服务参考)\s*\d+】")
-_CITATION_TOKEN = r"\[(?:标|片|证)[:：][^\]\n]{0,80}\]"
 _PREP_CITATION = re.compile(
     r"(?:依据|根据|按照|参照|参考|借鉴|如|结合|沿用)[ \t]*(?:" + _CITATION_TOKEN + r")+[ \t]*"
     r"(?:中的|内的|所述的|所示的|所列的|中|内|所述|所示|所列|的)?"
@@ -56,12 +55,10 @@ def preserve_table_citation_labels(markdown: str) -> str:
             is_header = bool(re.match(r"^\|?\s*:?-{2,}", next_line))
 
             def repl(match: re.Match) -> str:
-                label = (match.group(1) or "").strip()
-                if label and not re.fullmatch(r"[0-9a-fA-F]{16,32}", label):
-                    return label
-                return "" if is_header else "详见对应章节正文"
+                # Internal payload is not an authorized public label.
+                return "" if is_header else "待核验"
 
-            line = _CITATION_LABELED.sub(repl, line)
+            line = _CITATION.sub(repl, line)
         lines.append(line)
     return "\n".join(lines)
 
@@ -206,6 +203,16 @@ def _technical_wildcard(text: str, start: int, end: int) -> bool:
     after = text[end] if end < len(text) else ""
     if before.isdigit() and after.isdigit():
         return True
+    line_start = text.rfind("\n", 0, start) + 1
+    line_end = text.find("\n", end)
+    prefix = text[line_start:start]
+    suffix = text[end:line_end if line_end >= 0 else len(text)]
+    if re.search(r"\b(?:COUNT|SUM|AVG|MIN|MAX)\s*\(\s*$", prefix, re.IGNORECASE) and re.match(r"\s*\)", suffix):
+        return True
+    # SELECT projections may include columns and qualified wildcards separated by comma.
+    if re.search(r"\bSELECT\s+[^;]*$", prefix, re.IGNORECASE) and not re.search(r"\bFROM\b", prefix, re.IGNORECASE):
+        if re.match(r"\s*(?:,|FROM\b)", suffix, re.IGNORECASE) and re.search(r"(?:\bSELECT\s+|,\s*|\b\w+\.\s*)$", prefix, re.IGNORECASE):
+            return True
     if before.isspace() and (after.isspace() or not after):
         line_start = text.rfind("\n", 0, start) + 1
         line_end = text.find("\n", end)
@@ -1034,9 +1041,8 @@ def fill_citation_empty_table_cells(text: str) -> str:
                         fixed.append(part)
                     elif is_header:
                         fixed.append(" " + (header_fallback[cell_index] if cell_index < len(header_fallback) else "说明") + " ")
-                    elif cell_index < len(parts) - 1:
-                        fixed.append(" 详见对应章节正文 ")
                     else:
+                        # Empty table cells are not evidence of a response.
                         fixed.append(" ")
                 line = "|" + "|".join(fixed) + "|"
         out_lines.append(line)

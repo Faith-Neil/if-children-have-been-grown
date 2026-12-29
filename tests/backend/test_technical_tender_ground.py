@@ -383,6 +383,7 @@ def test_workspace_fields_expose_audit(monkeypatch):
         "writer_model": {"name": "qwen", "is_real": True, "is_local": True},
     }
     monkeypatch.setattr("icg.domain.technical_sources.technical_only", lambda *args, **kwargs: True)
+    state.workflows = {"p1": workflow}
     fields = workspace_fields(state, "p1", workflow)
     assert fields["technical_rag_audit"][0]["tender_hits"] == 2
     assert fields["technical_rag_audit"][0]["query"] == "巡检"

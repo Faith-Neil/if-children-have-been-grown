@@ -347,19 +347,24 @@ def test_fallback_merge_dedupes_by_volume_and_name():
 | 评审因素 | 评分标准 | 分值 |
 | --- | --- | --- |
 | 企业资质 | 提供有效证明 | 10 |
+技术部分（5分）
+企业资质（5分）
+技术服务能力佐证完整
 """
     workflow = {"requirements": {}, "files": {"f1": {"file_role": "tender", "pages": [{"text": page, "page": 1}]}}}
     apply_technical_extract(
         workflow, "f1", [page], set(), model=None,
         scoring_fallback={"items": [{
             "item": "企业资质", "score": 5, "criteria": "技术服务能力佐证完整",
-            "quote": "企业资质", "page": 1, "volume": "technical",
+            "quote": "企业资质（5分）", "page": 1, "volume": "technical",
         }]},
     )
     rows = [row for row in workflow["requirements"].values() if row.get("score_item") == "企业资质"]
     assert len(rows) == 2
     assert {row.get("scoring_volume") for row in rows} == {"business", "technical"}
-    assert any(row.get("extract_source") == "scoring_llm_fallback" for row in rows)
+    assert {row.get("score") for row in rows} == {5, 10}
+    assert any(source.get("extract_source") == "scoring_llm_fallback"
+               for row in rows for source in row.get("sources") or [])
 
 
 def test_shared_template_merge_unions_scoring_links():

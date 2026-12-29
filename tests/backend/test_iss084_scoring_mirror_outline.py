@@ -197,6 +197,7 @@ def test_workspace_outline_payload_exposes_mode_and_reason(monkeypatch):
         "requirements": {},
     }
     monkeypatch.setattr("icg.domain.technical_sources.technical_only", lambda *args, **kwargs: True)
+    state.workflows = {"p1": workflow}
     fields = workspace_fields(state, "p1", workflow)
     assert fields["technical_outline"]["outline_mode"] == "scoring_mirror"
     assert fields["technical_outline"]["outline_mode_reason"] == ""

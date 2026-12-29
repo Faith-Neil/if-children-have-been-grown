@@ -34,6 +34,11 @@ class CheckBlockerError(DomainError):
 RELEASABLE = ("warning", "info", "hint")
 
 
+def scoring_catalog_incomplete(workflow: dict) -> bool:
+    return bool(workflow.get("scoring_extract_missing")
+                or (workflow.get("scoring_catalog_audit") or {}).get("incomplete"))
+
+
 def release_key(issue: dict) -> str:
     details = issue.get("details") or {}
     parts = [issue.get("rule_id") or "", issue.get("code"), issue.get("chapter_id") or "",
@@ -67,12 +72,15 @@ def release_key_candidates(issue: dict) -> list[str]:
     return list(dict.fromkeys([canonical, transitional]))
 
 
-def release_record_for(issue: dict, releases: dict | None) -> dict | None:
+def release_record_for(issue: dict, releases: dict | None, *, fingerprint: str | None = None) -> dict | None:
     """按兼容键读取人工放行记录；返回记录而不改写 Canonical release_key。"""
+    if issue.get("severity") not in RELEASABLE or not fingerprint:
+        return None
     releases = releases or {}
     for key in release_key_candidates(issue):
-        if key in releases:
-            return releases[key]
+        record = releases.get(key)
+        if isinstance(record, dict) and record.get("fingerprint") == fingerprint:
+            return record
     return None
 
 
@@ -195,6 +203,9 @@ class CheckOrchestratorMixin(ComplianceRulesMixin):
             add = lambda code, message, severity="blocking", **links: issues.append(self._issue(code, message, severity=severity, **links))
             if not workflow["parse_confirmed"]:
                 add("PARSE_NOT_CONFIRMED", "解析结果尚未确认。")
+            if scope in ("technical", "all") and scoring_catalog_incomplete(workflow):
+                add("SCORING_EXTRACT_MISSING", "评分原文覆盖不完整或存在待核验分值；允许内部草稿核对，不可正式定稿或递交。",
+                    severity="blocker", details={"reason": "SCORING_CATALOG_INCOMPLETE"})
             checked_chapters = [
                 c for c in state.chapters.values()
                 if c.project_id == project_id and (scope == "all" or c.volume == scope)
@@ -299,7 +310,9 @@ class CheckOrchestratorMixin(ComplianceRulesMixin):
                         materials=enterprise_materials_view(state, project_id, workflow),
                     ))
                 except Exception:
-                    pass
+                    import logging
+                    logging.getLogger(__name__).exception("Evidence Gate evaluation failed")
+                    add("EVIDENCE_GATE_UNAVAILABLE", "证据门禁未完成，无法确认合规性，请重新检查。", severity="blocker")
             from icg.domain.system_chapters import stale_system_chapters
             for item in stale_system_chapters(state, project, workflow):
                 if scope == "all" or state.chapters[item["chapter_id"]].volume == scope:
@@ -325,10 +338,11 @@ class CheckOrchestratorMixin(ComplianceRulesMixin):
                         duplicate["rule_id"] = r.rule_id
             issues = self._aggregate_matrix_hints(issues, workflow["requirements"])
             releases = workflow.get("check_releases", {})
+            current_fingerprint = self._fingerprint(state, project_id)
             for issue in issues:
                 if issue.get("severity") in RELEASABLE:
                     issue["release_key"] = release_key(issue)
-                    released_record = release_record_for(issue, releases)
+                    released_record = release_record_for(issue, releases, fingerprint=current_fingerprint)
                     if released_record:
                         issue["released"] = released_record
             # 段落级问题记下段落键与所查正文版本（APP-M2-T166）：正文改动后编辑台仍能按段落键定位
@@ -347,7 +361,7 @@ class CheckOrchestratorMixin(ComplianceRulesMixin):
                     "unimplemented_rules": self.UNIMPLEMENTED_RULES,
                     "complete": False,
                 },
-                "fingerprint": self._fingerprint(state, project_id),
+                "fingerprint": current_fingerprint,
                 "chapter_revisions": {c.id: c.revision for c in chapters},
                 "created_at": iso_time(self.demo._now()),
             }
@@ -371,13 +385,17 @@ class CheckOrchestratorMixin(ComplianceRulesMixin):
             check = workflow.get("checks", {}).get(check_id)
             if check is None:
                 raise DomainError(404, "NOT_FOUND", "未找到本项目检查批次。")
+            fingerprint = self._fingerprint(state, project_id)
+            if check.get("fingerprint") != fingerprint:
+                raise DomainError(409, "CHECK_STALE", "检查输入已变化，请重新检查后放行。")
             issue = next((i for i in check.get("issues", []) if i.get("id") == issue_id), None)
             if issue is None:
                 raise DomainError(404, "NOT_FOUND", "检查批次中没有这个问题。")
             if issue.get("severity") not in RELEASABLE:
                 raise DomainError(409, "BLOCKER_NOT_REJECTABLE", "阻断级问题不能放行，须在正文或矩阵中修正。")
             record = {"reason": reason[:500], "by": principal.user.id, "by_name": principal.user.name,
-                      "at": iso_time(self.demo._now()), "decision": payload.get("decision") or "keep"}
+                      "at": iso_time(self.demo._now()), "decision": payload.get("decision") or "keep",
+                      "fingerprint": fingerprint}
             key_value = issue.get("release_key") or release_key(issue)
             workflow.setdefault("check_releases", {})[key_value] = record
             issue["release_key"], issue["released"] = key_value, record

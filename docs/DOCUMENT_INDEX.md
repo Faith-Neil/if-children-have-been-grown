@@ -1677,3 +1677,21 @@
 | D-1321 | 2026-12-29 | [FE-ISS084-RC4-T01 交付](delivery/FE-ISS084-RC4-T01.md) | 交付 | rc4-frontend | in-review | ISSUE-084 / FE-ISS084-RC4-T01 | 编辑台问题锚定、防呆、授权读取与性能止血 |
 | D-1322 | 2026-12-29 | [FE-ISS084-RC4-T01 代码](code/FE-ISS084-RC4-T01.md) | 代码 | rc4-frontend | in-review | ISSUE-084 / FE-ISS084-RC4-T01 | 原文行节点装饰与请求协调 |
 | D-1323 | 2026-12-29 | [FE-ISS084-RC4-T01 验证](testing/iss084-rc4-t01-verification.md) | 测试 | rc4-frontend | in-review | ISSUE-084 / FE-ISS084-RC4-T01 | 840 前端单测与 5 浏览器及独立长文验证 |
+| D-1324 | 2026-12-29 | [BE-ISS084-RC4-T02 交付](delivery/BE-ISS084-RC4-T02.md) | 交付 | rc4-convergence | in-review | ISSUE-084 / BE-ISS084-RC4-T02 | 状态、事实时效与正式递交安全 |
+| D-1325 | 2026-12-29 | [BE-ISS084-RC4-T02 代码](code/BE-ISS084-RC4-T02.md) | 代码 | rc4-convergence | in-review | ISSUE-084 / BE-ISS084-RC4-T02 | 状态、事实时效与正式递交安全 |
+| D-1326 | 2026-12-29 | [BE-ISS084-RC4-T02 测试](testing/iss084-rc4-t02-verification.md) | 测试 | rc4-convergence | in-review | ISSUE-084 / BE-ISS084-RC4-T02 | 状态、事实时效与正式递交安全 |
+| D-1327 | 2026-12-29 | [BE-ISS084-RC4-T03 交付](delivery/BE-ISS084-RC4-T03.md) | 交付 | rc4-convergence | in-review | ISSUE-084 / BE-ISS084-RC4-T03 | 来源评分清册、三分流与形式要求 |
+| D-1328 | 2026-12-29 | [BE-ISS084-RC4-T03 代码](code/BE-ISS084-RC4-T03.md) | 代码 | rc4-convergence | in-review | ISSUE-084 / BE-ISS084-RC4-T03 | 来源评分清册、三分流与形式要求 |
+| D-1329 | 2026-12-29 | [BE-ISS084-RC4-T03 测试](testing/iss084-rc4-t03-verification.md) | 测试 | rc4-convergence | in-review | ISSUE-084 / BE-ISS084-RC4-T03 | 来源评分清册、三分流与形式要求 |
+| D-1330 | 2026-12-29 | [BE-ISS084-RC4-T04 交付](delivery/BE-ISS084-RC4-T04.md) | 交付 | rc4-convergence | in-review | ISSUE-084 / BE-ISS084-RC4-T04 | 容量规划与大纲模式 |
+| D-1331 | 2026-12-29 | [BE-ISS084-RC4-T04 代码](code/BE-ISS084-RC4-T04.md) | 代码 | rc4-convergence | in-review | ISSUE-084 / BE-ISS084-RC4-T04 | 容量规划与大纲模式 |
+| D-1332 | 2026-12-29 | [BE-ISS084-RC4-T04 测试](testing/iss084-rc4-t04-verification.md) | 测试 | rc4-convergence | in-review | ISSUE-084 / BE-ISS084-RC4-T04 | 容量规划与大纲模式 |
+| D-1333 | 2026-12-29 | [AI-ISS084-RC4-T05 交付](delivery/AI-ISS084-RC4-T05.md) | 交付 | rc4-convergence | in-review | ISSUE-084 / AI-ISS084-RC4-T05 | 产品资格与事实授权 |
+| D-1334 | 2026-12-29 | [AI-ISS084-RC4-T05 代码](code/AI-ISS084-RC4-T05.md) | 代码 | rc4-convergence | in-review | ISSUE-084 / AI-ISS084-RC4-T05 | 产品资格与事实授权 |
+| D-1335 | 2026-12-29 | [AI-ISS084-RC4-T05 测试](testing/iss084-rc4-t05-verification.md) | 测试 | rc4-convergence | in-review | ISSUE-084 / AI-ISS084-RC4-T05 | 产品资格与事实授权 |
+| D-1336 | 2026-12-29 | [BE-ISS084-RC4-T06 交付](delivery/BE-ISS084-RC4-T06.md) | 交付 | rc4-convergence | in-review | ISSUE-084 / BE-ISS084-RC4-T06 | 偏离追溯、目视与 Word |
+| D-1337 | 2026-12-29 | [BE-ISS084-RC4-T06 代码](code/BE-ISS084-RC4-T06.md) | 代码 | rc4-convergence | in-review | ISSUE-084 / BE-ISS084-RC4-T06 | 偏离追溯、目视与 Word |
+| D-1338 | 2026-12-29 | [BE-ISS084-RC4-T06 测试](testing/iss084-rc4-t06-verification.md) | 测试 | rc4-convergence | in-review | ISSUE-084 / BE-ISS084-RC4-T06 | 偏离追溯、目视与 Word |
+| D-1339 | 2026-12-29 | [rc4 独立 QA](testing/iss084-rc4-qa-verification.md) | 测试 | rc4-convergence | in-review | ISSUE-084 / QA-ISS084-RC4-T07 | 独立离线与浏览器复跑、失败及限制 |
+| D-1340 | 2026-12-29 | [rc4 独立 PD](testing/iss084-rc4-pd-review.md) | 产品验收 | rc4-convergence | in-review | ISSUE-084 / QA-ISS084-RC4-T07 | 按主路径与 PRD 产品验证，未放行 |
+| D-1341 | 2026-12-29 | [rc4 QA 阶段交付](delivery/QA-ISS084-RC4-T07.md) | 交付 | rc4-convergence | in-review | ISSUE-084 / QA-ISS084-RC4-T07 | 离线整合与产品验收记录 |

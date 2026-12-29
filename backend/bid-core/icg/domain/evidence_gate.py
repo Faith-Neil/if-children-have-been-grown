@@ -354,19 +354,26 @@ def legal_t3_hits(body: str, *, workflow: dict | None = None) -> list[dict]:
     """T3 法律/资金措辞：不在招标原文引文/引号内出现即命中（taxonomy 词表驱动）。"""
     from icg.domain.taxonomy_data import t3_legal_terms
     text = str(body or "")
-    spans = _protected_spans(text)
     verified = _verified_tender_spans(text, workflow)
-    table_cells = [(a, b) for a, b, _role in _deviation_cell_roles(text)]
+    # A mere quotation mark or marker is not proof of provenance. An explicit
+    # source marker may contain a complete verbatim active tender clause; the
+    # marker itself (not adjacent prose) is the only permitted quoted interval.
+    corpus = re.sub(r"\s+", "", _tender_corpus(workflow))
+    table_cells = [(a, b) for a, b, _ in _deviation_cell_roles(text)]
+    for marked in re.finditer(r"\[标:([^\]\n]+)\]", text):
+        if _in_protected(table_cells, marked.start(), marked.end()):
+            continue
+        excerpt = re.sub(r"\s+", "", marked.group(1)).strip("。；;")
+        if len(excerpt) >= 8 and excerpt in corpus:
+            verified.append(marked.span())
     hits: list[dict] = []
     for term in t3_legal_terms():
         for match in re.finditer(re.escape(term), text):
             if _in_protected(verified, match.start(), match.end()):
                 continue
-            if _in_protected(spans, match.start(), match.end()) and not _in_protected(table_cells, match.start(), match.end()):
-                continue
             cell = next((text[a:b].strip() for a, b, _ in _deviation_cell_roles(text) if a <= match.start() and match.end() <= b), "")
             hits.append({"category": "legal_t3", "excerpt": term,
-                         "sentence": (cell or _statement_span(text, match.start(), match.end()).strip())[:200],
+                         "sentence": cell or _statement_span(text, match.start(), match.end()).strip(),
                          **_hit_location(text, match.start(), match.end()),
                          "missing_evidence": "tender_quote",
                          "message": f"T3 越权法律/资金措辞「{term}」：只允许出现在招标原文引用内"})
@@ -567,6 +574,10 @@ def sla_deviation_hits(body: str, *, workflow: dict | None = None) -> list[dict]
         start = masked.find(quote)
         end = start + len(quote)
         location = _hit_location(text, start, end) if start >= 0 else {}
+        sentence = quote
+        if start >= 0:
+            sentence = next((text[a:b].strip() for a, b, _ in _deviation_cell_roles(text)
+                             if a <= start and end <= b), "") or _statement_span(text, start, end).strip()
         actual = {"low": slot.value.low, "high": slot.value.high, "unit": slot.value.unit, "raw": slot.value.raw}
         if slot.severity == "unknown":
             # Recover a unique severity only if this exact source excerpt can be located;
@@ -611,7 +622,7 @@ def sla_deviation_hits(body: str, *, workflow: dict | None = None) -> list[dict]
             seen.add(key)
             baseline = {"low": fact.value.low, "high": fact.value.high, "unit": fact.value.unit, "raw": fact.value.raw}
             hits.append({
-                "category": "sla_deviation", "excerpt": quote[:200], "sentence": quote[:200],
+                "category": "sla_deviation", "excerpt": quote[:200], "sentence": sentence,
                 "dimension": slot.dimension, "severity_scope": slot.severity,
                 "actual": actual, "baseline": baseline, "source_clause": fact.quote,
                 **location,
@@ -622,7 +633,7 @@ def sla_deviation_hits(body: str, *, workflow: dict | None = None) -> list[dict]
         if ambiguous and not matched:
             # Unknown/truncated grade is a review risk, not a fabricated hard SLA verdict.
             hits.append({
-                "category": "sla_severity_unknown", "excerpt": quote[:200], "sentence": quote[:200],
+                "category": "sla_severity_unknown", "excerpt": quote[:200], "sentence": sentence,
                 "dimension": slot.dimension, "severity_scope": "unknown", "actual": actual,
                 "source_clause": "；".join(dict.fromkeys(fact.quote for fact in ambiguous))[:400],
                 **location, "missing_evidence": "severity_context",
@@ -1116,7 +1127,7 @@ def gate_issues_for_body(body: str, *, workflow: dict | None = None,
                 "section_no": section_no or str(hit.get("section_no") or ""),
                 "quote": str(hit.get("excerpt") or "")[:200],
                 **{field: hit[field] for field in (
-                    "sentence", "column_role", "actual", "baseline", "source_clause", "dimension", "severity_scope"
+                    "sentence", "span", "column_role", "actual", "baseline", "source_clause", "dimension", "severity_scope"
                 ) if field in hit},
                 "hit_key": hit_key,
                 "missing_evidence": str(hit.get("missing_evidence") or ""),
@@ -1155,6 +1166,6 @@ def internal_hard_blockers(issues: list[dict]) -> list[dict]:
     out: list[dict] = []
     for issue in issues or []:
         details = issue.get("details") or {}
-        if details.get("gate_category") in INTERNAL_HARD_CATEGORIES and not issue.get("released"):
+        if details.get("gate_category") in INTERNAL_HARD_CATEGORIES:
             out.append(issue)
     return out

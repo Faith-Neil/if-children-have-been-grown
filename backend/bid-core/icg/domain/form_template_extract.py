@@ -212,7 +212,7 @@ def extract_formal_deliverables(text: str) -> list[dict]:
     found: list[dict] = []
     for sentence in re.split(r"(?<=[。；;])|\n", str(text or "")):
         piece = sentence.strip()
-        if len(piece) < 6 or not _FORMAL_INSTRUCTION.search(piece):
+        if len(piece) < 6 or not _FORMAL_INSTRUCTION.search(piece) or re.search(r"无需|无须|不必|不要求|可自行|可选择|可以提供|可提供|如适用|如有需要", piece):
             continue
         doc = _FORMAL_DOC.search(piece)
         if doc is not None:
@@ -244,7 +244,7 @@ def infer_target_volume(text: str) -> str:
 # 表格首格/签署位常见填充词（投 标 人、供应商、日期、盖章处等），绝不是模板名。
 _FILLER_TOKEN = re.compile(r"^(投\s*标\s*人|供\s*应\s*商|采\s*购\s*人|招\s*标\s*人|代\s*理\s*机\s*构|日\s*期|签\s*字|盖\s*章|备\s*注|法\s*定\s*代\s*表\s*人)\s*[:：]?\s*$")
 # 表单/章节标题形态：含表/函/书/格式/承诺/证明/一览等名词，或编号式小节标题（九、…/附件 N/（1）…）。
-_FORM_HEADING_HINT = re.compile(r"表|函|书|格式|承诺|证明|一览|声明|附件")
+_FORM_HEADING_HINT = re.compile(r"表|函|书|格式|承诺|证明|一览|清单|声明|附件")
 _NUMBERED_HEADING = re.compile(r"^(?:第?\s*[一二三四五六七八九十\d]+\s*[、.．．]|\(?[一二三四五六七八九十\d]+\)|附件\s*[一二三四五六七八九十\dA-Za-z]*)")
 
 
@@ -271,7 +271,7 @@ def _is_form_heading(line: str) -> bool:
     text = str(line or "").strip().strip("《》\"'“”")
     if not text or len(text) > 40 or len(text) < 2:
         return False
-    if re.search(r"[。；;，,]$", text):
+    if re.search(r"[。；;，,]$", text) or re.search(r"^(?:注[：:]?|说明[：:]?|致[：:]|填写说明|请|须|应|(?:投标人|供应商)(?:应|须|请|需))|(?:填写|填列|填报|详见|见下表|如下表|按要求|签字盖章)$", text):
         return False
     if _invalid_form_title(text):
         return False
@@ -398,7 +398,7 @@ def split_candidate_units(block_text: str) -> list[dict]:
             previous_lines = merged[-1]["lines"]
             if previous_lines:
                 tail = previous_lines[-1].strip().strip("：:")
-                if tail and len(tail) <= 40 and not re.search(r"[。；;]$", tail):
+                if _is_form_heading(tail):
                     unit["title"] = tail
                     merged[-1]["lines"] = previous_lines[:-1]
                     if not merged[-1]["lines"]:
@@ -560,7 +560,7 @@ def _forms_from_zone_block(block: dict, file_id: str) -> tuple[list[dict], dict]
                 target_volume=deviation_volume, placement=_deviation_placement(deviation_volume),
                 columns=columns, fill_rules=extract_fill_rules(notes),
             ))
-        elif table_is_structured_form(columns):
+        elif table_is_structured_form(columns) and (title != "表单标题待核验" or any(str(column.get("semantic_role") or "") not in {"custom", "seq", "remark"} for column in columns)):
             items.append(_form_item(
                 "structured_form", title, "format_zone", file_id, page, quote,
                 target_volume=infer_target_volume(volume_text), placement="standalone_attachment",
@@ -593,7 +593,7 @@ def _forms_from_zone_block(block: dict, file_id: str) -> tuple[list[dict], dict]
         if key and key in registered_keys:
             return True
         first_line = next((line.strip() for line in chunk.splitlines() if line.strip()), "")
-        title = first_line.strip("：:")[:40] if len(first_line) <= 40 else ""
+        title = first_line.strip("：:")[:40] if _is_form_heading(first_line) else "表单标题待核验"
         # ISSUE-084 终验 P1-1：承诺函卷归属只看标题与承诺事项本身——格式区尾部的
         # 封装/递交说明混入 chunk 会把技术卷内联承诺函误判为独立封装件。
         volume_text = "\n".join(
@@ -757,7 +757,11 @@ def refine_forms_with_model(items: list[dict], model: Any, audit: dict) -> list[
         if patch is None:
             continue
         genre = str(patch.get("genre") or "")
-        if genre in VALID_GENRES:
+        # The model cannot turn a letter into a table (or a rule into a letter)
+        # without corresponding physical source topology.
+        original_genre = item.get("genre")
+        table_genres = {"structured_form", "deviation_table"}
+        if genre in table_genres and original_genre in table_genres:
             item["genre"] = genre
         volume = str(patch.get("target_volume") or "")
         if volume in VALID_VOLUMES:
@@ -768,6 +772,26 @@ def refine_forms_with_model(items: list[dict], model: Any, audit: dict) -> list[
             role = role_patch.get(str(column.get("raw_header") or ""))
             if role in VALID_ROLES:
                 column["semantic_role"] = role
+                column["required"] = role not in {"remark", "custom"}
+        if item["genre"] in table_genres:
+            if table_is_deviation(item.get("columns") or [], str((item.get("source_ref") or {}).get("quote") or "")):
+                item["genre"] = "deviation_table"
+            elif original_genre != "deviation_table":
+                item["genre"] = "structured_form"
+            else:
+                item["genre"] = original_genre
+        if item["genre"] != original_genre:
+            extra = item.get("salutation") or json.dumps(item.get("seal_rule") or {}, ensure_ascii=False)[:60]
+            item["template_id"] = _stable_template_id(item["genre"], item["title"], item.get("columns") or [], extra)
+        if item["genre"] in {"deviation_table", "commitment_letter"}:
+            item["placement"] = _deviation_placement(item["target_volume"])
+        elif item["genre"] == "structured_form":
+            item["placement"] = "standalone_attachment"
+        elif item["genre"] in {"signature_seal", "electronic_file"}:
+            item["target_volume"] = "packaging"
+            item["placement"] = "packaging_check"
+        elif item["genre"] == "formal_deliverable":
+            item["placement"] = _deviation_placement(item["target_volume"])
         rules = patch.get("fill_rules")
         if isinstance(rules, dict):
             for key in ("comply_label", "exceed_label", "deviate_label", "not_applicable_label"):
@@ -1023,7 +1047,7 @@ def link_scoring_form_ids(workflow: dict) -> int:
     # ISSUE-084 终验 P1-1：桥接键与 digest 规范项名同一把尺（scoring_item_key），
     # 拼接格变体/空格噪声/父项前缀差异不再导致 _linked_scoring_keys 永远对不上 S 编号。
     from icg.domain.scoring_table import scoring_item_key
-    group_ids: dict[str, str] = {}
+    group_ids: dict[str, set[str]] = {}
     for group in digest.get("scoring") or []:
         # `_linked_scoring_keys` 只由技术评分行派生；回填 S 编号时也必须只看技术卷。
         # 否则技术/商务同名评分行会让技术承诺函错链到先出现的商务 S 编号。
@@ -1032,7 +1056,7 @@ def link_scoring_form_ids(workflow: dict) -> int:
             continue
         name = scoring_item_key(str(group.get("item") or ""))
         if name and group.get("id"):
-            group_ids.setdefault(name, str(group["id"]))
+            group_ids.setdefault(name, set()).add(str(group["id"]))
     linked = 0
     for item in forms:
         if not isinstance(item, dict):
@@ -1041,14 +1065,15 @@ def link_scoring_form_ids(workflow: dict) -> int:
         ids: list[str] = []
         for key in keys:
             normalized = scoring_item_key(str(key or ""))
-            group_id = group_ids.get(normalized)
-            if not group_id and "-" in normalized:
+            matches = group_ids.get(normalized, set())
+            if not matches and "-" in normalized:
                 # 状态机父子复合键（父项-子项）按首段退化匹配父组，桥接不因层级后缀失效。
-                group_id = group_ids.get(normalized.split("-", 1)[0])
+                matches = group_ids.get(normalized.split("-", 1)[0], set())
+            group_id = next(iter(matches)) if len(matches) == 1 else None
             if group_id and group_id not in ids:
                 ids.append(group_id)
+        if keys and digest and item.get("linked_scoring_ids") != ids:
+            item["linked_scoring_ids"] = ids
         if ids:
-            if item.get("linked_scoring_ids") != ids:
-                item["linked_scoring_ids"] = ids
             linked += 1
     return linked

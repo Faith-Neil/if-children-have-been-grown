@@ -303,6 +303,8 @@ class TechnicalVolumeSessions:
                     # 终态事务已把 completed 写进条目态、但任务行同步失败：正文很可能已提交，
                     # 严禁继续声称完成；如实改记失败并说明正文去向，且必须覆盖未落库的完成态。
                     message = "正文已写入本卷，但完成状态未能写入任务存储；请核对编辑台正文，必要时重新生成。"
+                elif isinstance(failure, DomainError) and failure.code == "INPUT_FINGERPRINT_STALE":
+                    message = self._kept_message(job_id, failure.message)
                 elif isinstance(failure, DomainError) and failure.code == "NOT_FOUND":
                     # 逐节落库权限复核中止（CWE-862）：如实说明撤权/停用事实与已保留节的去向，
                     # 不得泛化成“生成异常中断”掩盖安全语义。
@@ -314,7 +316,9 @@ class TechnicalVolumeSessions:
                 try:
                     # 终态落库先导：失败终态先落库再发布 volume.failed；二次落库失败也不能阻断
                     # 订阅者收到终结事件（生成确已失败是事实），但绝不能覆盖第一现场。
-                    self._finish(job_id, "failed", message, tally, error="INTERNAL_ERROR", force=True)
+                    self._finish(job_id, "failed", message, tally,
+                                 error="INPUT_FINGERPRINT_STALE" if isinstance(failure, DomainError) and failure.code == "INPUT_FINGERPRINT_STALE" else "INTERNAL_ERROR",
+                                 force=True)
                 except Exception:
                     log.exception("failed to persist final failure state for technical volume job %s", job_id)
                 backlog.push({"event": "volume.failed", "message": message})
@@ -432,6 +436,10 @@ class TechnicalVolumeSessions:
             if registered_status(workflow) == "cancelled":
                 return False
             from .technical_volume import outline_heading_markers
+            from .generation_orchestrator import assert_technical_generation_anchor, _fact_sheet_hash
+            anchor = prepared.get("generation_cas")
+            if anchor is not None:
+                assert_technical_generation_anchor(state, project_id, anchor)
             new_content = replace_section_body(
                 chapter.content or "",
                 str(heading.get("number") or ""), str(heading.get("title") or ""), text,
@@ -450,10 +458,15 @@ class TechnicalVolumeSessions:
                 "at": iso_time(self.demo._now()),
                 "details": {"job_id": job_id, "section_id": section_id, "title": str(heading.get("title") or "")},
             })
-            return True
+            return {"chapter_revision": chapter.revision,
+                    "chapter_content_hash": _fact_sheet_hash({"content": chapter.content or ""})}
 
         try:
             persisted = self.repository.transaction(operation)
+            if persisted and isinstance(persisted, dict) and prepared.get("generation_cas") is not None:
+                # Transaction succeeded; advance the sole session-owned mutable
+                # chapter token before notifying the final writeback barrier.
+                prepared["generation_cas"].update(persisted)
         except DomainError:
             # 权限复核失败不是写库故障：必须中止生成任务本身（由 _run 按失败终态收尾），
             # 不能按普通落库失败吞掉后继续写后续章节。

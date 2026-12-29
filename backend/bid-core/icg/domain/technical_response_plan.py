@@ -259,11 +259,8 @@ def validate_plan(requirements: list[dict], tasks: list[dict], headings: list[di
     mapped = {
         rid
         for task in tasks
-        for rid in (
-            *(task.get("requirement_ids") or []),
-            *(task.get("constraint_ids") or []),
-            *(task.get("rejection_requirement_ids") or []),
-        )
+        for rid in (task.get("requirement_ids") or [])
+        if str(task.get("rendering_genre") or "narrative") not in ("commitment_letter", "deviation_table")
     }
     unmapped = sorted(req_ids - mapped)
     leaf_tasks = {row.get("task_id") for row in headings if row.get("task_id")}
@@ -393,10 +390,14 @@ def coverage_rows(workflow: dict, outline: dict | None = None, content: str | No
     headings = {item.get("task_id"): item for item in (outline.get("headings") or []) if item.get("task_id")}
     reqs = workflow.get("requirements") or {}
     rows = []
+    from icg.domain.technical_verifier import effective_verify_warnings
+    warnings = effective_verify_warnings(workflow, content, outline) if content is not None else None
     for task in (workflow.get("response_tasks") or {}).values():
         heading = headings.get(task["task_id"]) or {}
         task = effective_task(task, heading, content, outline)
         title = heading.get("title") or task.get("title")
+        if warnings is not None:
+            task = {**task, "verify_warnings": warnings.get(str(task.get("task_id") or ""), [])}
         reasons = confirm_reasons(task)
         for rid in task.get("requirement_ids") or []:
             req = reqs.get(rid) or {}

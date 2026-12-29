@@ -171,7 +171,7 @@ class ParseReviewMixin:
         if version and version != EXTRACTOR_VERSION:
             hints.append("解析逻辑已升级，建议重新解析以获得更完整的条款与评分抽取。")
         if result["scoring_extract_missing"]:
-            hints.append("原文含评分表但评分项疑似未抽出，建议重新解析。")
+            hints.append("评分原文覆盖不完整或存在待核验分值，建议重新解析。")
         if result["scoring_fallback_truncated"]:
             hints.append("评分表模型兜底输出被截断，评分项可能不完整，请核对或重新解析。")
         if hints:

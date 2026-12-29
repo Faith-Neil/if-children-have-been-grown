@@ -318,8 +318,10 @@ class OutlinePlanService:
                     "writing_points": plan_data.get("writing_points", existing_wp.get("writing_points", "")),
                     "target_length": plan_data.get("target_length", existing_wp.get("target_length")),
                     "fact_ids": plan_data.get("fact_ids", existing_wp.get("fact_ids", [])),
-                    "confirmed_input_fingerprint": writing_source_fingerprint(state, project_id, ch.id),
+                    "confirmed_input_fingerprint": None,
                 }
+
+                writing_plan_chapters[ch.id]["confirmed_input_fingerprint"] = writing_source_fingerprint(state, project_id, ch.id)
 
                 # 记录审计版本
                 ch.versions.append({

@@ -17,7 +17,9 @@ def scoring_volume_for_row(row: dict) -> str:
     explicit = str(row.get("scoring_volume") or "")
     if explicit in {"technical", "business", "price"} and (row.get("section_kind") == "scoring" or row.get("score_item")):
         # 评分行仍要重新识别价格公式，防止存量 technical 遮盖 price。
-        from icg.domain.scoring_table import scoring_volume
+        from icg.domain.scoring_table import explicit_price_item, scoring_volume
+        if explicit_price_item(str(row.get("score_item") or row.get("text") or "")):
+            return "price"
         inferred = scoring_volume(
             str(row.get("score_item") or row.get("text") or ""), str(row.get("criteria") or ""),
             str(row.get("category") or ""), str((row.get("source") or {}).get("quote") or row.get("text") or ""),
@@ -209,6 +211,277 @@ def parse_score_table_row(row: dict) -> tuple[str, float | None, str]:
     return name, score if score is not None else row.get("score"), criteria
 
 
+def scoring_source_id(file_id: str, page: Any, physical: dict | None, quote: str, item: str, score: Any) -> str:
+    """Stable evidence identity; labels are not coordinates."""
+    import hashlib
+    import json
+    from icg.domain.scoring_table import scoring_item_key
+    physical = physical or {}
+    if physical.get("line") is not None:
+        parts = [str(file_id), page, physical.get("line"), physical.get("cell", 0)]
+    else:
+        parts = [str(file_id), page, re.sub(r"\s+", "", str(quote or "")),
+                 scoring_item_key(item), str(score)]
+    return "SC-" + hashlib.sha256(json.dumps(parts, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:18]
+
+
+def _catalog_entry(file_id: str, clause: Any) -> dict | None:
+    from icg.domain.scoring_table import explicit_price_item, infer_response_mode, objective_or_price_item, scoring_volume
+    extra = getattr(clause, "extra", None) or {}
+    item = str(extra.get("score_item") or getattr(clause, "text", "") or "").strip()
+    score = extra.get("score")
+    if not item or not _valid_score_value(score) or extra.get("score_point"):
+        return None
+    criteria = str(extra.get("criteria") or "")
+    quote = str(getattr(clause, "quote", "") or "")
+    page = getattr(clause, "page", None)
+    physical = dict(extra.get("scoring_physical_row") or {})
+    volume = str(extra.get("volume") or "")
+    if explicit_price_item(item):
+        volume = "price"
+    elif volume not in {"technical", "business", "price"}:
+        volume = scoring_volume(item, criteria, str(extra.get("category") or ""), quote, str(extra.get("part_name") or ""))
+    mode = str(extra.get("response_mode") or "")
+    if volume in {"business", "price"}:
+        mode = infer_response_mode(item, criteria, volume)
+    elif objective_or_price_item(item, criteria):
+        mode = "evidentiary"
+    elif mode not in {"narrative", "evidentiary", "hybrid"}:
+        mode = infer_response_mode(item, criteria, volume)
+    source = {"file_id": str(file_id), "page": page, "quote": quote,
+              "extract_source": str(getattr(clause, "extract_source", "") or ""),
+              "scoring_physical_row": {"file_id": str(file_id), **physical} if physical else {}}
+    identity = scoring_source_id(file_id, page, physical, quote, item, score)
+    return {
+        "id": identity, "source_span_id": identity, "item": item, "score": float(score),
+        "criteria": criteria, "scoring_volume": volume, "volume": volume,
+        "document_volume": "technical" if volume == "technical" else "business",
+        "response_mode": mode, "category": str(extra.get("category") or ""), "part_name": str(extra.get("part_name") or ""),
+        "source": source, "sources": [source], "page": page, "file_id": str(file_id), "quote": quote,
+        "scoring_group": bool(extra.get("scoring_group")), "requirement_ids": [],
+        **{key: extra[key] for key in ("parent_summary", "sub_items", "required_phrases", "remarks_constraints",
+                                      "cross_references", "evidence_format", "grading_rubric") if key in extra},
+    }
+
+
+def _same_catalog_candidate(left: dict, right: dict) -> bool:
+    from icg.domain.scoring_table import scoring_item_key
+    from icg.domain.technical_clause_extract import distinct_scoring_sources
+    if left.get("file_id") != right.get("file_id") or left.get("page") != right.get("page"):
+        return False
+    if left.get("volume") != right.get("volume") or scoring_item_key(str(left.get("item") or "")) != scoring_item_key(str(right.get("item") or "")):
+        return False
+    a, b = left.get("source") or {}, right.get("source") or {}
+    pa, pb = a.get("scoring_physical_row"), b.get("scoring_physical_row")
+    if distinct_scoring_sources(pa, pb, str(left.get("quote") or ""), str(right.get("quote") or "")):
+        return False
+    if left.get("id") == right.get("id"):
+        return True
+    aq, bq = (re.sub(r"\s+", "", str(value.get("quote") or "")) for value in (left, right))
+    if aq and bq and (aq == bq or (min(len(aq), len(bq)) >= 12 and (aq in bq or bq in aq))):
+        return True
+    return False
+
+
+def _catalog_candidates(file_id: str, deterministic: list, supplement: list) -> tuple[list[dict], list[dict]]:
+    catalog: list[dict] = []
+    conflicts: list[dict] = []
+    for clause in [*deterministic, *supplement]:
+        candidate = _catalog_entry(file_id, clause)
+        if candidate is None:
+            continue
+        hits = [row for row in catalog if _same_catalog_candidate(row, candidate)]
+        if len(hits) == 1:
+            existing = hits[0]
+            if existing["score"] != candidate["score"]:
+                conflicts.append({"id": existing["id"], "source": candidate["source"],
+                                  "expected": existing["score"], "observed": candidate["score"]})
+                continue
+            for source in candidate["sources"]:
+                if source not in existing["sources"]:
+                    existing["sources"].append(source)
+            _merge_scoring_group(existing, candidate, str(candidate.get("quote") or ""))
+            continue
+        catalog.append(candidate)
+    return catalog, conflicts
+
+
+def scoring_coverage_audit(pages: list[str], entries: list[dict]) -> dict:
+    """Check proven physical rows and explicit source totals (not just nonzero count)."""
+    from icg.domain.metric_slots import _NUM, _num
+    from icg.domain.scoring_table import parse_scoring_tables, scoring_item_key, scoring_signal
+    from icg.domain.technical_clause_extract import format_zone_offsets, quote_in_format_zone
+
+    signal = scoring_signal(pages)
+    _, parsed_audit = parse_scoring_tables(pages, include_non_mountable=True)
+    zone = format_zone_offsets(pages)
+    declared: dict[str, set[float]] = {}
+    total_sources = []
+    part = re.compile(rf"^(技术(?:部分|评分|评审)|商务(?:部分|评分|评审)|价格(?:部分|评分|评审)|报价部分|总分|合计分值|评分总分)[（(:：]?\s*({_NUM})\s*分[）)]?$")
+    labels = {"技": "technical", "商": "business", "价": "price", "报": "price"}
+    for page, text in enumerate(pages, start=1):
+        for raw in str(text or "").splitlines():
+            for cell in str(raw).strip("|").split("|"):
+                compact = re.sub(r"\s+", "", cell).strip()
+                matched = part.fullmatch(compact)
+                if not matched or quote_in_format_zone(pages, page, cell, zone):
+                    continue
+                value = _num(matched.group(2))
+                if value is None:
+                    continue
+                volume = labels.get(matched.group(1)[0], "all")
+                declared.setdefault(volume, set()).add(float(value))
+                total_sources.append({"page": page, "volume": volume, "score": float(value), "quote": cell[:200]})
+    actual: dict[str, float] = {volume: 0.0 for volume in ("technical", "business", "price")}
+    parents = {(row["volume"], row["item"]) for row in entries if row.get("scoring_group")}
+    for row in entries:
+        # Parent total and explicitly named child points are not additive.
+        if "-" in row["item"] and (row["volume"], row["item"].split("-", 1)[0]) in parents:
+            continue
+        actual[row["volume"]] += float(row["score"])
+    actual["all"] = sum(actual.values())
+    unresolved = []
+    for candidate in parsed_audit.get("unresolved_rows") or []:
+        if quote_in_format_zone(pages, candidate.get("page"), candidate.get("quote") or "", zone):
+            continue
+        matches = [row for row in entries if row.get("page") == candidate.get("page")
+                   and scoring_item_key(str(row.get("item") or "")) == scoring_item_key(str(candidate.get("item") or ""))]
+        if not matches:
+            unresolved.append(candidate)
+    for duplicate in parsed_audit.get("ambiguous_duplicates") or []:
+        volume = duplicate["volume"]
+        # Exact text alone cannot establish duplicate OCR on two physically
+        # distinct rows. Source subtotal (or grand total) must corroborate
+        # the deduplicated total or human review remains required.
+        proven = any(declared.get(key) == {actual.get(key, 0.0)} for key in (volume, "all"))
+        if not proven:
+            unresolved.append({**duplicate, "reason": "ambiguous_duplicate_physical_rows"})
+    mismatches = [{"volume": volume, "declared": sorted(values), "observed": actual.get(volume, 0.0)}
+                  for volume, values in declared.items()
+                  if len(values) != 1 or abs(next(iter(values)) - actual.get(volume, 0.0)) > 0.001]
+    return {"source_rows": len(entries), "declared_totals": total_sources, "observed_totals": actual,
+            "unresolved_rows": unresolved, "score_mismatches": mismatches,
+            "signal_pages": sorted(set(signal.get("pages") or []) | {item["page"] for item in total_sources}),
+            "incomplete": bool(unresolved or mismatches)}
+
+
+def preflight_scoring_coverage(pages: list[str]) -> dict:
+    from icg.domain.technical_clause_extract import extract_scoring_rows, format_zone_offsets, quote_in_format_zone
+    zone = format_zone_offsets(pages)
+    rows = [clause for clause in extract_scoring_rows(pages, include_non_mountable=True)
+            if not quote_in_format_zone(pages, clause.page, clause.quote or clause.text, zone)]
+    entries, conflicts = _catalog_candidates("", rows, [])
+    result = scoring_coverage_audit(pages, entries)
+    result["incomplete"] = bool(result["incomplete"] or conflicts)
+    return result
+
+
+def store_scoring_candidates(workflow: dict, file_id: str, pages: list[str], deterministic: list, supplement: list) -> dict:
+    """Persist one source/version bucket independent of any planner outcome."""
+    rows, conflicts = _catalog_candidates(file_id, deterministic, supplement)
+    audit = scoring_coverage_audit(pages, rows)
+    audit["conflicts"] = conflicts
+    audit["incomplete"] = bool(audit["incomplete"] or conflicts)
+    workflow.setdefault("scoring_catalog_files", {})[str(file_id)] = {"rows": rows, "audit": audit}
+    return audit
+
+
+def build_scoring_catalog(workflow: dict) -> list[dict]:
+    """Full scoring source catalog, independent of technical writing projection."""
+    from copy import deepcopy
+    from icg.domain.technical_clause_extract import extract_scoring_rows, format_zone_offsets, quote_in_format_zone
+    from icg.domain.scoring_table import scoring_item_key
+
+    files = workflow.get("files") or {}
+    buckets = workflow.get("scoring_catalog_files") or {}
+    catalog: list[dict] = []
+    for file_id, file in files.items():
+        if not isinstance(file, dict) or file.get("superseded_by") or str(file.get("file_role") or "tender") not in {"tender", "tech_spec", "clarification", "addendum"}:
+            continue
+        bucket = buckets.get(str(file_id))
+        if not isinstance(bucket, dict):
+            pages = [str(page.get("text") or "") if isinstance(page, dict) else str(page)
+                     for page in file.get("pages") or []]
+            zone = format_zone_offsets(pages)
+            rows = [clause for clause in extract_scoring_rows(pages, include_non_mountable=True)
+                    if not quote_in_format_zone(pages, clause.page, clause.quote or clause.text, zone)]
+            bucket = {"rows": _catalog_candidates(str(file_id), rows, [])[0]}
+        catalog.extend(deepcopy(bucket.get("rows") or []))
+    # Accept the already verified per-file extraction when helper callers
+    # supplied a bare workflow (historical tests and imported states).
+    if not files:
+        for bucket in buckets.values():
+            catalog.extend(deepcopy(bucket.get("rows") or []))
+    for row in (workflow.get("requirements") or {}).values():
+        if row.get("merged_into") or row.get("effective_status") == "superseded" or not row.get("score_item"):
+            continue
+        source = row.get("source") or {}
+        file_id = str(source.get("file_id") or "")
+        if files and file_id and (file_id not in files or files[file_id].get("superseded_by") or str(files[file_id].get("file_role") or "tender") not in {"tender", "tech_spec", "clarification", "addendum"}):
+            continue
+        volume = scoring_volume_for_row(row)
+        key = scoring_item_key(str(row.get("score_item") or ""))
+        matches = [entry for entry in catalog if entry.get("file_id") == file_id and entry.get("page") == source.get("page")
+                   and entry.get("volume") == volume and scoring_item_key(str(entry.get("item") or "")) == key
+                   and (row.get("score_point") or not _valid_score_value(row.get("score")) or float(row["score"]) == entry["score"])]
+        identity = source.get("source_span_id") or row.get("source_span_id")
+        exact = [entry for entry in catalog if identity and entry["id"] == identity]
+        if len(exact) == 1:
+            matches = exact
+        if not matches and not file_id and not source.get("scoring_physical_row"):
+            # Old imported rows may lack file/page coordinates. Only attach
+            # an unambiguous representative with overlapping original quote;
+            # never let a display-name guess collapse independent rows.
+            from icg.domain.technical_clause_extract import _same_source_line
+            matches = [entry for entry in catalog if entry["volume"] == volume
+                       and scoring_item_key(entry["item"]) == key
+                       and (row.get("score_point") or not _valid_score_value(row.get("score")) or float(row["score"]) == entry["score"])
+                       and _same_source_line(str(source.get("quote") or ""), str(entry.get("quote") or ""))]
+        if not matches and not identity and not source.get("page") and not source.get("quote") and not file_id:
+            # Legacy points for a single scored parent often repeated its
+            # score without any physical coordinates. Their only sound
+            # grouping key is the declared parent, not each point's text.
+            # Never use this fallback for source-anchored independent rows.
+            matches = [entry for entry in catalog if entry.get("legacy_unlocated")
+                       and entry["volume"] == volume and scoring_item_key(entry["item"]) == key
+                       and (row.get("score_point") or not _valid_score_value(row.get("score")) or float(row["score"]) == entry["score"])]
+        if len(matches) == 1:
+            entry = matches[0]
+        elif not matches and row.get("status") != "rejected" and _valid_score_value(row.get("score")) and not row.get("score_point"):
+            # Legacy/source-verified model representatives without deterministic
+            # table provenance retain their own quoted identity, not a fabricated row.
+            from icg.domain.technical_clause_extract import TechnicalClause
+            clause = TechnicalClause(text=str(row["score_item"]), page=source.get("page") or 1,
+                                     quote=str(source.get("quote") or row.get("text") or ""), kind="scoring",
+                                     extra={**row, "volume": volume, "scoring_physical_row": source.get("scoring_physical_row") or {}})
+            entry = _catalog_entry(file_id, clause)
+            if entry is None:
+                continue
+            if not identity and not source.get("page") and not source.get("quote") and not file_id:
+                entry["legacy_unlocated"] = True
+                legacy_id = scoring_source_id("", None, None, "", entry["item"], entry["score"])
+                entry["id"] = legacy_id
+                entry["source_span_id"] = legacy_id
+                entry["quote"] = ""
+                entry["source"]["quote"] = ""
+                entry["page"] = None
+                entry["source"]["page"] = None
+            catalog.append(entry)
+        else:
+            continue
+        if row.get("status") == "rejected" or row.get("service_conditional_exempted"):
+            entry.setdefault("excluded_requirement_ids", []).append(row["id"])
+            continue
+        if row["id"] not in entry["requirement_ids"]:
+            entry["requirement_ids"].append(row["id"])
+        _merge_scoring_group(entry, row, str(source.get("quote") or ""))
+    for entry in catalog:
+        if entry.get("excluded_requirement_ids") and not entry["requirement_ids"]:
+            entry["excluded_from_digest"] = True
+    workflow["scoring_catalog"] = catalog
+    return catalog
+
+
 def recover_scoring_table_rows(workflow: dict) -> list[dict]:
     """从已解析招标文件全文中回补漏抽的评分表整行（ISSUE-076 通用化）。
 
@@ -220,20 +493,21 @@ def recover_scoring_table_rows(workflow: dict) -> list[dict]:
     recovered: list[dict] = []
     import re
     from icg.domain.scoring_table import SCORING_SECTION_HINT, parse_scoring_tables
-    all_pages: list[str] = []
-    for file in (workflow.get("files") or {}).values():
+    table_sources: list[tuple[str, list[str]]] = []
+    for file_id, file in (workflow.get("files") or {}).items():
         if isinstance(file, dict) and file.get("superseded_by"):
             continue  # 已废止旧版招标文件不得把旧评分项重新灌入新大纲。
         pages = file.get("pages") or []
-        for page in pages:
+        local_pages = []
+        for page_no, page in enumerate(pages, start=1):
             text = (page.get("text") or "") if isinstance(page, dict) else str(page)
-            all_pages.append(text)
+            local_pages.append(text)
             if not SCORING_SECTION_HINT.search(text):
                 continue
             for line in text.splitlines():
                 if not re.match(r"^\s*\d+\s*\|", line):
                     continue
-                fake = {"id": "", "text": line.strip(), "section_kind": "scoring", "source": {"quote": line.strip()}}
+                fake = {"id": "", "text": line.strip(), "section_kind": "scoring", "source": {"quote": line.strip(), "file_id": file_id, "page": page_no}}
                 name, score, criteria = parse_score_table_row(fake)
                 if name and score is not None:
                     fake.update({"score_item": name, "score": score, "criteria": criteria})
@@ -242,14 +516,15 @@ def recover_scoring_table_rows(workflow: dict) -> list[dict]:
                         fake["scoring_volume"] = volume
                         fake["response_mode"] = scoring_response_mode(fake)
                         recovered.append(fake)
+        table_sources.append((str(file_id), local_pages))
     # 列感知解析命中的行同样作为回补候选（表头变体/跨页续表形态）。
     # 去重按规范项名键：拼接格变体与干净标题行是同一评分项，不重复回补。
     from icg.domain.scoring_table import scoring_item_key
-    table_rows, _audit = parse_scoring_tables(all_pages)
-    known = {scoring_item_key(str(row.get("score_item") or "")) for row in recovered}
-    for scoring_row in table_rows:
-        row_key = scoring_item_key(scoring_row.item)
-        if not row_key or row_key in known or scoring_row.volume != "technical":
+    table_rows = [(file_id, row) for file_id, pages in table_sources for row in parse_scoring_tables(pages)[0]]
+    known = {((row.get("source") or {}).get("file_id"), (row.get("source") or {}).get("page"), scoring_item_key(str(row.get("score_item") or ""))) for row in recovered}
+    for file_id, scoring_row in table_rows:
+        row_key = (file_id, scoring_row.page, scoring_item_key(scoring_row.item))
+        if not row_key[-1] or row_key in known or scoring_row.volume != "technical":
             continue
         known.add(row_key)
         recovered.append({
@@ -260,7 +535,7 @@ def recover_scoring_table_rows(workflow: dict) -> list[dict]:
             "required_phrases": scoring_row.required_phrases, "remarks_constraints": scoring_row.remarks_constraints,
             "cross_references": scoring_row.cross_references, "evidence_format": scoring_row.evidence_format,
             "grading_rubric": scoring_row.grading_rubric,
-            "source": {"quote": scoring_row.quote or scoring_row.item, "page": scoring_row.page},
+            "source": {"quote": scoring_row.quote or scoring_row.item, "page": scoring_row.page, "file_id": file_id},
         })
     return recovered
 
@@ -335,6 +610,8 @@ def build_digest(workflow: dict) -> dict[str, Any]:
 
     # 清洗分流幂等重跑：残句补全/过滤与非技术标记在进清单前落定（ISSUE-060）。
     clean_technical_requirements(workflow)
+    catalog = build_scoring_catalog(workflow)
+    by_requirement = {rid: item for item in catalog for rid in item["requirement_ids"]}
     tech: list[dict] = []
     groups: dict[tuple[str, str], dict] = {}
     for row in _rows(workflow):
@@ -357,7 +634,8 @@ def build_digest(workflow: dict) -> dict[str, Any]:
             volume = scoring_volume_for_row(row)
             # ISSUE-084 终验 P0-3：分组键用 (volume, 规范项名键)——拼接格变体与干净标题行
             # 归并同一规范项；volume 分卷隔离，技术/商务同名评分项绝不互吞。
-            group_key = (volume, scoring_item_key(name))
+            catalog_row = by_requirement.get(row["id"])
+            group_key = (volume, catalog_row["id"] if catalog_row else scoring_item_key(name))
             group = groups.get(group_key)
             if group is None:
                 group = {
@@ -365,6 +643,7 @@ def build_digest(workflow: dict) -> dict[str, Any]:
                     "criteria": str(row.get("criteria") or ""), "quote": _quote(row),
                     "volume": volume, "response_mode": scoring_response_mode(row),
                     "page": _page(row), "file_id": _file_id(row), "chunk_id": _chunk_id(row), "points": [],
+                    **({"source_span_id": catalog_row["id"]} if catalog_row else {}),
                 }
                 groups[group_key] = group
             else:
@@ -391,30 +670,35 @@ def build_digest(workflow: dict) -> dict[str, Any]:
             "star": bool(row.get("star") or row.get("is_rejection_criterion")),
         })
         row["digest_id"] = digest_id
-    # 评分表整行回补：抽条器漏掉的评分项仍进入 scoring 清单，保证 30/30/20/20 不缺项。
-    # 双源同项（规范键相同）不再复制新组，而是把回补行的细则/五件套并进既有规范项。
-    from icg.domain.scoring_table import canonical_scoring_item, scoring_item_key
-    for recovered in recover_scoring_table_rows(workflow):
-        name = str(recovered.get("score_item") or "")
-        if not name:
+    # The all-volume source catalog is authoritative. Technical scored rows
+    # missing a matrix representation still belong to the technical digest,
+    # while business/price remain catalog/index facts, not writing mounts.
+    for item in catalog:
+        if item["volume"] != "technical" or item.get("excluded_from_digest"):
             continue
-        group_key = (scoring_volume_for_row(recovered), scoring_item_key(name))
+        group_key = ("technical", item["id"])
         existing = groups.get(group_key)
+        if existing is None:
+            legacy = [group for key, group in groups.items()
+                      if key == ("technical", scoring_item_key(item["item"])) and not group.get("source_span_id")]
+            if len(legacy) == 1 and len([entry for entry in catalog if entry["volume"] == "technical" and scoring_item_key(entry["item"]) == scoring_item_key(item["item"])]) == 1:
+                existing = legacy[0]
+                existing["source_span_id"] = item["id"]
         if existing is not None:
-            _merge_scoring_group(existing, recovered, _quote(recovered))
+            _merge_scoring_group(existing, item, str(item.get("quote") or ""))
+            existing["score"] = item["score"]
+            existing["response_mode"] = item["response_mode"]
+            item["digest_id"] = existing["id"]
             continue
         group = {
-            "id": f"S-{len(groups) + 1:02d}", "item": canonical_scoring_item(name) or name, "score": recovered.get("score"),
-            "criteria": str(recovered.get("criteria") or ""), "quote": _quote(recovered),
-            "volume": scoring_volume_for_row(recovered), "response_mode": scoring_response_mode(recovered),
-            "page": _page(recovered), "file_id": _file_id(recovered), "chunk_id": _chunk_id(recovered), "points": [],
+            "id": f"S-{len(groups) + 1:02d}", "item": canonical_scoring_item(item["item"]) or item["item"],
+            "score": item["score"], "criteria": item["criteria"], "quote": item["quote"],
+            "volume": item["volume"], "response_mode": item["response_mode"], "page": item["page"],
+            "file_id": item["file_id"], "chunk_id": "", "points": [], "source_span_id": item["id"],
         }
-        for pack_key in ("parent_summary", "sub_items", "required_phrases", "remarks_constraints",
-                         "cross_references", "evidence_format", "grading_rubric"):
-            value = recovered.get(pack_key)
-            if value not in (None, "", [], {}):
-                group[pack_key] = value
+        _merge_scoring_group(group, item, item["quote"])
         groups[group_key] = group
+        item["digest_id"] = group["id"]
     rejection = [
         {
             "id": f"R-{index:02d}", "text": str(item.get("text") or item.get("quote") or "")[:80],

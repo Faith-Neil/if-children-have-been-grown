@@ -283,7 +283,7 @@ def test_degraded_parse_allows_same_source_retry_manual_confirm_and_clears_parse
             "rejected": [], "error": "json_truncated_recovered", "finish_reason": "length",
             "completion_tokens": 3200, "raw_chars": 3200, "truncated": True,
         }
-        monkeypatch.setattr(scoring_table, "extract_scoring_with_model", lambda pages, signal_pages, provider: dict(fallback))
+        monkeypatch.setattr(scoring_table, "extract_scoring_with_model", lambda pages, signal_pages, provider, **kwargs: dict(fallback))
 
         workspace = api.get(f"/api/v1/projects/{project_id}/workspace", headers=headers).json()
         first = api.post(

@@ -218,7 +218,7 @@ def check_r29(state: Any, project: Any, workflow: dict, volume: str = "all", now
 # ---------------------------------------------------------------------------
 
 _NUMBER_UNIT = re.compile(
-    r"(?<![0-9.])(\d+(?:\.\d+)?)\s*(毫秒|秒|分钟|小时|个工作日|工作日|自然日|天|日|周|个月|月|年|次|人|名|%|％|课时)")
+    r"(?<![0-9.])(\d+(?:\.\d+)?)\s*(毫秒|秒|分钟|小时|个工作日|工作日|自然日|天|日|周|个月|月|年|次|人|名|台|套|%|％|课时)")
 _UNIT_NORMAL = {"个工作日": "工作日", "自然日": "日", "天": "日", "个月": "月", "名": "人", "％": "%"}
 # 数字后面跟这些字说明不是承诺（日期、章节号、产品型号）
 _NON_COMMITMENT_AFTER = re.compile(r"^(?:月\d|年\d|年度|年版|月份|日\d)")
@@ -239,7 +239,7 @@ _ENGINEERING = re.compile(r"阈值|告警|水位|CPU|内存|磁盘|存储空间|
 _EXAMPLE = re.compile(r"示例|例如|举例|假设|模拟|样例|仅供参考|参考值")
 _BACKGROUND = re.compile(r"历史平均|过往记录|背景数据|现状|既有|招标原文|采购要求|上年度")
 _SLA = re.compile(r"SLA|响应|受理|应答|到场|抵达|恢复(?:服务|业务|系统|运行)?|排除故障|故障修复", re.I)
-_STAFF = re.compile(r"驻场|驻点|人员|人数|团队|工程师|项目经理|技术员|人力|派遣|工作人员")
+_STAFF = re.compile(r"驻场|驻点|人员|人数|团队|工程师|项目经理|项目负责人|技术负责人|技术主管|技术员|人力|派遣|工作人员")
 _WARRANTY = re.compile(r"质保|保修|维保期|保固")
 _DURATION = re.compile(r"服务期|服务期限|工期|履约期|服务周期|交付|交货|完工|上线|验收|驻场|驻点")
 _FREQUENCY = re.compile(r"巡检|巡查|培训|演练|备份|会议|回访|报告|检查|服务|考核")
@@ -250,6 +250,10 @@ def _number_semantic(context: str, unit: str) -> str:
     hard = bool(_HARD_PROMISE.search(context))
     if unit == "人" and _STAFF.search(context):
         return "staff"
+    if unit in ("台", "套") and re.search(r"资产|设备|主机|服务器|存储|交换机|路由器|数据库|系统", context):
+        return "asset_quantity"
+    if re.search(r"培训|授课", context) and unit in ("小时", "日", "工作日", "周", "月", "年") and not _SLA.search(context) and not _WARRANTY.search(context):
+        return "training_duration"
     if _WARRANTY.search(context) and unit in ("日", "工作日", "周", "月", "年"):
         return "warranty"
     if unit in ("毫秒", "秒", "分钟", "小时", "工作日", "日", "周", "月", "年"):
@@ -269,7 +273,7 @@ def _number_semantic(context: str, unit: str) -> str:
         return "frequency"
     if re.search(r"赔偿|违约|罚款", context):
         return "commercial"
-    if _ENGINEERING.search(context) and not re.search(r"对外承诺|履约承诺|SLA", context, re.I):
+    if _ENGINEERING.search(context) and not hard and not re.search(r"对外承诺|履约承诺|SLA", context, re.I):
         return "engineering_reference"
     if (_EXAMPLE.search(context) or _BACKGROUND.search(context)) and not hard:
         return "background"
@@ -334,7 +338,7 @@ def numeric_commitments(text: str, *, admission_sla: bool = False) -> list[Numer
         cn = re.escape("".join(_CN_NUM))
         boundary = r"(?:(?<![0-9.])(?=\d)|(?<![0-9." + cn + r"])(?=[" + cn + r"]))"
         pattern = re.compile(boundary + r"(" + _NUM + r")\s*"
-                             r"(毫秒|秒|分钟|小时|钟头|个工作日|工作日|自然日|天|日|周|个月|月|年|次|人|名|%|％|课时)")
+                             r"(毫秒|秒|分钟|小时|钟头|个工作日|工作日|自然日|天|日|周|个月|月|年|次|人|名|台|套|%|％|课时)")
     for match in pattern.finditer(clean):
         value, unit = match.group(1), match.group(2)
         if unit == "年" and _YEAR.match(value):
@@ -370,7 +374,7 @@ def numeric_commitments(text: str, *, admission_sla: bool = False) -> list[Numer
         if admission_sla and not re.fullmatch(r"\d+(?:\.\d+)?", value):
             from icg.domain.metric_slots import _num
             number = _num(value)
-            if semantic not in ("sla", "unknown") or number is None:
+            if number is None:
                 continue
             normalized_value = f"{number:g}"
         found.append(NumericCommitment(normalized_value, normalized_unit, raw[match.start():match.end()], semantic, match.start(), match.end()))
@@ -423,6 +427,7 @@ def check_r30(state: Any, project: Any, workflow: dict, volume: str = "all"):
     from .domain import new_id
 
     basis = tender_number_basis(state, project, workflow)
+    from .technical_volume import _admit_generated_facts
     requirements = list((workflow.get("requirements") or {}).values())
     issues = []
     checked = 0
@@ -454,15 +459,32 @@ def check_r30(state: Any, project: Any, workflow: dict, volume: str = "all"):
                     if len(own) < 15:
                         continue  # 过渡短句
                     overlap = len(own & row_grams) / len(own)
-                    if overlap < 0.12:
+                    # Literal overlap is not proof that an engineering method is out of scope.
+                    # Only an explicit obligation merits a paragraph scope warning.
+                    if overlap < 0.12 and _HARD_PROMISE.search(text) and any(
+                        item.semantic in ("sla", "staff", "warranty", "duration", "training_duration", "performance", "commercial", "other_commitment")
+                        for item in numeric_commitments(text, admission_sla=True)):
                         issues.append(ComplianceRuleIssue(
                             id=new_id("issue"), rule_id="R30", code="SCOPE_PARAGRAPH_WITHOUT_CLAUSE", severity="warning",
                             message=f"《{chapter.title}》第 {i + 1} 段找不到对应的招标条款，可能是超范围内容。",
                             chapter_id=chapter.id,
                             details={"paragraph_index": i, "quote": text[:120], "overlap": round(overlap, 3)}).to_dict())
         # ② 额外数值承诺（增值章节同样检查）
+        # Scan the complete body once, preserving verified tender-table column context.
+        _, findings = _admit_generated_facts(content, rows, workflow, "")
+        offset = 0
         for i, paragraph in enumerate(paragraphs):
-            extra = [(v, u, raw) for v, u, raw in commitments_in(paragraph) if (v, u) not in basis]
+            end = offset + len(paragraph)
+            extra = [("", "", f["excerpt"]) for f in findings
+                     if f.get("semantic") not in ("private_capability", "commercial_claim") and offset <= f["span"][0] < end]
+            commercial = [f["excerpt"] for f in findings if f.get("semantic") == "commercial_claim" and offset <= f["span"][0] < end]
+            offset = end + 1
+            if commercial:
+                issues.append(ComplianceRuleIssue(
+                    id=new_id("issue"), rule_id="R30", code="EXTRA_COMMERCIAL_COMMITMENT", severity="warning",
+                    message=f"《{chapter.title}》第 {i + 1} 段增加了未获依据的商务责任：{'、'.join(dict.fromkeys(commercial))}。",
+                    chapter_id=chapter.id, details={"paragraph_index": i, "quote": paragraph.strip()[:120],
+                                                    "values": list(dict.fromkeys(commercial)), "value_added_chapter": value_added}).to_dict())
             if not extra:
                 continue
             seen = []

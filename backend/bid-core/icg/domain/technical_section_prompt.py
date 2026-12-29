@@ -768,7 +768,7 @@ def _commitment_template_block(entry: dict) -> str:
     mandates = [item for item in mandates if item]
     if mandates:
         lines.append("必须逐条落实的模板承诺事项：")
-        lines.extend(f"- {item[:100]}" for item in mandates[:8])
+        lines.extend(f"- {index}. {item}" for index, item in enumerate(mandates, 1))
     closing = str(form.get("closing_phrase") or "").strip()
     if closing:
         lines.append(f"结语固定用语：{closing}")
@@ -938,6 +938,12 @@ def build_section_prompt(
         positioning += "\n" + other_outline
     if ownership:
         positioning += "\n" + ownership
+    # Topic mode carries mounted scoring references, not necessarily a single
+    # scoring_item_id. Resolve those same atoms used by the redline verifier.
+    from icg.domain.redline_board import _scoring_context_for_heading
+    context = _scoring_context_for_heading(workflow or {}, {**(task or {}), **entry})
+    if context:
+        entry["required_phrases"] = list(dict.fromkeys([*(entry.get("required_phrases") or []), *context.get("phrases", [])]))
     visual_anchor = _visual_anchor_block(entry, section_no)
     blocks: list[tuple[str, str]] = [
         ("标题与定位", positioning),
@@ -976,6 +982,13 @@ def build_section_prompt(
         total_cap=max(200, user_prompt_budget() - len(prefix)),
         uncapped_blocks={"本节硬约束"} if constraint_groups else None,
     )
+    # RC4 fitted outlines must preserve every allocated mandatory point. A
+    # conservative planning estimate is not authorization to drop actual inputs.
+    plan = (workflow or {}).get("technical_outline") or {}
+    validation = (workflow or {}).get("plan_validation") or plan.get("validation") or {}
+    capacity = validation.get("capacity") or {}
+    if capacity.get("passed") and "本节必答要点:structured-compressed" in audit.get("trimmed", []):
+        raise ValueError("章节必答要点超出提示预算，请调整目录挂载后重新生成")
     prompt = prefix + body
     audit["user_chars"] = len(prompt)
     audit["total_chars"] = len(prompt)

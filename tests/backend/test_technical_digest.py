@@ -71,6 +71,10 @@ def test_digest_numbers_three_lists():
     assert digest["scoring"][0]["id"] == "S-01" and [p["id"] for p in digest["scoring"][0]["points"]] == ["S-01-1", "S-01-2"]
     assert digest["rejection"][0]["id"] == "R-01"
     assert workflow["requirements"]["r3"]["digest_id"] == "S-01-2"
+    assert len(digest["scoring"]) == 1
+    assert len(workflow["scoring_catalog"]) == 1
+    assert workflow["scoring_catalog"][0]["legacy_unlocated"] is True
+    assert workflow["scoring_catalog"][0]["score"] == 10
     assert rejection_lines(workflow) == ["R-01 未按要求提供服务方案的投标无效"]
 
 
@@ -80,7 +84,8 @@ def test_model_outline_mounts_points_and_patches_missing():
         {"level": 2, "title": "日常巡检"},
         {"level": 2, "title": "应急保障"},
     ]}, ensure_ascii=False)
-    # 阶段二漏挂 S-01-2（备份恢复演练）——只进未挂载池，不倒「其他服务承诺」
+    # 阶段二漏挂 S-01-2（备份恢复演练）——有同评分组的确定性信号可补挂，
+    # 最终校验以真实挂载为准，不得继续把已响应要求报告为未挂载。
     mounts = json.dumps({"mounts": [
         {"node": "1.1", "refs": ["T-01"]},
         {"node": "1.2", "refs": ["S-01-1"]},
@@ -97,7 +102,9 @@ def test_model_outline_mounts_points_and_patches_missing():
     assert leaf["requirement_ids"] == ["r1"]
     # 要点文本确定性取自清单原文（不编造）
     assert leaf["points"][0]["text"].startswith("每月巡检数据库")
-    assert plan["validation"]["unmounted_digest_refs"] == ["S-01-2"]
+    assert plan["validation"]["unmounted_digest_refs"] == []
+    assert any(item["rid"] == "r3" for item in plan["validation"]["auto_mounted"])
+    assert any("r3" in item["requirement_ids"] and "S-01-2" in item["digest_refs"] for item in plan["tasks"])
     task = workflow["response_tasks"][leaf["task_id"]]
     assert task["outline_number"] == "1.1"
 
@@ -141,6 +148,8 @@ def test_extract_merges_scoring_meta_into_duplicate_requirement():
     assert item["kind"] == "scoring" and item["score_item"] == "健康检查" and item["score"] == 8.0
     assert item["criteria"] == "季度检查得8分"
     assert item["score_point"] is False
+    assert item["quote"] == "健康检查8分"
+    assert {source["quote"] for source in item["sources"]} == {"健康检查8分", "季度健康检查"}
     assert (payload["requirement_count"], payload["scoring_count"]) == (0, 1)
 
     from icg.domain.technical_clause_extract import apply_technical_extract
@@ -152,7 +161,9 @@ def test_extract_merges_scoring_meta_into_duplicate_requirement():
     assert row["score"] == 8.0 and row["score_point"] is False
     digest = build_digest(workflow)
     assert row["score"] == 8.0 and row["score_point"] is False
-    assert digest["scoring"] and digest["scoring"][0]["score"] == 8.0
+    assert len(digest["scoring"]) == 1 and digest["scoring"][0]["score"] == 8.0
+    assert len(workflow["scoring_catalog"]) == 1
+    assert {"健康检查8分", "季度健康检查"} <= {source["quote"] for source in row["sources"]}
     criteria = scoring_criteria(list(workflow["requirements"].values()))
     assert any(line.startswith("健康检查（8 分）") for line in criteria)
 

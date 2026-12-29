@@ -460,6 +460,13 @@ def test_export_gate_blocked_by_p5_compliance_rules(client):
     check_res2 = flow.write("/checks", {"volume": "all"})
     check2 = check_res2["check"]
     assert not any(i.get("code") == "CONFLICT_OF_INTEREST_UNRESOLVED" for i in check2.get("issues", []))
+    # 改动招标义务及检索响应使旧写作确认失效；修复业务规则并不等于其余状态当前。
+    assert any(i.get("code") == "PLAN_NOT_CONFIRMED" for i in check2.get("issues", []))
+    flow.write(f"/requirements/{r_bus['id']}", {"status": "confirmed"}, "PATCH")
+    flow.write("/parse/confirm", {})
+    flow.confirm_plan()
+    check2 = flow.write("/checks", {"volume": "all"})["check"]
+    assert not any(i.get("code") in ("CONFLICT_OF_INTEREST_UNRESOLVED", "PLAN_NOT_CONFIRMED") for i in check2.get("issues", []))
 
     # 6. 重新导出内部评审版 -> 成功放行且 has_blockers 为 False
     internal_export_resp2 = flow.client.post(

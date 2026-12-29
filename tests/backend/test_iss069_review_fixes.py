@@ -320,6 +320,9 @@ def test_r2_fix4_critical_clause_requires_substantive_match(client):
         row["importance"] = "star"
         state.projects[flow.id].revision += 1
     repo.transaction(mark_star)
+    # The changed star requirement is a source change, so the previous plan must be reconfirmed.
+    outline = flow.state()["technical_outline"]
+    flow.confirm_plan({"scope": "technical", "chapters": [{"id": technical["id"], "title": outline.get("title") or technical["title"], "volume": "technical", "fact_ids": [], "writing_points": ""}], "confirm_outline": True})
     critical = [r for r in flow.state()["requirements"]
                 if r.get("technical_clause") and (r.get("importance") == "star" or "★" in str(r.get("text") or "") or r.get("star"))]
     assert critical, "星号关键行必须存在"

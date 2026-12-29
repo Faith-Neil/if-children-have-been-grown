@@ -16,7 +16,7 @@ CATEGORY_NAMES = {"mandatory": "实质性条款", "qualification": "资格要求
                   "commercial": "商务要求", "sla": "SLA 要求", "star": "星号条款", "disqualification": "废标条款",
                   "scoring": "评分要点", "score": "评分要点", "other": "其他要求"}
 STATUS_NAMES = {"confirmed": "已确认", "pending": "待确认", "rejected": "已忽略"}
-_CITATION = re.compile(r"\[(证|片)(?::([^\]]+))?\]")
+_CITATION = re.compile(r"\[(证|片)\s*[:：]([^\]\n]+)\]")
 
 
 def _grams(text: str) -> set[str]:
@@ -51,6 +51,7 @@ def requirement_heading_map(workflow: dict) -> dict[str, dict]:
         rids = list(heading.get("requirement_ids") or [])
         if not rids and heading.get("requirement_id"):
             rids = [heading.get("requirement_id")]
+        rids.extend(heading.get("constraint_ids") or [])
         for rid in rids:
             if rid and rid not in mapping:
                 mapping[str(rid)] = heading
@@ -58,15 +59,46 @@ def requirement_heading_map(workflow: dict) -> dict[str, dict]:
 
 
 def audit_for_requirement(workflow: dict, requirement_id: str, heading: dict | None) -> dict:
-    """按条款/任务找生成期实际检索审计；不能把其他节的命中来源贴到每一行。"""
+    """Use newest exact task audit. Legacy row-only hits are retrieval candidates,
+    never proof that a current section consumed a source."""
     rid = str(requirement_id or "")
     task_id = str((heading or {}).get("task_id") or "")
-    for entry in workflow.get("technical_rag_audit") or []:
-        if task_id and str(entry.get("task_id") or "") == task_id:
-            return entry
-        if rid and rid in [str(x) for x in (entry.get("requirement_ids") or [])]:
+    for entry in reversed(workflow.get("technical_rag_audit") or []):
+        if task_id:
+            if str(entry.get("task_id") or "") == task_id:
+                return entry
+        elif rid and rid in [str(x) for x in (entry.get("requirement_ids") or [])]:
             return entry
     return {}
+
+
+def consumed_snippet_source(audit: dict, ref: str, heading: dict | None) -> str:
+    """Resolve only the current task's actually retained, non-historical slices.
+    Consumption proves source availability, not that a proposition was established."""
+    task_id = str((heading or {}).get("task_id") or "")
+    if not task_id or str(audit.get("task_id") or "") != task_id:
+        return ""
+    consumed = audit.get("consumed_handles")
+    if not isinstance(consumed, dict):
+        return ""
+    matches = set()
+    needle = str(ref or "").strip()
+    if not needle:
+        return ""
+    for label, item in consumed.items():
+        if not isinstance(item, dict):
+            continue
+        source_id = str(item.get("source_id") or "").strip()
+        if not source_id or item.get("kind") not in {"materials", "fault_cases"}:
+            continue
+        retained = item.get("retained_chars")
+        if not isinstance(retained, int) or isinstance(retained, bool) or retained <= 0:
+            continue
+        if item.get("status") not in {"full", "partial"}:
+            continue
+        if needle in {source_id, str(label).strip()}:
+            matches.add(source_id)
+    return next(iter(matches)) if len(matches) == 1 else ""
 
 
 def build_trace_rows(state: Any, project: Any, workflow: dict, volumes: set[str]) -> list[list[object]]:
@@ -82,11 +114,36 @@ def build_trace_rows(state: Any, project: Any, workflow: dict, volumes: set[str]
     from icg.domain.technical_constraint_context import row_is_non_tech
     # ISSUE-069 T04：非技术文本排除只适用于技术册行（防错混进技术册的商务/资格条款进追溯）；
     # 商务册 volume=business 行本身即合法追溯对象，不得按文本性质二次排除（实证：资质证明行消失）。
+    def document_volume(row: dict) -> str:
+        explicit = str(row.get("document_volume") or "")
+        if explicit in VOLUME_NAMES:
+            return explicit
+        if str(row.get("scoring_volume") or row.get("volume") or "") == "price":
+            return "business"
+        return str(row.get("volume") or "")
+
     eligible = (
         r for r in requirements
-        if r.get("volume") in volumes and r.get("status") != "rejected"
-        and not (r.get("volume") == "technical" and row_is_non_tech(r))
+        if document_volume(r) in volumes and r.get("status") != "rejected"
+        and not (document_volume(r) == "technical" and row_is_non_tech(r))
     )
+    from icg.domain.library_orchestrator import unusable_mount_error
+    from icg.domain.generation_context import evidence_expired
+    from icg.domain.domain import DomainError
+    from datetime import date
+    company_id = str(getattr(project, "company_id", "") or "")
+    deadline = getattr(project, "deadline", "") or ""
+    def valid_material(item: dict) -> bool:
+        if not company_id or str(item.get("company_id") or "") != company_id:
+            return False
+        try:
+            # Reuse the same eligibility policy as enterprise_materials_view, including
+            # own company, confirmed state, current expiry and partner agreement.
+            return (unusable_mount_error(state, project, item) is None
+                    and not evidence_expired(item, deadline, today=date.today()))
+        except DomainError:
+            return False  # Malformed validity metadata is not verified evidence.
+
     # 追溯表节正文定位同样以目录真实标题行作边界（Devin Review 终板修复2），
     # 内嵌编号小标题（如 1.1.1 巡检步骤）不再把本节误切为空节。
     from icg.domain.technical_volume import outline_heading_markers as _ohm
@@ -105,51 +162,64 @@ def build_trace_rows(state: Any, project: Any, workflow: dict, volumes: set[str]
                 str(heading.get("number") or ""),
                 str(heading.get("title") or ""),
                 trace_markers,
-            ) or chapter_content
-        paragraph, text = best_paragraph(scoped_content, f"{req.get('text', '')}{req.get('response', '')}")
-        # Devin Review 二轮连带修复：manual 中性响应文本（无偏离。按本次招标文件要求响应。）
-        # 不含业务语义，拼入查询会稀释 token 密度导致正文段落失配——增强查询无命中时
-        # 回退裸条款查询，保住正文提炼真源。
-        if not str(text or "").strip() and str(req.get("response") or "").strip():
-            paragraph, text = best_paragraph(scoped_content, str(req.get("text", "")))
+            )
+        from icg.domain.technical_response_distill import qualification_evidence_pending
+        from icg.domain.technical_volume import _content_response_detail
+        if str(req.get("scoring_volume") or req.get("volume") or "") == "price":
+            response_text, response_source = "价格项（商务报价表核验，不参与技术正文提炼）", "unavailable"
+        elif document_volume(req) == "business":
+            response_text, response_source = "待人工核验（商务分册及相应证明材料）", "unavailable"
+        elif not heading:
+            response_text, response_source = "待人工核验（条款尚未分配响应章节）", "unavailable"
+        else:
+            response_text, response_source = _content_response_detail(scoped_content, {}, req)
+        if qualification_evidence_pending(workflow, req):
+            response_text, response_source = "待人工核验（资质或业绩依据待补）", "unavailable"
+        paragraph, text = None, ""
+        if response_source == "matched":
+            from icg.domain.technical_volume import _response_units, _shape_response_sentence
+            paragraph, text = next(((index, line) for index, line in enumerate(scoped_content.splitlines(), 1)
+                if any(_shape_response_sentence(unit["response"], str(req.get("text") or "")) == response_text
+                       for unit in _response_units(line))), (None, ""))
+        else:
+            paragraph, text = None, ""
         evidence = []
-        for eid in req.get("evidence_ids") or []:
-            item = state.library.get(eid) or {}
-            evidence.append(f"{item.get('name', eid)}（v{item.get('revision', '?')}）")
-        snippets = sorted({ref for kind, ref in _CITATION.findall(text) if kind == "片" and ref})
-        cited = sorted({ref for kind, ref in _CITATION.findall(text) if kind == "证" and ref})
-        owner_id = (chapter.assignee_id if chapter and chapter.assignee_id else owners.get(req.get("volume")))
+        # Linked materials are metadata, not verified claims. Display only actual
+        # current-response citations backed by a same-company library record.
+        cited = []
+        snippets = []
+        missing_snippet = False
+        entry = audit_for_requirement(workflow, str(req.get("id") or ""), heading)
+        for kind, ref in _CITATION.findall(text):
+            if kind == "片" and ref:
+                source_id = consumed_snippet_source(entry, ref, heading)
+                if source_id:
+                    snippets.append(source_id)
+                else:
+                    missing_snippet = True
+            if kind == "证" and ref:
+                item = state.library.get(ref) or {}
+                if item and valid_material(item):
+                    evidence.append(f"{item.get('name', ref)}（v{item.get('revision', '?')}）")
+                    cited.append(ref)
+        owner_id = (chapter.assignee_id if chapter and chapter.assignee_id else owners.get(document_volume(req)))
         owner_name = names.get(owner_id, owner_id or "")
         if "合成" in owner_name:
             owner_name = ""
-        # 响应列与偏离表同一套“单条条款→小节/句子”精准提炼，避免章首句批量复制。
-        if chapter_content and heading:
-            from icg.domain.technical_volume import _content_response
-            response_text = _content_response(chapter_content, heading, req, trace_markers)
-        elif text:
-            first = re.split(r"[。；;\n]", normalize_markdown_noise(text.strip()))[0].strip()
-            response_text = ("我司" + first if first and not first.startswith(("我", "本")) else first)[:160]
-        else:
-            response_text = "待生成后回填"
-        # 知识片段来源：正文引用优先；缺失时从生成期检索审计按章节回填真实知识文档名
-        knowledge = "、".join(snippets)
-        if not knowledge:
-            audit_refs: list[str] = []
-            entry = audit_for_requirement(workflow, str(req.get("id") or ""), heading)
+        # Retrieval candidates demonstrate search, not actual paragraph evidence.
+        knowledge = ("正文引用（同节 Prompt 已实际消耗来源，非实质性证明）：" + "、".join(dict.fromkeys(snippets))) if snippets else ""
+        if missing_snippet:
+            knowledge += ("；" if knowledge else "") + "未核验内部引用（缺同节实际消耗记录）"
+        if not knowledge and document_volume(req) == "technical":
+            candidates = []
             for hit in (entry.get("top") or [])[:6]:
-                # 历史标书只作为内部知识来源，文件名常含其他业主/厂商；追溯表展示已脱敏类别。
-                # 本标切片是检索输入不是知识来源；materials/history 为 0 的节不得凭空填产品名。
-                kind = str((hit or {}).get("dataset_kind") or "")
-                if kind == "tender":
-                    continue
-                if kind == "materials" and not int(entry.get("material_hits") or 0):
-                    continue
-                if kind == "history" and not int(entry.get("history_hits") or 0):
-                    continue
-                name = "历史标书参考（已脱敏）" if kind == "history" else str((hit or {}).get("name") or "").strip()
-                if name and name not in audit_refs:
-                    audit_refs.append(name)
-            knowledge = "、".join(audit_refs[:4])
+                kind = str(hit.get("dataset_kind") or "")
+                if kind == "history" and entry.get("history_hits"):
+                    candidates.append("历史标书参考（已脱敏）")
+                elif kind == "materials" and entry.get("material_hits") and hit.get("name"):
+                    candidates.append(str(hit["name"]))
+            if candidates:
+                knowledge = "检索候选（非正文引用）：" + "、".join(dict.fromkeys(candidates))
         row_values = [
             number,
             str(req.get("text", "")),
@@ -157,8 +227,8 @@ def build_trace_rows(state: Any, project: Any, workflow: dict, volumes: set[str]
             source.get("page") or "",
             CATEGORY_NAMES.get(req.get("category"), req.get("category") or ""),
             response_text,
-            VOLUME_NAMES.get(req.get("volume"), req.get("volume") or ""),
-            (f"{heading.get('number', '')} {heading.get('title', '')}".strip() if heading else (f"{order.get(chapter.id, '')} {chapter.title}".strip() if chapter else "未对应章节")),
+            VOLUME_NAMES.get(document_volume(req), document_volume(req)),
+            (f"{heading.get('number', '')} {heading.get('title', '')}".strip() if heading and document_volume(req) == "technical" else (f"{order.get(chapter.id, '')} {chapter.title}".strip() if chapter else "未对应章节")),
             paragraph or "",
             "；".join(evidence) + (f"；正文引用 [证] {', '.join(cited)}" if cited else ""),
             knowledge,

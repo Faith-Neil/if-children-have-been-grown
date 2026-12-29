@@ -241,7 +241,10 @@ def test_redline_board_uses_enterprise_materials_and_release_identity():
         "message": hit.get("message") or "",
         "details": {"quote": str(hit.get("excerpt") or "")[:200], "hit_key": hit_key_for(hit, "certification")},
     }
-    released = build_redline_board(workflow, outline, content, releases={release_key(issue): {"reason": "人工已核"}})
+    record = {release_key(issue): {"reason": "人工已核", "fingerprint": "verified-current"}}
+    stale = build_redline_board(workflow, outline, content, releases=record, release_fingerprint="now-different")
+    assert any(group["root_cause_code"] == "evidence_gate.certification" for group in stale["categories"]["technical_redline"]["groups"])
+    released = build_redline_board(workflow, outline, content, releases=record, release_fingerprint="verified-current")
     assert not any(group["root_cause_code"] == "evidence_gate.certification" for group in released["categories"]["technical_redline"]["groups"])
 
 def test_redline_board_honors_formal_release_for_placeholder_and_t2_commitment():
@@ -272,10 +275,10 @@ def test_redline_board_honors_formal_release_for_placeholder_and_t2_commitment()
     manual_roots = {group["root_cause_code"] for group in unreleased["categories"]["manual_completion"]["groups"]}
     assert {"placeholder_gap", "commitment_t2_pending"} <= manual_roots
 
-    releases = {key: {"reason": "人工已核"} for key in {
+    releases = {key: {"reason": "人工已核", "fingerprint": "verified-current"} for key in {
         released_keys("placeholder_gap"), released_keys("commitment_t2_pending"),
     }}
-    released = build_redline_board(workflow, outline, content, releases=releases)
+    released = build_redline_board(workflow, outline, content, releases=releases, release_fingerprint="verified-current")
     released_roots = {group["root_cause_code"] for group in released["categories"]["manual_completion"]["groups"]}
     assert "placeholder_gap" not in released_roots
     assert "commitment_t2_pending" not in released_roots
@@ -403,7 +406,7 @@ def test_volume_regeneration_uses_preserved_original_key_when_quote_is_ambiguous
 
 def test_plain_warning_release_matches_transitional_key_format_but_gate_hit_stays_strict():
     issue = {
-        "rule_id": "R30", "code": "EXTRA_NUMERIC_COMMITMENT", "chapter_id": "chapter-tech",
+        "rule_id": "R30", "code": "EXTRA_NUMERIC_COMMITMENT", "chapter_id": "chapter-tech", "severity": "warning",
         "details": {"paragraph_index": 2, "quote": "免费延长质保 24 个月"},
     }
     transitional_basis = "|".join(str(part) for part in (
@@ -411,11 +414,15 @@ def test_plain_warning_release_matches_transitional_key_format_but_gate_hit_stay
     ))
     transitional = hashlib.sha1(transitional_basis.encode("utf-8")).hexdigest()[:16]
     assert transitional in release_key_candidates(issue)
-    assert release_record_for(issue, {transitional: {"reason": "排版语境已核"}})
+    record = {transitional: {"reason": "排版语境已核", "fingerprint": "verified-current"}}
+    assert release_record_for(issue, record, fingerprint="verified-current")
+    assert not release_record_for(issue, record, fingerprint="changed")
+    assert not release_record_for(issue, {transitional: {"reason": "无现行指纹"}}, fingerprint="verified-current")
+    assert not release_record_for({**issue, "severity": "blocker"}, record, fingerprint="verified-current")
 
-    gate_issue = {"rule_id": "", "code": GATE_ISSUE_CODE, "chapter_id": "chapter-tech", "details": {"quote": "持有ISO27001认证", "hit_key": "certification:abc"}}
+    gate_issue = {"rule_id": "", "code": GATE_ISSUE_CODE, "chapter_id": "chapter-tech", "severity": "warning", "details": {"quote": "持有ISO27001认证", "hit_key": "certification:abc"}}
     assert len(release_key_candidates(gate_issue)) == 1
-    assert not release_record_for(gate_issue, {transitional: {"reason": "不得借用普通警告放行"}})
+    assert not release_record_for(gate_issue, record, fingerprint="verified-current")
 
 
 def test_business_scoring_row_is_never_auto_mounted_into_technical_outline():
@@ -458,17 +465,26 @@ def test_scoring_row_to_clause_preserves_business_volume_and_response_mode():
     assert written["response_mode"] == row.response_mode
     assert written["volume"] == "business"
 
-    fallback_workflow = {"requirements": {}, "files": {"file-tender": {"file_role": "tender", "pages": [{"text": "无评分表", "page": 1}]}}}
+    fallback_page = "评标办法\n商务部分\n项目管理方案（5分）\n方案完整合理并提供证明材料"
+    fallback_item = {
+        "item": "项目管理方案", "score": 5, "criteria": "方案完整合理并提供证明材料",
+        "quote": "项目管理方案（5分）", "page": 1, "category": "商务部分",
+        "volume": "business", "response_mode": "hybrid",
+    }
+    fallback_workflow = {"requirements": {}, "files": {"file-tender": {"file_role": "tender", "pages": [{"text": fallback_page, "page": 1}]}}}
     apply_technical_extract(
-        fallback_workflow, "file-tender", ["无评分表"], set(), model=None,
-        scoring_fallback={"items": [{
-            "item": "项目管理方案", "score": 5, "criteria": "方案完整合理", "quote": "项目管理方案", "page": 1,
-            "category": "商务部分", "volume": "business", "response_mode": "hybrid",
-        }]},
+        fallback_workflow, "file-tender", [fallback_page], set(), model=None,
+        scoring_fallback={"items": [fallback_item]},
     )
     fallback_written = next(item for item in fallback_workflow["requirements"].values() if item.get("score_item") == "项目管理方案")
     assert fallback_written["scoring_volume"] == "business"
     assert fallback_written["response_mode"] == "hybrid"
+    assert next(item for item in fallback_workflow["scoring_catalog"] if item["item"] == "项目管理方案")["response_mode"] == "hybrid"
+    missing = {"requirements": {}, "files": {"file-tender": {"file_role": "tender", "pages": [{"text": "无评分表", "page": 1}]}}}
+    apply_technical_extract(missing, "file-tender", ["无评分表"], set(), model=None,
+                            scoring_fallback={"items": [fallback_item]})
+    assert not any(item.get("score_item") == "项目管理方案" for item in missing["requirements"].values())
+    assert missing["scoring_extract_files"]["file-tender"]["llm_fallback"]["rejected"] == 1
 
     from icg.domain.technical_model_extract import _payload_items, clauses_from_model
     directed = _payload_items({"scoring": [{

@@ -65,7 +65,7 @@ def writing_source_fingerprint(state, project_id, chapter_id=None):
     chapter = state.chapters[chapter_id]
     plan = chapter_plan(workflow, chapter_id)
     facts = [f for f in project_facts(state, project_id) if f["required"] or f["id"] in plan["fact_ids"]]
-    requirements = chapter_rows(workflow, chapter_id, chapter.volume)
+    requirements = sorted(chapter_rows(workflow, chapter_id, chapter.volume), key=lambda row: str(row.get("id") or ""))
     evidence_ids = {identity for r in requirements for identity in r["evidence_ids"]}
     file_ids = {r["source"]["file_id"] for r in requirements if r.get("source")}
     file_ids.update(f["source"]["file_id"] for f in facts if f.get("source") and f["source"].get("file_id"))
@@ -76,8 +76,24 @@ def writing_source_fingerprint(state, project_id, chapter_id=None):
                     "deadline": project.deadline, "sensitive": project.sensitive},
         "files": [{k: v for k, v in item.items() if k not in ("content", "pages")}
                   for identity, item in workflow.get("files", {}).items() if identity in file_ids],
-        "requirements": requirements,
-        "facts": facts,
+        # Only source/mount/evidence semantics belong to a confirmed writing plan.
+        # Derived/generated response projections may change with chapter body.
+        "requirements": [{k: r.get(k) for k in (
+            "id", "text", "source", "volume", "status", "reason", "category",
+            "importance", "is_disqualification", "reference_status", "chapter_id",
+            "is_cross_volume", "shared_chapter_id", "out_of_scope", "requirement_scope",
+            "clause_role", "section_kind", "score", "score_item", "need_evidence",
+            "criteria", "scoring_volume", "response_mode", "sub_items", "required_phrases",
+            "remarks_constraints", "evidence_format", "source_span_id",
+        )} | {"evidence_ids": sorted(r.get("evidence_ids") or [])} for r in requirements],
+        "facts": sorted(facts, key=lambda f: str(f.get("id") or "")),
+        "technical_forms": (workflow.get("form_requirements") or [])
+            if (workflow.get("technical_outline") or {}).get("chapter_id") == chapter_id else [],
+        "technical_mounts": [{k: h.get(k) for k in (
+            "number", "title", "task_id", "requirement_ids", "rendering_genre", "form_template_id",
+            "constraint_ids", "rejection_requirement_ids", "scoring_item_id",
+        )} for h in (workflow.get("technical_outline") or {}).get("headings", [])
+                             if (workflow.get("technical_outline") or {}).get("chapter_id") == chapter_id],
         "conflicts": [item for item in workflow.get("conflicts", {}).values()
                       if set(item["fact_ids"]) & {f["id"] for f in facts}],
         "sla": workflow.get("sla"),
@@ -91,6 +107,9 @@ def writing_source_fingerprint(state, project_id, chapter_id=None):
         "plan": {k: plan[k] for k in ("fact_ids", "writing_points", "target_length")},
         "confirmer_can_edit": chapter_edit(state, chapter, plan["confirmed_by"]) if plan["confirmed_by"] else False,
     }
+    for key in ("files", "conflicts", "library", "sla_templates"):
+        payload[key] = sorted(payload[key], key=lambda item: (str(item.get("id") or ""), json.dumps(item, sort_keys=True, ensure_ascii=False)))
+    payload["plan"]["fact_ids"] = sorted(payload["plan"]["fact_ids"])
     return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
@@ -99,8 +118,11 @@ def plan_is_current(state, project_id, chapter_id=None):
     if chapter_id is None:
         chapters = [c for c in state.chapters.values() if c.project_id == project_id]
         return bool(chapters and all(plan_is_current(state, project_id, c.id) for c in chapters))
+    if chapter_id not in state.chapters:
+        return False
+    from .project_access import chapter_edit
     plan = chapter_plan(workflow, chapter_id)
-    return bool(plan["confirmed_at"] and not workflow.get("writing_plan", {}).get("chapters", {}).get(chapter_id, {}).get("confirmation_pending")
+    return bool(plan["confirmed_by"] and chapter_edit(state, state.chapters[chapter_id], plan["confirmed_by"]) and plan["confirmed_at"] and not workflow.get("writing_plan", {}).get("chapters", {}).get(chapter_id, {}).get("confirmation_pending")
                 and plan["confirmed_input_fingerprint"]
                 == writing_source_fingerprint(state, project_id, chapter_id))
 
