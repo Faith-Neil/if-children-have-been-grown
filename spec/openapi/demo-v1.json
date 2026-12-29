@@ -48600,6 +48600,18 @@
             "type": "string",
             "title": "Project Id"
           },
+          "input_fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Fingerprint",
+            "description": "同一已授权章节读取快照的当前项目输入指纹；草稿原始指纹独立保留"
+          },
           "content": {
             "type": "string",
             "title": "Content",

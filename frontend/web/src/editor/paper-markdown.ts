@@ -115,11 +115,42 @@ function quotedBlocks(lines: string[]): PaperNode[] {
   return nodes.length ? nodes : [{ type: 'paragraph' }];
 }
 
-export function markdownToDoc(markdown: string): PaperNode {
+/** Source line to rendered block path, retained only for issue navigation. Never saved in the document. */
+export type PaperSourceSpan = { lineStart: number; lineEnd: number; path: number[] };
+
+function trackSourceBlock(spans: PaperSourceSpan[] | undefined, node: PaperNode, topIndex: number, first: number, last: number) {
+  if (!spans) return;
+  const add = (lineStart: number, lineEnd: number, path: number[]) => spans.push({ lineStart, lineEnd, path });
+  if (node.type === 'table') {
+    // Backend paragraph keys cover the table block; attach to its first cell rather than a detached row.
+    add(first, last, [topIndex, 0, 0, 0]);
+  } else if (node.type === 'bulletList' || node.type === 'orderedList') {
+    (node.content ?? []).forEach((_, index) => add(first + index, first + index, [topIndex, index, 0]));
+  } else if (node.type === 'blockquote') {
+    let line = first;
+    (node.content ?? []).forEach((child, index) => {
+      if (child.type === 'bulletList' || child.type === 'orderedList') {
+        (child.content ?? []).forEach((_, item) => { add(line, line, [topIndex, index, item, 0]); line += 1; });
+      } else { add(line, line, [topIndex, index]); line += 1; }
+    });
+  } else if (node.type !== 'horizontalRule' && node.content?.length) {
+    add(first, last, [topIndex]);
+  }
+}
+
+export function markdownToDoc(markdown: string, sourceSpans?: PaperSourceSpan[]): PaperNode {
   const lines = markdown ? markdown.split(/\r?\n/) : [];
   const content: PaperNode[] = [];
   let index = 0;
+  let sourceStart = 0;
+  let previousLength = 0;
+  const trackPrevious = () => {
+    if (content.length > previousLength) trackSourceBlock(sourceSpans, content[content.length - 1], content.length - 1, sourceStart, index - 1);
+    previousLength = content.length;
+    sourceStart = index;
+  };
   while (index < lines.length) {
+    trackPrevious();
     const line = lines[index];
     const heading = line.match(HEADING);
     if (heading) {
@@ -187,6 +218,7 @@ export function markdownToDoc(markdown: string): PaperNode {
     content.push(paragraph(line));
     index += 1;
   }
+  trackPrevious();
   return { type: 'doc', content: content.length ? content : [{ type: 'paragraph' }] };
 }
 

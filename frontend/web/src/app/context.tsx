@@ -8,7 +8,7 @@ import { resolveCompanyDisplayName } from '../admin/company-provision-core';
 export type ProjectContextValue = {
   workspace: Workspace; token: string; user: Account; busy: boolean; library: Evidence[]; slaTemplates: SlaTemplate[];
   mutate: (path: string, method: string, body?: unknown) => Promise<unknown>;
-  reload: () => Promise<Workspace | undefined>;
+  reload: (options?: { projectOnly?: boolean }) => Promise<Workspace | undefined>;
   report: (error: unknown) => void;
   navigate: (tab: string) => void;
 };

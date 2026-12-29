@@ -157,6 +157,7 @@ function DirectoryList({ directory }: { directory: GeneratedDirectory }) {
       await directory.onSave({ title: directory.title, headings: payload(next), confirm: false });
     } catch {
       savedKey.current = '';
+      setDraft(null);
     }
   }
 

@@ -39,7 +39,7 @@ export interface ProjectWorkspaceContentProps {
   onDirtyChange: (dirty: boolean) => void;
   onBackToWorkbench: () => void;
   mutate: (path: string, method: string, body?: unknown) => Promise<unknown>;
-  reload: () => Promise<Workspace | undefined>;
+  reload: (options?: { projectOnly?: boolean }) => Promise<Workspace | undefined>;
   report: (error: unknown) => void;
   navigate: (value: string) => void;
 }

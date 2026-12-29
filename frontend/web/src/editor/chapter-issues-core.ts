@@ -49,8 +49,9 @@ export type ChapterIssueList = {
   counts: { open: number; blocker: number; unlocated: number };
 };
 
-export function fetchChapterIssues(projectId: string, chapterId: string, token: string | null, requestFn: typeof request = request) {
-  return requestFn<ChapterIssueList>(`/api/v1/projects/${encodeURIComponent(projectId)}/chapters/${encodeURIComponent(chapterId)}/issues`, token);
+export function fetchChapterIssues(projectId: string, chapterId: string, token: string | null, requestFn: typeof request = request, signal?: AbortSignal) {
+  const path = `/api/v1/projects/${encodeURIComponent(projectId)}/chapters/${encodeURIComponent(chapterId)}/issues`;
+  return signal ? requestFn<ChapterIssueList>(path, token, 'GET', undefined, undefined, undefined, signal) : requestFn<ChapterIssueList>(path, token);
 }
 
 export type IssueFilter = { status: 'open' | 'all'; route: string; rule: string; paragraphKey: string | null };
@@ -84,7 +85,7 @@ const RANK: Record<IssueSeverity, number> = { blocker: 0, warning: 1, info: 2 };
 export function paragraphMarkers(items: ChapterIssue[]): Map<string, ParagraphMarker> {
   const map = new Map<string, ParagraphMarker>();
   for (const item of items) {
-    if (!item.open || !item.paragraph_key) continue;
+    if (!item.open || item.stale || !item.paragraph_key) continue;
     const current = map.get(item.paragraph_key);
     if (!current) map.set(item.paragraph_key, { count: 1, severity: item.severity });
     else map.set(item.paragraph_key, { count: current.count + 1, severity: RANK[item.severity] < RANK[current.severity] ? item.severity : current.severity });
@@ -105,9 +106,45 @@ export function lineRangeOffsets(content: string, lineStart: number, lineEnd: nu
 
 /** 编辑中的文字与已提交正文不同，行号可能已错位：此时只能看问题，不能按行号选中。 */
 export function canSelectInEditor(issue: ChapterIssue, content: string, committed: string): boolean {
-  return issue.line_start !== null && issue.line_end !== null && content === committed;
+  return !issue.stale && issue.line_start !== null && issue.line_end !== null && content === committed;
 }
 
 export function severityColor(severity: IssueSeverity): string {
   return severity === 'blocker' ? 'red' : severity === 'warning' ? 'orange' : 'default';
+}
+
+/** The chapter issue list is not proof that a full, current volume check has passed. */
+export type IssueSummaryState = {
+  state: 'loading' | 'error' | 'unchecked' | 'stale' | 'draft' | 'issues' | 'clear' | 'incomplete';
+  label: string;
+  openCount: number | null;
+};
+type SummaryCheck = {
+  id: string; volume: string; status: string; fingerprint: string; passed: boolean;
+  coverage?: { complete?: boolean };
+};
+export function issueSummaryState(input: {
+  loading: boolean; error?: string | null; modified: boolean;
+  data?: ChapterIssueList | null; checks: readonly SummaryCheck[]; inputFingerprint: string; volume?: string;
+}): IssueSummaryState {
+  if (input.loading) return { state: 'loading', label: '正在读取本章问题…', openCount: null };
+  if (input.error) return { state: 'error', label: '本章问题读取失败，点击查看并重试', openCount: null };
+  if (input.modified) return { state: 'draft', label: '正文有未提交改动，现有检查仅针对正式正文', openCount: null };
+  if (!input.data) return { state: 'unchecked', label: '尚未取得当前正文的检查清单', openCount: null };
+  const count = input.data.counts.open;
+  if (!input.data.check) return {
+    state: 'unchecked', label: count ? `尚未执行本卷完整检查；本章已有 ${count} 项待处理` : '尚未执行本卷完整检查',
+    openCount: count,
+  };
+  const checked = input.checks.find(item => item.id === input.data?.check?.id
+    && (item.volume === input.volume || item.volume === 'all'));
+  if (input.data.check.stale || !checked || !['passed', 'failed'].includes(checked.status)
+    || !checked.fingerprint || checked.fingerprint !== input.inputFingerprint) {
+    return { state: 'stale', label: '检查结果已过期，请重新核查当前正文与依据', openCount: null };
+  }
+  if (count) return { state: 'issues', label: `本章当前检查有 ${count} 项未解决，查看问题并定位修复`, openCount: count };
+  if (!input.data.check.passed || !checked.passed || checked.coverage?.complete !== true) return {
+    state: 'incomplete', label: '本章暂无未处理项，但本卷整体检查尚未通过', openCount: 0,
+  };
+  return { state: 'clear', label: '本章当前检查未发现待处理项，递交前仍须完成全卷核验', openCount: 0 };
 }

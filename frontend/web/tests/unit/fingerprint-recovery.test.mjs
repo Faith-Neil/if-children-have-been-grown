@@ -140,7 +140,9 @@ test('EditorPage commit rejection arms the recovery entry with commit target', (
 test('EditorPage auto-refreshes the fingerprint at the safe sync moments', () => {
   const source = editorPageSource();
   // 1. 切换章节后：后台重新拉取 workspace 采用最新指纹
-  assert.ok(source.includes('refreshEditFingerprint(start);'), 'chapter switch must background-refresh the fingerprint');
+  assert.ok(source.includes('refreshEditFingerprint(start);'), 'older servers still background-refresh the fingerprint');
+  assert.ok(source.includes('data.input_fingerprint ?? workspace.input_fingerprint'), 'prefer authoritative chapter snapshot fingerprint');
+  assert.ok(source.includes('&& !data.input_fingerprint) refreshEditFingerprint(start)'), 'skip duplicate workspace read if same-state fingerprint provided');
   assert.ok(source.includes('function refreshEditFingerprint(startEpoch: number)'), 'refresh helper must exist');
   // 2. 流式生成完成：采用重读后的最新 workspace 指纹，不得用闭包里的旧指纹
   assert.ok(source.includes('const fresh = await reload().catch(() => undefined);'), 'stream completion must reload before adopting');

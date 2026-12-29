@@ -53,7 +53,8 @@ import { pasteNotice, type PastedParagraph } from './paste-notice.ts';
 import { paragraphAtOffset, paragraphsMatch } from './paragraph-keys.ts';
 import { EditorIssuePanel } from './EditorIssuePanel.tsx';
 import { useChapterIssues } from './useChapterIssues.ts';
-import { canSelectInEditor, lineRangeOffsets, type ChapterIssue } from './chapter-issues-core.ts';
+import { generationConfirmation, hasFormalGenerationContent, pendingEmptySectionKeys } from './generation-guard.ts';
+import { canSelectInEditor, issueSummaryState, type ChapterIssue } from './chapter-issues-core.ts';
 import { ParagraphLocksBar } from './ParagraphLocksBar.tsx';
 import { VARIABLE_ERROR_CODES, mayHaveVariables, nodesMatch, resolveVariables, sourceLabel, type VariableNode } from './variable-nodes.ts';
 import { VariableChip } from './VariableChip.tsx';
@@ -73,7 +74,7 @@ import { EditorAuxiliaryDrawers } from './EditorAuxiliaryDrawers.tsx';
 import { CommitmentDrawer } from './CommitmentDrawer.tsx';
 import { useEditorOperations } from './useEditorOperations.ts';
 import { IDLE_SAVE_MS, editorTimings, lockHolderLabel, savedLabel, shouldAutosave, type EditorTimings } from './autosave-core.ts';
-import { isScoringExtractMissing, sortUnassignedPool, userRemovedRequirementIds, withAcknowledgeScoringMissing } from '../project/iss076-plan-confirm.ts';
+import { isScoringExtractMissing, scoringMissingNotice, sortUnassignedPool, userRemovedRequirementIds, withAcknowledgeScoringMissing } from '../project/iss076-plan-confirm.ts';
 import {
   applyErrorNotice,
   applyModeLabel,
@@ -153,6 +154,12 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
   const [cursorKey, setCursorKey] = useState<string | null>(null);
   const paperRef = useRef<PaperEditorHandle>(null);
   const autosaving = useRef(false);
+  const actionRunning = useRef(false);
+  const generationConfirming = useRef(false);
+  const latestGenerationState = useRef({ projectId: workspace.project.id, revision: workspace.revision, chapterId, modified: false });
+  const directorySaving = useRef(false);
+  const [stopping, setStopping] = useState(false);
+  const [rebuildingOutline, setRebuildingOutline] = useState(false);
   const streamLive = useRef(false);
   const streamAbort = useRef<AbortController | null>(null);
   const revealRef = useRef<TextReveal | null>(null);
@@ -180,7 +187,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
   const canEdit = chapterCan(activeChapter, 'edit') && dataPermission.canEdit && !systemKind;
   const isReadOnlyView = !canEdit || dataPermission.readOnly;
   const canGenerate = chapterCan(activeChapter, 'generate') && dataPermission.canEdit;
-  const combinedBusy = busy || projectBusy || loading || streaming;
+  const combinedBusy = busy || projectBusy || loading || streaming || rebuildingOutline;
   const planCurrent = activeChapter?.writing_input?.is_current === true;
 
   // 1. 租约与心跳续期 Hook
@@ -213,7 +220,12 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
   });
   const { selectionBubble, setSelectionBubble, editorWrapperRef, selection, handleTextareaSelect, handleContainerMouseUp, handleBubblePolish, handleBubbleComplianceQa, handleBubbleClear } = bubble;
 
-  async function run(action: () => Promise<void>) { setBusy(true); try { await action(); } catch (error) { localError(error); } finally { setBusy(false); } }
+  async function run(action: () => Promise<void>) {
+    if (actionRunning.current) return;
+    actionRunning.current = true; setBusy(true);
+    try { await action(); } catch (error) { localError(error); }
+    finally { actionRunning.current = false; setBusy(false); }
+  }
 
   // 3. 业务动作与操作流 Hook
   const ops = useEditorOperations({
@@ -224,6 +236,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
 
   const dirty = !streaming && chapter ? content !== (chapter.draft?.base_revision === chapter.revision ? chapter.draft.content : chapter.content) : false;
   const modified = !streaming && chapter ? content !== chapter.content : false;
+  latestGenerationState.current = { projectId: workspace.project.id, revision: workspace.revision, chapterId, modified };
   const targetLength = activeChapter?.writing_input?.target_length ?? chapter?.writing_input?.target_length ?? null;
   const wordCountInfo = useMemo(() => calculateWordCount(content, targetLength), [content, targetLength]);
   const outlineNodes = useMemo(() => mapChaptersToOutlineNodes(workspace.chapters, workspace.requirements), [workspace.chapters, workspace.requirements]);
@@ -338,10 +351,10 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
     request<Chapter>(`/api/chapters/${chapterId}`, token).then(data => {
       if (start !== epoch.current) return;
       setChapter(data); sequence.current = data.draft?.sequence ?? 0;
-      setEditFingerprint(loadedEditingFingerprint(data, workspace.input_fingerprint));
+      setEditFingerprint(loadedEditingFingerprint(data, data.input_fingerprint ?? workspace.input_fingerprint));
       // 只有展示当前正式正文（无草稿或草稿基于旧版本而未被恢复进编辑器）时才后台刷新指纹；
       // 恢复既有草稿时必须保留草稿原指纹——草稿是按旧来源写的，悄悄换成新指纹会跳过后端的来源核对门禁。
-      if (!data.draft || data.draft.base_revision !== data.revision) refreshEditFingerprint(start);
+      if ((!data.draft || data.draft.base_revision !== data.revision) && !data.input_fingerprint) refreshEditFingerprint(start);
       if (streamLive.current) return;
       if (data.draft && data.draft.base_revision !== data.revision) {
         setContent(data.content); setNotice('存在基于旧版本的个人草稿。当前先展示新版本正文，旧草稿没有自动覆盖。');
@@ -358,26 +371,29 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
   }, [chapter?.id, canEdit, held, loading, lock.lockLost]);
 
   // 问题标注与侧栏联动（APP-M2-T166）：问题按段落键定位；正文段落标问题数，点标记只看这一段的问题
-  const issues = useChapterIssues({ projectId: workspace.project.id, chapterId, token, revision: chapter?.revision, projectRevision: workspace.revision });
+  const issues = useChapterIssues({ projectId: workspace.project.id, chapterId, token, revision: chapter?.id === chapterId ? chapter.revision : undefined, projectRevision: workspace.revision });
+  const issueLocationsCurrent = Boolean(chapter) && !streaming && !issues.loading && !issues.error && chapter?.id === chapterId
+    && chapter?.content === content && issues.data?.chapter_id === chapterId && issues.data?.revision === chapter?.revision;
+  const issueAnchors = useMemo(() => {
+    if (!issueLocationsCurrent || !chapter?.paragraphs) return [];
+    const locateKeys = new Set((issues.data?.items ?? []).filter(item => !item.stale && item.paragraph_key).map(item => item.paragraph_key));
+    return chapter.paragraphs.flatMap(paragraph => {
+      if (!locateKeys.has(paragraph.key)) return [];
+      const marker = issues.markers.get(paragraph.key) ?? { count: 0, severity: 'info' as const };
+      return [{ ...marker, key: paragraph.key, line_start: paragraph.line_start, line_end: paragraph.line_end }];
+    });
+  }, [issueLocationsCurrent, chapter?.paragraphs, issues.markers, issues.data]);
   function locateIssue(item: ChapterIssue) {
     issues.setActiveId(item.id);
-    if (!item.paragraph_key || item.line_start === null || item.line_end === null || !chapter) return;
-    issues.setFocusedKey(item.paragraph_key);
-    if (held) {
-      if (!canSelectInEditor(item, content, chapter.content)) { setNotice('编辑中的文字与已提交正文不同，段落位置可能已变化；提交本节后再定位。'); return; }
-      const range = lineRangeOffsets(content, item.line_start, item.line_end);
-      if (!range) return;
-      const phrase = content.slice(range.start, range.end);
-      paperRef.current?.selectText(phrase);
-      selection.current = range;
-      document.querySelector('[data-testid="paper-editor"]')?.scrollIntoView({ block: 'nearest' });
+    if (!item.paragraph_key || !chapter || !issueLocationsCurrent || !canSelectInEditor(item, content, chapter.content)) {
+      setNotice('当前正文或检查版本已变更，无法可靠定位。请提交草稿、重新检查或刷新问题清单。');
       return;
     }
-    const key = item.paragraph_key;
-    window.requestAnimationFrame(() => {
-      const target = document.querySelector(`[data-testid="unheld-editor-text"] p[data-paragraph-key="${CSS.escape(key)}"]`);
-      if (target) target.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    });
+    if (!paperRef.current?.locateIssueAnchor(item.paragraph_key, held)) {
+      setNotice('此问题暂时无法定位到当前纸面正文，请先核对右栏原句与依据。');
+      return;
+    }
+    issues.setFocusedKey(item.paragraph_key);
   }
   useEffect(() => {
     if (!issues.pending || !chapter) return;
@@ -385,7 +401,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
     locateIssue(issues.pending); issues.clearPending();
   }, [issues.pending, chapter, breakpoint.isSubCompact]);
   function showParagraphIssues(key: string) {
-    issues.setFilter(current => ({ ...current, paragraphKey: key })); issues.setFocusedKey(key); setRightTab('issues'); setAssistantCollapsed(false);
+    issues.setFilter(current => ({ ...current, status: 'open', route: 'all', rule: 'all', paragraphKey: key })); issues.setFocusedKey(key); setRightTab('issues'); setAssistantCollapsed(false);
     if (breakpoint.isSubCompact) setAssistantDrawerOpen(true);
   }
 
@@ -633,13 +649,12 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
         lease_token: active.lease_token, base_revision: chapter.revision, ...editingContentWrite(content, fingerprint), idempotency_key: newIdempotencyKey(),
       });
       const updated = await request<Chapter>(`/api/chapters/${chapterId}`, token);
-      const current = await request<Workspace>(`/api/v1/projects/${workspace.project.id}/workspace`, token);
-      if (start !== epoch.current) return false;
+      const current = await reload({ projectOnly: true });
+      if (start !== epoch.current || !current || current.project.id !== workspace.project.id) return false;
       setChapter(updated); setContent(updated.content); setEditFingerprint(current.input_fingerprint); ops.setSuggestion(null);
       sequence.current = updated.draft?.sequence ?? sequence.current; setSavedAt(new Date().toLocaleTimeString('zh-CN', { hour12: false }));
       setNotice(`已提交正文 v${updated.revision}；之前的检查和导出会失效，需要重新运行。${pasteNotice(committed.paste_detected)}`); setAutosavePaused(false);
       setFingerprintRecovery(null);
-      await reload();
       return true;
     } catch (error) {
       if (isRevisionConflict(error) && (await handleRevisionConflict(error, 'commit'))) return false;
@@ -737,13 +752,12 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
   async function applyRewrite(result: ApplyResult) {
     const start = epoch.current;
     const updated = await request<Chapter>(`/api/chapters/${chapterId}`, token);
-    const current = await request<Workspace>(`/api/v1/projects/${workspace.project.id}/workspace`, token);
-    if (start !== epoch.current) return;
+    const current = await reload({ projectOnly: true });
+    if (start !== epoch.current || !current || current.project.id !== workspace.project.id) return;
     setChapter(updated); setContent(updated.content); setEditFingerprint(current.input_fingerprint);
     sequence.current = updated.draft?.sequence ?? sequence.current; selection.current = null; setRewriteSelection(null);
     const issues = result.operation.recheck.issues.length;
     setNotice(`已按${result.operation.edit_mode_label}写入正文 v${result.revision}；改动段落复查${issues ? `发现 ${issues} 项问题，见右侧` : '未发现问题'}。之前的检查和导出会失效。`);
-    await reload();
   }
 
   function selectChapter(id: string, nextVolume?: Volume) {
@@ -813,15 +827,16 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
     }, 120);
   }, [workspace.project.id, technicalOutline, breakpoint.isSubCompact]);
 
-  async function refreshOutlineChapter() {
-    if (!outlineChapter || chapterId !== outlineChapter.id || dirty) return;
+  async function refreshOutlineChapter(fresh?: Workspace) {
+    if (!outlineChapter || chapterId !== outlineChapter.id || modified) return;
+    const start = epoch.current;
     const updated = await request<Chapter>(`/api/chapters/${chapterId}`, token);
+    if (start !== epoch.current || updated.id !== chapterId) return;
     setChapter(updated);
-    setContent(updated.content);
+    setContent(updated.draft?.base_revision === updated.revision ? updated.draft.content : updated.content);
     sequence.current = updated.draft?.sequence ?? sequence.current;
-    // 目录写入本身会改变项目指纹：采用重读后最新值，不用闭包里的旧指纹（同 ISSUE-059）。
-    const fresh = await reload().catch(() => undefined);
-    setEditFingerprint(fresh?.input_fingerprint ?? workspace.input_fingerprint);
+    // 指纹使用前一次已授权的工作区读取；重建通知已完成 reload，直接采用调用方最新工作区。
+    setEditFingerprint(loadedEditingFingerprint(updated, updated.input_fingerprint ?? fresh?.input_fingerprint ?? workspace.input_fingerprint));
   }
 
   async function saveDirectory(payload: {
@@ -832,7 +847,9 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
     auto_mount_unassigned?: boolean;
     acknowledge_scoring_missing?: boolean;
   }) {
-    if (!outlineChapter) return;
+    if (!outlineChapter || directorySaving.current || actionRunning.current || streaming || projectBusy || rebuildingOutline) return;
+    if (modified) { setNotice('目录调整可能改变正式正文。请先提交改动或处理当前个人草稿，再调整目录。'); return; }
+    directorySaving.current = true; setBusy(true);
     const requestBody = {
       scope: 'technical',
       chapters: [{ id: outlineChapter.id, title: payload.title.trim() || technicalOutline?.title || outlineChapter.title, volume: 'technical', fact_ids: [], writing_points: '' }],
@@ -852,8 +869,9 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
     };
     const postPlan = async (body: typeof requestBody) => {
       await request(`/api/v1/projects/${workspace.project.id}/plan`, token, 'POST', body, workspace.revision);
-      await reload().catch(() => undefined);
-      await refreshOutlineChapter().catch(() => undefined);
+      const fresh = await reload({ projectOnly: true }).catch(() => undefined);
+      if (fresh) await refreshOutlineChapter(fresh).catch(report);
+      else setNotice('目录写入已返回，页面尚未读取最新状态。请刷新后核对。');
     };
     try {
       await postPlan(requestBody);
@@ -861,9 +879,9 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
       if (isScoringExtractMissing(error)) {
         const confirmed = await new Promise<boolean>(resolve => {
           modal.confirm({
-            title: '评分项可能没有抽全',
-            content: '招标文件中出现评分表信号，但系统没有抽出技术评分项。继续确认目录可能漏响应评分点；请确认已人工核对。',
-            okText: '已核对，继续确认',
+            title: '评分表可能不完整',
+            content: scoringMissingNotice(error),
+            okText: '已核对原表，继续内部目录',
             cancelText: '返回检查',
             onOk: () => resolve(true),
             onCancel: () => resolve(false),
@@ -880,20 +898,25 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
       }
       report(error);
       throw error;
-    }
+    } finally { directorySaving.current = false; setBusy(false); }
   }
 
   async function changeOutlineMode(nextMode: OutlineMode) {
     if (!technicalOutline || !outlineChapter || outlineModeOf(technicalOutline) === nextMode || projectBusy || busy || streaming) return;
-    setOutlineModeNotice('');
-    await request(`/api/v1/projects/${workspace.project.id}/plan`, token, 'POST', {
-      scope: 'technical',
-      chapters: [{ id: outlineChapter.id, title: technicalOutline.title || outlineChapter.title, volume: 'technical', fact_ids: [], writing_points: '' }],
-      outline_mode: nextMode,
-    }, workspace.revision);
-    const fresh = await reload().catch(() => undefined);
-    await refreshOutlineChapter().catch(() => undefined);
-    setOutlineModeNotice(outlineModeFallbackNotice(nextMode, fresh?.technical_outline ?? technicalOutline));
+    if (modified) { setNotice('切换目录会调整正文结构，请先提交当前个人草稿。'); return; }
+    setOutlineModeNotice('正在切换目录，请稍候…');
+    try {
+      await request(`/api/v1/projects/${workspace.project.id}/plan`, token, 'POST', {
+        scope: 'technical',
+        chapters: [{ id: outlineChapter.id, title: technicalOutline.title || outlineChapter.title, volume: 'technical', fact_ids: [], writing_points: '' }],
+        outline_mode: nextMode,
+      }, workspace.revision);
+      const fresh = await reload({ projectOnly: true }).catch(() => undefined);
+      if (fresh) await refreshOutlineChapter(fresh).catch(report);
+      setOutlineModeNotice(!fresh ? '目录请求已返回，尚未读取实际生效状态，请刷新核对。'
+        : fresh.tree_model_failed || fresh.technical_outline?.tree_model_failed ? '目录切换未成功，请检查失败原因后重试。'
+        : outlineModeFallbackNotice(nextMode, fresh.technical_outline ?? technicalOutline));
+    } catch (error) { setOutlineModeNotice('切换目录未确认成功，请刷新核对实际生效目录后重试。'); throw error; }
   }
 
   async function saveFactSheet() {
@@ -918,19 +941,53 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
   }
 
   function cancelSession(jobId: string) {
-    void request(`/api/v1/jobs/${encodeURIComponent(jobId)}/cancel`, token, 'POST').catch(() => undefined);
+    void request(`/api/v1/jobs/${encodeURIComponent(jobId)}/cancel`, token, 'POST').catch(error => {
+      setStopping(false); stopRequested.current = false; revealHalted.current = false;
+      report(error); setNotice('停止请求未获确认，请确认后台任务状态后重试；生成可能仍在继续。');
+    });
   }
 
   // 停止取消服务端会话，订阅留着等 volume.cancelled；会话编号还没到时先记下，到了立即取消
   function stopDirectoryStream() {
+    if (stopRequested.current) return;
+    stopRequested.current = true; setStopping(true);
     revealHalted.current = true;
-    revealRef.current?.cancel();
     if (streamJob.current) cancelSession(streamJob.current);
-    else stopRequested.current = true;
+    // 会话编号尚未到达时，收到 session.started 后发送一次取消请求。
   }
 
-  function generateDirectory(section?: string) {
+  const formalOutlineContent = outlineChapter?.id === chapter?.id ? chapter?.content ?? '' : outlineChapter?.content ?? '';
+  const existingFormalText = useMemo(() => !!technicalOutline && hasFormalGenerationContent(formalOutlineContent, technicalOutline.title, technicalOutline.headings), [formalOutlineContent, technicalOutline]);
+  const pendingSections = useMemo(() => technicalOutline && existingFormalText
+    ? pendingEmptySectionKeys(formalOutlineContent, technicalOutline.headings, Object.values(workspace.response_tasks ?? {}))
+    : [], [formalOutlineContent, technicalOutline, existingFormalText, workspace.response_tasks]);
+
+  async function generateDirectory(section?: string) {
+    if (generationConfirming.current || !technicalOutline || modified || combinedBusy || streamLive.current) return;
+    const decision = generationConfirmation(formalOutlineContent, technicalOutline.title, technicalOutline.headings, section);
+    if (decision) {
+      generationConfirming.current = true;
+      const before = latestGenerationState.current;
+      const start = epoch.current;
+      let approved = false;
+      try {
+        approved = await new Promise<boolean>(resolve => modal.confirm({
+          ...decision, cancelText: '取消',
+          onOk: () => resolve(true), onCancel: () => resolve(false),
+        }));
+      } finally { generationConfirming.current = false; }
+      if (!approved) return;
+      const current = latestGenerationState.current;
+      if (start !== epoch.current || current.projectId !== before.projectId || current.revision !== before.revision || current.chapterId !== before.chapterId || current.modified) {
+        setNotice('确认期间项目、正文或编辑状态有变化，未开始生成，请重新核对。'); return;
+      }
+    }
     return runDirectoryStream({ section });
+  }
+
+  function continuePendingSections() {
+    if (!pendingSections.length || modified || combinedBusy || generationConfirming.current) return;
+    return runDirectoryStream({ sections: pendingSections });
   }
 
   function retryFailedSections() {
@@ -945,12 +1002,20 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
   // 离开编辑台只断订阅，会话仍在服务端跑；回来时接上同一会话
   const liveSession = activeVolumeSession(workspace.jobs, workspace.project.id);
   useEffect(() => {
-    if (!liveSession || streamLive.current || settledJob.current === liveSession.id) return;
+    if (!liveSession || streamLive.current || settledJob.current === liveSession.id || modified) return;
     void runDirectoryStream({ jobId: liveSession.id }).catch(() => undefined);
-  }, [liveSession?.id, !!technicalOutline, !!outlineChapter]);
+  }, [liveSession?.id, !!technicalOutline, !!outlineChapter, modified]);
 
-  async function runDirectoryStream(source: { section?: string; jobId?: string; retryFailed?: boolean }) {
+  async function runDirectoryStream(source: { section?: string; sections?: string[]; jobId?: string; retryFailed?: boolean }) {
     if (streamLive.current || !token || !technicalOutline || !outlineChapter) return;
+    if (!source.jobId) {
+      if (liveSession) { setNotice('已有后台生成任务，请等待连接或停止任务后重试。'); return; }
+      if (modified) { setNotice('生成不会使用尚未提交的个人草稿。请先提交本节，再开始生成。'); return; }
+      if (!(workspace.plan_confirmed_effective ?? workspace.plan_confirmed) || outlineFailure.failed) {
+        setNotice('目录尚未有效确认，请先完成目录审核。'); return;
+      }
+      if (combinedBusy || directorySaving.current || actionRunning.current) return;
+    }
     const section = source.section;
     const target = technicalOutline.chapter_id;
     const base = !source.jobId && outlineChapter.id === chapterId ? content : (outlineChapter.content || '');
@@ -960,7 +1025,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
     streamAbort.current = controller;
     streamChapterId.current = target;
     streamJob.current = source.jobId ?? '';
-    stopRequested.current = false;
+    stopRequested.current = false; setStopping(false);
     revealHalted.current = false;
     setStreamFailed(false);
     setStreamStage('');
@@ -987,6 +1052,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
         revision: workspace.revision,
         jobId: source.jobId,
         section,
+        sections: source.sections,
         retryFailed: source.retryFailed,
         headings: technicalOutline.headings,
         baseContent: base,
@@ -1048,8 +1114,15 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
         setContent(base);
       } else {
         if (userStopped || outcome?.phase === 'cancelled') {
-          setContent(base);
-          setNotice('已停止。这次生成没有写入章节。');
+          const updated = await request<Chapter>(`/api/chapters/${target}`, token);
+          if (streamRun.current !== runId) return;
+          setChapter(updated);
+          setContent(updated.draft?.base_revision === updated.revision ? updated.draft.content : updated.content);
+          sequence.current = updated.draft?.sequence ?? sequence.current;
+          const fresh = await reload().catch(() => undefined);
+          if (streamRun.current !== runId) return;
+          if (fresh) setEditFingerprint(loadedEditingFingerprint(updated, fresh.input_fingerprint));
+          setNotice('已停止生成。正文已按后台最新已保存版本刷新，请核对已完成的小节。');
         } else {
           setStreamFailed(true);
           const failure = streamFailureNotice(outcome?.message || '生成没有完成，章节保持原样。');
@@ -1085,7 +1158,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
         settledJob.current = streamJob.current;
         revealRef.current = null;
         streamLive.current = false;
-        setStreaming(false);
+        setStreaming(false); setStopping(false);
         setStreamStage('');
         setStreamHasText(false);
         setStreamFinishing(false);
@@ -1109,10 +1182,10 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
     unassigned: technicalOutline.unassigned_requirements ?? [],
     reviewTitles: workspace.technical_needs_review ?? [],
     chapterContent: outlineChapter.id === chapterId ? content : outlineChapter.content,
-    confirmed: workspace.plan_confirmed,
-    canPrepare: projectCan(workspace, 'prepare_sources'),
+    confirmed: (workspace.plan_confirmed_effective ?? workspace.plan_confirmed) && !outlineFailure.failed,
+    canPrepare: projectCan(workspace, 'prepare_sources') && !modified,
     canGenerate: outlineChapter.permissions?.generate !== false,
-    busy: projectBusy || busy || streaming,
+    busy: projectBusy || busy || streaming || loading || rebuildingOutline,
     onSave: saveDirectory,
     onGenerate: generateDirectory,
     onOpen: () => selectChapter(outlineChapter.id, 'technical'),
@@ -1315,9 +1388,12 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
           leaseToken={held && lease ? lease.lease_token : null} canGenerate={canEdit} busy={combinedBusy} token={token}
           onApplied={applyRewrite} onClear={() => setRewriteSelection(null)} report={report} />
       )}
-      openIssueCount={issues.data?.counts.open ?? 0}
+      issueSummary={issueSummaryState({
+        loading: loading || issues.loading, error: issues.error, modified: modified || streaming,
+        data: issues.data, checks: workspace.checks, inputFingerprint: workspace.input_fingerprint, volume: chapter?.volume,
+      })}
       issuesPanel={<EditorIssuePanel data={issues.data} loading={issues.loading} error={issues.error} filter={issues.filter} onFilterChange={issues.setFilter}
-        activeId={issues.activeId} highlightKey={held ? cursorKey : issues.focusedKey} onLocate={locateIssue} onReload={issues.reload} />}
+        activeId={issues.activeId} highlightKey={issues.focusedKey ?? (held ? cursorKey : null)} locationsCurrent={issueLocationsCurrent} onLocate={locateIssue} onReload={issues.reload} />}
     />
   );
 
@@ -1334,7 +1410,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
           <div className="directory-panel-header">
             <div className="directory-panel-title">
               <span>目录</span>
-              <span className="directory-panel-count">{workspace.chapters.length} 节</span>
+              <span className="directory-panel-count">{generatedDirectory ? `${assistantSections.length} 个写作小节` : `${workspace.chapters.length} 节`}</span>
             </div>
             <Tooltip title="收起大纲面板以扩大编辑区"><Button size="small" type="text" icon={<LeftOutlined />} onClick={() => setDirectoryCollapsed(true)} data-testid="collapse-outline-btn" /></Tooltip>
           </div>
@@ -1392,7 +1468,8 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
       {/* 2. 中间正文编辑区 */}
       <section className="editor-center" data-testid="editor-center-section">
         <OutlineRebuildNotice
-          disabled={streaming}
+          disabled={combinedBusy || modified}
+          onBusyChange={setRebuildingOutline}
           onRebuilt={() => {
             setNotice('模型目录已重新生成，请逐条核对后再确认。');
             void refreshOutlineChapter().catch(() => undefined);
@@ -1434,7 +1511,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
             <Segmented<OutlineMode>
               data-testid="outline-mode-switch"
               value={outlineModeOf(technicalOutline)}
-              disabled={!generatedDirectory.canPrepare || !!generatedDirectory.busy}
+              disabled={!generatedDirectory.canPrepare || !!generatedDirectory.busy || loading || modified}
               options={[
                 { value: 'scoring_mirror', label: '评分镜像' },
                 { value: 'topic', label: '主题编排' },
@@ -1444,7 +1521,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
             {outlineModeNotice && <span className="muted" data-testid="outline-mode-reason">{outlineModeNotice}</span>}
             <Button
               type={generatedDirectory.confirmed ? 'default' : 'primary'}
-              disabled={generatedDirectory.confirmed || !generatedDirectory.canPrepare || !!generatedDirectory.busy}
+              disabled={generatedDirectory.confirmed || !generatedDirectory.canPrepare || !!generatedDirectory.busy || modified || loading}
               onClick={() => {
                 if ((generatedDirectory.unassigned?.length ?? 0) > 0) {
                   setUnassignedModalOpen(true);
@@ -1454,7 +1531,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
                   title: generatedDirectory.title,
                   headings: generatedDirectory.headings.map(outlineHeadingPayload),
                   confirm: true,
-                });
+                }).catch(report);
               }}
             >{generatedDirectory.confirmed ? '目录已确认' : '确认目录'}</Button>
             <Button
@@ -1485,22 +1562,30 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
               type="primary"
               danger={streaming}
               data-testid={streaming ? 'main-path-stop' : 'main-path-generate'}
-              disabled={streaming ? false : (!generatedDirectory.confirmed || !!generatedDirectory.busy || !generatedDirectory.canGenerate)}
+              disabled={streaming ? stopping : (!generatedDirectory.confirmed || !!generatedDirectory.busy || !generatedDirectory.canGenerate || modified || loading)}
               onClick={() => {
                 if (streaming) stopDirectoryStream();
                 else void generateDirectory().catch(() => undefined);
               }}
-            >{streamChrome.label}</Button>
+            >{stopping ? '正在停止…' : streaming ? streamChrome.label : existingFormalText ? '重新生成整卷' : '开始生成'}</Button>
+            {!streaming && pendingSections.length > 0 && generatedDirectory.confirmed && (
+              <Button data-testid="main-path-continue-pending"
+                disabled={!!generatedDirectory.busy || !generatedDirectory.canGenerate || modified || loading}
+                onClick={() => void continuePendingSections()?.catch(() => undefined)}
+              >继续未完成（{pendingSections.length} 节）</Button>
+            )}
             {!streaming && failedSectionCount > 0 && generatedDirectory.confirmed && (
               <Button
                 data-testid="main-path-retry-failed"
-                disabled={!!generatedDirectory.busy || !generatedDirectory.canGenerate}
+                disabled={!!generatedDirectory.busy || !generatedDirectory.canGenerate || modified || loading}
                 onClick={() => void retryFailedSections().catch(() => undefined)}
               >重试失败章节（{failedSectionCount}）</Button>
             )}
             {generatedDirectory.confirmed && !streaming && (
-              <Button type="primary" data-testid="editor-next-coverage" onClick={() => navigate('analyze')}>下一步：进入覆盖视图质检</Button>
+              <Button type="primary" data-testid="editor-next-coverage" disabled={modified || loading || combinedBusy} title={modified ? '请先提交个人草稿' : undefined} onClick={() => navigate('analyze')}>下一步：进入覆盖视图质检</Button>
             )}
+            {modified && !streaming && <span className="muted" role="status">请先提交个人草稿，再调整目录或开始生成。</span>}
+            {!generatedDirectory.confirmed && !outlineFailure.failed && <span className="muted">请先核对并确认目录，再开始生成。</span>}
           </div>
         )}
         {orphanedOutlineContent.length > 0 && (
@@ -1521,23 +1606,23 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
 
         <div className="editor-toolbar" data-testid="technical-editor-toolbar">
           <Space size={6} wrap>
-            <Tooltip title="撤回"><Button size="small" icon={<UndoOutlined />} onClick={() => paperRef.current?.undo()} disabled={!canEdit} /></Tooltip>
-            <Tooltip title="重做"><Button size="small" icon={<RedoOutlined />} onClick={() => paperRef.current?.redo()} disabled={!canEdit} /></Tooltip>
+            <Tooltip title="撤回"><Button size="small" icon={<UndoOutlined />} onClick={() => paperRef.current?.undo()} disabled={!held || combinedBusy} /></Tooltip>
+            <Tooltip title="重做"><Button size="small" icon={<RedoOutlined />} onClick={() => paperRef.current?.redo()} disabled={!held || combinedBusy} /></Tooltip>
             <span className="toolbar-divider" aria-hidden="true" />
-            <Tooltip title="标题"><Button size="small" onClick={() => paperRef.current?.heading(2)} disabled={!canEdit || combinedBusy}>标题</Button></Tooltip>
-            <Tooltip title="正文"><Button size="small" onClick={() => paperRef.current?.paragraph()} disabled={!canEdit || combinedBusy}>正文</Button></Tooltip>
-            <Tooltip title="加粗"><Button size="small" icon={<BoldOutlined />} onClick={() => paperRef.current?.bold()} disabled={!canEdit || combinedBusy} data-testid="toolbar-bold" /></Tooltip>
-            <Tooltip title="下划线"><Button size="small" icon={<UnderlineOutlined />} onClick={() => paperRef.current?.underline()} disabled={!canEdit || combinedBusy} data-testid="toolbar-underline" /></Tooltip>
+            <Tooltip title="标题"><Button size="small" onClick={() => paperRef.current?.heading(2)} disabled={!held || combinedBusy}>标题</Button></Tooltip>
+            <Tooltip title="正文"><Button size="small" onClick={() => paperRef.current?.paragraph()} disabled={!held || combinedBusy}>正文</Button></Tooltip>
+            <Tooltip title="加粗"><Button size="small" icon={<BoldOutlined />} onClick={() => paperRef.current?.bold()} disabled={!held || combinedBusy} data-testid="toolbar-bold" /></Tooltip>
+            <Tooltip title="下划线"><Button size="small" icon={<UnderlineOutlined />} onClick={() => paperRef.current?.underline()} disabled={!held || combinedBusy} data-testid="toolbar-underline" /></Tooltip>
             <span className="toolbar-divider" aria-hidden="true" />
-            <Tooltip title="项目符号"><Button size="small" icon={<UnorderedListOutlined />} onClick={() => paperRef.current?.bullet()} disabled={!canEdit || combinedBusy} /></Tooltip>
-            <Tooltip title="编号"><Button size="small" icon={<OrderedListOutlined />} onClick={() => paperRef.current?.ordered()} disabled={!canEdit || combinedBusy} /></Tooltip>
-            <Tooltip title="表格"><Button size="small" icon={<TableOutlined />} onClick={() => paperRef.current?.table()} disabled={!canEdit || combinedBusy} data-testid="toolbar-table" /></Tooltip>
-            <Tooltip title="图片说明"><Button size="small" icon={<PictureOutlined />} onClick={() => paperRef.current?.insertParagraph('（图：请替换为示意图）')} disabled={!canEdit || combinedBusy} /></Tooltip>
+            <Tooltip title="项目符号"><Button size="small" icon={<UnorderedListOutlined />} onClick={() => paperRef.current?.bullet()} disabled={!held || combinedBusy} /></Tooltip>
+            <Tooltip title="编号"><Button size="small" icon={<OrderedListOutlined />} onClick={() => paperRef.current?.ordered()} disabled={!held || combinedBusy} /></Tooltip>
+            <Tooltip title="表格"><Button size="small" icon={<TableOutlined />} onClick={() => paperRef.current?.table()} disabled={!held || combinedBusy} data-testid="toolbar-table" /></Tooltip>
+            <Tooltip title="图片说明"><Button size="small" icon={<PictureOutlined />} onClick={() => paperRef.current?.insertParagraph('（图：请替换为示意图）')} disabled={!held || combinedBusy} /></Tooltip>
             <span className="toolbar-divider" aria-hidden="true" />
             <Tooltip title="版本历史（次级）"><Button size="small" type="text" icon={<HistoryOutlined />} onClick={viewVersions} disabled={combinedBusy || !chapter}>版本</Button></Tooltip>
           </Space>
           <Space size={6} className="editor-toolbar-actions">
-            {savedAt && <span className="saved-at" data-testid="editor-saved-at">{savedAt} 已保存</span>}
+            {savedAt && <span className="saved-at" data-testid="editor-saved-at">{savedAt} {chapter?.draft?.base_revision === chapter?.revision && chapter?.draft?.content !== chapter?.content ? '草稿已保存（未提交）' : '已提交正文'}</span>}
             {(dirty || (autosavePaused && held)) && (
               <Tooltip title={[autosavePaused && held ? '自动保存已暂停：手动保存或提交后恢复' : '', dirty ? '有未保存修改' : ''].filter(Boolean).join('；')}>
                 <Tag color={dirty ? 'warning' : 'orange'} className="editor-save-state-badge" data-testid="editor-save-state-badge" icon={dirty ? <SaveOutlined /> : undefined}>
@@ -1547,8 +1632,8 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
                 </Tag>
               </Tooltip>
             )}
-            <Button size="small" icon={<SaveOutlined />} onClick={saveDraft} disabled={combinedBusy || !canEdit || !dirty} type={dirty ? "dashed" : "default"} data-testid="toolbar-save-draft-btn">保存草稿{dirty ? ' *' : ''}</Button>
-            <Button type="primary" size="small" onClick={commit} disabled={combinedBusy || !canEdit || !chapter} loading={busy}>提交本节</Button>
+            <Button size="small" icon={<SaveOutlined />} onClick={saveDraft} disabled={combinedBusy || !held || !dirty} type={dirty ? "dashed" : "default"} data-testid="toolbar-save-draft-btn">保存草稿{dirty ? ' *' : ''}</Button>
+            <Button type="primary" size="small" onClick={commit} disabled={combinedBusy || !held || !chapter} loading={busy}>提交本节</Button>
           </Space>
         </div>
 
@@ -1584,6 +1669,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
           ) : chapter ? <article className="editor-chapter-shell" ref={editorWrapperRef} style={{ position: 'relative' }} onMouseUp={handleContainerMouseUp}>
             <SelectionBubble visible={selectionBubble.visible} position={selectionBubble.position} selectedText={selectionBubble.text} onPolish={handleBubblePolish} onComplianceQa={handleBubbleComplianceQa} onClear={handleBubbleClear} />
             {systemKind && activeChapter && <SystemChapterPanel chapterId={activeChapter.id} canGenerate={chapterCan(activeChapter, 'edit') && dataPermission.canEdit} />}
+            {!held && canEdit && !combinedBusy && !lock.lockLost && <Alert className="editor-notice" type="info" showIcon message="当前尚未取得正文编辑权，暂可浏览；获得编辑权后可修改及提交。" />}
             {isReadOnlyView && !systemKind && <ReadonlyBanner banner reason={dataPermission.readOnlyReason || '当前章节处于只读浏览状态'} scope={dataPermission.scopeName || activeChapter?.title || volumeName(chapter.volume)} roleName={dataPermission.roleLabel} style={{ marginBottom: 16 }} />}
 
             {showHistoryCommitmentNotice && historyCommitmentNotice && (
@@ -1604,14 +1690,9 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
               />
             )}
 
-            {(issues.markers.size > 0 || (!held && shownVariables.length > 0)) && (
+            {!held && shownVariables.length > 0 && (
               <div data-testid="unheld-editor-text">
-                {[...issues.markers.entries()].map(([key, marker]) => (
-                  <p key={key} data-paragraph-key={key} className={issues.focusedKey === key ? 'paragraph-focused' : ''}>
-                    <button type="button" data-testid="paragraph-issue-marker" onClick={() => showParagraphIssues(key)}>{marker.count}</button>
-                  </p>
-                ))}
-                {!held && shownVariables.map(node => <VariableChip key={`${node.kind}-${node.ref}-${node.start}`} node={node} onGoToSource={goToSource} />)}
+                {shownVariables.map(node => <VariableChip key={`${node.kind}-${node.ref}-${node.start}`} node={node} onGoToSource={goToSource} />)}
               </div>
             )}
             {held && shownVariables.length > 0 && (
@@ -1623,12 +1704,15 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
               <Alert data-testid="invalid-variables-notice" type="warning" showIcon message={`${invalidVariables.length} 个变量已失效`}
                 action={<Button size="small" onClick={() => goToSource(invalidVariables[0].source)}>{sourceLabel(invalidVariables[0].source)}</Button>} />
             )}
-            <div className={canEdit ? 'chapter-editor-editable-wrapper' : 'chapter-editor-unheld-view'} data-testid={canEdit ? 'paper-editor-held' : 'unheld-editor-view'}>
+            <div className={held ? 'chapter-editor-editable-wrapper' : 'chapter-editor-unheld-view'} data-testid={held ? 'paper-editor-held' : 'unheld-editor-view'}>
               <PaperEditor
                 ref={paperRef}
                 title={chapter.title}
                 markdown={content}
-                editable={canEdit && !combinedBusy}
+                editable={held && !combinedBusy}
+                issueAnchors={issueAnchors}
+                focusedIssueKey={issues.focusedKey}
+                onIssueAnchor={showParagraphIssues}
                 generating={streaming}
                 streamStage={streamStage}
                 streamFinishing={streamFinishing}
@@ -1676,7 +1760,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
               </div>
               <Space>
                 <Button size="small" onClick={ops.keepLocalText} disabled={!content}>保留当前文字到本地</Button>
-                <Button size="small" type={dirty && canEdit ? 'primary' : 'default'} icon={<SaveOutlined />} onClick={saveDraft} disabled={combinedBusy || !canEdit || !dirty} data-testid="save-draft-btn">保存草稿{dirty ? ' *' : ''}</Button>
+                <Button size="small" type={dirty && canEdit ? 'primary' : 'default'} icon={<SaveOutlined />} onClick={saveDraft} disabled={combinedBusy || !held || !dirty} data-testid="save-draft-btn">保存草稿{dirty ? ' *' : ''}</Button>
               </Space>
             </div>
             {chapter.draft && <Button size="small" danger disabled={combinedBusy} onClick={ops.deleteOwnDraft}>明确删除本人已保存草稿</Button>}
@@ -1850,7 +1934,7 @@ export default function EditorPage({ onDirtyChange, initialChapterId }: { onDirt
       footer={<Space>
         <Button onClick={() => setConflict(null)} data-testid="conflict-cancel-btn">稍后处理</Button>
         <Button danger onClick={() => applyConflictResolution('discard')} data-testid="conflict-discard-btn">放弃本地，采用远程最新 (v{conflict?.remoteRevision})</Button>
-        <Button type="primary" onClick={() => applyConflictResolution('overwrite')} disabled={!held || combinedBusy} data-testid="conflict-overwrite-btn">保留本地修改并覆盖保存 (推进至 v{conflict?.remoteRevision})</Button>
+        <Button type="primary" onClick={() => applyConflictResolution('overwrite')} disabled={!canEdit || combinedBusy} data-testid="conflict-overwrite-btn">保留本地修改并覆盖保存 (推进至 v{conflict?.remoteRevision})</Button>
       </Space>}
     >
       <Alert type="warning" showIcon message="正文已被其他成员更新" description={`您正在编辑的是 v${conflict?.baseRevision}，服务器最新内容是 v${conflict?.remoteRevision}。请先对比两边内容，再选择保留哪一份。`} style={{ marginBottom: 16 }} />

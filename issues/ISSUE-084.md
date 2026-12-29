@@ -11,8 +11,8 @@
 | 优先级 | P0 |
 | 状态 | in-review |
 | 登记日期 | 2026-12-21 |
-| 最后更新日期 | 2026-12-22 |
-| revision | contracts-and-stubs-r1 |
+| 最后更新日期 | 2026-12-29 |
+| revision | rc4-convergence |
 | 关联 Task | [CONTRACT-ISS084-T00](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#contract-iss084-t00)、[BE-ISS084-T01](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-t01)、[BE-ISS084-T02](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-t02)、[BE-ISS084-T03](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-t03)、[BE-ISS084-T04](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-t04)、[FE-INT-ISS084-T05](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#fe-int-iss084-t05) |
 | 关联 PR | PR #81（T00，已合入 main@f12126a）；PR #82（T04，已合入 main@b7e6fb5）；PR #83（T01，已合入 main@b825573）；PR #84（T02，已合入 main@0cfba5c）；PR #85（T03，已合入 main@de03f59）；PR-5（T05，分支 feat/iss-084-pr5-frontend-and-e2e-convergence，本地收口完成） |
 | 本地验收 | PR-0～PR-5 本地门禁实跑通过（详见各验证记录） |
@@ -103,3 +103,21 @@ Part 1 已经 PR #89 合入 main（`4dc4086`）。Part 2 基于该基线在 `fix
 ## PR #90 第二轮 Devin Review 回归（2026-12-28）
 
 基线 `b69e9f3` 的 [CI 52296842499](https://github.com/Faith-Neil/if-children-have-been-grown/actions/runs/52296842499) 五项全绿（backend 2724 passed / 58 skipped，MySQL 47 passed，E2E 56 passed / 1 skipped）。仍收到第二轮审查：评分末格缺失、阿拉伯数字紧贴汉字边界漏检、混合来源质保误准入、恢复后定语错绑 SLA、偏离表工作日与自然时长混淆、期限折行丢失动作，以及两项已修复意见复核（备注列跨度、等价 SLA）。关联 T01～T04，记录复现、修复与验收于 [验证记录](../docs/testing/iss084-rc3-part2-verification.md)。保持 in-review，禁止自动合并、部署或改动正式环境；业务范围、排期、架构和接口契约不变。
+
+## rc4：四样本真机不放行后的根因收敛（2026-12-29）
+
+rc3 PR #89/#90 均已合入 main@76bb6fd；用户提供的终验记录：三个样本完成生成、仅一个内部稿导出、一个目录阻断，未有可直接递交稿。问题包括评分漏项、目录容量、选库越界、事实授权、导出与 UI 状态/性能。用户已确认两份后续优化方案，先登记如下独立任务；未访问真实环境、不标 done。
+
+| Task | 范围 | 状态 |
+|---|---|---|
+| [FE-ISS084-RC4-T01](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#fe-iss084-rc4-t01) | 前端质检锚点、防呆、请求协调与性能基线 | in-review |
+| [BE-ISS084-RC4-T02](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-rc4-t02) | 状态契约、事实变更失效与导出门禁 | in-progress |
+| [BE-ISS084-RC4-T03](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-rc4-t03) | 来源清册、全卷评分三分流与形式解析 | in-progress |
+| [BE-ISS084-RC4-T04](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-rc4-t04) | 可行容量规划及模式状态 | in-progress |
+| [AI-ISS084-RC4-T05](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#ai-iss084-rc4-t05) | 产品适用性、生成事实授权与 R30 | in-progress |
+| [BE-ISS084-RC4-T06](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#be-iss084-rc4-t06) | 偏离追溯、目视信函与 Word 保真 | in-progress |
+| [QA-ISS084-RC4-T07](../docs/tasks/ISS084-SCORING-MIRROR-AND-FORM-COMPLIANCE.md#qa-iss084-rc4-t07) | 离线集成独立验证与产品验收 | planned |
+
+PRD 业务范围不扩张；正式提交门禁和权限保持；ROADMAP 与 ARCHITECTURE 经本轮逐卡复核，阶段交付记录描述具体影响。
+
+设计补充：[rc4 收敛设计](../docs/superpowers/specs/2026-12-29-iss084-rc4-convergence.md)。

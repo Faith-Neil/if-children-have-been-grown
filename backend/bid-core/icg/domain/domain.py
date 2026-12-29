@@ -985,7 +985,9 @@ class DemoService:
         from .project_access import chapter_permissions
         from .paragraph_keys import current as current_paragraphs, public as public_paragraphs
         from .paragraph_locks import mark_locked
+        from .input_snapshot import project_input_fingerprint
         return {**self._summary(chapter), "project_id": chapter.project_id,
+                "input_fingerprint": project_input_fingerprint(state, chapter.project_id),
                 "content": chapter.content, "lock": lock,
                 "paragraphs": mark_locked(public_paragraphs(current_paragraphs(chapter)),
                                           state.workflows.get(chapter.project_id) or {}, chapter.id),

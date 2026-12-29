@@ -1735,3 +1735,17 @@ body{background:var(--ui-canvas);color:var(--ui-text)}
 @media (prefers-reduced-motion:reduce){.app-boot-track span{animation-duration:2.6s}}
 .app-boot .ant-btn{margin-top:4px}
 .project-boot{padding:28px 32px}
+/* rc4: quality evidence belongs to the actual textblock, never standalone rows. */
+.paper-surface .paper-issue-anchor { position: relative; }
+.paper-surface .paper-issue-marker {
+  position: absolute; right: calc(100% + 5px); top: 0.3em; margin: 0;
+  font-family: inherit; font-weight: 600; text-indent: 0; z-index: 2;
+}
+.paper-surface .paper-issue-marker:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.paper-surface .paper-issue-anchor.paragraph-focused { background: #fff7e6; box-shadow: -3px 0 0 #fa8c16; }
+.paper-surface td .paper-issue-marker, .paper-surface th .paper-issue-marker { right: 0; top: -8px; }
+
+/* Quality unknown/obsolete is not green, even when the issue list is currently empty. */
+.rail-qc-card:not(.qc-clear):not(.has-issue) .rail-qc-dot { background: #8c8c8c; box-shadow: 0 0 0 3px #ededed; }
+.rail-qc-card.qc-stale:not(.has-issue) .rail-qc-dot, .rail-qc-card.qc-draft:not(.has-issue) .rail-qc-dot, .rail-qc-card.qc-incomplete:not(.has-issue) .rail-qc-dot { background: #d46b08; box-shadow: 0 0 0 3px #fff2df; }
+.rail-qc-card.qc-error:not(.has-issue) .rail-qc-dot { background: var(--ui-danger); box-shadow: 0 0 0 3px var(--ui-danger-bg); }

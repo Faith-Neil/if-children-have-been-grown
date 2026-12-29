@@ -104,7 +104,7 @@ function chapterVersionPayload(body: unknown) {
   return { key, body: source };
 }
 
-export async function request<T>(path: string, token: string | null, method = 'GET', body?: unknown, revision?: number, wait: (ms: number) => Promise<void> = defaultWait): Promise<T> {
+export async function request<T>(path: string, token: string | null, method = 'GET', body?: unknown, revision?: number, wait: (ms: number) => Promise<void> = defaultWait, signal?: AbortSignal): Promise<T> {
   const version = isChapterVersionWrite(path, method) ? chapterVersionPayload(body) : undefined;
   const outbound = version ? version.body : body;
   const idempotencyKey = version?.key ?? (method !== 'GET' && path.startsWith('/api/v1/') ? newIdempotencyKey() : undefined);
@@ -115,7 +115,7 @@ export async function request<T>(path: string, token: string | null, method = 'G
     if (outbound !== undefined) headers['Content-Type'] = 'application/json';
     if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
     if (method !== 'GET' && path.startsWith('/api/v1/') && revision !== undefined) headers['If-Match'] = String(revision);
-    const response = await fetch(path, { method, headers, body: outbound !== undefined ? JSON.stringify(outbound) : undefined, cache: 'no-store' });
+    const response = await fetch(path, { method, headers, body: outbound !== undefined ? JSON.stringify(outbound) : undefined, cache: 'no-store', ...(signal ? { signal } : {}) });
     const data = await readJson(response);
     if (!response.ok) throw apiFailure(response.status, data, response.headers.get('X-Request-ID') ?? undefined);
     return data as T;

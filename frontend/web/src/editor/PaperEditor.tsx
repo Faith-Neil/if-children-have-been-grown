@@ -15,6 +15,8 @@ import { estimatePaperPageCount, paperStackMinHeight } from './paper-pagination'
 import { StreamingPaperView, type StreamingStage } from './StreamingPaperView';
 import type { TechnicalHeading } from '../shared/types.ts';
 import { sectionAtOffset } from './technical-section-apply-core.ts';
+import { issueDecorationKey, PaperIssueMarkers, paperIssueDecorations, paperIssueRanges, paperHeadingPosition, type PaperIssueAnchor, type PaperIssueRange } from './paper-issue-markers';
+import { TextSelection } from '@tiptap/pm/state';
 
 export interface PaperEditorHandle {
   undo: () => void;
@@ -33,6 +35,7 @@ export interface PaperEditorHandle {
   scrollToCaret: () => boolean;
   scrollToDocumentStart: () => boolean;
   selectText: (phrase: string) => boolean;
+  locateIssueAnchor: (key: string, select: boolean) => boolean;
 }
 
 interface Props {
@@ -47,10 +50,13 @@ interface Props {
   onActivity?: () => void;
   onSelection?: (range: { start: number; end: number; text: string } | null) => void;
   sectionHeadings?: TechnicalHeading[];
+  issueAnchors?: PaperIssueAnchor[];
+  focusedIssueKey?: string | null;
+  onIssueAnchor?: (key: string) => void;
   onSectionChange?: (section: { key: string; number: string; title: string } | null) => void;
 }
 
-export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEditor({ markdown, title, editable, generating, streamStage = '', streamFinishing = false, waitingForFirstText = false, onChange, onActivity, onSelection, sectionHeadings = [], onSectionChange }, ref) {
+export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEditor({ markdown, title, editable, generating, streamStage = '', streamFinishing = false, waitingForFirstText = false, onChange, onActivity, onSelection, sectionHeadings = [], onSectionChange, issueAnchors, focusedIssueKey, onIssueAnchor }, ref) {
   const incoming = useRef(markdown);
   incoming.current = markdown;
   const changeRef = useRef(onChange);
@@ -64,6 +70,12 @@ export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEd
   sectionChangeRef.current = onSectionChange;
   headingsRef.current = sectionHeadings;
   const sheetRef = useRef<HTMLDivElement>(null);
+  const issueSelectRef = useRef(onIssueAnchor);
+  issueSelectRef.current = onIssueAnchor;
+  const issueRanges = useRef<{ doc: unknown; source: string; anchors: readonly PaperIssueAnchor[]; ranges: Map<string, PaperIssueRange> } | null>(null);
+  // useEditor only uses initial content to instantiate; avoid full Markdown parsing on unrelated renders/stream deltas.
+  const initialDoc = useRef<PaperNode | null>(null);
+  if (!initialDoc.current) initialDoc.current = markdownToDoc(markdown);
   const [pageCount, setPageCount] = useState(1);
   // 流式跟随的对象是活跃光标而不是整篇文档底部：多节标书写靠前章节时，写作位置在文档中部。
   const [followPaused, setFollowPaused] = useState(false);
@@ -89,8 +101,9 @@ export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEd
       TableHeader,
       TableCell,
       Placeholder.configure({ placeholder: '编写本节投标响应。' }),
+      PaperIssueMarkers,
     ],
-    content: markdownToDoc(markdown),
+    content: initialDoc.current,
     editable: editable && !generating,
     editorProps: {
       attributes: { class: 'paper-surface', 'aria-label': '章节正文' },
@@ -141,6 +154,20 @@ export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEd
     restore();
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(restore);
   }, [editor, markdown, generating]);
+
+  // Marker source is the committed text; document changes clear decorations immediately in plugin.
+  // Rebuild only after the canonical document has been synced and the current issue set changes.
+  useLayoutEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    const doc = editor.state.doc;
+    const anchors = generating ? [] : issueAnchors ?? [];
+    if (!anchors.length && !issueRanges.current?.ranges.size) return;
+    const previous = issueRanges.current;
+    const cached = previous?.doc === doc && previous.source === markdown && previous.anchors === anchors
+      ? previous.ranges : paperIssueRanges(doc, markdown, anchors);
+    issueRanges.current = { doc, source: markdown, anchors, ranges: cached };
+    editor.view.dispatch(editor.state.tr.setMeta(issueDecorationKey, paperIssueDecorations(doc, anchors, cached, focusedIssueKey, key => issueSelectRef.current?.(key))).setMeta('addToHistory', false));
+  }, [editor, markdown, generating, issueAnchors, focusedIssueKey]);
 
   // 流式开始默认跟随活跃光标；用户手动滚动离开生成区即暂停，点「定位到正在撰写」恢复。
   useEffect(() => {
@@ -263,7 +290,11 @@ export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEd
 
   useEffect(() => {
     if (!editor) return;
-    const run = () => requestAnimationFrame(syncPageLayout);
+    let pendingFrame = 0;
+    const run = () => {
+      if (pendingFrame) return;
+      pendingFrame = requestAnimationFrame(() => { pendingFrame = 0; syncPageLayout(); });
+    };
     run();
     const reportSelection = () => {
       const { from, to } = editor.state.selection;
@@ -297,6 +328,7 @@ export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEd
       editor.off('selectionUpdate', reportSelection);
       editor.off('create', reportSelection);
       ro?.disconnect();
+      if (pendingFrame) cancelAnimationFrame(pendingFrame);
     };
   }, [editor, syncPageLayout]);
 
@@ -323,10 +355,9 @@ export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEd
     },
     scrollToHeading: (number, title) => {
       const wanted = `${number} ${title}`.trim();
-      const surface = sheetRef.current?.querySelector('.paper-surface');
-      if (!(surface instanceof HTMLElement) || !wanted) return false;
-      const blocks = Array.from(surface.querySelectorAll('h1,h2,h3,h4,h5,h6,p'));
-      const target = blocks.find(node => (node.textContent ?? '').trim() === wanted);
+      if (!editor || !wanted) return false;
+      const position = paperHeadingPosition(editor.state.doc, wanted);
+      const target = position === null ? null : editor.view.nodeDOM(position);
       if (!(target instanceof HTMLElement)) return false;
       target.scrollIntoView({ block: 'center', behavior: 'smooth' });
       return true;
@@ -350,6 +381,18 @@ export const PaperEditor = forwardRef<PaperEditorHandle, Props>(function PaperEd
       const target = surface.querySelector('h1,h2,h3,h4,h5,h6,p');
       if (target instanceof HTMLElement) target.scrollIntoView({ block: 'start', behavior: 'smooth' });
       else surface.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      return true;
+    },
+    locateIssueAnchor: (key, select) => {
+      if (!editor || !issueRanges.current || editor.state.doc !== issueRanges.current.doc) return false;
+      const range = issueRanges.current.ranges.get(key);
+      if (!range) return false;
+      if (select && editor.isEditable) {
+        editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, range.from, range.to)));
+        editor.view.focus();
+      }
+      const dom = editor.view.nodeDOM(range.blocks[0].from);
+      if (dom instanceof HTMLElement) dom.scrollIntoView({ block: 'center', behavior: 'smooth' });
       return true;
     },
     selectText: phrase => {

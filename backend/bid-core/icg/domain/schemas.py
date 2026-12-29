@@ -314,6 +314,7 @@ class ParagraphKeyResponse(ResponseBody):
 
 class ChapterResponse(ChapterSummaryResponse):
     project_id: str
+    input_fingerprint: str | None = Field(default=None, description="同一已授权章节读取快照的当前项目输入指纹；草稿原始指纹独立保留")
     content: str = Field(description="已提交的当前正式正文，不包含草稿")
     lock: LockSummaryResponse | None = Field(description="有效编辑权的摘要，不含租约凭据")
     draft: DraftResponse | None = Field(description="当前登录人自己的草稿；没有则为 null")

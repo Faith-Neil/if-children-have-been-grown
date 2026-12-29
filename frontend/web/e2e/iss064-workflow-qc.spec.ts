@@ -281,7 +281,9 @@ test('生成完成后覆盖视图展示三栏红线台，跳章节动作预填�
   // 触发真实生成（假模型写正文，后端真实装配、红线分流与红线台聚合）
   const generateButton = page.getByTestId('main-path-generate');
   await expect(generateButton).toBeEnabled({ timeout: 30_000 });
+  const regenerate = (await generateButton.innerText()).includes('重新生成整卷');
   await generateButton.click();
+  if (regenerate) await page.getByRole('dialog').getByRole('button', { name: '重新生成整卷' }).click();
   await expect(page.getByTestId('main-path-generate')).toBeVisible({ timeout: 180_000 });
   await expect(paper(page)).toContainText('完全满足招标全部要求', { timeout: 60_000 });
 

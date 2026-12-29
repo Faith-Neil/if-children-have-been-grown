@@ -119,5 +119,5 @@ test('commit fingerprint 409 can recover, then editing can continue and save aga
   await page.keyboard.press('Control+End');
   await page.keyboard.type('恢复后继续编辑。');
   await page.getByTestId('save-draft-btn').click();
-  await expect(page.getByText(/草稿已保存/)).toBeVisible();
+  await expect(page.getByText("草稿已保存，尚未进入正式正文和导出。", { exact: true })).toBeVisible();
 });
