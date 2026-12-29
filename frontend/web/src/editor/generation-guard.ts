@@ -1,15 +1,11 @@
 // rc4 防呆：检查正式正文及实际小节范围；不要把目录骨架误当成已写内容。
 import type { ResponseTask, TechnicalHeading } from '../shared/types.ts';
-import { sectionRanges } from './technical-section-apply-core.ts';
-
-function headingLine(value: string) {
-  return value.trim().replace(/^#{1,6}\s+/, '').trim();
-}
+import { normalizeHeadingLine, sectionRanges } from './technical-section-apply-core.ts';
 
 export function hasFormalGenerationContent(content: string, title: string, headings: TechnicalHeading[]): boolean {
-  const known = new Set([headingLine(title), ...headings.map(heading => headingLine(`${heading.number ?? ''} ${heading.title ?? ''}`))]);
+  const known = new Set([normalizeHeadingLine(title), ...headings.map(heading => normalizeHeadingLine(`${heading.number ?? ''} ${heading.title ?? ''}`))]);
   return content.split(/\r?\n/).some(line => {
-    const text = headingLine(line);
+    const text = normalizeHeadingLine(line);
     return Boolean(text) && !known.has(text);
   });
 }

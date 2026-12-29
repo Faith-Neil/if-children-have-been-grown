@@ -197,3 +197,130 @@ test('quality summary distinguishes read failure and stale empty results from cu
   await expect(card).toHaveAttribute('data-check-state', 'clear');
   await expect(card).toContainText('本章当前检查未发现待处理项');
 });
+
+test('rejoining generation before chapter load defers initial lease until stream settles', async ({ page, request }) => {
+  const { projectId, chapterId } = await seed(request);
+  const jobId = 'synthetic-rejoin-job';
+  let finished = false;
+  let leaseRequests = 0;
+  let chapterLoaded = false;
+  let releaseStream!: () => void;
+  const streamGate = new Promise<void>(resolve => { releaseStream = resolve; });
+  await page.route(`**/api/v1/projects/${projectId}/workspace`, async route => {
+    const response = await route.fetch();
+    const workspace = await response.json();
+    workspace.jobs = finished ? [] : [{
+      id: jobId, project_id: projectId, type: 'technical_volume', status: 'running', progress: 25,
+      message: '合成生成会话', created_at: new Date().toISOString(), completed_at: '', error: null, recoverable: true,
+    }];
+    workspace.technical_outline = {
+      chapter_id: chapterId, title: '技术方案',
+      headings: [{ level: 1, number: '1', title: '合成节', task_id: 'synthetic-rejoin-section' }],
+      missing: [], unassigned_requirements: [],
+    };
+    return route.fulfill({ response, json: workspace });
+  });
+  await page.route(`**/api/chapters/${chapterId}`, async route => {
+    if (!finished) await new Promise(resolve => setTimeout(resolve, 250));
+    const response = await route.fetch();
+    await route.fulfill({ response });
+    chapterLoaded = true;
+  });
+  await page.route(`**/api/chapters/${chapterId}/lock`, async route => {
+    if (route.request().method() === 'POST') leaseRequests += 1;
+    return route.continue();
+  });
+  await page.route(`**/api/v1/jobs/${jobId}/section-events`, async route => {
+    await streamGate;
+    finished = true;
+    return route.fulfill({ status: 200, contentType: 'text/event-stream', body: [
+      { event: 'session.started', job_id: jobId },
+      { event: 'session.live' },
+      { event: 'volume.done', chapter_id: chapterId, revision: 1, failed: [], replay: false },
+    ].map(event => `event: ${event.event}\ndata: ${JSON.stringify(event)}\n\n`).join('') });
+  });
+  await page.goto(`/projects/${projectId}/editor/${chapterId}`);
+  await page.getByTestId('login-username-input').fill('alpha-manager');
+  await page.getByTestId('login-password-input').fill('X_2026');
+  await page.getByTestId('login-submit-button').click();
+  try {
+    await expect.poll(() => chapterLoaded).toBe(true);
+    expect(leaseRequests).toBe(0);
+  } finally {
+    releaseStream();
+  }
+  await expect(page.getByTestId('paper-editor-held')).toBeVisible();
+  await expect(paper(page)).toHaveAttribute('contenteditable', 'true');
+  expect(leaseRequests).toBe(1);
+  await replacePaper(page, '重新连接后可编辑。\n' + BODY);
+  await page.getByRole('button', { name: '提交本节' }).click();
+  await expect(page.getByText(/已提交正文 v\d+/)).toBeVisible();
+});
+
+test('formatted heading boundaries leave the truly empty pending section in continuation scope', async ({ page, request }) => {
+  const { projectId, chapterId } = await seed(request);
+  const login = await request.post('/api/v1/auth/login', { data: { username: 'alpha-manager', password: 'X_2026' } });
+  const auth = { Authorization: `Bearer ${(await login.json()).access_token}` };
+  const current = await (await request.get(`/api/v1/projects/${projectId}/workspace`, { headers: auth })).json();
+  const chapter = await (await request.get(`/api/chapters/${chapterId}`, { headers: auth })).json();
+  const lock = await (await request.post(`/api/chapters/${chapterId}/lock`, { headers: auth, data: {} })).json();
+  const content = '1 总体\n## **1.1 未完成节**\n\n## 1.2 已完成节\n人工确认的既有正文。';
+  const committed = await request.post(`/api/chapters/${chapterId}/versions`, { headers: auth, data: {
+    lease_token: lock.lease_token, base_revision: chapter.revision, content, idempotency_key: crypto.randomUUID(), input_fingerprint: current.input_fingerprint,
+  } });
+  expect(committed.ok(), await committed.text()).toBeTruthy();
+  await request.post(`/api/chapters/${chapterId}/lock/release`, { headers: auth, data: { lease_token: lock.lease_token } });
+  await page.route(`**/api/v1/projects/${projectId}/workspace`, async route => {
+    const response = await route.fetch();
+    const workspace = await response.json();
+    workspace.plan_confirmed = true;
+    workspace.plan_confirmed_effective = true;
+    workspace.tree_model_failed = false;
+    workspace.jobs = [];
+    workspace.technical_outline = { chapter_id: chapterId, title: '技术方案', headings: [
+      { level: 1, number: '1', title: '总体' },
+      { level: 2, number: '1.1', title: '未完成节', task_id: 'pending-task' },
+      { level: 2, number: '1.2', title: '已完成节', task_id: 'written-task' },
+    ], missing: [], unassigned_requirements: [] };
+    workspace.response_tasks = {
+      'pending-task': { task_id: 'pending-task', generation_status: 'pending' },
+      'written-task': { task_id: 'written-task', generation_status: 'generated' },
+    };
+    return route.fulfill({ response, json: workspace });
+  });
+  let selected: unknown;
+  await page.route(`**/api/v1/projects/${projectId}/technical-volume/stream`, route => {
+    selected = route.request().postDataJSON();
+    return route.fulfill({ status: 200, contentType: 'text/event-stream', body:
+      'event: volume.failed\ndata: {"event":"volume.failed","message":"合成范围探针完成"}\n\n' });
+  });
+  await page.goto(`/projects/${projectId}/editor/${chapterId}`);
+  await page.getByTestId('login-username-input').fill('alpha-manager');
+  await page.getByTestId('login-password-input').fill('X_2026');
+  await page.getByTestId('login-submit-button').click();
+  await expect(page.getByTestId('paper-editor-held')).toBeVisible();
+  await expect(page.getByTestId('main-path-continue-pending')).toHaveText('继续未完成（1 节）');
+  await page.getByTestId('main-path-continue-pending').click();
+  await expect.poll(() => selected).toEqual({ sections: ['pending-task'] });
+  await expect(paper(page)).toContainText('人工确认的既有正文。');
+});
+
+test('initial lease refusal does not retry on its own busy-state cleanup', async ({ page, request }) => {
+  const { projectId, chapterId } = await seed(request);
+  let attempts = 0;
+  await page.route(`**/api/chapters/${chapterId}/lock`, route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    attempts += 1;
+    return route.fulfill({ status: 403, json: { code: 'FORBIDDEN', message: '合成租约拒绝' } });
+  });
+  await page.goto(`/projects/${projectId}/editor/${chapterId}`);
+  await page.getByTestId('login-username-input').fill('alpha-manager');
+  await page.getByTestId('login-password-input').fill('X_2026');
+  await page.getByTestId('login-submit-button').click();
+  await expect.poll(() => attempts).toBe(1);
+  await expect(page.getByText('当前尚未取得正文编辑权', { exact: false })).toBeVisible();
+  await expect(paper(page)).toHaveAttribute('contenteditable', 'false');
+  // Allow time for the acquire's own busy -> idle transition and render.
+  await page.waitForTimeout(500);
+  expect(attempts).toBe(1);
+});

@@ -400,7 +400,7 @@ class TechnicalVolumeSessions:
         if not section_id or not text.strip():
             return
         project_id = prepared["project_id"]
-        from .technical_volume import replace_section_body
+        from .technical_volume import replace_section_body_preserving_source
 
         def operation(state):
             job = state.recoverable_jobs.get(job_id)
@@ -432,7 +432,7 @@ class TechnicalVolumeSessions:
             if registered_status(workflow) == "cancelled":
                 return False
             from .technical_volume import outline_heading_markers
-            new_content = replace_section_body(
+            new_content = replace_section_body_preserving_source(
                 chapter.content or "",
                 str(heading.get("number") or ""), str(heading.get("title") or ""), text,
                 outline_heading_markers(outline),

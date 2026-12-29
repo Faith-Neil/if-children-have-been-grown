@@ -100,3 +100,10 @@ test('quality status never treats loading, errors, absent checks or stale zero c
   assert.match(core.issueSummaryState(initial).label, /本章当前检查.*全卷核验/);
   assert.equal(core.issueSummaryState({ ...initial, data: { ...data, counts: { open: 2 } } }).state, 'issues');
 });
+
+test('relocated current revision issue ranges are authoritative and deduplicated', () => {
+  const issue = { paragraph_key: 'later', open: true, stale: false, severity: 'warning', line_start: 7, line_end: 8 };
+  const anchors = core.currentIssueAnchors([issue, { ...issue, severity: 'blocker' },
+    { ...issue, paragraph_key: 'stale', stale: true }, { ...issue, paragraph_key: 'unlocated', line_start: null }]);
+  assert.deepEqual(anchors, [{ key: 'later', count: 2, severity: 'blocker', line_start: 7, line_end: 8 }]);
+});
